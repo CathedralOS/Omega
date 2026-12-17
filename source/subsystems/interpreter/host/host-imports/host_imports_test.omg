@@ -1,3 +1,5 @@
+use host_imports_dispatch.omg as hid;
+use host_imports_entrypoints.omg as hie;
 use io/numerics_and_io.omg as nio;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;
@@ -1846,4 +1848,75 @@ public machine test_host_imports_fail_closed_invariants()
     // Non-power-of-two alignments fail closed in verify_original_loan_geometry.
     require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 4u64, 64u64, 6u64));
     require_true(!|nps|::verify_original_loan_geometry(0u64, 8u64, 3u64, 64u64, 8u64));
+}
+
+public machine test_wired_all_host_imports_entrypoints()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+{
+    let ids: [u64; 3] = [10u64, 20u64, 30u64];
+    let hit: |hid|::StructuralTypeLookupResult = |hie|::hi_lookup_sorted_structural_type(@ids[..], 20u64);
+    require_true(hit.found && hit.row_index == 1u64);
+    require_true(!|hie|::hi_lookup_sorted_structural_type(@ids[..], 25u64).found);
+
+    require_true(|hie|::hi_admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_NONE, 0u64) == |hee|::ENTRY_STATUS_OK_HOSTED_RAM);
+    require_true(|hie|::hi_admit_hosted_entry_schema(99u8, 0u64) == |hee|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
+    require_true(|hie|::hi_validate_descriptor_transfer_count(0u8, 64u64));
+
+    mutable gslots: [|fsio|::GuestDescriptorSlot; 2] = [
+        |fsio|::GuestDescriptorSlot { state: 0u8, native_descriptor: -1i64 },
+        |fsio|::GuestDescriptorSlot { state: 0u8, native_descriptor: -1i64 }
+    ];
+    let gstate: |fsio|::GuestDescriptorTableState = |fsio|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let gacq: |fsio|::GuestDescriptorAcquireResult = |hie|::hi_acquire_guest_descriptor(@mutable gslots[..], gstate, 5i64);
+    require_true(gacq.succeeded);
+
+    let ab: [u8; 2] = [65u8, 66u8];
+    let ac: [u8; 2] = [65u8, 67u8];
+    require_true(|hie|::hi_macos_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_macos_bytes_equal(@ab[..], @ac[..]));
+    require_true(|hie|::hi_windows_bytes_equal(@ab[..], @ab[..]) && !|hie|::hi_windows_bytes_equal(@ab[..], @ac[..]));
+
+    let sc: |nio|::ScalarDescriptor = |nio|::ScalarDescriptor {
+        scalar_kind: |nio|::SCALAR_KIND_INTEGER,
+        is_address: false,
+        bit_width: 64u16
+    };
+    let ext: |nio|::ScalarExtentResult = |hie|::hi_closed_scalar_storage_extent(sc);
+    require_true(ext.is_valid && ext.byte_extent == 8u64);
+
+    let lpath: [u8; 5] = [47u8, 109u8, 97u8, 105u8, 110u8];
+    require_true(|hie|::hi_validate_logical_program_path(@lpath[..], true));
+    require_true(|hie|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
+    require_true(|hie|::hi_classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 32u16, false) == |srna|::WORD_CLASS_INVALID);
+
+    let wslots: [|wfh|::WindowsHandleSlot; 1] = [|wfh|::WindowsHandleSlot { state: 0u8, native_handle: -1i64 }];
+    require_true(|hie|::hi_translate_windows_guest_handle(@wslots[..], 0u64, 99i64).status != 0u8);
+
+    let arg_lens: [u64; 1] = [4u64];
+    mutable hdr: [u8; 64];
+    require_true(|hie|::hi_encode_static_elf_stack_header(4096u64, @arg_lens[..], @mutable hdr[..]).status == |lsa|::STATIC_STACK_OK);
+
+    let ivs: [|npc|::StorageByteInterval; 2] = [
+        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
+        |npc|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
+    ];
+    require_true(|hie|::hi_verify_sorted_storage_intervals_disjoint(@ivs[..], 2u64, 8u64) == 0u8);
+
+    require_true(|hie|::hi_classify_host_address_argument(true, true, 4096u64).status == 0u8);
+    require_true(|hie|::hi_access_admits_referent(|npro|::ACCESS_SHARED_BORROW, |npro|::ACCESS_MUTABLE_BORROW));
+    require_true(!|hie|::hi_access_admits_referent(|npro|::ACCESS_MUTABLE_BORROW, |npro|::ACCESS_SHARED_BORROW));
+
+    let pivs: [|nps|::PublicChildInterval; 1] = [|nps|::PublicChildInterval { start_offset: 0u64, byte_size: 8u64 }];
+    require_true(|hie|::hi_verify_public_record_child_intervals(@pivs[..], 1u64, 8u64) == 0u8);
+
+    require_true(|hie|::hi_serial_resolution_valid(false, 4u8, 0u64));
+    require_true(!|hie|::hi_serial_resolution_valid(false, 2u8, 0u64));
+    require_true(|hie|::hi_decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 0i64, 1000i64).status == |cwh|::TIMESPEC_STATUS_OK);
+    require_true(|hie|::hi_evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
+
+    let stat_buf: [u8; 128];
+    let wstat: |wfp|::WasiFilestat = |hie|::hi_translate_linux_stat_to_wasi(@stat_buf[..]);
+    require_true(wstat.size == 0u64);
+    require_true(|hie|::hi_translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);
+    require_true(|hie|::hi_translate_wasi_errno_to_preview2(|wp2|::WASI_EAGAIN) == 1u32);
 }
