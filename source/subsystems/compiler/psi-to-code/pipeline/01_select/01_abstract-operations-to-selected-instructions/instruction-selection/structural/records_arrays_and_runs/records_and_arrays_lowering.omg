@@ -1,0 +1,2875 @@
+// 1:1 port of instruction-selection structural record and structural array lowering
+// (`selection/structural/aggregates/{record,structural_array}.rs`).
+
+use structural_records_arrays_and_runs.omg as rr;
+
+public const ARCH_X86_64: u32 = 1u32;
+public const ARCH_AARCH64: u32 = 2u32;
+
+public const MAX_U32_U64: u64 = 4294967295u64;
+public const MAX_U64: u64 = 18446744073709551615u64;
+public const I32_MAX_U32: u32 = 2147483647u32;
+
+public const INLINE_HOME_MAX_BYTES: u64 = 256u64;
+public const INLINE_SCALAR_MAX_BYTES: u64 = 64u64;
+public const INLINE_VECTOR_MAX_STORES: u64 = 16u64;
+public const INLINE_SCALAR_MAX_STORES: u64 = 8u64;
+
+public data RaStatus [copy] {
+    case Ok;
+    case Invalid;
+    case Custody;
+    case CapacityExceeded;
+}
+
+public data RaInstKind [copy] {
+    case ImageAddressByteLiteral;
+    case FrameAddress;
+    case AddressOffset;
+    case MaterializeI64;
+    case PackedMaterializeZero256;
+    case PackedMaterializeZero;
+    case PackedStore256;
+    case PackedStore128;
+    case Store;
+    case ZeroBytes;
+    case IncomingFloatTransfer;
+    case BitwiseAndI64;
+    case WrappingShiftLeftI64;
+    case BitwiseOrI64;
+    case StoreWideToMemory;
+    case WriteFragmentedScalar;
+    case WriteEncodedScalar;
+    case CopyStructuralOperand;
+}
+
+public data RaMemoryRole [copy] {
+    case ReadPlace;
+    case WritePlace;
+}
+
+public data RaFieldValueKind [copy] {
+    case Uninitialized;
+    case Scalar;
+    case Structural;
+}
+
+public data RaConstraintKeys [copy] {
+    allow_vector128_copy: bool;
+    has_byte_literal_image_address: bool;
+    byte_literal_image_address: u32;
+    has_packed_materialize_zero_256: bool;
+    packed_materialize_zero_256: u32;
+    has_packed_store_256: bool;
+    packed_store_256: u32;
+    has_packed_materialize_zero: bool;
+    packed_materialize_zero: u32;
+    has_packed_store_128: bool;
+    packed_store_128: u32;
+    has_zero_bytes: bool;
+    zero_bytes: u32;
+    materialize_i64: u32;
+    store: u32;
+    frame_address: u32;
+    address_offset: u32;
+    has_incoming_float_transfer: bool;
+    incoming_float_transfer: u32;
+    and_i64: u32;
+    shl_i64: u32;
+    or_i64: u32;
+    wide_store: u32;
+    fragmented_write: u32;
+    encoded_write: u32;
+    structural_copy: u32;
+    gpr_class: u32;
+}
+
+public data RaInst [copy] {
+    kind: RaInstKind;
+    constraint_key: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op_count: u8;
+    byte_offset: u32;
+    width_bytes: u8;
+    imm_u64: u64;
+    slot_index: u32;
+    provenance_op: u32;
+    provenance_value: u32;
+    has_value_provenance: bool;
+}
+
+public data RaFootprint [copy] {
+    operation: u32;
+    place: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    role: RaMemoryRole;
+}
+
+public data RaLocalSlot [copy] {
+    operation: u32;
+    place: u32;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data RaPlacePointer [copy] {
+    place: u32;
+    pointer_reg: u32;
+}
+
+public data RaTransportFragment [copy] {
+    place: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    register: u32;
+    is_gpr_class: bool;
+}
+
+public data RaZeroChunk [copy] {
+    offset: u32;
+    width: u8;
+}
+
+public data RaState [copy] {
+    arch: u32;
+    keys: RaConstraintKeys;
+    inst_len: u64;
+    footprint_len: u64;
+    slot_len: u64;
+    pointer_len: u64;
+    fragment_len: u64;
+    next_reg_id: u32;
+    pending_provenance_count: u64;
+    has_result_pointer: bool;
+    result_pointer: u32;
+}
+
+public data RaRegResult [copy] {
+    status: RaStatus;
+    reg: u32;
+}
+
+public data RaBoolResult [copy] {
+    status: RaStatus;
+    handled: bool;
+}
+
+public data RaFieldSpec [copy] {
+    kind: RaFieldValueKind;
+    byte_offset: u32;
+    field_byte_size: u32;
+    field_alignment: u32;
+    // Scalar fields:
+    value_id: u32;
+    scalar_reg: u32;
+    scalar_resolved: bool;
+    scalar_is_gpr_class: bool;
+    scalar_is_wide: bool;
+    wide_src_slot: u32;
+    scalar_matches_expected: bool;
+    has_scalar_fragments: bool;
+    has_codec: bool;
+    codec_byte_size: u32;
+    codec_is_canonical: bool;
+    register_shape_matches: bool;
+    // Structural fields:
+    src_place: u32;
+    src_path_len: u32;
+    src_is_owned: bool;
+}
+
+public data RecordEstablishSpec [copy] {
+    operation: u32;
+    result_place: u32;
+    byte_size: u32;
+    alignment: u32;
+    has_claims: bool;
+    has_qualifications: bool;
+    is_unrestricted_or_affine: bool;
+    is_view_descriptor: bool;
+    is_immutable_result: bool;
+    is_fragment_eligible: bool;
+    result_is_vector128: bool;
+    // Byte literal pooling:
+    has_byte_literal: bool;
+    literal_place_matches: bool;
+    literal_bytes_len: u64;
+    literal_alignment: u64;
+    // Single-field wrapper record alias:
+    wrapper_source_immutable: bool;
+    wrapper_source_shape_compatible: bool;
+    wrapper_source_geometry_direct: bool;
+    // Direct indirect-return construction:
+    is_direct_indirect_return: bool;
+    has_return_dest_place: bool;
+    return_dest_place: u32;
+}
+
+public data StructuralArrayElementSpec [copy] {
+    src_place: u32;
+    src_path_len: u32;
+    byte_offset: u32;
+}
+
+public data StructuralArrayEstablishSpec [copy] {
+    operation: u32;
+    result_place: u32;
+    byte_size: u32;
+    alignment: u32;
+    element_byte_size: u32;
+    has_live_length: bool;
+    live_length: u64;
+    has_byte_literal: bool;
+    literal_place_matches: bool;
+    literal_bytes_len: u64;
+    literal_alignment: u64;
+}
+
+public machine new_ra_state(
+    arch: u32,
+    keys: RaConstraintKeys,
+    first_reg_id: u32
+) -> RaState {
+    RaState {
+        arch: arch,
+        keys: keys,
+        inst_len: 0u64,
+        footprint_len: 0u64,
+        slot_len: 0u64,
+        pointer_len: 0u64,
+        fragment_len: 0u64,
+        next_reg_id: first_reg_id,
+        pending_provenance_count: 0u64,
+        has_result_pointer: false,
+        result_pointer: 0u32
+    }
+}
+
+public machine ra_status_is_ok(
+    status: RaStatus
+) -> bool {
+    match status {
+        RaStatus::Ok -> true,
+        _ -> false
+    }
+}
+
+machine alloc_reg(
+    st: @mutable RaState
+) -> RaRegResult {
+    match st.next_reg_id == 4294967295u32 {
+        true -> RaRegResult { status: RaStatus::Custody, reg: 0u32 },
+        false -> {
+            let id: u32 = st.next_reg_id;
+            st.next_reg_id = id + 1u32;
+            RaRegResult { status: RaStatus::Ok, reg: id }
+        }
+    }
+}
+
+machine push_inst(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    inst: RaInst
+) -> RaStatus {
+    match st.inst_len >= insts.length {
+        true -> RaStatus::CapacityExceeded,
+        false -> {
+            insts[st.inst_len] = inst;
+            st.inst_len = st.inst_len + 1u64;
+            RaStatus::Ok
+        }
+    }
+}
+
+machine push_footprint(
+    st: @mutable RaState,
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    place: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    role: RaMemoryRole
+) -> RaStatus {
+    match st.footprint_len >= footprints.length {
+        true -> RaStatus::CapacityExceeded,
+        false -> {
+            footprints[st.footprint_len] = RaFootprint {
+                operation: operation,
+                place: place,
+                byte_offset: byte_offset,
+                byte_size: byte_size,
+                role: role
+            };
+            st.footprint_len = st.footprint_len + 1u64;
+            RaStatus::Ok
+        }
+    }
+}
+
+machine push_pointer(
+    st: @mutable RaState,
+    pointers: @mutable [RaPlacePointer],
+    place: u32,
+    pointer_reg: u32
+) -> RaStatus {
+    match st.pointer_len >= pointers.length {
+        true -> RaStatus::CapacityExceeded,
+        false -> {
+            pointers[st.pointer_len] = RaPlacePointer { place: place, pointer_reg: pointer_reg };
+            st.pointer_len = st.pointer_len + 1u64;
+            RaStatus::Ok
+        }
+    }
+}
+
+machine push_fragment(
+    st: @mutable RaState,
+    fragments: @mutable [RaTransportFragment],
+    frag: RaTransportFragment
+) -> RaStatus {
+    match st.fragment_len >= fragments.length {
+        true -> RaStatus::CapacityExceeded,
+        false -> {
+            fragments[st.fragment_len] = frag;
+            st.fragment_len = st.fragment_len + 1u64;
+            RaStatus::Ok
+        }
+    }
+}
+
+machine admits_disp(
+    arch: u32,
+    offset: u32,
+    width: u32
+) -> bool {
+    match offset == 0u32 {
+        true -> true,
+        false ->
+            match arch == ARCH_X86_64 {
+                true -> offset <= I32_MAX_U32,
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        true ->
+                            match width == 1u32 || width == 2u32 || width == 4u32 || width == 8u32 || width == 16u32 {
+                                true -> (offset % width) == 0u32 && (offset / width) <= 4095u32,
+                                false -> false
+                            },
+                        false -> false
+                    }
+            }
+    }
+}
+
+data DispPointer [copy] {
+    status: RaStatus;
+    base_reg: u32;
+    disp: u32;
+}
+
+machine displaced_ptr(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    operation: u32,
+    pointer: u32,
+    offset: u32,
+    width: u32
+) -> DispPointer {
+    let arch: u32 = st.arch;
+    match admits_disp(arch, offset, width) {
+        true -> DispPointer { status: RaStatus::Ok, base_reg: pointer, disp: offset },
+        false -> {
+            let keys: RaConstraintKeys = st.keys;
+            let r: RaRegResult = alloc_reg(st);
+            match ra_status_is_ok(r.status) {
+                false -> DispPointer { status: r.status, base_reg: 0u32, disp: 0u32 },
+                true -> {
+                    let ps: RaStatus = push_inst(
+                        st,
+                        insts,
+                        RaInst {
+                            kind: RaInstKind::AddressOffset,
+                            constraint_key: keys.address_offset,
+                            op0: pointer,
+                            op1: r.reg,
+                            op2: 0u32,
+                            op_count: 2u8,
+                            byte_offset: offset,
+                            width_bytes: 0u8,
+                            imm_u64: 0u64,
+                            slot_index: 0u32,
+                            provenance_op: operation,
+                            provenance_value: 0u32,
+                            has_value_provenance: false
+                        }
+                    );
+                    DispPointer { status: ps, base_reg: r.reg, disp: 0u32 }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. `structural_operand_writes_whole_shape` & covered range helpers
+// ============================================================================
+
+machine has_place_pointer_loop(
+    pointers: @[RaPlacePointer],
+    len: u64,
+    idx: u64,
+    place: u32
+) -> bool
+    requires len <= pointers.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match pointers[idx].place == place {
+                true -> true,
+                false -> has_place_pointer_loop(pointers, len, idx + 1u64, place)
+            }
+    }
+}
+
+machine collect_place_fragment_ranges_loop(
+    fragments: @[RaTransportFragment],
+    frag_len: u64,
+    idx: u64,
+    place: u32,
+    out: @mutable [|rr|::ByteRange],
+    out_len: u64
+) -> u64
+    requires frag_len <= fragments.length
+    requires idx <= frag_len
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by frag_len - idx
+{
+    match idx >= frag_len {
+        true -> out_len,
+        false -> {
+            let f: RaTransportFragment = fragments[idx];
+            match f.place == place && f.byte_size > 0u32 && f.byte_offset <= 4294967295u32 - f.byte_size {
+                false -> collect_place_fragment_ranges_loop(fragments, frag_len, idx + 1u64, place, out, out_len),
+                true ->
+                    match out_len >= out.length {
+                        true -> out_len,
+                        false -> {
+                            out[out_len] = |rr|::ByteRange {
+                                start: f.byte_offset as u64,
+                                end: (f.byte_offset + f.byte_size) as u64
+                            };
+                            collect_place_fragment_ranges_loop(fragments, frag_len, idx + 1u64, place, out, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine range_before(
+    a: |rr|::ByteRange,
+    b: |rr|::ByteRange
+) -> bool {
+    match a.start < b.start {
+        true -> true,
+        false ->
+            match a.start == b.start {
+                true -> a.end < b.end,
+                false -> false
+            }
+    }
+}
+
+machine insert_range_shift_loop(
+    buf: @mutable [|rr|::ByteRange],
+    key: |rr|::ByteRange,
+    pos: u64
+) -> bool
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: |rr|::ByteRange = buf[pos - 1u64];
+            match range_before(key, prev) {
+                true -> {
+                    buf[pos] = prev;
+                    insert_range_shift_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_ranges_loop(
+    buf: @mutable [|rr|::ByteRange],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            let key: |rr|::ByteRange = buf[idx];
+            let _: bool = insert_range_shift_loop(buf, key, idx);
+            sort_ranges_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine check_contiguous_ranges_loop(
+    ranges: @[|rr|::ByteRange],
+    len: u64,
+    idx: u64,
+    cursor: u64,
+    target_end: u64
+) -> bool
+    requires len <= ranges.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> cursor == target_end,
+        false -> {
+            let r: |rr|::ByteRange = ranges[idx];
+            match r.start == cursor {
+                false -> false,
+                true -> check_contiguous_ranges_loop(ranges, len, idx + 1u64, r.end, target_end)
+            }
+        }
+    }
+}
+
+public machine structural_operand_writes_whole_shape(
+    pointers: @[RaPlacePointer],
+    pointer_len: u64,
+    fragments: @[RaTransportFragment],
+    fragment_len: u64,
+    src_place: u32,
+    src_path_len: u32,
+    field_byte_size: u32
+) -> bool
+    requires pointer_len <= pointers.length
+    requires fragment_len <= fragments.length
+{
+    match field_byte_size == 0u32 {
+        true -> false,
+        false ->
+            match has_place_pointer_loop(pointers, pointer_len, 0u64, src_place) {
+                true -> true,
+                false ->
+                    match src_path_len != 0u32 {
+                        true -> false,
+                        false -> {
+                            mutable scratch: [|rr|::ByteRange; 16];
+                            let n: u64 = collect_place_fragment_ranges_loop(fragments, fragment_len, 0u64, src_place, @mutable scratch[..], 0u64);
+                            match n == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let _: bool = sort_ranges_loop(@mutable scratch[..], n, 1u64);
+                                    check_contiguous_ranges_loop(@scratch[..], n, 0u64, 0u64, field_byte_size as u64)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// ============================================================================
+// 2. `zero_uncovered_storage` & `initialize_storage_with_covered`
+// ============================================================================
+
+machine advance_merged_cursor_loop(
+    merged: @[|rr|::ByteRange],
+    merged_len: u64,
+    cursor: u64,
+    offset: u64
+) -> u64
+    requires merged_len <= merged.length
+    requires cursor <= merged_len
+    ensures result <= merged_len
+    terminates by merged_len - cursor
+{
+    match cursor >= merged_len {
+        true -> cursor,
+        false ->
+            match merged[cursor].end <= offset {
+                true -> advance_merged_cursor_loop(merged, merged_len, cursor + 1u64, offset),
+                false -> cursor
+            }
+    }
+}
+
+machine collect_uncovered_chunks_loop(
+    byte_size: u64,
+    offset: u64,
+    merged: @[|rr|::ByteRange],
+    merged_len: u64,
+    cursor: u64,
+    out: @mutable [RaZeroChunk],
+    out_len: u64
+) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 65536u64
+    requires merged_len <= merged.length
+    requires cursor <= merged_len
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by byte_size - offset
+{
+    match offset >= byte_size {
+        true -> out_len,
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+                true -> 8u64,
+                false ->
+                    match rem >= 4u64 && (offset % 4u64) == 0u64 {
+                        true -> 4u64,
+                        false ->
+                            match rem >= 2u64 && (offset % 2u64) == 0u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            let end: u64 = offset + width;
+            let next_cur: u64 = advance_merged_cursor_loop(merged, merged_len, cursor, offset);
+            let covered: bool = match next_cur < merged_len {
+                true -> merged[next_cur].start <= offset && end <= merged[next_cur].end,
+                false -> false
+            };
+            match covered {
+                true -> collect_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cur, out, out_len),
+                false ->
+                    match out_len >= out.length {
+                        true -> out_len,
+                        false -> {
+                            out[out_len] = RaZeroChunk { offset: offset as u32, width: width as u8 };
+                            collect_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cur, out, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine split_zero_run_loop(
+    run_end: u64,
+    cursor: u64,
+    max_width: u64,
+    out: @mutable [RaZeroChunk],
+    out_len: u64
+) -> u64
+    requires cursor <= run_end
+    requires run_end <= 65536u64
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by run_end - cursor
+{
+    match cursor >= run_end {
+        true -> out_len,
+        false -> {
+            let rem: u64 = run_end - cursor;
+            let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
+                true -> 32u64,
+                false ->
+                    match max_width >= 16u64 && rem >= 16u64 {
+                        true -> 16u64,
+                        false ->
+                            match rem >= 8u64 {
+                                true -> 8u64,
+                                false ->
+                                    match rem >= 4u64 {
+                                        true -> 4u64,
+                                        false ->
+                                            match rem >= 2u64 {
+                                                true -> 2u64,
+                                                false -> 1u64
+                                            }
+                                    }
+                            }
+                    }
+            };
+            match out_len >= out.length {
+                true -> out_len,
+                false -> {
+                    out[out_len] = RaZeroChunk { offset: cursor as u32, width: w as u8 };
+                    split_zero_run_loop(run_end, cursor + w, max_width, out, out_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine coalesce_uncovered_runs_loop(
+    raw: @[RaZeroChunk],
+    raw_len: u64,
+    idx: u64,
+    run_start: u64,
+    run_end: u64,
+    max_width: u64,
+    out: @mutable [RaZeroChunk],
+    out_len: u64
+) -> u64
+    requires raw_len <= raw.length
+    requires idx <= raw_len
+    requires run_start <= run_end
+    requires run_end <= 65536u64
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by raw_len - idx
+{
+    match idx >= raw_len {
+        true -> split_zero_run_loop(run_end, run_start, max_width, out, out_len),
+        false -> {
+            let c: RaZeroChunk = raw[idx];
+            let cs: u64 = c.offset as u64;
+            let ce: u64 = cs + (c.width as u64);
+            match ce > 65536u64 {
+                true -> out_len,
+                false ->
+                    match cs <= run_end {
+                        true -> {
+                            let next_end: u64 = match ce > run_end {
+                                true -> ce,
+                                false -> run_end
+                            };
+                            coalesce_uncovered_runs_loop(raw, raw_len, idx + 1u64, run_start, next_end, max_width, out, out_len)
+                        },
+                        false -> {
+                            let flushed: u64 = split_zero_run_loop(run_end, run_start, max_width, out, out_len);
+                            coalesce_uncovered_runs_loop(raw, raw_len, idx + 1u64, cs, ce, max_width, out, flushed)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data ZeroChunkNeeds [copy] {
+    needs_256: bool;
+    needs_128: bool;
+    needs_gpr: bool;
+}
+
+machine scan_ra_zero_needs_loop(
+    chunks: @[RaZeroChunk],
+    len: u64,
+    idx: u64,
+    n256: bool,
+    n128: bool,
+    ngpr: bool
+) -> ZeroChunkNeeds
+    requires len <= chunks.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> ZeroChunkNeeds { needs_256: n256, needs_128: n128, needs_gpr: ngpr },
+        false -> {
+            let w: u8 = chunks[idx].width;
+            match w == 32u8 {
+                true -> scan_ra_zero_needs_loop(chunks, len, idx + 1u64, true, n128, ngpr),
+                false ->
+                    match w == 16u8 {
+                        true -> scan_ra_zero_needs_loop(chunks, len, idx + 1u64, n256, true, ngpr),
+                        false -> scan_ra_zero_needs_loop(chunks, len, idx + 1u64, n256, n128, true)
+                    }
+            }
+        }
+    }
+}
+
+machine emit_ra_zero_chunks_loop(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    place: u32,
+    pointer: u32,
+    chunks: @[RaZeroChunk],
+    len: u64,
+    idx: u64,
+    reg256: u32,
+    reg128: u32,
+    reggpr: u32
+) -> RaStatus
+    requires len <= chunks.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> RaStatus::Ok,
+        false -> {
+            let c: RaZeroChunk = chunks[idx];
+            let pr: DispPointer = displaced_ptr(st, insts, operation, pointer, c.offset, c.width as u32);
+            match ra_status_is_ok(pr.status) {
+                false -> pr.status,
+                true -> {
+                    let fs: RaStatus = push_footprint(st, footprints, operation, place, c.offset, c.width as u32, RaMemoryRole::WritePlace);
+                    match ra_status_is_ok(fs) {
+                        false -> fs,
+                        true -> {
+                            let keys: RaConstraintKeys = st.keys;
+                            let es: RaStatus = match c.width == 32u8 {
+                                true ->
+                                    push_inst(
+                                        st,
+                                        insts,
+                                        RaInst {
+                                            kind: RaInstKind::PackedStore256,
+                                            constraint_key: keys.packed_store_256,
+                                            op0: pr.base_reg,
+                                            op1: reg256,
+                                            op2: 0u32,
+                                            op_count: 2u8,
+                                            byte_offset: pr.disp,
+                                            width_bytes: 32u8,
+                                            imm_u64: 0u64,
+                                            slot_index: 0u32,
+                                            provenance_op: operation,
+                                            provenance_value: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    ),
+                                false ->
+                                    match c.width == 16u8 {
+                                        true ->
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                RaInst {
+                                                    kind: RaInstKind::PackedStore128,
+                                                    constraint_key: keys.packed_store_128,
+                                                    op0: pr.base_reg,
+                                                    op1: reg128,
+                                                    op2: 0u32,
+                                                    op_count: 2u8,
+                                                    byte_offset: pr.disp,
+                                                    width_bytes: 16u8,
+                                                    imm_u64: 0u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: operation,
+                                                    provenance_value: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            ),
+                                        false ->
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                RaInst {
+                                                    kind: RaInstKind::Store,
+                                                    constraint_key: keys.store,
+                                                    op0: pr.base_reg,
+                                                    op1: reggpr,
+                                                    op2: 0u32,
+                                                    op_count: 2u8,
+                                                    byte_offset: pr.disp,
+                                                    width_bytes: c.width,
+                                                    imm_u64: 0u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: operation,
+                                                    provenance_value: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            )
+                                    }
+                            };
+                            match ra_status_is_ok(es) {
+                                false -> es,
+                                true ->
+                                    emit_ra_zero_chunks_loop(st, insts, footprints, operation, place, pointer, chunks, len, idx + 1u64, reg256, reg128, reggpr)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_bulk_zero_bytes(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    place: u32,
+    pointer: u32,
+    byte_size: u32
+) -> RaStatus {
+    let keys: RaConstraintKeys = st.keys;
+    match !keys.has_zero_bytes {
+        true -> RaStatus::Custody,
+        false -> {
+            let cnt_r: RaRegResult = alloc_reg(st);
+            match ra_status_is_ok(cnt_r.status) {
+                false -> cnt_r.status,
+                true -> {
+                    let s1: RaStatus = push_inst(
+                        st,
+                        insts,
+                        RaInst {
+                            kind: RaInstKind::MaterializeI64,
+                            constraint_key: keys.materialize_i64,
+                            op0: cnt_r.reg,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op_count: 1u8,
+                            byte_offset: 0u32,
+                            width_bytes: 8u8,
+                            imm_u64: byte_size as u64,
+                            slot_index: 0u32,
+                            provenance_op: operation,
+                            provenance_value: 0u32,
+                            has_value_provenance: false
+                        }
+                    );
+                    match ra_status_is_ok(s1) {
+                        false -> s1,
+                        true -> {
+                            let cur_r: RaRegResult = alloc_reg(st);
+                            match ra_status_is_ok(cur_r.status) {
+                                false -> cur_r.status,
+                                true -> {
+                                    let fs: RaStatus = push_footprint(st, footprints, operation, place, 0u32, byte_size, RaMemoryRole::WritePlace);
+                                    match ra_status_is_ok(fs) {
+                                        false -> fs,
+                                        true ->
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                RaInst {
+                                                    kind: RaInstKind::ZeroBytes,
+                                                    constraint_key: keys.zero_bytes,
+                                                    op0: pointer,
+                                                    op1: cnt_r.reg,
+                                                    op2: cur_r.reg,
+                                                    op_count: 3u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 0u8,
+                                                    imm_u64: byte_size as u64,
+                                                    slot_index: 0u32,
+                                                    provenance_op: operation,
+                                                    provenance_value: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_byte_ranges_loop(
+    src: @[|rr|::ByteRange],
+    len: u64,
+    idx: u64,
+    dst: @mutable [|rr|::ByteRange]
+) -> bool
+    requires len <= src.length
+    requires len <= dst.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            dst[idx] = src[idx];
+            copy_byte_ranges_loop(src, len, idx + 1u64, dst)
+        }
+    }
+}
+
+public machine emit_zero_uncovered_storage(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    destination: u32,
+    pointer: u32,
+    byte_size: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64
+) -> RaStatus
+    requires covered_len <= covered_ranges.length
+{
+    match byte_size == 0u32 {
+        true -> RaStatus::Ok,
+        false -> {
+            let single_full: bool = match covered_len == 1u64 {
+                true -> covered_ranges[0u64].start == 0u64 && covered_ranges[0u64].end >= (byte_size as u64),
+                false -> false
+            };
+            match single_full {
+                true -> RaStatus::Ok,
+                false ->
+                    match (byte_size as u64) > 65536u64 || covered_len > 32u64 {
+                        true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
+                        false -> {
+                            mutable sorted_cov: [|rr|::ByteRange; 32];
+                            _ = copy_byte_ranges_loop(covered_ranges, covered_len, 0u64, @mutable sorted_cov[..]);
+                            match covered_len > 1u64 {
+                                true -> {
+                                    _ = sort_ranges_loop(@mutable sorted_cov[..], covered_len, 1u64);
+                                },
+                                false -> {}
+                            };
+                            mutable merged: [|rr|::ByteRange; 32];
+                            let merged_len: u64 = match covered_len == 0u64 {
+                                true -> 0u64,
+                                false -> |rr|::merge_sorted_covered_ranges(@sorted_cov[..covered_len], byte_size as u64, @mutable merged[..])
+                            };
+                            match |rr|::is_whole_shape_covered(@merged[..], merged_len, byte_size as u64) {
+                                true -> RaStatus::Ok,
+                                false -> {
+                                    let keys: RaConstraintKeys = st.keys;
+                                    let max_w: u64 = match keys.allow_vector128_copy && keys.has_packed_materialize_zero_256 && keys.has_packed_store_256 {
+                                        true -> 32u64,
+                                        false ->
+                                            match keys.allow_vector128_copy && keys.has_packed_materialize_zero && keys.has_packed_store_128 {
+                                                true -> 16u64,
+                                                false -> 8u64
+                                            }
+                                    };
+                                    let inline_max_b: u64 = match max_w >= 16u64 {
+                                        true -> INLINE_HOME_MAX_BYTES,
+                                        false -> INLINE_SCALAR_MAX_BYTES
+                                    };
+                                    let inline_budget: u64 = match max_w >= 16u64 {
+                                        true -> INLINE_VECTOR_MAX_STORES,
+                                        false -> INLINE_SCALAR_MAX_STORES
+                                    };
+                                    mutable raw_chunks: [RaZeroChunk; 64];
+                                    let raw_len: u64 = collect_uncovered_chunks_loop(
+                                        byte_size as u64,
+                                        0u64,
+                                        @merged[..],
+                                        merged_len,
+                                        0u64,
+                                        @mutable raw_chunks[..],
+                                        0u64
+                                    );
+                                    match raw_len == 0u64 {
+                                        true -> RaStatus::Ok,
+                                        false ->
+                                            match raw_len >= 64u64 {
+                                                true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
+                                                false -> {
+                                                    let r0: RaZeroChunk = raw_chunks[0u64];
+                                                    let r0_s: u64 = r0.offset as u64;
+                                                    let r0_e: u64 = r0_s + (r0.width as u64);
+                                                    mutable coal_chunks: [RaZeroChunk; 64];
+                                                    let coal_len: u64 = match r0_e > 65536u64 {
+                                                        true -> 0u64,
+                                                        false ->
+                                                            coalesce_uncovered_runs_loop(
+                                                                @raw_chunks[..],
+                                                                raw_len,
+                                                                1u64,
+                                                                r0_s,
+                                                                r0_e,
+                                                                max_w,
+                                                                @mutable coal_chunks[..],
+                                                                0u64
+                                                            )
+                                                    };
+                                                    match coal_len == 0u64 || ((byte_size as u64) > inline_max_b && coal_len > inline_budget) {
+                                                        true -> emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
+                                                        false -> {
+                                                            let needs: ZeroChunkNeeds = scan_ra_zero_needs_loop(
+                                                                @coal_chunks[..],
+                                                                coal_len,
+                                                                0u64,
+                                                                false,
+                                                                false,
+                                                                false
+                                                            );
+                                                            let r256: RaRegResult = match needs.needs_256 {
+                                                                false -> RaRegResult { status: RaStatus::Ok, reg: 0u32 },
+                                                                true -> {
+                                                                    let ar: RaRegResult = alloc_reg(st);
+                                                                    match ra_status_is_ok(ar.status) {
+                                                                        false -> ar,
+                                                                        true -> {
+                                                                            let ps: RaStatus = push_inst(
+                                                                                st,
+                                                                                insts,
+                                                                                RaInst {
+                                                                                    kind: RaInstKind::PackedMaterializeZero256,
+                                                                                    constraint_key: keys.packed_materialize_zero_256,
+                                                                                    op0: ar.reg,
+                                                                                    op1: 0u32,
+                                                                                    op2: 0u32,
+                                                                                    op_count: 1u8,
+                                                                                    byte_offset: 0u32,
+                                                                                    width_bytes: 32u8,
+                                                                                    imm_u64: 0u64,
+                                                                                    slot_index: 0u32,
+                                                                                    provenance_op: operation,
+                                                                                    provenance_value: 0u32,
+                                                                                    has_value_provenance: false
+                                                                                }
+                                                                            );
+                                                                            RaRegResult { status: ps, reg: ar.reg }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            };
+                                                            match ra_status_is_ok(r256.status) {
+                                                                false -> r256.status,
+                                                                true -> {
+                                                                    let r128: RaRegResult = match needs.needs_128 {
+                                                                        false -> RaRegResult { status: RaStatus::Ok, reg: 0u32 },
+                                                                        true -> {
+                                                                            let ar: RaRegResult = alloc_reg(st);
+                                                                            match ra_status_is_ok(ar.status) {
+                                                                                false -> ar,
+                                                                                true -> {
+                                                                                    let ps: RaStatus = push_inst(
+                                                                                        st,
+                                                                                        insts,
+                                                                                        RaInst {
+                                                                                            kind: RaInstKind::PackedMaterializeZero,
+                                                                                            constraint_key: keys.packed_materialize_zero,
+                                                                                            op0: ar.reg,
+                                                                                            op1: 0u32,
+                                                                                            op2: 0u32,
+                                                                                            op_count: 1u8,
+                                                                                            byte_offset: 0u32,
+                                                                                            width_bytes: 16u8,
+                                                                                            imm_u64: 0u64,
+                                                                                            slot_index: 0u32,
+                                                                                            provenance_op: operation,
+                                                                                            provenance_value: 0u32,
+                                                                                            has_value_provenance: false
+                                                                                        }
+                                                                                    );
+                                                                                    RaRegResult { status: ps, reg: ar.reg }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    };
+                                                                    match ra_status_is_ok(r128.status) {
+                                                                        false -> r128.status,
+                                                                        true -> {
+                                                                            let rgpr: RaRegResult = match needs.needs_gpr {
+                                                                                false -> RaRegResult { status: RaStatus::Ok, reg: 0u32 },
+                                                                                true -> {
+                                                                                    let ar: RaRegResult = alloc_reg(st);
+                                                                                    match ra_status_is_ok(ar.status) {
+                                                                                        false -> ar,
+                                                                                        true -> {
+                                                                                            let ps: RaStatus = push_inst(
+                                                                                                st,
+                                                                                                insts,
+                                                                                                RaInst {
+                                                                                                    kind: RaInstKind::MaterializeI64,
+                                                                                                    constraint_key: keys.materialize_i64,
+                                                                                                    op0: ar.reg,
+                                                                                                    op1: 0u32,
+                                                                                                    op2: 0u32,
+                                                                                                    op_count: 1u8,
+                                                                                                    byte_offset: 0u32,
+                                                                                                    width_bytes: 8u8,
+                                                                                                    imm_u64: 0u64,
+                                                                                                    slot_index: 0u32,
+                                                                                                    provenance_op: operation,
+                                                                                                    provenance_value: 0u32,
+                                                                                                    has_value_provenance: false
+                                                                                                }
+                                                                                            );
+                                                                                            RaRegResult { status: ps, reg: ar.reg }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            };
+                                                                            match ra_status_is_ok(rgpr.status) {
+                                                                                false -> rgpr.status,
+                                                                                true ->
+                                                                                    emit_ra_zero_chunks_loop(
+                                                                                        st,
+                                                                                        insts,
+                                                                                        footprints,
+                                                                                        operation,
+                                                                                        destination,
+                                                                                        pointer,
+                                                                                        @coal_chunks[..],
+                                                                                        coal_len,
+                                                                                        0u64,
+                                                                                        r256.reg,
+                                                                                        r128.reg,
+                                                                                        rgpr.reg
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine emit_initialize_storage_with_covered(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    operation: u32,
+    destination: u32,
+    byte_size: u32,
+    alignment: u32,
+    covered_ranges: @[|rr|::ByteRange],
+    covered_len: u64
+) -> RaRegResult
+    requires covered_len <= covered_ranges.length
+{
+    match st.slot_len >= slots.length || st.slot_len > MAX_U32_U64 {
+        true -> RaRegResult { status: RaStatus::CapacityExceeded, reg: 0u32 },
+        false -> {
+            let slot_size: u32 = match byte_size == 0u32 {
+                true -> 1u32,
+                false -> byte_size
+            };
+            let slot_idx: u32 = st.slot_len as u32;
+            slots[st.slot_len] = RaLocalSlot {
+                operation: operation,
+                place: destination,
+                byte_size: slot_size,
+                alignment: alignment
+            };
+            st.slot_len = st.slot_len + 1u64;
+            let ptr_r: RaRegResult = alloc_reg(st);
+            match ra_status_is_ok(ptr_r.status) {
+                false -> ptr_r,
+                true -> {
+                    let keys: RaConstraintKeys = st.keys;
+                    let fa_s: RaStatus = push_inst(
+                        st,
+                        insts,
+                        RaInst {
+                            kind: RaInstKind::FrameAddress,
+                            constraint_key: keys.frame_address,
+                            op0: ptr_r.reg,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op_count: 1u8,
+                            byte_offset: 0u32,
+                            width_bytes: 0u8,
+                            imm_u64: slot_size as u64,
+                            slot_index: slot_idx,
+                            provenance_op: operation,
+                            provenance_value: 0u32,
+                            has_value_provenance: false
+                        }
+                    );
+                    match ra_status_is_ok(fa_s) {
+                        false -> RaRegResult { status: fa_s, reg: 0u32 },
+                        true -> {
+                            let zs: RaStatus = emit_zero_uncovered_storage(
+                                st,
+                                insts,
+                                footprints,
+                                operation,
+                                destination,
+                                ptr_r.reg,
+                                byte_size,
+                                covered_ranges,
+                                covered_len
+                            );
+                            RaRegResult { status: zs, reg: ptr_r.reg }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. `establish_in_fragments` (`record.rs:408-644`)
+// ============================================================================
+
+machine check_fields_fragment_eligible_loop(
+    fields: @[RaFieldSpec],
+    count: u64,
+    idx: u64,
+    record_bytes: u64,
+    has_float_xfer: bool
+) -> bool
+    requires count <= fields.length
+    requires idx <= count
+    requires record_bytes <= 16u64
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let f: RaFieldSpec = fields[idx];
+            match f.kind {
+                RaFieldValueKind::Uninitialized -> check_fields_fragment_eligible_loop(fields, count, idx + 1u64, record_bytes, has_float_xfer),
+                RaFieldValueKind::Structural -> false,
+                RaFieldValueKind::Scalar -> {
+                    let w_ok: bool = f.field_byte_size == 1u32 || f.field_byte_size == 2u32 || f.field_byte_size == 4u32 || f.field_byte_size == 8u32;
+                    let codec_ok: bool = match f.has_codec {
+                        true -> f.codec_byte_size == f.field_byte_size && f.codec_is_canonical && w_ok,
+                        false -> f.register_shape_matches && w_ok
+                    };
+                    let class_ok: bool = f.scalar_is_gpr_class || has_float_xfer;
+                    let bounds_ok: bool = (f.byte_offset as u64) <= 16u64 && (f.field_byte_size as u64) <= 16u64;
+                    match !f.scalar_is_wide && f.scalar_resolved && f.scalar_matches_expected && !f.has_scalar_fragments && codec_ok && class_ok
+                            && bounds_ok {
+                        false -> false,
+                        true ->
+                            match |rr|::fragment_field_fits_single_bucket(f.byte_offset as u64, f.field_byte_size as u64, record_bytes) {
+                                false -> false,
+                                true -> check_fields_fragment_eligible_loop(fields, count, idx + 1u64, record_bytes, has_float_xfer)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_bucket_entries_loop(
+    fields: @[RaFieldSpec],
+    count: u64,
+    idx: u64,
+    bucket_idx: u32,
+    acc: u64
+) -> u64
+    requires count <= fields.length
+    requires idx <= count
+    requires acc <= idx
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> acc,
+        false -> {
+            let f: RaFieldSpec = fields[idx];
+            match f.kind {
+                RaFieldValueKind::Scalar ->
+                    match (f.byte_offset / 8u32) == bucket_idx {
+                        true -> count_bucket_entries_loop(fields, count, idx + 1u64, bucket_idx, acc + 1u64),
+                        false -> count_bucket_entries_loop(fields, count, idx + 1u64, bucket_idx, acc)
+                    },
+                _ -> count_bucket_entries_loop(fields, count, idx + 1u64, bucket_idx, acc)
+            }
+        }
+    }
+}
+
+machine low_mask_for_width(
+    width_bytes: u32
+) -> u64 {
+    match width_bytes == 1u32 {
+        true -> 255u64,
+        false ->
+            match width_bytes == 2u32 {
+                true -> 65535u64,
+                false -> 4294967295u64
+            }
+    }
+}
+
+machine emit_bucket_pack_loop(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    operation: u32,
+    fields: @[RaFieldSpec],
+    count: u64,
+    idx: u64,
+    bucket_idx: u32,
+    has_acc: bool,
+    acc_reg: u32
+) -> RaRegResult
+    requires count <= fields.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true ->
+            match has_acc {
+                true -> RaRegResult { status: RaStatus::Ok, reg: acc_reg },
+                false -> RaRegResult { status: RaStatus::Invalid, reg: 0u32 }
+            },
+        false -> {
+            let f: RaFieldSpec = fields[idx];
+            let in_bucket: bool = match f.kind {
+                RaFieldValueKind::Scalar -> (f.byte_offset / 8u32) == bucket_idx,
+                _ -> false
+            };
+            match !in_bucket {
+                true -> emit_bucket_pack_loop(st, insts, operation, fields, count, idx + 1u64, bucket_idx, has_acc, acc_reg),
+                false -> {
+                    let keys: RaConstraintKeys = st.keys;
+                    let gpr_r: RaRegResult = match f.scalar_is_gpr_class {
+                        true -> RaRegResult { status: RaStatus::Ok, reg: f.scalar_reg },
+                        false -> {
+                            let bits_r: RaRegResult = alloc_reg(st);
+                            match ra_status_is_ok(bits_r.status) {
+                                false -> bits_r,
+                                true -> {
+                                    let w_u8: u8 = match f.field_byte_size <= 8u32 {
+                                        true -> f.field_byte_size as u8,
+                                        false -> 8u8
+                                    };
+                                    let ps: RaStatus = push_inst(
+                                        st,
+                                        insts,
+                                        RaInst {
+                                            kind: RaInstKind::IncomingFloatTransfer,
+                                            constraint_key: keys.incoming_float_transfer,
+                                            op0: f.scalar_reg,
+                                            op1: bits_r.reg,
+                                            op2: 0u32,
+                                            op_count: 2u8,
+                                            byte_offset: 0u32,
+                                            width_bytes: w_u8,
+                                            imm_u64: 0u64,
+                                            slot_index: 0u32,
+                                            provenance_op: operation,
+                                            provenance_value: 0u32,
+                                            has_value_provenance: false
+                                        }
+                                    );
+                                    RaRegResult { status: ps, reg: bits_r.reg }
+                                }
+                            }
+                        }
+                    };
+                    match ra_status_is_ok(gpr_r.status) {
+                        false -> gpr_r,
+                        true -> {
+                            let masked_r: RaRegResult = match f.field_byte_size == 8u32 {
+                                true -> gpr_r,
+                                false -> {
+                                    let mr: RaRegResult = alloc_reg(st);
+                                    match ra_status_is_ok(mr.status) {
+                                        false -> mr,
+                                        true -> {
+                                            let ms: RaStatus = push_inst(
+                                                st,
+                                                insts,
+                                                RaInst {
+                                                    kind: RaInstKind::MaterializeI64,
+                                                    constraint_key: keys.materialize_i64,
+                                                    op0: mr.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 8u8,
+                                                    imm_u64: low_mask_for_width(f.field_byte_size),
+                                                    slot_index: 0u32,
+                                                    provenance_op: operation,
+                                                    provenance_value: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            match ra_status_is_ok(ms) {
+                                                false -> RaRegResult { status: ms, reg: 0u32 },
+                                                true -> {
+                                                    let ar: RaRegResult = alloc_reg(st);
+                                                    match ra_status_is_ok(ar.status) {
+                                                        false -> ar,
+                                                        true -> {
+                                                            let ans: RaStatus = push_inst(
+                                                                st,
+                                                                insts,
+                                                                RaInst {
+                                                                    kind: RaInstKind::BitwiseAndI64,
+                                                                    constraint_key: keys.and_i64,
+                                                                    op0: gpr_r.reg,
+                                                                    op1: mr.reg,
+                                                                    op2: ar.reg,
+                                                                    op_count: 3u8,
+                                                                    byte_offset: 0u32,
+                                                                    width_bytes: 8u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: operation,
+                                                                    provenance_value: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            );
+                                                            RaRegResult { status: ans, reg: ar.reg }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match ra_status_is_ok(masked_r.status) {
+                                false -> masked_r,
+                                true -> {
+                                    let rel_off: u32 = f.byte_offset % 8u32;
+                                    let pos_r: RaRegResult = match rel_off == 0u32 {
+                                        true -> masked_r,
+                                        false -> {
+                                            let sr: RaRegResult = alloc_reg(st);
+                                            match ra_status_is_ok(sr.status) {
+                                                false -> sr,
+                                                true -> {
+                                                    let ss: RaStatus = push_inst(
+                                                        st,
+                                                        insts,
+                                                        RaInst {
+                                                            kind: RaInstKind::MaterializeI64,
+                                                            constraint_key: keys.materialize_i64,
+                                                            op0: sr.reg,
+                                                            op1: 0u32,
+                                                            op2: 0u32,
+                                                            op_count: 1u8,
+                                                            byte_offset: 0u32,
+                                                            width_bytes: 8u8,
+                                                            imm_u64: (rel_off as u64) * 8u64,
+                                                            slot_index: 0u32,
+                                                            provenance_op: operation,
+                                                            provenance_value: 0u32,
+                                                            has_value_provenance: false
+                                                        }
+                                                    );
+                                                    match ra_status_is_ok(ss) {
+                                                        false -> RaRegResult { status: ss, reg: 0u32 },
+                                                        true -> {
+                                                            let sh_r: RaRegResult = alloc_reg(st);
+                                                            match ra_status_is_ok(sh_r.status) {
+                                                                false -> sh_r,
+                                                                true -> {
+                                                                    let shs: RaStatus = push_inst(
+                                                                        st,
+                                                                        insts,
+                                                                        RaInst {
+                                                                            kind: RaInstKind::WrappingShiftLeftI64,
+                                                                            constraint_key: keys.shl_i64,
+                                                                            op0: masked_r.reg,
+                                                                            op1: sr.reg,
+                                                                            op2: sh_r.reg,
+                                                                            op_count: 3u8,
+                                                                            byte_offset: 0u32,
+                                                                            width_bytes: 8u8,
+                                                                            imm_u64: 0u64,
+                                                                            slot_index: 0u32,
+                                                                            provenance_op: operation,
+                                                                            provenance_value: 0u32,
+                                                                            has_value_provenance: false
+                                                                        }
+                                                                    );
+                                                                    RaRegResult { status: shs, reg: sh_r.reg }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    };
+                                    match ra_status_is_ok(pos_r.status) {
+                                        false -> pos_r,
+                                        true ->
+                                            match !has_acc {
+                                                true -> emit_bucket_pack_loop(st, insts, operation, fields, count, idx + 1u64, bucket_idx, true, pos_r.reg),
+                                                false -> {
+                                                    let or_r: RaRegResult = alloc_reg(st);
+                                                    match ra_status_is_ok(or_r.status) {
+                                                        false -> or_r,
+                                                        true -> {
+                                                            let os: RaStatus = push_inst(
+                                                                st,
+                                                                insts,
+                                                                RaInst {
+                                                                    kind: RaInstKind::BitwiseOrI64,
+                                                                    constraint_key: keys.or_i64,
+                                                                    op0: acc_reg,
+                                                                    op1: pos_r.reg,
+                                                                    op2: or_r.reg,
+                                                                    op_count: 3u8,
+                                                                    byte_offset: 0u32,
+                                                                    width_bytes: 8u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: operation,
+                                                                    provenance_value: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            );
+                                                            match ra_status_is_ok(os) {
+                                                                false -> RaRegResult { status: os, reg: 0u32 },
+                                                                true ->
+                                                                    emit_bucket_pack_loop(
+                                                                        st,
+                                                                        insts,
+                                                                        operation,
+                                                                        fields,
+                                                                        count,
+                                                                        idx + 1u64,
+                                                                        bucket_idx,
+                                                                        true,
+                                                                        or_r.reg
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_one_record_bucket(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    fragments: @mutable [RaTransportFragment],
+    spec: RecordEstablishSpec,
+    fields: @[RaFieldSpec],
+    field_count: u64,
+    bucket_idx: u32
+) -> RaStatus
+    requires field_count <= fields.length
+    requires bucket_idx <= 1u32
+{
+    let frag_off: u32 = bucket_idx * 8u32;
+    let frag_size: u32 = match bucket_idx == 0u32 {
+        true ->
+            match spec.byte_size <= 8u32 {
+                true -> spec.byte_size,
+                false -> 8u32
+            },
+        false ->
+            match spec.byte_size > 8u32 {
+                true -> spec.byte_size - 8u32,
+                false -> 0u32
+            }
+    };
+    let n_entries: u64 = count_bucket_entries_loop(fields, field_count, 0u64, bucket_idx, 0u64);
+    let keys: RaConstraintKeys = st.keys;
+    let frag_r: RaRegResult = match n_entries == 0u64 {
+        true -> {
+            let zr: RaRegResult = alloc_reg(st);
+            match ra_status_is_ok(zr.status) {
+                false -> zr,
+                true -> {
+                    let zs: RaStatus = push_inst(
+                        st,
+                        insts,
+                        RaInst {
+                            kind: RaInstKind::MaterializeI64,
+                            constraint_key: keys.materialize_i64,
+                            op0: zr.reg,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op_count: 1u8,
+                            byte_offset: 0u32,
+                            width_bytes: 8u8,
+                            imm_u64: 0u64,
+                            slot_index: 0u32,
+                            provenance_op: spec.operation,
+                            provenance_value: 0u32,
+                            has_value_provenance: false
+                        }
+                    );
+                    RaRegResult { status: zs, reg: zr.reg }
+                }
+            }
+        },
+        false -> emit_bucket_pack_loop(st, insts, spec.operation, fields, field_count, 0u64, bucket_idx, false, 0u32)
+    };
+    match ra_status_is_ok(frag_r.status) {
+        false -> frag_r.status,
+        true ->
+            push_fragment(
+                st,
+                fragments,
+                RaTransportFragment {
+                    place: spec.result_place,
+                    byte_offset: frag_off,
+                    byte_size: frag_size,
+                    register: frag_r.reg,
+                    is_gpr_class: true
+                }
+            )
+    }
+}
+
+public machine try_establish_record_in_fragments(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    fragments: @mutable [RaTransportFragment],
+    spec: RecordEstablishSpec,
+    fields: @[RaFieldSpec],
+    field_count: u64
+) -> RaBoolResult
+    requires field_count <= fields.length
+{
+    let eligible: bool = |rr|::can_establish_record_in_fragments(
+        spec.byte_size as u64,
+        spec.has_claims,
+        spec.has_qualifications,
+        spec.is_unrestricted_or_affine,
+        spec.is_view_descriptor,
+        spec.is_fragment_eligible,
+        field_count
+    );
+    match !eligible || (spec.byte_size as u64) > 16u64 {
+        true -> RaBoolResult { status: RaStatus::Ok, handled: false },
+        false -> {
+            let keys: RaConstraintKeys = st.keys;
+            match !check_fields_fragment_eligible_loop(fields, field_count, 0u64, spec.byte_size as u64, keys.has_incoming_float_transfer) {
+                true -> RaBoolResult { status: RaStatus::Ok, handled: false },
+                false ->
+                    match st.pending_provenance_count == MAX_U64 {
+                        true -> RaBoolResult { status: RaStatus::Custody, handled: false },
+                        false -> {
+                            st.pending_provenance_count = st.pending_provenance_count + 1u64;
+                            let b0: RaStatus = emit_one_record_bucket(st, insts, fragments, spec, fields, field_count, 0u32);
+                            match ra_status_is_ok(b0) {
+                                false -> RaBoolResult { status: b0, handled: false },
+                                true ->
+                                    match spec.byte_size > 8u32 {
+                                        false -> RaBoolResult { status: RaStatus::Ok, handled: true },
+                                        true -> {
+                                            let b1: RaStatus = emit_one_record_bucket(st, insts, fragments, spec, fields, field_count, 1u32);
+                                            RaBoolResult { status: b1, handled: ra_status_is_ok(b1) }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 4. `write_fields` (`record.rs:753-881`) & `emit_record_establish`
+// ============================================================================
+
+public machine emit_write_fields(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    destination: u32,
+    pointer: u32,
+    fields: @[RaFieldSpec],
+    field_count: u64
+) -> RaStatus
+    requires field_count <= fields.length
+{
+    write_fields_loop(st, insts, footprints, operation, destination, pointer, fields, field_count, 0u64)
+
+    machine write_fields_loop(
+        st: @mutable RaState,
+        insts: @mutable [RaInst],
+        footprints: @mutable [RaFootprint],
+        operation: u32,
+        destination: u32,
+        pointer: u32,
+        fields: @[RaFieldSpec],
+        count: u64,
+        idx: u64
+    ) -> RaStatus
+        requires count <= fields.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> RaStatus::Ok,
+            false -> {
+                let f: RaFieldSpec = fields[idx];
+                let keys: RaConstraintKeys = st.keys;
+                let step_s: RaStatus = match f.kind {
+                    RaFieldValueKind::Uninitialized -> RaStatus::Ok,
+                    RaFieldValueKind::Structural -> {
+                        let f1: RaStatus = push_footprint(st, footprints, operation, f.src_place, 0u32, f.field_byte_size, RaMemoryRole::ReadPlace);
+                        let f2: RaStatus = match ra_status_is_ok(f1) {
+                            true -> push_footprint(st, footprints, operation, destination, f.byte_offset, f.field_byte_size, RaMemoryRole::WritePlace),
+                            false -> f1
+                        };
+                        match ra_status_is_ok(f2) {
+                            false -> f2,
+                            true ->
+                                push_inst(
+                                    st,
+                                    insts,
+                                    RaInst {
+                                        kind: RaInstKind::CopyStructuralOperand,
+                                        constraint_key: keys.structural_copy,
+                                        op0: f.src_place,
+                                        op1: pointer,
+                                        op2: 0u32,
+                                        op_count: 2u8,
+                                        byte_offset: f.byte_offset,
+                                        width_bytes: 0u8,
+                                        imm_u64: f.field_byte_size as u64,
+                                        slot_index: 0u32,
+                                        provenance_op: operation,
+                                        provenance_value: 0u32,
+                                        has_value_provenance: false
+                                    }
+                                )
+                        }
+                    },
+                    RaFieldValueKind::Scalar ->
+                        match !f.scalar_matches_expected {
+                            true -> RaStatus::Invalid,
+                            false ->
+                                match f.scalar_is_wide {
+                                    true -> {
+                                        let fs: RaStatus = push_footprint(
+                                            st,
+                                            footprints,
+                                            operation,
+                                            destination,
+                                            f.byte_offset,
+                                            f.field_byte_size,
+                                            RaMemoryRole::WritePlace
+                                        );
+                                        match ra_status_is_ok(fs) {
+                                            false -> fs,
+                                            true ->
+                                                push_inst(
+                                                    st,
+                                                    insts,
+                                                    RaInst {
+                                                        kind: RaInstKind::StoreWideToMemory,
+                                                        constraint_key: keys.wide_store,
+                                                        op0: pointer,
+                                                        op1: f.wide_src_slot,
+                                                        op2: 0u32,
+                                                        op_count: 2u8,
+                                                        byte_offset: f.byte_offset,
+                                                        width_bytes: 0u8,
+                                                        imm_u64: f.field_byte_size as u64,
+                                                        slot_index: f.wide_src_slot,
+                                                        provenance_op: operation,
+                                                        provenance_value: f.value_id,
+                                                        has_value_provenance: true
+                                                    }
+                                                )
+                                        }
+                                    },
+                                    false ->
+                                        match !f.scalar_resolved {
+                                            true -> RaStatus::Invalid,
+                                            false ->
+                                                match f.has_scalar_fragments {
+                                                    true -> {
+                                                        let fs: RaStatus = push_footprint(
+                                                            st,
+                                                            footprints,
+                                                            operation,
+                                                            destination,
+                                                            f.byte_offset,
+                                                            f.field_byte_size,
+                                                            RaMemoryRole::WritePlace
+                                                        );
+                                                        match ra_status_is_ok(fs) {
+                                                            false -> fs,
+                                                            true ->
+                                                                push_inst(
+                                                                    st,
+                                                                    insts,
+                                                                    RaInst {
+                                                                        kind: RaInstKind::WriteFragmentedScalar,
+                                                                        constraint_key: keys.fragmented_write,
+                                                                        op0: pointer,
+                                                                        op1: f.scalar_reg,
+                                                                        op2: 0u32,
+                                                                        op_count: 2u8,
+                                                                        byte_offset: f.byte_offset,
+                                                                        width_bytes: 0u8,
+                                                                        imm_u64: f.field_byte_size as u64,
+                                                                        slot_index: 0u32,
+                                                                        provenance_op: operation,
+                                                                        provenance_value: f.value_id,
+                                                                        has_value_provenance: true
+                                                                    }
+                                                                )
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let odd_codec: bool = f.codec_byte_size == 3u32 || f.codec_byte_size == 5u32 || f.codec_byte_size == 6u32
+                                                            || f.codec_byte_size == 7u32;
+                                                        match f.has_codec && f.codec_byte_size != f.field_byte_size {
+                                                            true -> RaStatus::Invalid,
+                                                            false ->
+                                                                match f.has_codec && (!f.codec_is_canonical || odd_codec) {
+                                                                    true -> {
+                                                                        let fs: RaStatus = push_footprint(
+                                                                            st,
+                                                                            footprints,
+                                                                            operation,
+                                                                            destination,
+                                                                            f.byte_offset,
+                                                                            f.field_byte_size,
+                                                                            RaMemoryRole::WritePlace
+                                                                        );
+                                                                        match ra_status_is_ok(fs) {
+                                                                            false -> fs,
+                                                                            true ->
+                                                                                push_inst(
+                                                                                    st,
+                                                                                    insts,
+                                                                                    RaInst {
+                                                                                        kind: RaInstKind::WriteEncodedScalar,
+                                                                                        constraint_key: keys.encoded_write,
+                                                                                        op0: pointer,
+                                                                                        op1: f.scalar_reg,
+                                                                                        op2: 0u32,
+                                                                                        op_count: 2u8,
+                                                                                        byte_offset: f.byte_offset,
+                                                                                        width_bytes: 0u8,
+                                                                                        imm_u64: f.codec_byte_size as u64,
+                                                                                        slot_index: 0u32,
+                                                                                        provenance_op: operation,
+                                                                                        provenance_value: f.value_id,
+                                                                                        has_value_provenance: true
+                                                                                    }
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    false ->
+                                                                        match (!f.has_codec && !f.register_shape_matches) || f.field_byte_size == 0u32
+                                                                                || f.field_byte_size > 255u32 {
+                                                                            true -> RaStatus::Invalid,
+                                                                            false -> {
+                                                                                let pr: DispPointer = displaced_ptr(
+                                                                                    st,
+                                                                                    insts,
+                                                                                    operation,
+                                                                                    pointer,
+                                                                                    f.byte_offset,
+                                                                                    f.field_byte_size
+                                                                                );
+                                                                                match ra_status_is_ok(pr.status) {
+                                                                                    false -> pr.status,
+                                                                                    true -> {
+                                                                                        let fs: RaStatus = push_footprint(
+                                                                                            st,
+                                                                                            footprints,
+                                                                                            operation,
+                                                                                            destination,
+                                                                                            f.byte_offset,
+                                                                                            f.field_byte_size,
+                                                                                            RaMemoryRole::WritePlace
+                                                                                        );
+                                                                                        match ra_status_is_ok(fs) {
+                                                                                            false -> fs,
+                                                                                            true ->
+                                                                                                push_inst(
+                                                                                                    st,
+                                                                                                    insts,
+                                                                                                    RaInst {
+                                                                                                        kind: RaInstKind::Store,
+                                                                                                        constraint_key: keys.store,
+                                                                                                        op0: pr.base_reg,
+                                                                                                        op1: f.scalar_reg,
+                                                                                                        op2: 0u32,
+                                                                                                        op_count: 2u8,
+                                                                                                        byte_offset: pr.disp,
+                                                                                                        width_bytes: f.field_byte_size as u8,
+                                                                                                        imm_u64: 0u64,
+                                                                                                        slot_index: 0u32,
+                                                                                                        provenance_op: operation,
+                                                                                                        provenance_value: f.value_id,
+                                                                                                        has_value_provenance: true
+                                                                                                    }
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                match ra_status_is_ok(step_s) {
+                    false -> step_s,
+                    true -> write_fields_loop(st, insts, footprints, operation, destination, pointer, fields, count, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data UniquePointerLookup [copy] {
+    found_unique: bool;
+    pointer_reg: u32;
+}
+
+machine find_unique_pointer_loop(
+    pointers: @[RaPlacePointer],
+    len: u64,
+    idx: u64,
+    place: u32,
+    matches: u64,
+    ptr_reg: u32
+) -> UniquePointerLookup
+    requires len <= pointers.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> UniquePointerLookup { found_unique: matches == 1u64, pointer_reg: ptr_reg },
+        false -> {
+            let p: RaPlacePointer = pointers[idx];
+            match p.place == place {
+                true ->
+                    match matches == 0u64 {
+                        true -> find_unique_pointer_loop(pointers, len, idx + 1u64, place, 1u64, p.pointer_reg),
+                        false -> UniquePointerLookup { found_unique: false, pointer_reg: 0u32 }
+                    },
+                false -> find_unique_pointer_loop(pointers, len, idx + 1u64, place, matches, ptr_reg)
+            }
+        }
+    }
+}
+
+data SourceFragScan [copy] {
+    has_any: bool;
+    has_non_gpr: bool;
+}
+
+machine scan_source_fragments_loop(
+    fragments: @[RaTransportFragment],
+    len: u64,
+    idx: u64,
+    src_place: u32,
+    has_any: bool,
+    has_non_gpr: bool
+) -> SourceFragScan
+    requires len <= fragments.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> SourceFragScan { has_any: has_any, has_non_gpr: has_non_gpr },
+        false -> {
+            let f: RaTransportFragment = fragments[idx];
+            match f.place == src_place {
+                false -> scan_source_fragments_loop(fragments, len, idx + 1u64, src_place, has_any, has_non_gpr),
+                true -> scan_source_fragments_loop(fragments, len, idx + 1u64, src_place, true, has_non_gpr || !f.is_gpr_class)
+            }
+        }
+    }
+}
+
+machine clone_source_fragments_loop(
+    st: @mutable RaState,
+    fragments: @mutable [RaTransportFragment],
+    existing_len: u64,
+    idx: u64,
+    src_place: u32,
+    dst_place: u32
+) -> RaStatus
+    requires existing_len <= fragments.length
+    requires idx <= existing_len
+    terminates by existing_len - idx
+{
+    match idx >= existing_len {
+        true -> RaStatus::Ok,
+        false -> {
+            let f: RaTransportFragment = fragments[idx];
+            match f.place == src_place {
+                false -> clone_source_fragments_loop(st, fragments, existing_len, idx + 1u64, src_place, dst_place),
+                true -> {
+                    let ps: RaStatus = push_fragment(
+                        st,
+                        fragments,
+                        RaTransportFragment {
+                            place: dst_place,
+                            byte_offset: f.byte_offset,
+                            byte_size: f.byte_size,
+                            register: f.register,
+                            is_gpr_class: f.is_gpr_class
+                        }
+                    );
+                    match ra_status_is_ok(ps) {
+                        false -> ps,
+                        true -> clone_source_fragments_loop(st, fragments, existing_len, idx + 1u64, src_place, dst_place)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_record_covered_loop(
+    pointers: @[RaPlacePointer],
+    pointer_len: u64,
+    fragments: @[RaTransportFragment],
+    fragment_len: u64,
+    fields: @[RaFieldSpec],
+    count: u64,
+    idx: u64,
+    total_bytes: u32,
+    out: @mutable [|rr|::ByteRange],
+    out_len: u64
+) -> u64
+    requires pointer_len <= pointers.length
+    requires fragment_len <= fragments.length
+    requires count <= fields.length
+    requires idx <= count
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> out_len,
+        false -> {
+            let f: RaFieldSpec = fields[idx];
+            let valid_span: bool = f.field_byte_size > 0u32 && f.byte_offset <= 4294967295u32 - f.field_byte_size && (f.byte_offset + f.field_byte_size) <= total_bytes;
+            match !valid_span {
+                true -> collect_record_covered_loop(pointers, pointer_len, fragments, fragment_len, fields, count, idx + 1u64, total_bytes, out, out_len),
+                false -> {
+                    let covers: bool = match f.kind {
+                        RaFieldValueKind::Uninitialized -> false,
+                        RaFieldValueKind::Scalar -> !f.has_scalar_fragments,
+                        RaFieldValueKind::Structural ->
+                            structural_operand_writes_whole_shape(
+                                pointers,
+                                pointer_len,
+                                fragments,
+                                fragment_len,
+                                f.src_place,
+                                f.src_path_len,
+                                f.field_byte_size
+                            )
+                    };
+                    match covers && out_len < out.length {
+                        true -> {
+                            out[out_len] = |rr|::ByteRange {
+                                start: f.byte_offset as u64,
+                                end: (f.byte_offset + f.field_byte_size) as u64
+                            };
+                            collect_record_covered_loop(
+                                pointers,
+                                pointer_len,
+                                fragments,
+                                fragment_len,
+                                fields,
+                                count,
+                                idx + 1u64,
+                                total_bytes,
+                                out,
+                                out_len + 1u64
+                            )
+                        },
+                        false ->
+                            collect_record_covered_loop(pointers, pointer_len, fragments, fragment_len, fields, count, idx + 1u64, total_bytes, out, out_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_record_establish(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    pointers: @mutable [RaPlacePointer],
+    fragments: @mutable [RaTransportFragment],
+    spec: RecordEstablishSpec,
+    fields: @[RaFieldSpec],
+    field_count: u64
+) -> RaStatus
+    requires field_count <= fields.length
+{
+    let keys: RaConstraintKeys = st.keys;
+    // 1. Pooled byte literal fast path.
+    match spec.has_byte_literal {
+        true ->
+            match !|rr|::can_pool_byte_literal(
+                    spec.literal_place_matches,
+                    spec.literal_bytes_len,
+                    spec.byte_size as u64,
+                    spec.literal_alignment,
+                    spec.alignment as u64
+                ) || !keys.has_byte_literal_image_address {
+                true -> RaStatus::Custody,
+                false -> {
+                    let ptr_r: RaRegResult = alloc_reg(st);
+                    match ra_status_is_ok(ptr_r.status) {
+                        false -> ptr_r.status,
+                        true -> {
+                            let ps: RaStatus = push_inst(
+                                st,
+                                insts,
+                                RaInst {
+                                    kind: RaInstKind::ImageAddressByteLiteral,
+                                    constraint_key: keys.byte_literal_image_address,
+                                    op0: ptr_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 8u8,
+                                    imm_u64: spec.byte_size as u64,
+                                    slot_index: 0u32,
+                                    provenance_op: spec.operation,
+                                    provenance_value: 0u32,
+                                    has_value_provenance: false
+                                }
+                            );
+                            match ra_status_is_ok(ps) {
+                                false -> ps,
+                                true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                            }
+                        }
+                    }
+                }
+            },
+        false -> {
+            // 2. Single-field zero-offset immutable wrapper record aliasing.
+            let wrapper_candidate: bool = match field_count == 1u64 {
+                false -> false,
+                true -> {
+                    let f0: RaFieldSpec = fields[0u64];
+                    let is_owned_struct: bool = match f0.kind {
+                        RaFieldValueKind::Structural -> f0.src_is_owned && f0.src_path_len == 0u32,
+                        _ -> false
+                    };
+                    spec.byte_size > 0u32 && !spec.has_claims && !spec.has_qualifications && spec.is_unrestricted_or_affine && !spec.is_view_descriptor
+                        && spec.is_immutable_result && f0.byte_offset == 0u32 && f0.field_byte_size == spec.byte_size && f0.field_alignment >= spec.alignment
+                        && is_owned_struct && spec.wrapper_source_immutable && spec.wrapper_source_shape_compatible && spec.wrapper_source_geometry_direct
+                }
+            };
+            let wrapper_handled: RaBoolResult = match !wrapper_candidate || field_count != 1u64 {
+                true -> RaBoolResult { status: RaStatus::Ok, handled: false },
+                false -> {
+                    let src_place: u32 = fields[0u64].src_place;
+                    let plen: u64 = st.pointer_len;
+                    let flen: u64 = st.fragment_len;
+                    match plen > pointers.length || flen > fragments.length {
+                        true -> RaBoolResult { status: RaStatus::Custody, handled: false },
+                        false -> {
+                            let up: UniquePointerLookup = find_unique_pointer_loop(@pointers[..], plen, 0u64, src_place, 0u64, 0u32);
+                            match up.found_unique {
+                                true ->
+                                    match st.pending_provenance_count == MAX_U64 {
+                                        true -> RaBoolResult { status: RaStatus::Custody, handled: false },
+                                        false -> {
+                                            st.pending_provenance_count = st.pending_provenance_count + 1u64;
+                                            let ps: RaStatus = push_pointer(st, pointers, spec.result_place, up.pointer_reg);
+                                            RaBoolResult { status: ps, handled: ra_status_is_ok(ps) }
+                                        }
+                                    },
+                                false -> {
+                                    let fscan: SourceFragScan = scan_source_fragments_loop(@fragments[..], flen, 0u64, src_place, false, false);
+                                    let can_fwd: bool = |rr|::can_forward_wrapper_record_fragments(
+                                        spec.is_fragment_eligible,
+                                        spec.result_is_vector128,
+                                        fscan.has_any,
+                                        fscan.has_non_gpr
+                                    );
+                                    match can_fwd {
+                                        false -> RaBoolResult { status: RaStatus::Ok, handled: false },
+                                        true ->
+                                            match st.pending_provenance_count == MAX_U64 {
+                                                true -> RaBoolResult { status: RaStatus::Custody, handled: false },
+                                                false -> {
+                                                    st.pending_provenance_count = st.pending_provenance_count + 1u64;
+                                                    let cs: RaStatus = clone_source_fragments_loop(st, fragments, flen, 0u64, src_place, spec.result_place);
+                                                    RaBoolResult { status: cs, handled: ra_status_is_ok(cs) }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match !ra_status_is_ok(wrapper_handled.status) {
+                true -> wrapper_handled.status,
+                false ->
+                    match wrapper_handled.handled {
+                        true -> RaStatus::Ok,
+                        false -> {
+                            // 3. Register-only small record fragment establishment.
+                            let frag_handled: RaBoolResult = try_establish_record_in_fragments(st, insts, fragments, spec, fields, field_count);
+                            match !ra_status_is_ok(frag_handled.status) {
+                                true -> frag_handled.status,
+                                false ->
+                                    match frag_handled.handled {
+                                        true -> RaStatus::Ok,
+                                        false -> {
+                                            let plen2: u64 = st.pointer_len;
+                                            let flen2: u64 = st.fragment_len;
+                                            match plen2 > pointers.length || flen2 > fragments.length {
+                                                true -> RaStatus::Custody,
+                                                false -> {
+                                                    mutable cov: [|rr|::ByteRange; 32];
+                                                    let cov_len: u64 = collect_record_covered_loop(
+                                                        @pointers[..],
+                                                        plen2,
+                                                        @fragments[..],
+                                                        flen2,
+                                                        fields,
+                                                        field_count,
+                                                        0u64,
+                                                        spec.byte_size,
+                                                        @mutable cov[..],
+                                                        0u64
+                                                    );
+                                                    // 4. Direct indirect-return construction into caller result_pointer.
+                                                    match spec.is_direct_indirect_return && st.has_result_pointer && spec.has_return_dest_place {
+                                                        true -> {
+                                                            let ret_ptr: u32 = st.result_pointer;
+                                                            let inst_before: u64 = st.inst_len;
+                                                            let zs: RaStatus = emit_zero_uncovered_storage(
+                                                                st,
+                                                                insts,
+                                                                footprints,
+                                                                spec.operation,
+                                                                spec.return_dest_place,
+                                                                ret_ptr,
+                                                                spec.byte_size,
+                                                                @cov[..],
+                                                                cov_len
+                                                            );
+                                                            match !ra_status_is_ok(zs) {
+                                                                true -> zs,
+                                                                false -> {
+                                                                    let ws: RaStatus = emit_write_fields(
+                                                                        st,
+                                                                        insts,
+                                                                        footprints,
+                                                                        spec.operation,
+                                                                        spec.return_dest_place,
+                                                                        ret_ptr,
+                                                                        fields,
+                                                                        field_count
+                                                                    );
+                                                                    match !ra_status_is_ok(ws) {
+                                                                        true -> ws,
+                                                                        false -> {
+                                                                            let pend_ok: bool = match st.inst_len == inst_before {
+                                                                                false -> true,
+                                                                                true ->
+                                                                                    match st.pending_provenance_count == MAX_U64 {
+                                                                                        true -> false,
+                                                                                        false -> {
+                                                                                            st.pending_provenance_count = st.pending_provenance_count + 1u64;
+                                                                                            true
+                                                                                        }
+                                                                                    }
+                                                                            };
+                                                                            match !pend_ok {
+                                                                                true -> RaStatus::Custody,
+                                                                                false -> push_pointer(st, pointers, spec.result_place, ret_ptr)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            // 5. Standard local home allocation + uncovered zeroing + field writes.
+                                                            let ptr_r: RaRegResult = emit_initialize_storage_with_covered(
+                                                                st,
+                                                                insts,
+                                                                footprints,
+                                                                slots,
+                                                                spec.operation,
+                                                                spec.result_place,
+                                                                spec.byte_size,
+                                                                spec.alignment,
+                                                                @cov[..],
+                                                                cov_len
+                                                            );
+                                                            match !ra_status_is_ok(ptr_r.status) {
+                                                                true -> ptr_r.status,
+                                                                false ->
+                                                                    match spec.byte_size == 0u32 {
+                                                                        true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg),
+                                                                        false -> {
+                                                                            let ws: RaStatus = emit_write_fields(
+                                                                                st,
+                                                                                insts,
+                                                                                footprints,
+                                                                                spec.operation,
+                                                                                spec.result_place,
+                                                                                ptr_r.reg,
+                                                                                fields,
+                                                                                field_count
+                                                                            );
+                                                                            match !ra_status_is_ok(ws) {
+                                                                                true -> ws,
+                                                                                false -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5. `structural_array.rs`: `emit_structural_array_establish`
+// ============================================================================
+
+machine collect_array_covered_loop(
+    pointers: @[RaPlacePointer],
+    pointer_len: u64,
+    fragments: @[RaTransportFragment],
+    fragment_len: u64,
+    elements: @[StructuralArrayElementSpec],
+    count: u64,
+    idx: u64,
+    elem_bytes: u32,
+    total_bytes: u32,
+    out: @mutable [|rr|::ByteRange],
+    out_len: u64
+) -> u64
+    requires pointer_len <= pointers.length
+    requires fragment_len <= fragments.length
+    requires count <= elements.length
+    requires idx <= count
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> out_len,
+        false -> {
+            let e: StructuralArrayElementSpec = elements[idx];
+            let writes_all: bool = structural_operand_writes_whole_shape(
+                pointers,
+                pointer_len,
+                fragments,
+                fragment_len,
+                e.src_place,
+                e.src_path_len,
+                elem_bytes
+            );
+            let span_ok: bool = writes_all && e.byte_offset <= 4294967295u32 - elem_bytes && (e.byte_offset + elem_bytes) <= total_bytes;
+            match !span_ok {
+                true ->
+                    collect_array_covered_loop(
+                        pointers,
+                        pointer_len,
+                        fragments,
+                        fragment_len,
+                        elements,
+                        count,
+                        idx + 1u64,
+                        elem_bytes,
+                        total_bytes,
+                        out,
+                        out_len
+                    ),
+                false -> {
+                    let s: u64 = e.byte_offset as u64;
+                    let end: u64 = (e.byte_offset + elem_bytes) as u64;
+                    match out_len > 0u64 {
+                        true -> {
+                            let last_idx: u64 = out_len - 1u64;
+                            let prev: |rr|::ByteRange = out[last_idx];
+                            match prev.end == s {
+                                true -> {
+                                    out[last_idx] = |rr|::ByteRange { start: prev.start, end: end };
+                                    collect_array_covered_loop(
+                                        pointers,
+                                        pointer_len,
+                                        fragments,
+                                        fragment_len,
+                                        elements,
+                                        count,
+                                        idx + 1u64,
+                                        elem_bytes,
+                                        total_bytes,
+                                        out,
+                                        out_len
+                                    )
+                                },
+                                false ->
+                                    match out_len < out.length {
+                                        true -> {
+                                            out[out_len] = |rr|::ByteRange { start: s, end: end };
+                                            collect_array_covered_loop(
+                                                pointers,
+                                                pointer_len,
+                                                fragments,
+                                                fragment_len,
+                                                elements,
+                                                count,
+                                                idx + 1u64,
+                                                elem_bytes,
+                                                total_bytes,
+                                                out,
+                                                out_len + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            collect_array_covered_loop(
+                                                pointers,
+                                                pointer_len,
+                                                fragments,
+                                                fragment_len,
+                                                elements,
+                                                count,
+                                                idx + 1u64,
+                                                elem_bytes,
+                                                total_bytes,
+                                                out,
+                                                out_len
+                                            )
+                                    }
+                            }
+                        },
+                        false ->
+                            match out_len < out.length {
+                                true -> {
+                                    out[out_len] = |rr|::ByteRange { start: s, end: end };
+                                    collect_array_covered_loop(
+                                        pointers,
+                                        pointer_len,
+                                        fragments,
+                                        fragment_len,
+                                        elements,
+                                        count,
+                                        idx + 1u64,
+                                        elem_bytes,
+                                        total_bytes,
+                                        out,
+                                        out_len + 1u64
+                                    )
+                                },
+                                false ->
+                                    collect_array_covered_loop(
+                                        pointers,
+                                        pointer_len,
+                                        fragments,
+                                        fragment_len,
+                                        elements,
+                                        count,
+                                        idx + 1u64,
+                                        elem_bytes,
+                                        total_bytes,
+                                        out,
+                                        out_len
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_array_elements_loop(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    operation: u32,
+    destination: u32,
+    pointer: u32,
+    elem_bytes: u32,
+    elements: @[StructuralArrayElementSpec],
+    count: u64,
+    idx: u64
+) -> RaStatus
+    requires count <= elements.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> RaStatus::Ok,
+        false -> {
+            let e: StructuralArrayElementSpec = elements[idx];
+            let f1: RaStatus = push_footprint(st, footprints, operation, e.src_place, 0u32, elem_bytes, RaMemoryRole::ReadPlace);
+            let f2: RaStatus = match ra_status_is_ok(f1) {
+                true -> push_footprint(st, footprints, operation, destination, e.byte_offset, elem_bytes, RaMemoryRole::WritePlace),
+                false -> f1
+            };
+            match ra_status_is_ok(f2) {
+                false -> f2,
+                true -> {
+                    let keys: RaConstraintKeys = st.keys;
+                    let ps: RaStatus = push_inst(
+                        st,
+                        insts,
+                        RaInst {
+                            kind: RaInstKind::CopyStructuralOperand,
+                            constraint_key: keys.structural_copy,
+                            op0: e.src_place,
+                            op1: pointer,
+                            op2: 0u32,
+                            op_count: 2u8,
+                            byte_offset: e.byte_offset,
+                            width_bytes: 0u8,
+                            imm_u64: elem_bytes as u64,
+                            slot_index: 0u32,
+                            provenance_op: operation,
+                            provenance_value: 0u32,
+                            has_value_provenance: false
+                        }
+                    );
+                    match ra_status_is_ok(ps) {
+                        false -> ps,
+                        true -> emit_array_elements_loop(st, insts, footprints, operation, destination, pointer, elem_bytes, elements, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_structural_array_establish(
+    st: @mutable RaState,
+    insts: @mutable [RaInst],
+    footprints: @mutable [RaFootprint],
+    slots: @mutable [RaLocalSlot],
+    pointers: @mutable [RaPlacePointer],
+    fragments: @[RaTransportFragment],
+    spec: StructuralArrayEstablishSpec,
+    elements: @[StructuralArrayElementSpec],
+    elem_count: u64
+) -> RaStatus
+    requires elem_count <= elements.length
+{
+    let keys: RaConstraintKeys = st.keys;
+    match spec.has_byte_literal {
+        true ->
+            match !|rr|::can_pool_byte_literal(
+                    spec.literal_place_matches,
+                    spec.literal_bytes_len,
+                    spec.byte_size as u64,
+                    spec.literal_alignment,
+                    spec.alignment as u64
+                ) || !keys.has_byte_literal_image_address {
+                true -> RaStatus::Custody,
+                false -> {
+                    let ptr_r: RaRegResult = alloc_reg(st);
+                    match ra_status_is_ok(ptr_r.status) {
+                        false -> ptr_r.status,
+                        true -> {
+                            let ps: RaStatus = push_inst(
+                                st,
+                                insts,
+                                RaInst {
+                                    kind: RaInstKind::ImageAddressByteLiteral,
+                                    constraint_key: keys.byte_literal_image_address,
+                                    op0: ptr_r.reg,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    op_count: 1u8,
+                                    byte_offset: 0u32,
+                                    width_bytes: 8u8,
+                                    imm_u64: spec.byte_size as u64,
+                                    slot_index: 0u32,
+                                    provenance_op: spec.operation,
+                                    provenance_value: 0u32,
+                                    has_value_provenance: false
+                                }
+                            );
+                            match ra_status_is_ok(ps) {
+                                false -> ps,
+                                true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                            }
+                        }
+                    }
+                }
+            },
+        false -> {
+            let plen: u64 = st.pointer_len;
+            let flen: u64 = st.fragment_len;
+            match plen > pointers.length || flen > fragments.length {
+                true -> RaStatus::Custody,
+                false -> {
+                    mutable cov: [|rr|::ByteRange; 32];
+                    let init_cov_len: u64 = match spec.has_live_length && spec.byte_size >= 8u32 {
+                        true -> {
+                            cov[0u64] = |rr|::ByteRange { start: 0u64, end: 8u64 };
+                            1u64
+                        },
+                        false -> 0u64
+                    };
+                    let cov_len: u64 = collect_array_covered_loop(
+                        @pointers[..],
+                        plen,
+                        fragments,
+                        flen,
+                        elements,
+                        elem_count,
+                        0u64,
+                        spec.element_byte_size,
+                        spec.byte_size,
+                        @mutable cov[..],
+                        init_cov_len
+                    );
+                    let ptr_r: RaRegResult = emit_initialize_storage_with_covered(
+                        st,
+                        insts,
+                        footprints,
+                        slots,
+                        spec.operation,
+                        spec.result_place,
+                        spec.byte_size,
+                        spec.alignment,
+                        @cov[..],
+                        cov_len
+                    );
+                    match !ra_status_is_ok(ptr_r.status) {
+                        true -> ptr_r.status,
+                        false -> {
+                            let len_s: RaStatus = match !spec.has_live_length {
+                                true -> RaStatus::Ok,
+                                false -> {
+                                    let val_r: RaRegResult = alloc_reg(st);
+                                    match ra_status_is_ok(val_r.status) {
+                                        false -> val_r.status,
+                                        true -> {
+                                            let ms: RaStatus = push_inst(
+                                                st,
+                                                insts,
+                                                RaInst {
+                                                    kind: RaInstKind::MaterializeI64,
+                                                    constraint_key: keys.materialize_i64,
+                                                    op0: val_r.reg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op_count: 1u8,
+                                                    byte_offset: 0u32,
+                                                    width_bytes: 8u8,
+                                                    imm_u64: spec.live_length,
+                                                    slot_index: 0u32,
+                                                    provenance_op: spec.operation,
+                                                    provenance_value: 0u32,
+                                                    has_value_provenance: false
+                                                }
+                                            );
+                                            match ra_status_is_ok(ms) {
+                                                false -> ms,
+                                                true -> {
+                                                    let fs: RaStatus = push_footprint(
+                                                        st,
+                                                        footprints,
+                                                        spec.operation,
+                                                        spec.result_place,
+                                                        0u32,
+                                                        8u32,
+                                                        RaMemoryRole::WritePlace
+                                                    );
+                                                    match ra_status_is_ok(fs) {
+                                                        false -> fs,
+                                                        true ->
+                                                            push_inst(
+                                                                st,
+                                                                insts,
+                                                                RaInst {
+                                                                    kind: RaInstKind::Store,
+                                                                    constraint_key: keys.store,
+                                                                    op0: ptr_r.reg,
+                                                                    op1: val_r.reg,
+                                                                    op2: 0u32,
+                                                                    op_count: 2u8,
+                                                                    byte_offset: 0u32,
+                                                                    width_bytes: 8u8,
+                                                                    imm_u64: 0u64,
+                                                                    slot_index: 0u32,
+                                                                    provenance_op: spec.operation,
+                                                                    provenance_value: 0u32,
+                                                                    has_value_provenance: false
+                                                                }
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match !ra_status_is_ok(len_s) {
+                                true -> len_s,
+                                false -> {
+                                    let es: RaStatus = emit_array_elements_loop(
+                                        st,
+                                        insts,
+                                        footprints,
+                                        spec.operation,
+                                        spec.result_place,
+                                        ptr_r.reg,
+                                        spec.element_byte_size,
+                                        elements,
+                                        elem_count,
+                                        0u64
+                                    );
+                                    match !ra_status_is_ok(es) {
+                                        true -> es,
+                                        false -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

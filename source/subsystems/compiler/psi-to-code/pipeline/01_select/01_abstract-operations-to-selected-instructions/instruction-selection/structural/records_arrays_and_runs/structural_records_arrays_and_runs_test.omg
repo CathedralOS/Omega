@@ -1,3 +1,4 @@
+use records_and_arrays_lowering.omg as ral;
 use structural_records_arrays_and_runs.omg as rr;
 
 public trait StructuralRecordsArraysAndRunsTests {
@@ -210,4 +211,436 @@ public machine test_structural_runs_fail_closed_soundness()
     assert_true(!|rr|::compute_outgoing_stack_span(@bad_align_locs[..], false, 0u64, 8u64, 8u64, false).valid);
     let non_pow2_locs: [|rr|::StackLocationSpec; 1] = [|rr|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 6u64 }];
     assert_true(!|rr|::compute_outgoing_stack_span(@non_pow2_locs[..], false, 0u64, 8u64, 8u64, false).valid);
+}
+
+machine test_ra_keys(
+) -> |ral|::RaConstraintKeys {
+    |ral|::RaConstraintKeys {
+        allow_vector128_copy: true,
+        has_byte_literal_image_address: true,
+        byte_literal_image_address: 1u32,
+        has_packed_materialize_zero_256: true,
+        packed_materialize_zero_256: 2u32,
+        has_packed_store_256: true,
+        packed_store_256: 3u32,
+        has_packed_materialize_zero: true,
+        packed_materialize_zero: 4u32,
+        has_packed_store_128: true,
+        packed_store_128: 5u32,
+        has_zero_bytes: true,
+        zero_bytes: 6u32,
+        materialize_i64: 7u32,
+        store: 8u32,
+        frame_address: 9u32,
+        address_offset: 10u32,
+        has_incoming_float_transfer: true,
+        incoming_float_transfer: 11u32,
+        and_i64: 12u32,
+        shl_i64: 13u32,
+        or_i64: 14u32,
+        wide_store: 15u32,
+        fragmented_write: 16u32,
+        encoded_write: 17u32,
+        structural_copy: 18u32,
+        gpr_class: 1u32
+    }
+}
+
+machine scalar_field(
+    offset: u32,
+    bytes: u32,
+    reg: u32,
+    is_gpr: bool
+) -> |ral|::RaFieldSpec {
+    |ral|::RaFieldSpec {
+        kind: |ral|::RaFieldValueKind::Scalar,
+        byte_offset: offset,
+        field_byte_size: bytes,
+        field_alignment: bytes,
+        value_id: reg,
+        scalar_reg: reg,
+        scalar_resolved: true,
+        scalar_is_gpr_class: is_gpr,
+        scalar_is_wide: false,
+        wide_src_slot: 0u32,
+        scalar_matches_expected: true,
+        has_scalar_fragments: false,
+        has_codec: false,
+        codec_byte_size: 0u32,
+        codec_is_canonical: true,
+        register_shape_matches: true,
+        src_place: 0u32,
+        src_path_len: 0u32,
+        src_is_owned: false
+    }
+}
+
+public machine test_record_establish_all_five_paths()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 20u32);
+    mutable insts: [|ral|::RaInst; 64];
+    mutable footprints: [|ral|::RaFootprint; 32];
+    mutable slots: [|ral|::RaLocalSlot; 8];
+    mutable pointers: [|ral|::RaPlacePointer; 16];
+    mutable fragments: [|ral|::RaTransportFragment; 16];
+
+    let empty_fields: [|ral|::RaFieldSpec; 1] = [scalar_field(0u32, 8u32, 5u32, true)];
+
+    // Path 1: Pooled byte literal -> ImageAddressByteLiteral, 0 slots, pointer registered.
+    let s_lit: |ral|::RaStatus = |ral|::emit_record_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
+        |ral|::RecordEstablishSpec {
+            operation: 1u32,
+            result_place: 10u32,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_claims: false,
+            has_qualifications: false,
+            is_unrestricted_or_affine: true,
+            is_view_descriptor: false,
+            is_immutable_result: true,
+            is_fragment_eligible: false,
+            result_is_vector128: false,
+            has_byte_literal: true,
+            literal_place_matches: true,
+            literal_bytes_len: 16u64,
+            literal_alignment: 8u64,
+            wrapper_source_immutable: false,
+            wrapper_source_shape_compatible: false,
+            wrapper_source_geometry_direct: false,
+            is_direct_indirect_return: false,
+            has_return_dest_place: false,
+            return_dest_place: 0u32
+        },
+        @empty_fields[..],
+        0u64
+    );
+    assert_true(|ral|::ra_status_is_ok(s_lit) && st.inst_len == 1u64 && st.slot_len == 0u64 && st.pointer_len == 1u64);
+    assert_true(
+        match insts[0u64].kind {
+            |ral|::RaInstKind::ImageAddressByteLiteral -> true,
+            _ -> false
+        }
+    );
+
+    // Path 2: Immutable wrapper record reuses unique source pointer (place 10 -> place 11), 0 new insts!
+    let wrap_fields: [|ral|::RaFieldSpec; 1] = [|ral|::RaFieldSpec { kind: |ral|::RaFieldValueKind::Structural, byte_offset: 0u32, field_byte_size: 16u32, field_alignment: 8u32, value_id: 0u32, scalar_reg: 0u32, scalar_resolved: false, scalar_is_gpr_class: false, scalar_is_wide: false, wide_src_slot: 0u32, scalar_matches_expected: false, has_scalar_fragments: false, has_codec: false, codec_byte_size: 0u32, codec_is_canonical: false, register_shape_matches: false, src_place: 10u32, src_path_len: 0u32, src_is_owned: true }];
+    let s_wrap: |ral|::RaStatus = |ral|::emit_record_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
+        |ral|::RecordEstablishSpec {
+            operation: 2u32,
+            result_place: 11u32,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_claims: false,
+            has_qualifications: false,
+            is_unrestricted_or_affine: true,
+            is_view_descriptor: false,
+            is_immutable_result: true,
+            is_fragment_eligible: false,
+            result_is_vector128: false,
+            has_byte_literal: false,
+            literal_place_matches: false,
+            literal_bytes_len: 0u64,
+            literal_alignment: 0u64,
+            wrapper_source_immutable: true,
+            wrapper_source_shape_compatible: true,
+            wrapper_source_geometry_direct: true,
+            is_direct_indirect_return: false,
+            has_return_dest_place: false,
+            return_dest_place: 0u32
+        },
+        @wrap_fields[..],
+        1u64
+    );
+    assert_true(|ral|::ra_status_is_ok(s_wrap) && st.inst_len == 1u64 && st.pointer_len == 2u64 && st.pending_provenance_count == 1u64);
+    assert_true(pointers[1u64].place == 11u32 && pointers[1u64].pointer_reg == pointers[0u64].pointer_reg);
+
+    // Path 3: Register-only 12-byte fragment record (u32 @ 0, u32 @ 4, f32 @ 8 non-GPR).
+    // Produces 2 TransportFragments ([0,8] and [8,4]), 0 stack slots!
+    let frag_fields: [|ral|::RaFieldSpec; 3] = [
+        scalar_field(0u32, 4u32, 5u32, true),
+        scalar_field(4u32, 4u32, 6u32, true),
+        scalar_field(8u32, 4u32, 7u32, false)
+    ];
+    let s_frag: |ral|::RaStatus = |ral|::emit_record_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
+        |ral|::RecordEstablishSpec {
+            operation: 3u32,
+            result_place: 12u32,
+            byte_size: 12u32,
+            alignment: 4u32,
+            has_claims: false,
+            has_qualifications: false,
+            is_unrestricted_or_affine: true,
+            is_view_descriptor: false,
+            is_immutable_result: true,
+            is_fragment_eligible: true,
+            result_is_vector128: false,
+            has_byte_literal: false,
+            literal_place_matches: false,
+            literal_bytes_len: 0u64,
+            literal_alignment: 0u64,
+            wrapper_source_immutable: false,
+            wrapper_source_shape_compatible: false,
+            wrapper_source_geometry_direct: false,
+            is_direct_indirect_return: false,
+            has_return_dest_place: false,
+            return_dest_place: 0u32
+        },
+        @frag_fields[..],
+        3u64
+    );
+    assert_true(|ral|::ra_status_is_ok(s_frag) && st.slot_len == 0u64 && st.fragment_len == 2u64);
+    assert_true(fragments[0u64].place == 12u32 && fragments[0u64].byte_offset == 0u32 && fragments[0u64].byte_size == 8u32);
+    assert_true(fragments[1u64].place == 12u32 && fragments[1u64].byte_offset == 8u32 && fragments[1u64].byte_size == 4u32);
+
+    // Path 4: Direct indirect-return construction writes directly into st.result_pointer without allocating a slot!
+    st.has_result_pointer = true;
+    st.result_pointer = 99u32;
+    let dense16: [|ral|::RaFieldSpec; 2] = [
+        scalar_field(0u32, 8u32, 8u32, true),
+        scalar_field(8u32, 8u32, 9u32, true)
+    ];
+    let inst_before_dir: u64 = st.inst_len;
+    let s_dir: |ral|::RaStatus = |ral|::emit_record_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
+        |ral|::RecordEstablishSpec {
+            operation: 4u32,
+            result_place: 13u32,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_claims: false,
+            has_qualifications: false,
+            is_unrestricted_or_affine: true,
+            is_view_descriptor: false,
+            is_immutable_result: false,
+            is_fragment_eligible: false,
+            result_is_vector128: false,
+            has_byte_literal: false,
+            literal_place_matches: false,
+            literal_bytes_len: 0u64,
+            literal_alignment: 0u64,
+            wrapper_source_immutable: false,
+            wrapper_source_shape_compatible: false,
+            wrapper_source_geometry_direct: false,
+            is_direct_indirect_return: true,
+            has_return_dest_place: true,
+            return_dest_place: 50u32
+        },
+        @dense16[..],
+        2u64
+    );
+    // Dense 16B skips zeroing -> only 2 Store insts directly to result_pointer=99!
+    assert_true(|ral|::ra_status_is_ok(s_dir) && st.slot_len == 0u64 && st.inst_len >= inst_before_dir && (st.inst_len - inst_before_dir) == 2u64);
+    assert_true(pointers[2u64].place == 13u32 && pointers[2u64].pointer_reg == 99u32);
+
+    // Path 5: Padded 24B record (u32 @ 0, 4B pad, u64 @ 8, u64 @ 16) allocates 1 slot,
+    // zeroes ONLY chunk (0, 8), then stores 3 fields = FrameAddress + Mat(0) + Store(0,8) + 3 Stores = 6 insts!
+    let padded24: [|ral|::RaFieldSpec; 3] = [
+        scalar_field(0u32, 4u32, 1u32, true),
+        scalar_field(8u32, 8u32, 2u32, true),
+        scalar_field(16u32, 8u32, 3u32, true)
+    ];
+    let inst_before_pad: u64 = st.inst_len;
+    let s_pad: |ral|::RaStatus = |ral|::emit_record_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @mutable fragments[..],
+        |ral|::RecordEstablishSpec {
+            operation: 5u32,
+            result_place: 14u32,
+            byte_size: 24u32,
+            alignment: 8u32,
+            has_claims: false,
+            has_qualifications: false,
+            is_unrestricted_or_affine: true,
+            is_view_descriptor: false,
+            is_immutable_result: false,
+            is_fragment_eligible: false,
+            result_is_vector128: false,
+            has_byte_literal: false,
+            literal_place_matches: false,
+            literal_bytes_len: 0u64,
+            literal_alignment: 0u64,
+            wrapper_source_immutable: false,
+            wrapper_source_shape_compatible: false,
+            wrapper_source_geometry_direct: false,
+            is_direct_indirect_return: false,
+            has_return_dest_place: false,
+            return_dest_place: 0u32
+        },
+        @padded24[..],
+        3u64
+    );
+    assert_true(|ral|::ra_status_is_ok(s_pad) && st.slot_len == 1u64 && st.inst_len >= inst_before_pad && (st.inst_len - inst_before_pad) == 6u64);
+}
+
+public machine test_structural_array_establish_and_whole_shape_check()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 30u32);
+    mutable insts: [|ral|::RaInst; 32];
+    mutable footprints: [|ral|::RaFootprint; 32];
+    mutable slots: [|ral|::RaLocalSlot; 8];
+    mutable pointers: [|ral|::RaPlacePointer; 8];
+    mutable fragments: [|ral|::RaTransportFragment; 8];
+
+    // Seed place 1 with pointer, place 2 with 2 out-of-order fragments covering [0..16),
+    // place 3 with gapped fragments [0..4) + [8..16).
+    pointers[0u64] = |ral|::RaPlacePointer { place: 1u32, pointer_reg: 10u32 };
+    st.pointer_len = 1u64;
+    fragments[0u64] = |ral|::RaTransportFragment {
+        place: 2u32,
+        byte_offset: 8u32,
+        byte_size: 8u32,
+        register: 11u32,
+        is_gpr_class: true
+    };
+    fragments[1u64] = |ral|::RaTransportFragment {
+        place: 2u32,
+        byte_offset: 0u32,
+        byte_size: 8u32,
+        register: 12u32,
+        is_gpr_class: true
+    };
+    fragments[2u64] = |ral|::RaTransportFragment {
+        place: 3u32,
+        byte_offset: 0u32,
+        byte_size: 4u32,
+        register: 13u32,
+        is_gpr_class: true
+    };
+    fragments[3u64] = |ral|::RaTransportFragment {
+        place: 3u32,
+        byte_offset: 8u32,
+        byte_size: 8u32,
+        register: 14u32,
+        is_gpr_class: true
+    };
+    st.fragment_len = 4u64;
+
+    assert_true(|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 1u32, 0u32, 16u32));
+    assert_true(|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 2u32, 0u32, 16u32));
+    assert_true(!|ral|::structural_operand_writes_whole_shape(@pointers[..], 1u64, @fragments[..], 4u64, 3u32, 0u32, 16u32));
+
+    // Dense 2-element structural array with live_length=2 (8 + 16 + 16 = 40 bytes):
+    // both elements write whole 16B shape => covered collapses to [0, 40) => ZERO zero-fill stores!
+    // Emits FrameAddress + MatI64(2) + Store(0, 8) + 2 CopyStructuralOperand = 5 insts!
+    let elems: [|ral|::StructuralArrayElementSpec; 2] = [
+        |ral|::StructuralArrayElementSpec { src_place: 1u32, src_path_len: 0u32, byte_offset: 8u32 },
+        |ral|::StructuralArrayElementSpec { src_place: 2u32, src_path_len: 0u32, byte_offset: 24u32 }
+    ];
+    let sa_ok: |ral|::RaStatus = |ral|::emit_structural_array_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @fragments[..],
+        |ral|::StructuralArrayEstablishSpec {
+            operation: 40u32,
+            result_place: 20u32,
+            byte_size: 40u32,
+            alignment: 8u32,
+            element_byte_size: 16u32,
+            has_live_length: true,
+            live_length: 2u64,
+            has_byte_literal: false,
+            literal_place_matches: false,
+            literal_bytes_len: 0u64,
+            literal_alignment: 0u64
+        },
+        @elems[..],
+        2u64
+    );
+    assert_true(|ral|::ra_status_is_ok(sa_ok));
+    assert_true(st.inst_len == 5u64 && st.slot_len == 1u64 && st.pointer_len == 2u64);
+    assert_true(
+        match insts[0u64].kind {
+            |ral|::RaInstKind::FrameAddress -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[1u64].kind {
+            |ral|::RaInstKind::MaterializeI64 -> insts[1u64].imm_u64 == 2u64,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[2u64].kind {
+            |ral|::RaInstKind::Store -> insts[2u64].byte_offset == 0u32 && insts[2u64].width_bytes == 8u8,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[3u64].kind {
+            |ral|::RaInstKind::CopyStructuralOperand -> insts[3u64].byte_offset == 8u32,
+            _ -> false
+        }
+    );
+    assert_true(
+        match insts[4u64].kind {
+            |ral|::RaInstKind::CopyStructuralOperand -> insts[4u64].byte_offset == 24u32,
+            _ -> false
+        }
+    );
+
+    // Negative twin: pooled byte literal with mismatched byte length fails closed.
+    let sa_bad: |ral|::RaStatus = |ral|::emit_structural_array_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @fragments[..],
+        |ral|::StructuralArrayEstablishSpec {
+            operation: 41u32,
+            result_place: 21u32,
+            byte_size: 40u32,
+            alignment: 8u32,
+            element_byte_size: 16u32,
+            has_live_length: false,
+            live_length: 0u64,
+            has_byte_literal: true,
+            literal_place_matches: true,
+            literal_bytes_len: 32u64,
+            literal_alignment: 8u64
+        },
+        @elems[..],
+        2u64
+    );
+    assert_true(
+        match sa_bad {
+            |ral|::RaStatus::Custody -> true,
+            _ -> false
+        }
+    );
 }
