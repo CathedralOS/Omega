@@ -622,6 +622,41 @@ machine frame_find_place_slot(
     }
 }
 
+// Frame places are keyed by wire id. Retire only the carrier and keep
+// the backing storage alive for its owner. A later binding can fill the gap.
+public machine frame_release_place(
+    vm: @mutable InterpreterState,
+    place_id: u64
+) -> bool {
+    let depth: u64 = vm.frame_depth;
+    let end: u64 = vm.place_top;
+    transition {
+        place_id == 0 || depth == 0 || depth > MAX_CALL_DEPTH || end == 0 || end > MAX_PLACE_SLOTS -> false,
+        _ -> {
+            let frame: CallFrame = vm.frames[depth - 1];
+            transition {
+                frame.place_base >= end || frame.place_count != end - frame.place_base -> false,
+                _ -> {
+                    let slot: IndexLookupResult = frame_find_place_slot(vm, place_id, frame.place_base, end);
+                    transition {
+                        !slot.found || slot.index >= end -> false,
+                        _ -> {
+                            let last: u64 = end - 1;
+                            vm.place_ids[slot.index] = vm.place_ids[last];
+                            vm.place_bindings[slot.index] = vm.place_bindings[last];
+                            vm.place_ids[last] = 0;
+                            vm.place_bindings[last] = empty_place();
+                            vm.place_top = last;
+                            vm.frames[depth - 1].place_count = last - frame.place_base;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine frame_set_place(
     vm: @mutable InterpreterState,
     place_id: u64,

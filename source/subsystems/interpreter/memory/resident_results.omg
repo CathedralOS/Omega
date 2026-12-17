@@ -1,6 +1,5 @@
-// Host result storage for a fresh zeroed record whose only consumer is
-// the immediately following root ReleaseReference. The embedding retains
-// the record. The program receives a mutable loan for exactly one operation.
+// A scoped host reply lends a fresh zeroed record until its root release.
+// The activation retains the backing cells after the carrier is retired.
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -47,23 +46,46 @@ machine target(
     }
 }
 
-// Check the wire operand itself. A projected release, a different carrier
-// or an intervening instruction would require a longer-lived loan.
-machine immediate_release(
+// A loan stays in this block and cannot cross a suspension site. Count
+// through the matching root release. Other loans may end in between.
+machine release_distance(
     semantic: @[u8],
     offset: u64,
     remaining: u64,
     place: u64
-) -> bool {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let site: |eng|::OperationSite = |eng|::read_operation(@mutable reader, semantic);
-    transition {
-        place == 0 || remaining == 0 || site.status != |codec|::CODEC_OK || site.tag != |ops|::OP_RELEASE_REFERENCE -> false,
-        site.crossing || site.has_scalar || site.has_place -> false,
-        _ -> {
-            reader.offset = site.payload;
-            let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            operand.status == |codec|::CODEC_OK && operand.value == place && reader.offset == site.trailer_offset
+) -> u64 {
+    scan(semantic, offset, remaining, place, 0)
+
+    machine scan(
+        semantic: @[u8],
+        offset: u64,
+        remaining: u64,
+        place: u64,
+        prior: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            place == 0 || remaining == 0 || offset >= semantic.length -> 0,
+            _ -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+                let site: |eng|::OperationSite = |eng|::read_operation(@mutable reader, semantic);
+                let next: u64 = reader.offset;
+                transition {
+                    site.status != |codec|::CODEC_OK || site.crossing || next <= offset || (site.has_place && site.place_id == place) -> 0,
+                    site.tag != |ops|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
+                    site.has_scalar || site.has_place -> 0,
+                    _ -> {
+                        reader.offset = site.payload;
+                        let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+                        transition {
+                            operand.status != |codec|::CODEC_OK || reader.offset != site.trailer_offset -> 0,
+                            operand.value == place -> prior +| 1,
+                            _ -> scan(semantic, next, remaining - 1, place, prior +| 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -90,10 +112,11 @@ machine supply(
             let rows: @[|records|::StructuralRow] = @tables.structural_types[..count];
             let ty: u64 = target (rows, reference);
             let prior: u64 = vm.place_top;
+            let distance: u64 = release_distance(semantic, frame.op_offset, frame.ops_remaining, call.result_place);
             transition {
                 ty == 0 || frame.machine_id != call.site.machine_id || frame.op_offset != vm.waiting.offset || vm.work.usage.total_units != vm.waiting.used ->
                     refused,
-                !immediate_release(semantic, frame.op_offset, frame.ops_remaining, call.result_place) -> refused,
+                distance == 0 -> refused,
                 frame.place_base > prior || frame.place_count != prior - frame.place_base || |st|::frame_get_place(vm, call.result_place).found -> refused,
                 prior >= |st|::MAX_PLACE_SLOTS || vm.next_root_id == 18446744073709551615u64 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 _ -> {
@@ -109,19 +132,22 @@ machine supply(
                         layout: |st|::plain_layout(),
                         ..
                     };
-                    let ready: bool = |eng|::establish_zero_cases(rows, vm, home, true) && |st|::frame_set_place(vm, call.result_place, home);
-                    let result: |eng|::OpOutcome = match ready {
-                        true -> |eng|::exec_one_op(semantic, summary, tables, vm),
-                        false -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                    mutable loan: |st|::PlaceBinding = home;
+                    loan.type_id = reference;
+                    let ready: bool = |eng|::establish_zero_cases(rows, vm, home, true) && |st|::frame_set_place(vm, call.result_place, loan);
+                    // A discarded result can retire atomically with this reply.
+                    // Otherwise resume at the next ordinary metered operation.
+                    let result: |eng|::OpOutcome = match {
+                        !ready -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                        distance == 1 -> |eng|::exec_one_op(semantic, summary, tables, vm),
+                        _ -> |eng|::cont_op()
                     };
-                    // Only a new root and the last place slot were writable.
-                    // Revoke the carrier even if the release exhausted work.
-                    vm.frames[depth - 1].place_count = frame.place_count;
-                    vm.place_top = prior;
-                    vm.place_ids[prior] = 0;
-                    vm.place_bindings[prior] = |st|::empty_place();
                     match result.kind != 0 {
                         true -> {
+                            vm.frames[depth - 1].place_count = frame.place_count;
+                            vm.place_top = prior;
+                            vm.place_ids[prior] = 0;
+                            vm.place_bindings[prior] = |st|::empty_place();
                             vm.next_root_id = root;
                             vm.cell_count = cells;
                             vm.case_count = cases;
