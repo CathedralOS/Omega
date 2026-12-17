@@ -453,6 +453,47 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    // The number of siblings must not consume the expression nesting budget.
+    fill(@mutable tables, 0);
+    tables.expressions.count = 1025;
+    tables.expressions.handle_count = 1024;
+    tables.expressions.nodes[1024] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 1024) };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 1024 }
+    };
+    let wide: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        name: make_ident(0, 5),
+        type_reference: make_handle(1),
+        initializer: make_handle(1024),
+        ..
+    };
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, wide, symbol, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1024] == typed.type_ref_types[1]);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[1023] == |tside|::TYPE_BOOL);
+    tables.expressions.handle_count = 1023;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_const_declaration("Flags", @tables, @resolved, wide, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    machine fill(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        slot: u64
+    )
+        requires slot <= 1024
+        terminates by 1024 - slot
+    {
+        transition slot < 1024 {
+            true -> {
+                tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Boolean { value: true };
+                tables.expressions.expression_handles[slot] = make_handle(slot);
+                fill(tables, slot + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_match_result_uses_every_live_arm()

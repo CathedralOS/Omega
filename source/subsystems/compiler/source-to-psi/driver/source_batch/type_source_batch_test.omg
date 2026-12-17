@@ -1616,6 +1616,21 @@ public machine test_local_trait_arguments_check_operation_refinements()
         @mutable workspace
     );
 
+    verify_selection(
+        "trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} machine main() { let value: u64 = Chosen::floor(); let held: u64 = value; let difference: u64 = held - 7; }",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, const Reader: Reading, Tag> {} Chosen satisfies Carrier<u64, Other, i32> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Reading { machine floor() -> u64 ensures result >= 7; } Weak satisfies Reading { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, const Reader: Reading, Tag> {} Chosen satisfies Carrier<u64, Weak, i32> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
     machine verify_selection(
         source: @[u8],
         kind: u8,
@@ -1671,4 +1686,53 @@ public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
             crash Trap;
         }
     };
+}
+
+public machine test_integer_width_and_inline_case_contracts()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect("machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x } machine main() { let v: u<13> = keep::<13>(17u13); }", true, @mutable workspace);
+    expect("machine keep<const N: u64>(x: u<N>) -> u<N> { x } machine main() { let v: u<13> = keep::<13>(17u13); }", false, @mutable workspace);
+    expect("machine keep<const N: u64>(x: u<N>) -> u<N> requires N > 0 { x } machine main() { let v: u<13> = keep::<13>(17u14); }", false, @mutable workspace);
+    expect(
+        "domain u64::PayloadValue requires self <= 50; data Reading [copy] { #1 common: u64; #2 kind: data Kind [copy] { #90 case Sample(#1 value: u64 in PayloadValue, retired #2); #7 case Empty; }; } machine evaluate(reading: Reading) -> u64 { let local_reading: Reading = reading; transition local_reading.kind { Reading::Kind::Sample { value } -> ((value as -PayloadValue) + 10), Reading::Kind::Empty -> 3 } }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "data Padded<const Count: u64> = [u8; Count + 1u64]; machine main() { let Count: u64 = 17u64; let represented: Padded<3u64> = [17u8, 0u8, 0u8, 42u8]; let explicit: [u8; 4] = represented; }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; machine main() { let Count: u64 = 17u64; let Bias: u64 = 9u64; let represented: Padded<3u64> = [17u8, 0u8, 0u8, 42u8]; let explicit: [u8; 4] = represented; }",
+        true,
+        @mutable workspace
+    );
+    expect(
+        "const Bias: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + Bias]; machine main() { let represented: Padded<18446744073709551615u64> = [17u8, 0u8, 0u8, 42u8]; }",
+        false,
+        @mutable workspace
+    );
+    expect(
+        "data Padded<const Count: u64> = [u8; Count + 1u64]; machine main() { let represented: Padded<18446744073709551615u64> = [17u8, 0u8, 0u8, 42u8]; }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused)
+        }
+    }
 }

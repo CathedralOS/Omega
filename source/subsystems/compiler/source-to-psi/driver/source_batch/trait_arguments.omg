@@ -8,6 +8,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as refs;
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as expressions;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -161,45 +162,69 @@ machine select_provider(
         _ -> {
             let schema_root: |parser|::Root = roots.items[required];
             match schema_root {
-                |parser|::Root::Trait { declaration as bound } ->
-                    match selected {
-                        |parser|::Root::Conformance { declaration as provider } -> {
-                            let base: u32 = match bound.refines.arena_index != 0 {
-                                true -> symbol(table, bound.refines),
-                                false -> schema
-                            };
-                            let root: u64 = local_root(table, root_syms, base, |symbols|::KIND_TRAIT);
-                            transition {
-                                root >= roots.count || root >= roots.items.length || symbol(table, provider.trait_reference) != base || provider.generics.type_parameters.count != 0 ->
-                                    mismatch(typed, provider.alias),
-                                _ -> {
-                                    let parent: |parser|::Root = roots.items[root];
-                                    match parent {
-                                        |parser|::Root::Trait { declaration } ->
-                                            match {
-                                                declaration.generics.type_parameters.count != 0 || declaration.refines.arena_index != 0 || declaration.parents.count != 0 || declaration.machines.count != provider.members.count ->
-                                                    mismatch(typed, provider.alias),
-                                                _ ->
-                                                    requirements(
-                                                        source,
-                                                        roots,
-                                                        table,
-                                                        base,
-                                                        declaration.machines,
-                                                        bound.refinement_clauses,
-                                                        provider.members,
-                                                        declaration.machines.count,
-                                                        typed
-                                                    )
-                                            },
-                                        _ -> mismatch(typed, provider.alias)
-                                    }
-                                }
-                            }
-                        },
-                        _ -> mismatch(typed, name)
-                    },
+                |parser|::Root::Trait { declaration } -> check_bound(source, roots, table, root_syms, name, schema, selected, declaration, typed),
                 _ -> mismatch(typed, name)
+            }
+        }
+    }
+}
+
+machine check_bound(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    name: |ids|::Identifier,
+    schema: u32,
+    selected: |parser|::Root,
+    bound: |machines|::TraitDefinition,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    transition selected {
+        |parser|::Root::Conformance { declaration } -> check_provider(source, roots, table, root_syms, schema, declaration, bound, typed),
+        _ -> mismatch(typed, name)
+    }
+}
+
+machine check_provider(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    schema: u32,
+    provider: |machines|::ConformanceItem,
+    bound: |machines|::TraitDefinition,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let base: u32 = match bound.refines.arena_index != 0 {
+        true -> symbol(table, bound.refines),
+        false -> schema
+    };
+    let root: u64 = local_root(table, root_syms, base, |symbols|::KIND_TRAIT);
+    transition {
+        root >= roots.count || root >= roots.items.length || symbol(table, provider.trait_reference) != base || provider.generics.type_parameters.count != 0 ->
+            mismatch(typed, provider.alias),
+        _ -> {
+            let parent: |parser|::Root = roots.items[root];
+            match parent {
+                |parser|::Root::Trait { declaration } ->
+                    match {
+                        declaration.generics.type_parameters.count != 0 || declaration.refines.arena_index != 0 || declaration.parents.count != 0 || declaration.machines.count != provider.members.count ->
+                            mismatch(typed, provider.alias),
+                        _ ->
+                            requirements(
+                                source,
+                                roots,
+                                table,
+                                base,
+                                declaration.machines,
+                                bound.refinement_clauses,
+                                provider.members,
+                                declaration.machines.count,
+                                typed
+                            )
+                    },
+                _ -> mismatch(typed, provider.alias)
             }
         }
     }
@@ -257,20 +282,151 @@ machine clauses(
     }
 }
 
-// Until inline signatures have typed slots, a parameter, result or
-// service row needs evidence unavailable to this comparison.
-machine closed_signature(
+// A provider with a result must preserve both the carrier and every
+// promised bound. Keep unsupported predicates out of the effect-only path.
+machine compatible_signatures(
     roots: @|parser|::ParsedRootItems,
-    signature: |machines|::Machine
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    base: |machines|::Machine,
+    implementation: |machines|::Machine,
+    typed: @|types|::TypedSyntaxSideTable
 ) -> bool {
-    signature.parameters.count == 0 && signature.native_callback_parameters.count == 0 && signature.return_type.arena_index == 0 && signature.generics.type_parameters.count == 0
-        && signature.service_reaches.count == 0 && !signature.service_reach_is_installation_bound && signature.invokes.count == 0 && supported_clauses(
-        @roots.clauses,
-        signature.clauses,
-        roots.tables.text.sources[0].generation
-    )
+    let required: u64 = base.return_type.arena_index as u64;
+    let supplied: u64 = implementation.return_type.arena_index as u64;
+    let generation: u32 = roots.tables.text.sources[0].generation;
+    transition {
+        !closed(base) || !closed(implementation) -> false,
+        required == 0 && supplied == 0 ->
+            supported_clauses(@roots.clauses, base.clauses, generation) && supported_clauses(@roots.clauses, implementation.clauses, generation),
+        required == 0 || supplied == 0 || required > typed.type_ref_types.length || supplied > typed.type_ref_types.length -> false,
+        base.return_type.generation != generation || implementation.return_type.generation != generation -> false,
+        _ -> {
+            let carrier: u32 = typed.type_ref_types[required - 1];
+            carrier == typed.type_ref_types[supplied - 1] && |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && same_bounds(
+                roots,
+                table,
+                base.clauses,
+                implementation.clauses,
+                base.clauses.count
+            )
+        }
+    }
+
+    machine closed(
+        signature: |machines|::Machine
+    ) -> bool {
+        signature.parameters.count == 0 && signature.native_callback_parameters.count == 0 && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
+            && signature.service_reaches.count == 0 && !signature.service_reach_is_installation_bound && signature.invokes.count == 0
+    }
 }
 
+data ResultBound [copy] {
+    valid: bool;
+    comparison: u8;
+    magnitude: u64;
+}
+
+machine result_bound(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    clause: |machines|::OperationalClause
+) -> ResultBound {
+    let fact: u64 = handle_at(clause.facts, 0);
+    let generation: u32 = roots.tables.text.sources[0].generation;
+    let missing: ResultBound = ResultBound { .. };
+    transition {
+        !(clause.kind in |machines|::ClauseKind::Ensures) || clause.facts.count != 1 || clause.facts.start.generation != generation -> missing,
+        fact == 0 || fact > roots.clauses.fact_count || fact > roots.clauses.facts.length -> missing,
+        _ -> {
+            let predicate: |machines|::ProofFact = roots.clauses.facts[fact - 1];
+            let handle: |rel|::PageHandle = match predicate {
+                |machines|::ProofFact::Expression { value } -> value,
+                _ -> |rel|::PageHandle { .. }
+            };
+            let index: u64 = handle.arena_index as u64;
+            transition {
+                handle.generation != generation || index == 0 || index > roots.tables.expressions.count || index > roots.tables.expressions.nodes.length ->
+                    missing,
+                _ -> comparison_bound(@roots.tables.expressions, table, roots.tables.expressions.nodes[index - 1], generation)
+            }
+        }
+    }
+}
+
+machine comparison_bound(
+    page: @|expressions|::ExpressionTable,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    node: |expressions|::ExpressionNode,
+    generation: u32
+) -> ResultBound {
+    let missing: ResultBound = ResultBound { .. };
+    transition node {
+        |expressions|::ExpressionNode::Binary { expression } -> {
+            let left: u64 = (expression.left.arena_index as u64) -| 1;
+            let right: u64 = (expression.right.arena_index as u64) -| 1;
+            let operator: |expressions|::BinaryOperator = expression.operator;
+            transition {
+                expression.left.generation != generation || expression.right.generation != generation -> missing,
+                expression.left.arena_index == 0 || expression.right.arena_index == 0 -> missing,
+                left >= table.result_owner.length || table.result_owner[left] == 0 -> missing,
+                !(operator in |expressions|::BinaryOperator::GreaterOrEqual || operator in |expressions|::BinaryOperator::LessOrEqual || operator in |expressions|::BinaryOperator::Equal) ->
+                    missing,
+                _ -> literal_bound(page, right, |expressions|::binary_spelling(operator))
+            }
+        },
+        _ -> missing
+    }
+}
+
+machine literal_bound(
+    page: @|expressions|::ExpressionTable,
+    slot: u64,
+    comparison: u8
+) -> ResultBound {
+    transition slot < page.count && slot < page.nodes.length {
+        false -> ResultBound { .. },
+        true -> {
+            let node: |expressions|::ExpressionNode = page.nodes[slot];
+            transition node {
+                |expressions|::ExpressionNode::Integer { value,.. } ->
+                    ResultBound {
+                        valid: !value.is_large && !value.negative && !value.has_landing,
+                        comparison: comparison,
+                        magnitude: value.magnitude
+                    },
+                _ -> ResultBound { .. }
+            }
+        }
+    }
+}
+machine same_bounds(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    required: |rel|::PageHandleSpan,
+    actual: |rel|::PageHandleSpan,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let offset: u32 = required.count -| remaining;
+    let first: u64 = handle_at(required, offset);
+    let second: u64 = handle_at(actual, offset);
+    transition {
+        required.count != actual.count -> false,
+        remaining == 0 -> true,
+        required.start.generation != roots.tables.text.sources[0].generation || actual.start.generation != required.start.generation -> false,
+        first == 0 || first > roots.clauses.used || first > roots.clauses.items.length || second == 0 || second > roots.clauses.used || second > roots.clauses.items.length ->
+            false,
+        _ -> {
+            let promise: ResultBound = result_bound(roots, table, roots.clauses.items[first - 1]);
+            let supplied: ResultBound = result_bound(roots, table, roots.clauses.items[second - 1]);
+            transition promise.valid && supplied.valid && promise.comparison == supplied.comparison && promise.magnitude == supplied.magnitude {
+                true -> same_bounds(roots, table, required, actual, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
 machine requirements(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -313,7 +469,7 @@ machine requirements(
                                         blocks: declaration.block_modality,
                                         suspends: declaration.suspend_modality
                                     };
-                                    match closed_signature(roots, base) && closed_signature(roots, declaration) && |semantics|::modality_satisfies(
+                                    match compatible_signatures(roots, table, base, declaration, typed) && |semantics|::modality_satisfies(
                                             actual.blocks,
                                             base.block_modality
                                         ) && |semantics|::modality_satisfies(actual.suspends, base.suspend_modality) {

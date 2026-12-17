@@ -32,6 +32,7 @@ public machine type_resolved_file(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
+            seed_alias_constants(roots, resolved, @empty[..0], item_count, typed);
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
@@ -55,6 +56,7 @@ public machine type_file_headers(
         false -> {},
         true -> {
             let empty: [u32; 1] = [0u32];
+            seed_alias_constants(roots, resolved, @empty[..0], item_count, typed);
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
@@ -122,6 +124,50 @@ public machine type_single_machine(
     typed.projection.embed = 0;
 }
 
+// Seed closed u64 constants before aliases, independent of source order.
+// Their ordinary signature and initializer checks still run below.
+machine seed_alias_constants(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    remaining: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= roots.items.length {
+        false -> {},
+        true -> {
+            let slot: u64 = remaining - 1;
+            let root_entry: |parser|::Root = roots.items[slot];
+            match root_entry {
+                |parser|::Root::Constant { declaration } -> {
+                    let handle: |rel|::PageHandle = declaration.type_reference;
+                    let initializer: |rel|::PageHandle = declaration.initializer;
+                    let reference: u64 = (handle.arena_index as u64) -| 1;
+                    let symbol: u32 = lookup_root(resolved, root_syms, slot, |rside|::KIND_CONSTANT);
+                    let target: u64 = (symbol as u64) -| 1;
+                    match handle.arena_index != 0 && handle.generation == roots.tables.text.sources[0].generation && reference < resolved.type_syms.length
+                            && reference < roots.tables.type_references.nodes.length && target < typed.index_values.length && symbol != 0 {
+                        true -> {
+                            let node: |references|::TypeReferenceNode = roots.tables.type_references.nodes[reference];
+                            let annotation: u32 = resolved.type_syms[reference];
+                            match node in |references|::TypeReferenceNode::Named && |type_declarations|::get_sym_type(typed, annotation) == |tside|::TYPE_U64 {
+                                true -> {
+                                    typed.index_values[target] = |type_declarations|::closed_extent(@roots.tables.expressions, initializer);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            seed_alias_constants(roots, resolved, root_syms, slot, typed)
+        }
+    }
+}
 machine type_aliases(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -263,75 +309,78 @@ machine type_signatures(
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             let member: bool = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
-            match root_entry {
-                _ if member != (phase in Pass::Members) -> {},
-                |parser|::Root::Data { item } ->
-                    match item {
-                        |records|::DataItem::Definition { definition } -> {
-                            let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
-                            match |resolve_batch|::demand_members(resolved, member_owner, data_sym, definition) {
-                                true -> |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed),
+            match member == (phase in Pass::Members) {
+                false -> {},
+                true ->
+                    match root_entry {
+                        |parser|::Root::Data { item } ->
+                            match item {
+                                |records|::DataItem::Definition { definition } -> {
+                                    let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
+                                    match |resolve_batch|::demand_members(resolved, member_owner, data_sym, definition) {
+                                        true -> |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed),
+                                        false -> {}
+                                    };
+                                },
+                                _ -> {}
+                            },
+                        |parser|::Root::Domain { declaration } -> {
+                            let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                            |type_declarations|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
+                        },
+                        |parser|::Root::Measure { declaration } -> {
+                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
+                            |type_declarations|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
+                        },
+                        |parser|::Root::Proposition { declaration } -> {
+                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
+                            |type_declarations|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
+                        },
+                        |parser|::Root::Mathematical { declaration } -> {
+                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
+                            // The resolver has checked the annotations. Form the term
+                            // for a queried premise, or for every executable pass.
+                            let id: u64 = owner as u64;
+                            match headers_only && id > 0 && id <= resolved.header_references.length && !resolved.header_references[id - 1] {
+                                true -> {},
+                                false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
+                            };
+                        },
+                        |parser|::Root::Constant { declaration } -> {
+                            let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                            _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
+                        },
+                        |parser|::Root::Conformance { declaration } -> {
+                            |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
+                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
+                            match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+                                true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, headers_only, 0, typed),
                                 false -> {}
                             };
                         },
-                        _ -> {}
-                    },
-                |parser|::Root::Domain { declaration } -> {
-                    let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
-                    |type_declarations|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
-                },
-                |parser|::Root::Measure { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
-                    |type_declarations|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
-                },
-                |parser|::Root::Proposition { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
-                    |type_declarations|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
-                },
-                |parser|::Root::Mathematical { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
-                    // The resolver has checked the annotations. Form the term
-                    // for a queried premise, or for every executable pass.
-                    let id: u64 = owner as u64;
-                    match headers_only && id > 0 && id <= resolved.header_references.length && !resolved.header_references[id - 1] {
-                        true -> {},
-                        false -> |type_declarations|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed)
-                    };
-                },
-                |parser|::Root::Constant { declaration } -> {
-                    let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                    _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
-                },
-                |parser|::Root::Conformance { declaration } -> {
-                    |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
-                    match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
-                        true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, headers_only, 0, typed),
-                        false -> {}
-                    };
-                },
-                |parser|::Root::Trait { declaration } -> {
-                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
-                    type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
-                },
-                |parser|::Root::Machine { declaration } -> {
-                    let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    match |rside|::body_deferred(resolved, machine_sym) {
-                        true -> {},
-                        false -> {
-                            type_signature(roots, resolved, declaration, machine_sym, headers_only, typed);
-                            let id: u64 = machine_sym as u64;
-                            match !headers_only && id > 0 && id <= typed.common_mutable_lifetime.length && declaration.generics.lifetime_parameters.count == 1 {
-                                true -> {
-                                    let shared: bool = common_mutable_lifetime(source, roots, declaration, typed);
-                                    typed.common_mutable_lifetime[id - 1] = shared;
-                                },
-                                false -> {}
+                        |parser|::Root::Trait { declaration } -> {
+                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
+                            type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, headers_only, 0, typed);
+                        },
+                        |parser|::Root::Machine { declaration } -> {
+                            let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                            match |rside|::body_deferred(resolved, machine_sym) {
+                                true -> {},
+                                false -> {
+                                    type_signature(roots, resolved, declaration, machine_sym, headers_only, typed);
+                                    let id: u64 = machine_sym as u64;
+                                    match !headers_only && id > 0 && id <= typed.common_mutable_lifetime.length && declaration.generics.lifetime_parameters.count == 1 {
+                                        true -> {
+                                            let shared: bool = common_mutable_lifetime(source, roots, declaration, typed);
+                                            typed.common_mutable_lifetime[id - 1] = shared;
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
-                        }
-                    };
-                },
-                _ -> {}
+                        },
+                        _ -> {}
+                    }
             };
             type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, phase, typed)
         },
@@ -1064,6 +1113,7 @@ machine visit(
                     page.generation = binding.generation;
                     let empty: TypedPage = TypedPage { .. };
                     load_page(@empty, typed);
+                    seed_alias_constants(roots, resolved, @binding.root_syms[..], count, typed);
                     type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed);
                 },
                 Pass::Members -> {
