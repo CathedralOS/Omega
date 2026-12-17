@@ -772,7 +772,6 @@ machine compute_extent() -> i64 {
                 syntax,
                 sources: None,
                 top_level_bindings: Vec::new(),
-                retained_base: None,
             },
         );
         assert!(resolved_program.is_ok());

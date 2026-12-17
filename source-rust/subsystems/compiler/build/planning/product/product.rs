@@ -565,12 +565,6 @@ impl<'a> ProductStage<'a> {
         profile: TargetProfile,
         declaration_path: &str,
     ) -> Result<source_compiler::publication::ProducedBuildProvider, Vec<Diagnostic>> {
-        #[cfg(feature = "legacy-typed-trees")]
-        {
-            self.source()
-                .produce_build_provider(profile.target_name(), declaration_path)
-        }
-        #[cfg(not(feature = "legacy-typed-trees"))]
         {
             let _ = (profile, declaration_path);
             Err(vec![Diagnostic::error(

@@ -63,16 +63,6 @@ impl AnonymousSourceCapture {
         self.acquisition.as_ref()
     }
 
-    /// The unbound local acquisition whose source map this Build actually typed.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn acquired_for(
-        &self,
-        program: &source_compiler::representations::source_state::TypedTrees,
-    ) -> Option<&crate::CapturedLocalSource> {
-        let sources = program.symbols.source_map()?;
-        self.acquired_for_sources(&sources)
-    }
-
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }

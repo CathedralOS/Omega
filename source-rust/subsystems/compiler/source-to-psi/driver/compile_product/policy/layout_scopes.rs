@@ -1,18 +1,11 @@
-use super::super::bindings::native_binding_declarations::NativeBindingSelection;
-#[cfg(feature = "legacy-typed-trees")]
-use super::super::entries::entry_contracts::selected_program_entry_schema_symbol;
 use super::super::entries::entry_contracts::selected_program_entry_schema_symbol_from_side_tables;
 use super::super::entries::entry_roots::SideTableRootBinding;
 use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
 use super::super::providers::provider_settlement::ChosenDefaultLayout;
-use crate::RootBinding;
-use crate::compile_time_invocations::FixedLayoutTargetScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-#[cfg(feature = "legacy-typed-trees")]
-use typed_trees::source_state::TypedTrees;
 
 /// Side-table counterpart of [`FixedLayoutTargetScope`] keyed by Stage 02 [`SymbolId`]s,
 /// decoupled from `TypedTrees`.
@@ -213,62 +206,6 @@ pub fn layout_target_scopes_from_side_tables(
         .map(
             |(target, facts, checks_subject, entry_declarations, provider_declarations)| {
                 SideTableFixedLayoutTargetScope {
-                    target,
-                    facts,
-                    checks_subject,
-                    entry_declarations,
-                    provider_declarations,
-                }
-            },
-        )
-        .collect())
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-/// The targets whose layouts this source prepares, each with the exact roots
-/// whose storage it lays out: the entries bound for that target, the Build's
-/// own provider selections for it, and the dependency defaults that target
-/// chose (`chosen_defaults`). A default no target chose is never a root, so
-/// an imported default cannot request geometry, or add its target, before a
-/// target chooses it (wiki/spec/layouts/plans.md#layout-demand-and-validation).
-/// `claimed` are the native bindings this compilation claims: each is a
-/// layout root on its own target, because its requirement's signature is
-/// read in full (`prepare_and_judge`) and a type there laid out by a policy
-/// (`[CLayout<DarwinTimespec>; 2]`) has a layout only for the target the
-/// binding names.
-pub fn layout_target_scopes(
-    typed: &TypedTrees,
-    root_bindings: &[RootBinding],
-    provider_selections: &[ProviderSelection],
-    chosen_defaults: &[ChosenDefaultLayout],
-    claimed: &[&NativeBindingSelection],
-    targets: &[SourceTarget],
-    checked_targets: &[&str],
-) -> Result<Vec<FixedLayoutTargetScope>, Vec<Diagnostic>> {
-    let root_rows: Vec<(&str, symbols::SymbolHandle)> = root_bindings
-        .iter()
-        .map(|binding| (binding.slot.as_str(), binding.implementation_symbol))
-        .collect();
-    let claimed_rows: Vec<_> = claimed
-        .iter()
-        .map(|selection| (selection.target, selection.subject, selection.requirement))
-        .collect();
-    let scopes = collect_layout_target_scopes(
-        &root_rows,
-        provider_selections,
-        chosen_defaults,
-        &claimed_rows,
-        targets,
-        checked_targets,
-        |profile, boundary_schema| {
-            selected_program_entry_schema_symbol(typed, profile, boundary_schema)
-        },
-    )?;
-    Ok(scopes
-        .into_iter()
-        .map(
-            |(target, facts, checks_subject, entry_declarations, provider_declarations)| {
-                FixedLayoutTargetScope {
                     target,
                     facts,
                     checks_subject,

@@ -15,8 +15,6 @@ dependency requests were joined by the coordinator (`source_join`), settles
 filesystem observations and build logs, and assembles `ComputedBuildConfig`.
 */
 
-#[cfg(feature = "legacy-typed-trees")]
-use crate::build_execution::AdmittedBuildProgram;
 use crate::build_execution::{BuildConfig, ComputedBuildConfig, ReturnedBuild};
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
@@ -44,48 +42,6 @@ pub struct PreparedBuildExecution {
 }
 
 impl PreparedBuildExecution {
-    #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
-    #[cfg(feature = "legacy-typed-trees")]
-    pub(crate) fn prepare(
-        admitted: AdmittedBuildProgram,
-        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
-        original_sources: Option<Arc<super::OriginalBuildSources>>,
-        arguments: Arc<[String]>,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let AdmittedBuildProgram {
-            network,
-            programs,
-            prepared,
-            produced,
-            providers,
-            machine,
-            filesystem_scope,
-            evaluation_sponsor,
-            execution_profile,
-            artifact_only: _,
-            default_source,
-            default_sources,
-        } = admitted;
-        let account = begin_invocation_account(&machine.name, evaluation_sponsor)?;
-        Ok(Self {
-            arguments,
-            network,
-            programs,
-            original_sources,
-            execution_purpose,
-            accepted: super::AcceptedBuildOwner::Legacy(prepared),
-            produced,
-            providers: Arc::new(providers),
-            account,
-            machine: super::HostBuildMachine::Legacy(Arc::new(machine)),
-            filesystem_scope,
-            host_issued: false,
-            default_source,
-            default_sources,
-            execution_profile,
-        })
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_side_table(
         invocation: source_compiler::SideTableBuildInvocation,
@@ -145,26 +101,6 @@ impl PreparedBuildExecution {
         }
         self.host_issued = true;
         match (&self.accepted, &self.machine) {
-            #[cfg(feature = "legacy-typed-trees")]
-            (
-                super::AcceptedBuildOwner::Legacy(accepted),
-                super::HostBuildMachine::Legacy(machine),
-            ) => crate::build_execution::TerminalBuildHost::new(
-                self.execution_purpose,
-                Arc::clone(&self.produced),
-                Arc::clone(accepted),
-                Arc::clone(&self.providers),
-                &self.account,
-                Arc::clone(machine),
-                &self.filesystem_scope,
-                Arc::clone(&self.programs),
-                self.network,
-                self.execution_profile,
-                self.default_source,
-                self.default_sources.clone(),
-                self.original_sources.clone(),
-                self.arguments.clone(),
-            ),
             (
                 super::AcceptedBuildOwner::Summary(summary),
                 super::HostBuildMachine::Summary { entry_span, .. },
@@ -185,7 +121,6 @@ impl PreparedBuildExecution {
                 self.original_sources.clone(),
                 self.arguments.clone(),
             ),
-            _ => Err("Build execution owner and machine kind mismatch".into()),
         }
         .map_err(|reason| self.refuse(&reason))
     }
@@ -306,64 +241,8 @@ impl PreparedBuildExecution {
             native_binding_evaluation,
             ..Default::default()
         };
-        let (accepted_build_bodies, selected_build_declaration, callable_identity) = match (
-            &self.accepted,
-            &self.machine,
-        ) {
-            #[cfg(feature = "legacy-typed-trees")]
-            (
-                super::AcceptedBuildOwner::Legacy(accepted),
-                super::HostBuildMachine::Legacy(machine),
-            ) => {
-                let activation =
-                    source_compiler::representations::source_symbols::retain_declaration(
-                        &accepted.source().symbols,
-                        machine.symbol,
-                    )
-                    .map_err(|reason| self.refuse(reason))?;
-                // Keep the authored source coordinate from the judgment itself. A
-                // later acquisition can qualify its owner and allocate new symbols.
-                let source = accepted.source();
-                let bodies = collect_accepted_build_bodies(
-                        &activation,
-                        accepted
-                            .closure()
-                            .elaboration()
-                            .machines
-                            .iter()
-                            .filter_map(|(body, &symbol)| {
-                                let machine = source.machine(symbol)?;
-                                let is_instantiated = !source
-                                    .machine_instantiation(symbol)
-                                    .is_ok_and(|application| application.is_none());
-                                let declaration =
-                                    source_compiler::representations::source_symbols::retain_declaration(
-                                        &source.symbols,
-                                        symbol,
-                                    )
-                                    .ok()?;
-                                Some((
-                                    body,
-                                    machine.is_public,
-                                    machine.supplies_checked_body(),
-                                    is_instantiated,
-                                    declaration,
-                                ))
-                            }),
-                    );
-                let selected_declaration =
-                    source_admission::RetainedDeclaration::from_retained_parts(
-                        activation.source().clone(),
-                        activation.span(),
-                        activation.kind(),
-                    )
-                    .map_err(|reason| self.refuse(reason))?;
-                (
-                    bodies,
-                    selected_declaration,
-                    machine.normalized_callable_identity.clone(),
-                )
-            }
+        let (selected_build_declaration, callable_identity) = match (&self.accepted, &self.machine)
+        {
             (
                 super::AcceptedBuildOwner::Summary(summary),
                 super::HostBuildMachine::Summary {
@@ -396,12 +275,7 @@ impl PreparedBuildExecution {
                     .and_then(|decl| module.identities.text(decl.callable))
                     .map(str::to_owned)
                     .unwrap_or_else(|| name.clone());
-                let bodies =
-                    collect_accepted_build_bodies(&selected_declaration, std::iter::empty());
-                (bodies, selected_declaration, callable_identity)
-            }
-            _ => {
-                return Err(self.refuse("Build execution owner and machine kind mismatch"));
+                (selected_declaration, callable_identity)
             }
         };
         validate_native_exports(declaration.as_ref(), &completed.native_exports)
@@ -409,7 +283,6 @@ impl PreparedBuildExecution {
         Ok(ComputedBuildConfig {
             dependency_preparations: preparations,
             accepted_builds: vec![self.produced.retain_code()],
-            accepted_build_bodies,
             config,
             root_binding_requests: completed.root_bindings,
             declared_product_selections: completed.declared_product_selections,
@@ -554,6 +427,7 @@ fn export_pe_ordinal(locator: &semantic_vocabulary::ForeignExportCandidate) -> O
     }
 }
 
+#[cfg(test)]
 fn collect_accepted_build_bodies(
     activation: &source_admission::RetainedDeclaration,
     candidates: impl IntoIterator<

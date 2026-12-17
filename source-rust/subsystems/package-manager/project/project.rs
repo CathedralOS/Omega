@@ -10,8 +10,6 @@ mod validation;
 mod workspace_check;
 pub use bundled_store::clear_in_process_bundled_records;
 pub use workspace_check::{CheckSubject, discover_check_root, open_check_subjects};
-#[cfg(all(test, unix, feature = "legacy-typed-trees"))]
-mod workspace_tests;
 
 use crate::resolution::source::{
     AcquiredBuildSource, AcquiredWorkspaceBuild, BuildSourceAcquisition, BuildSourceAcquisitions,

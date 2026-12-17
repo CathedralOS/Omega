@@ -26,12 +26,13 @@ const REPRESENTATIONS: [&str; 2] = [
     "source-rust/subsystems/compiler/psi-to-code/representations",
 ];
 
-const RETIRED: [&str; 5] = [
+const RETIRED: [&str; 6] = [
     "source-rust/subsystems/compiler/psi-to-code/saved-inputs",
     "omega-rust/omega/compilation/pipeline/07_native-layout",
     "omega-rust/omega/compilation/backend",
     "omega-rust/omega/compilation/realization",
     "omega-rust/omega/foundation",
+    "source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type",
 ];
 pub(super) const TEXT_READER: &str = "source-rust/subsystems/compiler/source-to-psi/source-syntax";
 
@@ -456,6 +457,7 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
             ));
         }
     }
+    check_retired_cloned_asts(Path::new(&metadata.workspace_root), metadata, &mut errors);
     let readers = native_stages::scoped_readers();
     for start in names.keys() {
         let phase = stage(start);
@@ -534,6 +536,53 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
         }
     }
     Ok(errors)
+}
+
+const RETIRED_CLONED_AST_PATHS: [&str; 1] =
+    ["source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type"];
+
+const RETIRED_CLONED_AST_DEFINITIONS: [(&str, &str); 3] = [
+    (
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol_resolved_trees.rs",
+        "struct SymbolResolvedTrees",
+    ),
+    (
+        "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/typed_trees.rs",
+        "struct TypedTrees",
+    ),
+    (
+        "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/lib.rs",
+        "struct PreparedTypedTrees",
+    ),
+];
+
+fn check_retired_cloned_asts(root: &Path, metadata: &Metadata, errors: &mut Vec<String>) {
+    for relative in RETIRED_CLONED_AST_PATHS {
+        if root.join(relative).exists() {
+            errors.push(format!(
+                "retired cloned-AST path must stay deleted: {relative}"
+            ));
+        }
+    }
+    for (relative, marker) in RETIRED_CLONED_AST_DEFINITIONS {
+        if let Ok(source) = std::fs::read_to_string(root.join(relative))
+            && source.contains(marker)
+        {
+            errors.push(format!(
+                "retired cloned-AST representation `{marker}` is forbidden in {relative}; use additive side tables over frozen SyntaxTrees"
+            ));
+        }
+    }
+    for package in &metadata.packages {
+        if std::fs::read_to_string(&package.manifest_path)
+            .is_ok_and(|manifest| manifest.contains("legacy-typed-trees"))
+        {
+            errors.push(format!(
+                "retired feature `legacy-typed-trees` is forbidden in package {}",
+                package.name
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

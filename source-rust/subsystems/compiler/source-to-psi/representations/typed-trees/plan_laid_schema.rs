@@ -89,3 +89,40 @@ pub enum PlanLaidSchemaFieldKind {
     Nested,
     Repeated,
 }
+
+/// The selected geometry for an exact policy application and target. Consumers
+/// that use record offsets must establish that the plan represents a record.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub enum FixedStoragePlan {
+    Record(layout_plans::LayoutPlanReport),
+    Tagged(layout_plans::tagged::TaggedSumLayout),
+    Overlay {
+        record: layout_plans::LayoutPlanReport,
+        /// (schema field key, group) in the supplying schema's field order.
+        members: Vec<(u64, u64)>,
+    },
+}
+
+impl FixedStoragePlan {
+    pub fn record(&self) -> Result<&layout_plans::LayoutPlanReport, &'static str> {
+        match self {
+            Self::Record(record) => Ok(record),
+            Self::Overlay { .. } => Err("operation requires disjoint record storage"),
+            Self::Tagged(_) => {
+                Err("operation requires a record layout, but the plan describes a tagged sum")
+            }
+        }
+    }
+
+    pub fn extent(&self) -> Option<layout_plans::StorageGeometry> {
+        match self {
+            Self::Record(record) | Self::Overlay { record, .. } => {
+                Some(layout_plans::StorageGeometry {
+                    byte_size: record.size?,
+                    byte_alignment: record.align,
+                })
+            }
+            Self::Tagged(sum) => Some(sum.storage),
+        }
+    }
+}

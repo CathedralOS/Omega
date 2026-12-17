@@ -10,7 +10,6 @@ operation as the corresponding policy-qualified operands. domains.md,
 "Operands", applies that selection in code, requires and ensures alike.
 */
 
-use crate::source_state::expression::BinaryOperator;
 use numerics::arithmetic::ArithmeticDomain;
 use semantic_vocabulary::{IntegerType, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::OperationKind;
@@ -34,34 +33,6 @@ pub(crate) fn suffix(written: ArithmeticDomain) -> Suffix {
         ArithmeticDomain::Wrapping => Suffix::Total(Policy::Wrapping),
         ArithmeticDomain::Saturating => Suffix::Total(Policy::Saturating),
         ArithmeticDomain::Trapping => Suffix::Trapping,
-    }
-}
-
-/// The operation a suffix may be written on: arithmetic and the two shifts.
-/// A comparison, a logical or a bitwise operator has no policy form.
-pub(crate) fn suffixed(operator: BinaryOperator) -> Result<Strict, &'static str> {
-    match operator {
-        BinaryOperator::Add => Ok(Strict::Add),
-        BinaryOperator::Subtract => Ok(Strict::Subtract),
-        BinaryOperator::Multiply => Ok(Strict::Multiply),
-        BinaryOperator::Divide => Ok(Strict::Divide),
-        BinaryOperator::Modulo => Ok(Strict::Remainder),
-        BinaryOperator::ShiftLeft => Ok(Strict::ShiftLeft),
-        BinaryOperator::ShiftRight => Ok(Strict::ShiftRight),
-        BinaryOperator::And
-        | BinaryOperator::Or
-        | BinaryOperator::BitwiseAnd
-        | BinaryOperator::BitwiseOr
-        | BinaryOperator::BitwiseXor
-        | BinaryOperator::Equal
-        | BinaryOperator::NotEqual
-        | BinaryOperator::Less
-        | BinaryOperator::LessOrEqual
-        | BinaryOperator::Greater
-        | BinaryOperator::GreaterOrEqual
-        | BinaryOperator::CaseMembership => {
-            Err("policy suffix on an operator that is neither arithmetic nor a shift")
-        }
     }
 }
 

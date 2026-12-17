@@ -4,25 +4,13 @@
 //! - [`demand`]: target provider demand publication.
 //! - [`package_review`]: package-review numeric-requirement publication.
 
-#[cfg(feature = "legacy-typed-trees")]
-mod demand;
-#[cfg(feature = "legacy-typed-trees")]
-mod package_review;
-#[cfg(all(test, feature = "legacy-typed-trees"))]
-mod tests;
 mod validation;
 
 use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
-#[cfg(feature = "legacy-typed-trees")]
-pub use demand::SourceProviderFacts;
 use diagnostics::Diagnostic;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection, TargetProviderDefaults};
-#[cfg(feature = "legacy-typed-trees")]
-use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
-#[cfg(feature = "legacy-typed-trees")]
-use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequirements};
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
 pub use validation::{SideTableMachineProvenance, SideTableTargetSupplyContext};
@@ -31,25 +19,6 @@ use validation::{
     unplanned_boundary, unplanned_demands,
 };
 pub(crate) use validation::{generated_accessor_boundaries, is_direct_compiler_primitive};
-
-#[cfg(feature = "legacy-typed-trees")]
-impl crate::AcceptedTerminalSource {
-    /// Completes logical body discovery without checking calling policies or
-    /// native ABI plans.
-    pub fn close_logical_provider_reach(
-        &self,
-        target: &str,
-        entry: Option<MachineId>,
-        selected_requirements: &[BoundaryMachineId],
-    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-        psi_provider_selections::logical_reach::close_providers(
-            self.module(),
-            target,
-            entry,
-            selected_requirements,
-        )
-    }
-}
 
 /// Precedence of supplies: Build selection > target-keyed native binding >
 /// target package default.

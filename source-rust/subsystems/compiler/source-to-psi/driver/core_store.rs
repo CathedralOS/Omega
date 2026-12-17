@@ -3,8 +3,6 @@
 
 use std::sync::OnceLock;
 
-pub const CORE_VOCABULARY_VERSION: u64 = 1;
-
 pub trait CoreArtifactBackend: Send + Sync {
     fn compiler_binary_identity(&self) -> &str;
     fn toolchain_identity(&self) -> Option<String>;

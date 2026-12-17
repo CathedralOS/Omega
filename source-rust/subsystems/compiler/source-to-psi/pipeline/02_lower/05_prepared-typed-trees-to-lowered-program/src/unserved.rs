@@ -5,17 +5,6 @@ use semantic_vocabulary::MachineId;
 use symbols::SymbolHandle;
 use terminal_check_tables::{Construct, Refusal, RefusalReason};
 
-/// A polymorphic callback supplied to a closed specialization, deferred to its
-/// own rigid witness form so type-parameter storage stays out of closed
-/// executable closures.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct CallbackWitness {
-    pub parameter: SymbolHandle,
-    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
-    pub lexical_owner: SymbolHandle,
-    pub requirement_target: Option<SymbolHandle>,
-}
-
 /// What the subset does not serve, named for the refusal. Closed: a new
 /// refusal names one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -927,12 +927,6 @@ impl Lowering<'_> {
                         descriptor: *descriptor,
                     },
                 )?;
-                if let Some((owner, crate::source_state::SourceNode::Expression(node))) =
-                    source.node()
-                {
-                    self.source_constructions
-                        .push((self.id, operation, owner, node));
-                }
                 Ok(Reached::Value(value))
             }
             ExpressionKind::Slot(slot) => {

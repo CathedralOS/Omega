@@ -1,12 +1,10 @@
 //! A stored machine keeps its public contract independently of its selected code.
 //! The reader registers only contracts and selections the program actually names;
-//! lowering copies these rows into the module without rediscovering declarations.
+//! lowering copies these rows into the module without rediscovering _declarations.
 
-pub(crate) mod formations;
 pub(crate) mod headers;
 pub(crate) mod static_contracts;
 
-use crate::source_state::callable_values::RuntimeCallableContractHandle;
 use arena::IdTable;
 use semantic_vocabulary::{
     CallableContractId, ContractId, MachineDescriptorId, MachineId, ObligationId,
@@ -29,14 +27,10 @@ pub(crate) struct CallableNamespace {
     descriptor_slots: Vec<Option<MachineDescriptorId>>,
     descriptor_machines: arena::IdSet<MachineId>,
     pub envelopes: IdTable<MachineId, Option<crate::publication::reach::SourceEnvelope>>,
-    sources: Vec<Option<(RuntimeCallableContractHandle, CallableContractId)>>,
-    contract_sources: Vec<Option<RuntimeCallableContractHandle>>,
-    pub resolving: Vec<RuntimeCallableContractHandle>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct CallableContract {
-    pub lifetimes: Vec<crate::source_state::type_identity::LifetimeParameterIdentity>,
     pub identity: String,
     pub requirement: Option<String>,
     pub signature: Signature,
@@ -173,53 +167,6 @@ impl CallableNamespace {
 
     /// A source coordinate is useful only with the exact generation it names.
     /// Different source rows may share the same normalized contract identity.
-    pub fn source_contract(
-        &self,
-        source: RuntimeCallableContractHandle,
-    ) -> Result<Option<CallableContractId>, &'static str> {
-        match self.sources.get(source.arena_index() as usize) {
-            Some(Some((retained, contract))) if *retained == source => Ok(Some(*contract)),
-            Some(Some(_)) => Err("callable type names a stale signature generation"),
-            Some(None) | None => Ok(None),
-        }
-    }
-
-    pub fn source_for_contract(
-        &self,
-        contract: CallableContractId,
-    ) -> Option<RuntimeCallableContractHandle> {
-        let ordinal = usize::try_from(contract.get() - 1).ok()?;
-        self.contract_sources.get(ordinal).copied().flatten()
-    }
-
-    pub fn bind_source(
-        &mut self,
-        source: RuntimeCallableContractHandle,
-        contract: CallableContractId,
-    ) -> Result<(), &'static str> {
-        let ordinal = source.arena_index() as usize;
-        if self.sources.len() <= ordinal {
-            self.sources.resize(ordinal + 1, None);
-        }
-        match self.sources[ordinal] {
-            Some((retained, previous)) if retained != source || previous != contract => {
-                Err("callable type changes its retained contract association")
-            }
-            _ => {
-                self.sources[ordinal] = Some((source, contract));
-                if let Ok(contract_ordinal) = usize::try_from(contract.get() - 1) {
-                    if self.contract_sources.len() <= contract_ordinal {
-                        self.contract_sources.resize(contract_ordinal + 1, None);
-                    }
-                    let slot = &mut self.contract_sources[contract_ordinal];
-                    if slot.is_none_or(|prev| source.arena_index() < prev.arena_index()) {
-                        *slot = Some(source);
-                    }
-                }
-                Ok(())
-            }
-        }
-    }
 
     /// Copy the reader's contracts into the module using the ordinary
     /// signature lowering. The rows only name obligations here; the checker
@@ -235,7 +182,7 @@ impl CallableNamespace {
         services: &crate::publication::reach::ServiceMap,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
-        declarations: Option<&crate::read::Program<'_>>,
+        _declarations: Option<()>,
     ) -> Checked<()> {
         let foreign = |reason: &str| crate::publication::identity(context, reason);
         let refuse = |reason: &str| Refusal {
@@ -285,67 +232,58 @@ impl CallableNamespace {
                 qualifications,
             )?;
             let mut proof = header.proof;
-            proof.result_lifetimes = Some(if let Some(reader) = declarations {
-                reader
-                    .declared_result_lifetimes(
-                        context,
-                        &contract.signature,
-                        &module.types.structural_types,
-                    )
-                    .map_err(refuse)?
-                    .ok_or_else(|| {
-                        refuse("callable result lifetimes have an unresolved frontier")
-                    })?
-            } else if let Some((_, lanes)) = self
-                .stored_result_sources
-                .iter()
-                .find(|(known, _)| *known == id)
-            {
-                let result = header
-                    .result
-                    .structural()
-                    .ok_or_else(|| refuse("expected a structural callable result"))?;
-                let leaves = |root, multiplicity| {
-                    terminal_semantics::borrowed_result_leaves(
-                        module.types.structural_types.iter(),
-                        root,
-                        multiplicity,
-                        usize::MAX,
-                    )
-                    .map_err(refuse)
-                };
-                let results: Vec<_> = leaves(result.structural_type, result.multiplicity)?
-                    .into_iter()
-                    .map(|leaf| leaf.path)
-                    .collect();
-                let mut inputs = Vec::new();
-                for &argument_index in lanes {
-                    let input = header
-                        .structural_parameters
-                        .get(argument_index as usize)
-                        .ok_or_else(|| refuse("callable lifetime argument out of range"))?;
-                    for leaf in leaves(input.structural_type, input.multiplicity)? {
-                        inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
-                            argument_index,
-                            path: leaf.path,
-                            access: leaf.access,
-                        });
+            proof.result_lifetimes = Some(
+                if let Some((_, lanes)) = self
+                    .stored_result_sources
+                    .iter()
+                    .find(|(known, _)| *known == id)
+                {
+                    let result = header
+                        .result
+                        .structural()
+                        .ok_or_else(|| refuse("expected a structural callable result"))?;
+                    let leaves = |root, multiplicity| {
+                        terminal_semantics::borrowed_result_leaves(
+                            module.types.structural_types.iter(),
+                            root,
+                            multiplicity,
+                            usize::MAX,
+                        )
+                        .map_err(refuse)
+                    };
+                    let results: Vec<_> = leaves(result.structural_type, result.multiplicity)?
+                        .into_iter()
+                        .map(|leaf| leaf.path)
+                        .collect();
+                    let mut inputs = Vec::new();
+                    for &argument_index in lanes {
+                        let input = header
+                            .structural_parameters
+                            .get(argument_index as usize)
+                            .ok_or_else(|| refuse("callable lifetime argument out of range"))?;
+                        for leaf in leaves(input.structural_type, input.multiplicity)? {
+                            inputs.push(terminal_psi::BoundaryLifetimeDependency::Stored {
+                                argument_index,
+                                path: leaf.path,
+                                access: leaf.access,
+                            });
+                        }
                     }
-                }
-                inputs.sort_unstable();
-                inputs.dedup();
-                if results.is_empty() {
+                    inputs.sort_unstable();
+                    inputs.dedup();
+                    if results.is_empty() {
+                        Vec::new()
+                    } else if inputs.is_empty() {
+                        return Err(refuse("callable borrow has no input lifetime"));
+                    } else {
+                        vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
+                    }
+                } else if (&[] as &[()]).is_empty() {
                     Vec::new()
-                } else if inputs.is_empty() {
-                    return Err(refuse("callable borrow has no input lifetime"));
                 } else {
-                    vec![terminal_psi::DeclaredResultLifetime { inputs, results }]
-                }
-            } else if contract.lifetimes.is_empty() {
-                Vec::new()
-            } else {
-                return Err(foreign("callable result lifetimes have no prepared source"));
-            });
+                    return Err(foreign("callable result lifetimes have no prepared source"));
+                },
+            );
             proof.id = machine_count
                 .checked_add(id.get())
                 .and_then(ContractId::new)
@@ -577,30 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn source_for_contract_retains_smallest_arena_index_in_constant_time() {
-        let mut namespace = CallableNamespace::default();
-        let contract = CallableContractId::new(2).expect("2 is nonzero");
-        let high = RuntimeCallableContractHandle::from_parts(5, 1);
-        let low = RuntimeCallableContractHandle::from_parts(2, 3);
-        let mid = RuntimeCallableContractHandle::from_parts(4, 2);
-
-        namespace.bind_source(high, contract).expect("bind high");
-        assert_eq!(namespace.source_for_contract(contract), Some(high));
-
-        namespace.bind_source(low, contract).expect("bind low");
-        assert_eq!(namespace.source_for_contract(contract), Some(low));
-
-        namespace.bind_source(mid, contract).expect("bind mid");
-        assert_eq!(namespace.source_for_contract(contract), Some(low));
-
-        assert_eq!(namespace.source_contract(low), Ok(Some(contract)));
-        assert!(
-            namespace
-                .source_contract(RuntimeCallableContractHandle::from_parts(2, 4))
-                .is_err()
-        );
-    }
-
     #[test]
     fn record_selection_deduplicates_across_inline_to_open_addressed_promotion() {
         let mut namespace = CallableNamespace::default();

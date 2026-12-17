@@ -1,5 +1,6 @@
 //! Prepare the registered products and their destinations before invoking the first guest.
 //! Execution consumes the same checked product used to report its bindings.
+#![allow(unreachable_code)]
 use super::observation::{EngineError, EngineRun};
 use super::{
     Artifact, CompileRequest, Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program,
@@ -424,10 +425,8 @@ impl PlannedTest {
                     super::standard_input(&valid_roots[0].inputs, target).is_some(),
                     valid_roots[0].inputs.private_filesystem,
                 ));
+            #[allow(unused_variables)]
             let t_src = Instant::now();
-            #[cfg(feature = "legacy-typed-trees")]
-            let compiled = suite.compile_cohort(&valid_roots)?;
-            #[cfg(not(feature = "legacy-typed-trees"))]
             let compiled: source_compiler::registered_tests::CohortPsiPublication = {
                 let _ = valid_roots;
                 return Err(vec![Diagnostic::error(
@@ -622,7 +621,7 @@ impl PlannedTest {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_single(
         stage: &ProductStage<'_>,
-        suite: &RegisteredTests<'_>,
+        #[allow(unused_variables)] suite: &RegisteredTests<'_>,
         roster_index: usize,
         root: TestRoot,
         target: TargetProfile,
@@ -663,12 +662,6 @@ impl PlannedTest {
                         super::standard_input(&root.inputs, target).is_some(),
                         root.inputs.private_filesystem,
                     ));
-                #[cfg(feature = "legacy-typed-trees")]
-                let publication = suite.compile(&root).map_err(|mut errors| {
-                    stage.product.attribute_diagnostics(&mut errors);
-                    errors
-                })?;
-                #[cfg(not(feature = "legacy-typed-trees"))]
                 let publication: source_compiler::PublishedTargetProgram = {
                     let _ = root;
                     return Err(vec![Diagnostic::error(

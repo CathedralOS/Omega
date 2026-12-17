@@ -11,9 +11,6 @@ path = "lowered_source_publication.rs"
 # lowered program. These records name typed trees, so the lowered-form checker
 # must never link this crate: it reads only `terminal-check-tables`.
 [dependencies]
-prepared-source = { path = "../prepared-source", optional = true }
-typed-trees = { path = "../typed-trees", optional = true }
-source-declarations = { path = "../symbol-resolved-trees/declarations", optional = true }
 terminal-check-tables = { path = "../lowered-program" }
 source-provenance = { path = "../../../foundation/source-provenance" }
 arena = { path = "../../../../../foundation/arena" }
@@ -27,5 +24,3 @@ terminal-codec = { path = "../../../psi/artifact/codec" }
 terminal-psi = { path = "../../../psi" }
 
 [features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = ["dep:prepared-source", "dep:source-declarations", "dep:typed-trees"]

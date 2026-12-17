@@ -15,8 +15,5 @@ diagnostics = { path = "../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 symbols = { path = "../../../foundation/declaration-identity" }
 terminal-work = { path = "../../../psi/semantics/work" }
-typed-trees = { path = "../typed-trees", optional = true }
 
 [features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = ["dep:typed-trees", "published-source-invocation/legacy-typed-trees"]

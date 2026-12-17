@@ -11,8 +11,5 @@ path = "invocation.rs"
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 symbols = { path = "../../../foundation/declaration-identity" }
 terminal-codec = { path = "../../../psi/artifact/codec" }
-typed-trees = { path = "../typed-trees", optional = true }
 
 [features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = ["dep:typed-trees"]

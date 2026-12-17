@@ -255,7 +255,7 @@ pub(crate) fn declare<'a, 'b>(
     bodies: &'b IdTable<MachineId, Body>,
     signatures: impl Iterator<Item = &'b Signature>,
     byte_domains: &[crate::body::SourceByteDomain],
-    typed_source: Option<&crate::source_state::TypedTrees>,
+    _typed_source: Option<()>,
     mut identities: TerminalIdentityTableBuilder,
 ) -> Checked<Declared<'a>> {
     let mut field_identities = IdTable::default();
@@ -658,116 +658,13 @@ pub(crate) fn declare<'a, 'b>(
     let mut structural_domains = Vec::<StructuralDomainDeclaration>::new();
     let mut domain_bindings = Vec::new();
     let mut semantic_domains = Vec::<(TerminalIdentityIndex, DomainSemanticId)>::new();
-    for source in byte_domains {
-        let unavailable = |reason| foreign_identity(entry, reason);
-        let typed =
-            typed_source.ok_or_else(|| unavailable("byte domain has no retained source owner"))?;
-        let definition = typed
-            .domain_definition_for_instance(source.source.declaration, source.source.identity)
-            .ok_or_else(|| unavailable("byte domain lost its exact theory"))?;
-        if crate::source_state::byte_predicates::byte_slice_domain_predicate(typed, definition)
-            .map(|(_, predicate)| predicate)
-            != Some(source.predicate)
-            || !terminal_semantics::byte_predicate_carrier(structural_types.iter(), source.carrier)
-        {
-            return Err(unavailable(
-                "byte domain does not match its source predicate and carrier",
-            ));
-        }
-        if domain_bindings
-            .iter()
-            .any(|(owner, carrier, _)| *owner == source.source && *carrier == source.carrier)
-        {
-            return Err(unavailable(
-                "byte domain repeats its source and carrier declaration",
-            ));
-        }
-        let sources = typed
-            .symbols
-            .toolchain_source_identities()
-            .or_else(|error| {
-                if identities.is_invocation_scoped() {
-                    Ok(&[][..])
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(|detail| {
-                foreign_identity(entry, format!("byte domain source identity: {detail}"))
-            })?;
-        let declaration =
-            crate::qualifications::domain_identity(typed, sources, source.source, &mut identities)
-                .map_err(unavailable)?;
-        let semantic_domain = match semantic_domains
-            .iter()
-            .find(|(known, _)| *known == declaration)
-        {
-            Some((_, id)) => *id,
-            None => {
-                let id = u64::try_from(semantic_domains.len())
-                    .ok()
-                    .and_then(|count| count.checked_add(1))
-                    .and_then(DomainSemanticId::new)
-                    .ok_or_else(|| unavailable("semantic byte domain identity overflow"))?;
-                semantic_domains.push((declaration, id));
-                id
-            }
-        };
-        let carrier = structural_types
-            .iter()
-            .find(|row| row.id == source.carrier)
-            .ok_or_else(|| unavailable("byte domain lost its carrier declaration"))?;
-        let identity = byte_domain_identity(&mut identities, declaration, carrier.identity)
-            .map_err(unavailable)?;
-        if structural_domains
-            .iter()
-            .any(|row| row.identity == identity)
-        {
-            return Err(unavailable(
-                "byte domains have competing qualified identities",
-            ));
-        }
-        let id = u64::try_from(structural_domains.len())
-            .ok()
-            .and_then(|count| count.checked_add(1))
-            .and_then(StructuralDomainId::new)
-            .ok_or_else(|| unavailable("structural byte domain identity overflow"))?;
-        let subject = PlaceId::new(1).expect("1 is nonzero");
-        let subject_owner = typed
-            .closed_data_definition(definition.target_type)
-            .map_or(definition.symbol, |subject| subject.symbol);
-        let subject_identity = crate::source_state::reflection::construction::schema_type_identity(
-            typed,
-            definition.target_type,
-            subject_owner,
-        )
-        .map_err(|_| unavailable("byte domain lost its exact selected subject application"))?;
-        structural_domains.push(StructuralDomainDeclaration {
-            subject_identity: identities.intern(&subject_identity),
-            // The access-plan publisher binds saved rules after callable declarations exist.
-            access_policy: None,
-            required_memberships: Some(Vec::new()),
-            complete_predicate_theory: true,
-            predicate: Some(StructuralDomainPredicate {
-                subject,
-                proposition: semantic_vocabulary::Proposition::Equal(
-                    semantic_vocabulary::ScalarTerm::ByteSequencePredicate {
-                        predicate: source.predicate,
-                        root: subject,
-                        path: Vec::new(),
-                    },
-                    semantic_vocabulary::ScalarTerm::Boolean(true),
-                ),
-            }),
-            id,
-            semantic_domain,
-            identity,
-            carrier: source.carrier,
-            content_projection: None,
-            byte_predicate: Some(source.predicate),
-            establishment_routes: None,
-        });
-        domain_bindings.push((source.source, source.carrier, id));
+    let _ = &mut domain_bindings;
+    let _ = &mut semantic_domains;
+    if !byte_domains.is_empty() {
+        return Err(foreign_identity(
+            entry,
+            "byte domain has no retained source owner",
+        ));
     }
     // Pick one canonical plain primitive type per scalar so references to
     // scalar fields capture existing field storage instead of creating new types.

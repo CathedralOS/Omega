@@ -1,25 +1,13 @@
 //! Join each accepted service ID to its receiver application and checked source declaration.
-#[cfg(feature = "legacy-typed-trees")]
-use super::super::declarations::nominal_identity;
 use super::super::declarations::unavailable;
-#[cfg(feature = "legacy-typed-trees")]
-use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
-#[cfg(feature = "legacy-typed-trees")]
-use review_evidence::record::PackageReviewSynchronousInvocation;
 use review_evidence::record::{PackageReviewServiceIdentity, PackageReviewTypeIdentity};
 use semantic_vocabulary::ServiceId;
-#[cfg(feature = "legacy-typed-trees")]
-use source_compiler::representations::source_state::signature::StateSignature;
-#[cfg(feature = "legacy-typed-trees")]
-use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
 use terminal_psi::TerminalModule;
 
 #[derive(Clone)]
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct ReviewedService {
     pub id: ServiceId,
-    pub owner: symbols::SymbolHandle,
     pub identity: PackageReviewServiceIdentity,
 }
 
@@ -28,7 +16,6 @@ pub(in crate::planning::package_review) struct ReviewedService {
 #[derive(Clone)]
 pub struct ReviewedServiceDeclaration {
     pub exact_identity: String,
-    pub owner: symbols::SymbolHandle,
     pub nominal: review_evidence::record::PackageReviewNominalIdentity,
     pub is_applied: bool,
 }
@@ -96,7 +83,6 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
             let owner = &declarations[owner_index];
             Ok(ReviewedService {
                 id: service.id,
-                owner: owner.owner,
                 identity: PackageReviewServiceIdentity {
                     declaration: owner.nominal.clone(),
                     application: owner.is_applied.then(|| PackageReviewTypeIdentity {
@@ -106,40 +92,6 @@ pub(in crate::planning::package_review) fn identities_from_declarations(
             })
         })
         .collect()
-}
-
-/// Every published service carries its receiver application and the exact owning
-/// declaration in the Terminal module. Join the latter to the checked source.
-#[cfg(feature = "legacy-typed-trees")]
-pub(in crate::planning::package_review) fn identities(
-    source: &source_compiler::representations::source_state::TypedTrees,
-    module: &TerminalModule,
-    exact_sources: &[(source_text::SourceId, [u8; 32])],
-    purpose: source_provenance::DependencyScope,
-) -> Result<Vec<ReviewedService>, Vec<Diagnostic>> {
-    use source_compiler::representations::source_state::service_declarations::exact_identity;
-    if module.interfaces.services.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut declarations: Vec<ReviewedServiceDeclaration> = Vec::new();
-    for slot in source.traits().iter().filter(|slot| {
-        slot.is_boundary
-            && source
-                .symbols
-                .symbol_is_in_dependency_scope(slot.symbol, purpose)
-    }) {
-        if let Ok(id) = exact_identity(source, slot.symbol, exact_sources) {
-            let nominal = nominal_identity(source, exact_sources, slot.symbol)?;
-            declarations.push(ReviewedServiceDeclaration {
-                exact_identity: id,
-                owner: slot.symbol,
-                nominal,
-                is_applied: !slot.type_parameters.is_empty()
-                    || !slot.lifetime_parameters.is_empty(),
-            });
-        }
-    }
-    identities_from_declarations(&declarations, module)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,197 +178,6 @@ fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T>
     match lookup_declaration_by_key(entries, key) {
         DeclarationLookup::Unique(value) => Some(value),
         DeclarationLookup::Missing | DeclarationLookup::Duplicate => None,
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub(in crate::planning::package_review) fn reviewed_services(
-    identities: &[ReviewedService],
-    row: &[ServiceId],
-) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
-    let mut projected = row
-        .iter()
-        .map(|service| reviewed_service(identities, *service))
-        .collect::<Result<Vec<_>, _>>()?;
-    if projected.len() > 1 {
-        projected.sort();
-        projected.dedup();
-    }
-    Ok(projected)
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-pub(in crate::planning::package_review) fn reviewed_service(
-    identities: &[ReviewedService],
-    service: ServiceId,
-) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-    let index = lookup_sorted_by_key(identities, &service, |row| row.id)
-        .map_err(|_| unavailable("a service without its original applied declaration"))?;
-    Ok(identities[index].identity.clone())
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl<'a> PolicySource<'a> {
-    pub(in crate::planning::package_review) fn signature_service_reach(
-        &self,
-        signature: &StateSignature,
-        receiver: Option<&AppliedTraitScope<'a>>,
-    ) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
-        let source = self.typed();
-        let mut reach = Vec::new();
-        for &id in source
-            .service_reach_rows
-            .services(signature.service_reach_row)
-        {
-            let mut members = Vec::new();
-            source
-                .service_effect_scope(id, receiver)
-                .map_err(unavailable)?
-                .try_visit(source, &mut |scope| {
-                    if scope.declaration.is_boundary {
-                        members.push(scope.clone());
-                    }
-                    Ok(())
-                })
-                .map_err(unavailable)?;
-            for member in members {
-                reach.push(self.effect_identity(&member)?);
-            }
-        }
-        if reach.len() > 1 {
-            reach.sort_unstable();
-            reach.dedup();
-        }
-        Ok(reach)
-    }
-
-    pub(in crate::planning::package_review) fn signature_invocations(
-        &self,
-        signature: &StateSignature,
-        receiver: Option<&AppliedTraitScope<'a>>,
-    ) -> Result<Vec<PackageReviewSynchronousInvocation>, Vec<Diagnostic>> {
-        use source_compiler::representations::source_state::invocations::{self, InvocationTarget};
-        let source = self.typed();
-        let mut synchronous = invocations::declared_signature_invocations(source, signature)
-            .map_err(unavailable)?
-            .into_iter()
-            .map(|target| match target {
-                InvocationTarget::Parameter(position) => {
-                    Ok(PackageReviewSynchronousInvocation::Parameter(position))
-                }
-                InvocationTarget::Service(service) => self
-                    .unapplied_service(service)
-                    .map(PackageReviewSynchronousInvocation::Service),
-                InvocationTarget::AppliedService(id) => source
-                    .service_effect_scope(id, receiver)
-                    .map_err(unavailable)
-                    .and_then(|scope| self.effect_identity(&scope))
-                    .map(PackageReviewSynchronousInvocation::Service),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if synchronous.len() > 1 {
-            synchronous.sort_unstable();
-            synchronous.dedup();
-        }
-        Ok(synchronous)
-    }
-
-    /// A bare service reference carries no authority over other applications.
-    pub(in crate::planning::package_review) fn unapplied_service(
-        &self,
-        symbol: symbols::SymbolHandle,
-    ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-        let slot = self
-            .typed()
-            .trait_definition_by_symbol(symbol)
-            .filter(|slot| {
-                slot.is_boundary
-                    && slot.type_parameters.is_empty()
-                    && slot.lifetime_parameters.is_empty()
-            })
-            .ok_or_else(|| {
-                unavailable("a boundary service's required static and lifetime application")
-            })?;
-        Ok(self.nominal(slot.symbol)?.into())
-    }
-    pub(in crate::planning::package_review) fn reviewed_requirement_service(
-        &self,
-        service: &source_compiler::publication::RequirementService,
-    ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-        Ok(PackageReviewServiceIdentity {
-            declaration: self.nominal(service.declaration)?,
-            application: service
-                .application
-                .as_ref()
-                .map(|canonical| PackageReviewTypeIdentity {
-                    canonical: canonical.clone(),
-                }),
-        })
-    }
-    pub(in crate::planning::package_review) fn effect_identity(
-        &self,
-        scope: &source_compiler::representations::source_state::trait_definition::AppliedTraitScope<
-            '_,
-        >,
-    ) -> Result<PackageReviewServiceIdentity, Vec<Diagnostic>> {
-        let declaration = self.nominal(scope.declaration.symbol)?;
-        if scope.declaration.type_parameters.is_empty()
-            && scope.declaration.lifetime_parameters.is_empty()
-        {
-            return Ok(declaration.into());
-        }
-        let canonical = scope
-            .portable_application_identity(self.typed())
-            .and_then(|identity| self.typed().type_identity_text(identity))
-            .ok_or_else(|| unavailable("a service's normalized static and lifetime inputs"))?;
-        Ok(PackageReviewServiceIdentity {
-            declaration,
-            application: Some(PackageReviewTypeIdentity { canonical }),
-        })
-    }
-    pub(in crate::planning::package_review) fn schema_effect_scope(
-        &self,
-        symbol: symbols::SymbolHandle,
-        schema: &build_providers::plans::ServiceSchema,
-    ) -> Result<
-        source_compiler::representations::source_state::trait_definition::AppliedTraitScope<'a>,
-        Vec<Diagnostic>,
-    > {
-        #[cfg(feature = "legacy-typed-trees")]
-        use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
-        let source = self.typed();
-        let declaration = source
-            .trait_definition_by_symbol(symbol)
-            .filter(|slot| slot.is_boundary)
-            .ok_or_else(|| unavailable("the owned declaration of a selected service"))?;
-        if declaration.type_parameters.is_empty() && declaration.lifetime_parameters.is_empty() {
-            return Ok(AppliedTraitScope::abstract_scope(declaration));
-        }
-        let requested = schema
-            .root_application_identity()
-            .ok_or_else(|| unavailable("a selected service's complete receiver application"))?;
-        for root in source.applied_trait_roots() {
-            let mut selected = None;
-            root.try_visit(source, &mut |scope| {
-                if scope.declaration.symbol == symbol
-                    && scope
-                        .portable_application_identity(source)
-                        .and_then(|id| source.type_identity_text(id))
-                        .as_deref()
-                        == Some(requested)
-                {
-                    selected = Some(scope.clone());
-                }
-                Ok(())
-            })
-            .map_err(unavailable)?;
-            if let Some(scope) = selected {
-                return Ok(scope);
-            }
-        }
-        Err(unavailable(
-            "the typed source of the selected service application",
-        ))
     }
 }
 

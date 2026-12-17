@@ -1229,22 +1229,7 @@ impl Lowering<'_> {
             acknowledgement,
             tail_callee: None,
         });
-        if let SourceOrigin::AuthoredNode {
-            source_member,
-            owner,
-            node,
-            ..
-        } = source
-        {
-            self.source_calls
-                .push(crate::source_state::SourceCallCorrespondence {
-                    machine: self.id,
-                    source_member,
-                    site,
-                    owner,
-                    source: node,
-                });
-        }
+        {}
         let invocation = self.tables.invocations.push(InvocationRow {
             required_contract: self
                 .signatures

@@ -6,37 +6,11 @@ pub mod issuer;
 
 use crate::issuer::PublicationIssuer;
 use semantic_vocabulary::{InvocationSite, MachineId};
-#[cfg(feature = "legacy-typed-trees")]
-use std::sync::Arc;
 use symbols::SymbolHandle;
-#[cfg(feature = "legacy-typed-trees")]
-use typed_trees::{ProductSourceIdentity, source_state};
-
-/// Source facts captured for a generated invocation and its accepted lowering.
-#[cfg(feature = "legacy-typed-trees")]
-pub struct SourceInvocationSite<'a> {
-    pub source: &'a Arc<source_state::FrozenTypedTrees>,
-    pub entry: MachineId,
-    pub request_source: &'a Arc<source_state::TypedTrees>,
-    pub machine: symbols::SymbolHandle,
-    pub requester: symbols::SymbolHandle,
-    pub call: source_state::expression::ExpressionHandle,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-#[derive(Debug, Clone)]
-struct LegacyCheckedCallOrigin {
-    source: ProductSourceIdentity,
-    call: source_state::expression::ExpressionHandle,
-}
 
 #[derive(Debug, Clone)]
 pub struct CheckedSourceCall {
     entry: MachineId,
-    #[cfg(feature = "legacy-typed-trees")]
-    legacy: Option<LegacyCheckedCallOrigin>,
-    #[cfg(feature = "legacy-typed-trees")]
-    request: std::sync::Weak<source_state::TypedTrees>,
     requester: SymbolHandle,
     machine: SymbolHandle,
     caller: SymbolHandle,
@@ -50,20 +24,9 @@ impl CheckedSourceCall {
     }
 
     pub const fn is_source_free(&self) -> bool {
-        #[cfg(feature = "legacy-typed-trees")]
-        {
-            self.legacy.is_none()
-        }
-        #[cfg(not(feature = "legacy-typed-trees"))]
-        {
-            true
-        }
+        { true }
     }
 
-    #[cfg(feature = "legacy-typed-trees")]
-    pub const fn requesting_source(&self) -> &std::sync::Weak<source_state::TypedTrees> {
-        &self.request
-    }
     pub const fn requester(&self) -> SymbolHandle {
         self.requester
     }
@@ -78,24 +41,6 @@ impl CheckedSourceCall {
     }
     pub const fn emitted_site(&self) -> Option<(MachineId, InvocationSite)> {
         self.emitted
-    }
-
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn require_site(&self, current: &SourceInvocationSite<'_>) -> Result<(), String> {
-        let Some(legacy) = &self.legacy else {
-            return Err("evaluation receipt belongs to another source invocation".into());
-        };
-        if self.entry == current.entry
-            && self.requester == current.requester
-            && self.machine == current.machine
-            && legacy.call == current.call
-            && legacy.source.is_for(current.source)
-            && std::ptr::eq(self.request.as_ptr(), Arc::as_ptr(current.request_source))
-        {
-            Ok(())
-        } else {
-            Err("evaluation receipt belongs to another source invocation".into())
-        }
     }
 
     pub fn require_source_free_site(
@@ -128,47 +73,6 @@ impl<'a> PublishedInvocationProgram<'a> {
 
     pub const fn view(self) -> terminal_codec::TerminalExecutionView<'a> {
         self.0
-    }
-}
-
-/// Keep the checked call paired with its executable until accounting verifies admission.
-#[cfg(feature = "legacy-typed-trees")]
-pub struct PublishedSourceInvocation<'a> {
-    call: CheckedSourceCall,
-    program: PublishedInvocationProgram<'a>,
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl<'a> PublishedSourceInvocation<'a> {
-    pub fn into_parts(self) -> (CheckedSourceCall, PublishedInvocationProgram<'a>) {
-        (self.call, self.program)
-    }
-}
-
-#[cfg(feature = "legacy-typed-trees")]
-impl SourceInvocationSite<'_> {
-    pub fn issue<'a>(
-        &self,
-        _: PublicationIssuer,
-        program: PublishedInvocationProgram<'a>,
-        caller: SymbolHandle,
-        call_site: Option<(MachineId, InvocationSite)>,
-        template: Option<SymbolHandle>,
-    ) -> PublishedSourceInvocation<'a> {
-        let call = CheckedSourceCall {
-            entry: self.entry,
-            legacy: Some(LegacyCheckedCallOrigin {
-                source: ProductSourceIdentity::new(self.source),
-                call: self.call,
-            }),
-            request: Arc::downgrade(self.request_source),
-            requester: self.requester,
-            machine: self.machine,
-            caller,
-            emitted: call_site,
-            template,
-        };
-        PublishedSourceInvocation { call, program }
     }
 }
 
@@ -206,10 +110,6 @@ impl<'a> PublishedSourceFreeInvocation<'a> {
     pub fn into_checked_parts(self) -> (CheckedSourceCall, PublishedInvocationProgram<'a>) {
         let call = CheckedSourceCall {
             entry: self.site.entry,
-            #[cfg(feature = "legacy-typed-trees")]
-            legacy: None,
-            #[cfg(feature = "legacy-typed-trees")]
-            request: std::sync::Weak::new(),
             requester: self.site.requester,
             machine: self.site.machine,
             caller: self.site.caller,
@@ -304,10 +204,6 @@ mod tests {
 
         let checked = CheckedSourceCall {
             entry: site.entry,
-            #[cfg(feature = "legacy-typed-trees")]
-            legacy: None,
-            #[cfg(feature = "legacy-typed-trees")]
-            request: std::sync::Weak::new(),
             requester: site.requester,
             machine: site.machine,
             caller: site.caller,
@@ -317,21 +213,5 @@ mod tests {
         assert!(checked.is_source_free());
         assert!(checked.require_source_free_site(&site).is_ok());
         assert!(checked.require_source_free_site(&mismatched).is_err());
-
-        #[cfg(feature = "legacy-typed-trees")]
-        {
-            // A source-free call must fail closed if checked against a legacy TypedTrees site.
-            let frozen = Arc::new(source_state::FrozenTypedTrees::default());
-            let request_trees = Arc::new(source_state::TypedTrees::default());
-            let legacy_site = SourceInvocationSite {
-                source: &frozen,
-                entry,
-                request_source: &request_trees,
-                machine: site.machine,
-                requester: site.requester,
-                call: source_state::expression::ExpressionHandle::default(),
-            };
-            assert!(checked.require_site(&legacy_site).is_err());
-        }
     }
 }

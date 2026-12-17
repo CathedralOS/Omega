@@ -6,19 +6,14 @@ use crate::build_execution::{BuildConstants, BuildSubjectValidation, CompileFail
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
-use source_compiler::SourceFrontends;
 use source_compiler::compile_time_invocations::SourceCompletionAccounting;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// Self-contained recheck of a Build entry on its Product's sources so constants
 /// are verified in the compiled context while downstream work runs in parallel.
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(super) struct BuildRecheck {
     stage: Result<package_compilation::source_assembly::BuildScopeStageInputs, Vec<Diagnostic>>,
     files: Arc<source_compiler::representations::source_inputs::SourceMap>,
-    anonymous_owner: Option<package_compilation::AnonymousSourceCapture>,
-    frontends: SourceFrontends,
-    host: &'static str,
     inputs: Option<PackageCompilationInputs>,
     declaration: Option<source_admission::RetainedDeclaration>,
     constants: BuildConstants,
@@ -74,9 +69,6 @@ impl BuildRecheck {
         let recheck = Self {
             stage,
             files,
-            anonymous_owner: product.source.anonymous_owner.clone(),
-            frontends: product.preparation.frontends.clone(),
-            host: product.build_profile.target_name(),
             inputs: product.package_inputs.clone(),
             declaration: evaluated
                 .configuration
@@ -187,34 +179,6 @@ impl BuildRecheck {
                     }
                 }
             }
-            #[cfg(feature = "legacy-typed-trees")]
-            {
-                let (typed, entry) = stage.rejoin_build_entry(
-                    &self.frontends,
-                    self.host,
-                    authority,
-                    subject,
-                    declaration,
-                    source_compiler::BuildSourceCheck {
-                        providers: &self.interpreter_providers,
-                        check_entry_file: self.subject_validation
-                            != BuildSubjectValidation::EntryOnly,
-                    },
-                    timings,
-                )?;
-                crate::build_execution::settle_rejoined_build_slice(
-                    &self.constants,
-                    &self.interpreter_providers,
-                    &typed,
-                    entry,
-                    inputs,
-                    self.anonymous_owner.as_ref(),
-                    &self.libraries,
-                    self.subject_validation,
-                    timings,
-                )
-            }
-            #[cfg(not(feature = "legacy-typed-trees"))]
             {
                 let _ = (authority, subject, declaration);
                 Err(CompileFailure::Diagnostics(vec![

@@ -3,8 +3,6 @@
 //! materializes the operation supplies its actual structural place.
 use crate::SourceOrigin;
 use crate::body::{Regions, ValueType};
-use crate::source_state::SourceNode;
-use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use symbols::SymbolHandle;
@@ -26,10 +24,6 @@ pub(crate) struct FieldOpenings {
 
 impl FieldOpenings {
     const INLINE_LIMIT: usize = 16;
-
-    fn key(member: MachineId, expression: ExpressionHandle) -> FieldOpeningKey {
-        (member, expression.arena_index(), expression.generation())
-    }
 
     fn key_hash(key: FieldOpeningKey) -> usize {
         let member_bits = key.0.get();
@@ -97,31 +91,19 @@ impl FieldOpenings {
     }
 
     pub(crate) fn get(&self, machine: MachineId, source: SourceOrigin) -> Option<&FieldOpening> {
-        if let SourceOrigin::Authored(span) = source {
-            return self.get_key((
-                machine,
-                span.span.start.try_into().ok()?,
-                span.span.end.try_into().ok()?,
-            ));
-        }
-        let (_, SourceNode::Expression(expression)) = source.node()? else {
+        let SourceOrigin::Authored(span) = source else {
             return None;
         };
-        self.get_key(Self::key(source.source_member()?, expression))
+        self.get_key((
+            machine,
+            span.span.start.try_into().ok()?,
+            span.span.end.try_into().ok()?,
+        ))
     }
 
     fn get_key(&self, key: FieldOpeningKey) -> Option<&FieldOpening> {
         self.find_entry_index(key)
             .map(|entry_index| &self.entries[entry_index].1)
-    }
-
-    fn record_consistent(
-        &mut self,
-        member: MachineId,
-        expression: ExpressionHandle,
-        opening: FieldOpening,
-    ) -> bool {
-        self.record_key(Self::key(member, expression), opening)
     }
 
     fn record_key(&mut self, key: FieldOpeningKey, opening: FieldOpening) -> bool {
@@ -160,161 +142,5 @@ impl FieldOpenings {
                 }
             }
         }
-    }
-}
-
-impl crate::read::Program<'_> {
-    pub(in crate::read) fn opened_field_type(
-        &mut self,
-        id: MachineId,
-        field: SymbolHandle,
-        record: StructuralTypeId,
-        regions: Regions,
-        source: SourceOrigin,
-    ) -> Checked<Option<ValueType>> {
-        let Some((_, SourceNode::Expression(expression))) = source.node() else {
-            return Ok(None);
-        };
-        let Some(projection) = self.typed.package_projection(expression).copied() else {
-            return Ok(None);
-        };
-        if projection.field != field {
-            return Err(crate::reject(
-                id,
-                source,
-                "package projection changed its selected field",
-            ));
-        }
-        let witness_entries = &self.typed.package_opening(projection.opening).witnesses;
-        let mut witnesses = Vec::with_capacity(witness_entries.len());
-        let mut rigid_parameters = Vec::with_capacity(witness_entries.len());
-        for (_, witness) in witness_entries {
-            let ValueType::Record(record, ..) = self.value_type(id, *witness)? else {
-                return Err(crate::publication::identity(
-                    id,
-                    "opened witness lost its structural carrier",
-                ));
-            };
-            let symbol = self
-                .typed
-                .type_reference_table
-                .type_reference(*witness)
-                .as_named_symbol()
-                .ok_or_else(|| {
-                    crate::reject(id, source, "opened witness lost its nominal binder")
-                })?;
-            rigid_parameters.push(symbol);
-            witnesses.push(record);
-        }
-        let prepared = FieldOpening {
-            opening: projection.opening,
-            witnesses,
-        };
-        let member = source.source_member().ok_or_else(|| {
-            crate::reject(id, source, "package projection lost its machine occurrence")
-        })?;
-        if !self
-            .field_openings
-            .record_consistent(member, expression, prepared)
-        {
-            return Err(crate::reject(
-                id,
-                source,
-                "one projection has two opened field types",
-            ));
-        }
-        // A projected Owner<S> carries this subject's fresh S, which is in
-        // scope for the selected field just as a declaration binder is in
-        // scope while reading its schema.
-        let scope = std::sync::Arc::new(crate::source_state::SourceTypeScope {
-            parent: Some(self.source_scope.clone()),
-            substitutions: Vec::new(),
-            rigid_parameters,
-        });
-        let outer = std::mem::replace(&mut self.source_scope, scope);
-        let value_type = self.value_type(id, projection.result_type);
-        self.source_scope = outer;
-        let value_type = value_type?;
-        let substitution = self.field_regions(id, record, regions)?;
-        Ok(Some(self.substitute(value_type, &substitution)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FieldOpening, FieldOpenings};
-    use crate::source_state::expression::ExpressionHandle;
-    use crate::source_state::package_openings::PackageOpeningHandle;
-    use semantic_vocabulary::{MachineId, StructuralTypeId};
-
-    fn sample_opening(handle_index: u32, witness_id: u64) -> FieldOpening {
-        FieldOpening {
-            opening: PackageOpeningHandle::from_parts(handle_index, 1),
-            witnesses: vec![StructuralTypeId::new(witness_id).unwrap()],
-        }
-    }
-
-    #[test]
-    fn field_openings_inline_spill_consistency_and_lookup() {
-        let mut openings = FieldOpenings::default();
-        assert!(openings.is_empty());
-
-        let member_one = MachineId::new(1).unwrap();
-        let member_two = MachineId::new(2).unwrap();
-        let expr_five = ExpressionHandle::from_parts(5, 1);
-        let first_opening = sample_opening(5, 105);
-
-        assert!(openings.record_consistent(member_one, expr_five, first_opening.clone()));
-        assert!(!openings.is_empty());
-        assert!(openings.slots.is_empty());
-        // Identical recording stays consistent; conflicting witness is rejected.
-        assert!(openings.record_consistent(member_one, expr_five, first_opening.clone()));
-        assert!(!openings.record_consistent(member_one, expr_five, sample_opening(5, 999)));
-
-        // Spill past the 16-entry inline threshold in reverse order and trigger growth.
-        for expr_index in (10u32..=90u32).rev() {
-            let expr = ExpressionHandle::from_parts(expr_index, 1);
-            assert!(openings.record_consistent(
-                member_one,
-                expr,
-                sample_opening(expr_index, u64::from(expr_index) + 100),
-            ));
-        }
-        assert!(!openings.slots.is_empty());
-
-        // Consistency and conflict detection after spilling.
-        let expr_forty = ExpressionHandle::from_parts(40, 1);
-        assert!(openings.record_consistent(member_one, expr_forty, sample_opening(40, 140)));
-        assert!(!openings.record_consistent(member_one, expr_forty, sample_opening(40, 999)));
-
-        // Distinct member and distinct generation remain independent keys.
-        assert!(openings.record_consistent(member_two, expr_forty, sample_opening(400, 240)));
-        let expr_forty_gen2 = ExpressionHandle::from_parts(40, 2);
-        assert!(openings.record_consistent(member_one, expr_forty_gen2, sample_opening(401, 340),));
-
-        let cloned = openings.clone();
-        assert_eq!(
-            cloned.get_key(FieldOpenings::key(member_one, expr_five)),
-            Some(&first_opening)
-        );
-        assert_eq!(
-            cloned.get_key(FieldOpenings::key(member_one, expr_forty)),
-            Some(&sample_opening(40, 140))
-        );
-        assert_eq!(
-            cloned.get_key(FieldOpenings::key(member_two, expr_forty)),
-            Some(&sample_opening(400, 240))
-        );
-        assert_eq!(
-            cloned.get_key(FieldOpenings::key(member_one, expr_forty_gen2)),
-            Some(&sample_opening(401, 340))
-        );
-        assert_eq!(
-            cloned.get_key(FieldOpenings::key(
-                member_one,
-                ExpressionHandle::from_parts(999, 1)
-            )),
-            None
-        );
     }
 }

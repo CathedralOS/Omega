@@ -138,7 +138,7 @@ pub(crate) struct Signatures<'a> {
     pub theorems: &'a [terminal_psi::TheoremParameter],
     pub machines: &'a IdTable<MachineId, Signature>,
     pub declarations:
-        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
+        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
     pub binder_crash_relaxations: Option<&'a IdTable<MachineId, [bool; 2]>>,

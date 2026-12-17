@@ -2,24 +2,23 @@
 //! the exact nominal to that occurrence's source commitment. Public exposure
 //! subsumes package-private use in this coarse compatibility dependency.
 use super::super::declarations::unavailable;
-#[cfg(feature = "legacy-typed-trees")]
-use super::super::input::PolicySource;
 use diagnostics::Diagnostic;
-#[cfg(feature = "legacy-typed-trees")]
-use review_evidence::record::PackagePolicySemanticDependency;
+#[cfg(test)]
 use review_evidence::record::{
     PackageReviewNominalIdentity, PackageReviewNominalOwner,
     PackageReviewSemanticDependencyExposure as Exposure,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::PackageSourceConsumptionCommitment;
+#[cfg(test)]
 use std::cell::RefCell;
 
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(in crate::planning::package_review) struct CarriedTypes {
+    #[cfg(test)]
     suppliers: Vec<(PackageKeyIdentity, PackageSourceConsumptionCommitment)>,
     // Only the emitted review reads this inventory. Checking and name resolution
     // use the accepted source's own declaration scope.
+    #[cfg(test)]
     uses: RefCell<
         Vec<(
             PackageReviewNominalIdentity,
@@ -29,7 +28,6 @@ pub(in crate::planning::package_review) struct CarriedTypes {
     >,
 }
 
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 impl CarriedTypes {
     pub(in crate::planning::package_review) fn new(
         inputs: &package_compilation::PackageCompilationInputs,
@@ -57,11 +55,14 @@ impl CarriedTypes {
             ));
         }
         Ok(Self {
+            #[cfg(test)]
             suppliers,
+            #[cfg(test)]
             uses: RefCell::default(),
         })
     }
 
+    #[cfg(test)]
     pub(in crate::planning::package_review) fn retain(
         &self,
         dependency: PackageReviewNominalIdentity,
@@ -91,12 +92,12 @@ impl CarriedTypes {
 
 /// Dense O(1) generation-stamped visited set for `(arena_index, generation)`
 /// handles, avoiding O(N^2) sorted `Vec::insert` shifts over type occurrences.
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+#[cfg(test)]
 struct ArenaHandleVisitedSet {
     generations: Vec<u64>,
 }
 
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+#[cfg(test)]
 impl ArenaHandleVisitedSet {
     fn new() -> Self {
         Self {
@@ -119,76 +120,7 @@ impl ArenaHandleVisitedSet {
     }
 }
 
-#[cfg(feature = "legacy-typed-trees")]
-impl PolicySource<'_> {
-    pub(in crate::planning::package_review) fn carried_dependencies(
-        &self,
-        package: PackageKeyIdentity,
-    ) -> Result<Vec<PackagePolicySemanticDependency>, Vec<Diagnostic>> {
-        use source_compiler::representations::source_state::references::{
-            DeclarationSelection, collect_program_declarations,
-            collect_selected_program_type_occurrences, collect_type_symbol_dependencies,
-        };
-        let source = self.typed();
-        let symbols = &source.symbols;
-        let owners = DeclarationSelection::from_symbols(
-            collect_program_declarations(source)
-                .into_iter()
-                .filter(|&owner| {
-                    symbols.symbol_package_identity(owner) == Some(package)
-                        && symbols.symbol_is_in_dependency_scope(
-                            owner,
-                            source_provenance::DependencyScope::Product,
-                        )
-                }),
-        );
-        let mut visited = ArenaHandleVisitedSet::new();
-        let mut seen_symbols = ArenaHandleVisitedSet::new();
-        for occurrence in collect_selected_program_type_occurrences(source, &owners) {
-            if !visited.insert(
-                occurrence.reference.arena_index(),
-                occurrence.reference.generation(),
-            ) {
-                continue;
-            }
-            for symbol in collect_type_symbol_dependencies(source, occurrence.reference) {
-                if !symbols.symbols().nodes().is_valid(symbol) {
-                    return Err(unavailable("a stale declaration in a carried type"));
-                }
-                if !seen_symbols.insert(symbol.arena_index(), symbol.generation()) {
-                    continue;
-                }
-                if let Some(owner) = symbols.symbol_package_identity(symbol)
-                    && owner != package
-                    && matches!(
-                        symbols.get(symbol).kind,
-                        symbols::SymbolKind::Data
-                            | symbols::SymbolKind::TypeAlias
-                            | symbols::SymbolKind::Domain
-                    )
-                {
-                    self.carried_types
-                        .retain(self.nominal(symbol)?, Exposure::PrivateImplementation)?;
-                }
-            }
-        }
-        Ok(self
-            .carried_types
-            .uses
-            .borrow()
-            .iter()
-            .map(|(dependency, supplier_sources, exposure)| {
-                PackagePolicySemanticDependency::CarriedType {
-                    dependency: dependency.clone(),
-                    supplier_sources: *supplier_sources,
-                    exposure: *exposure,
-                }
-            })
-            .collect())
-    }
-}
-
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+#[cfg(test)]
 fn lookup_sorted_by_key<T, K: Ord>(
     slice: &[T],
     target: &K,
@@ -222,7 +154,7 @@ fn lookup_sorted_by_key<T, K: Ord>(
     }
 }
 
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+#[cfg(test)]
 fn lookup_sorted_tail_first_by<T>(
     slice: &[T],
     mut compare: impl FnMut(&T) -> std::cmp::Ordering,

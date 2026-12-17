@@ -99,17 +99,6 @@ impl BuildStageAcquisition {
         (&self.capture == capture && Arc::ptr_eq(&self.sources, sources))
             .then(|| Arc::clone(&self.supplied_libraries))
     }
-
-    /// Caller bindings belong to the particular capture and typed source map that selected them.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn supplied_libraries_for(
-        &self,
-        capture: &crate::CapturedLocalSource,
-        typed: &source_compiler::representations::source_state::TypedTrees,
-    ) -> Option<Arc<[crate::source_imports::SuppliedBuildLibrary]>> {
-        let selected = typed.symbols.source_map()?;
-        self.supplied_libraries_for_sources(capture, &selected)
-    }
 }
 
 #[derive(Clone)]

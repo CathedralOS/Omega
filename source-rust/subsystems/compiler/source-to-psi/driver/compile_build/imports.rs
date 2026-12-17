@@ -5,7 +5,9 @@ use source_text::SourceSpan;
 
 #[derive(Clone, Default)]
 pub(in crate::driver) struct DeferredBuildImports {
+    #[cfg(test)]
     by_declaration: Vec<((usize, usize, usize), usize)>,
+    #[cfg(test)]
     imports: Vec<PendingBuildImport>,
 }
 
@@ -34,7 +36,9 @@ impl DeferredBuildImports {
                 by_declaration.dedup();
             }
             Ok(Self {
+                #[cfg(test)]
                 by_declaration,
+                #[cfg(test)]
                 imports,
             })
         } else {
@@ -42,6 +46,7 @@ impl DeferredBuildImports {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::driver) fn require(
         &self,
         declarations: impl Iterator<Item = SourceSpan>,

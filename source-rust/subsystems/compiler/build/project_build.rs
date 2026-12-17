@@ -1,6 +1,7 @@
 //! Run accepted Build entries, retain their activations until sources settle, and
 //! produce `PlannedProduct` / `SettledDependency` handoffs for compilation.
 
+pub use source_compiler::SourcePreparation;
 /*
 Mechanism (Notes Last Updated: 2026-12-11)
 
@@ -65,7 +66,8 @@ pub use planning::package_review::{
     CheckedPackagePolicy, RetainedPackageSourceReview, ReviewedNativeExecution,
     ReviewedNativeExecutionOperation, ReviewedPreparation, ReviewedUnsafeAdmission,
     ReviewedUnsafeAuthority, ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath,
-    ReviewedUnsafeUse,
+    ReviewedUnsafeUse, SourceFreePackageReviewInputs, SourceFreePackageReviewReport,
+    SourceFreeServiceDeclaration, review_package_from_accepted_summary,
 };
 pub use planning::product::{
     CheckedEntry, CheckedEntryOutgoingOperations, CheckedProduct, CoverageGap,
@@ -81,7 +83,7 @@ pub use planning::source::{
     prepare, prepare_in_project, rechecks_outlive_caller, with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, WaveScheduleError};
-pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping, SourcePreparation};
+pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping};
 
 use planning::source;
 

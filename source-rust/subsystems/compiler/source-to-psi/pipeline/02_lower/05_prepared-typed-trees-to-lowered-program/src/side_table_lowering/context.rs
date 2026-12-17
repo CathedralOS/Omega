@@ -2023,7 +2023,6 @@ impl<'a> SideTableContext<'a> {
             return existing_id;
         }
         self.callables.contracts.push(CallableContract {
-            lifetimes: Vec::new(),
             identity,
             requirement: None,
             signature,
@@ -5181,7 +5180,6 @@ impl<'a> SideTableContext<'a> {
             type_identity: super::scalar_identity(value_type).ok_or_else(unsupported)?,
             value_type,
             evidence: false,
-            mathematical_type: None,
             value_index: false,
             case,
             position,

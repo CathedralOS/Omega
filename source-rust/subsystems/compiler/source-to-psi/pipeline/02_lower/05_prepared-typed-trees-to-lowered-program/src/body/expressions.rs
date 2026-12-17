@@ -1,6 +1,10 @@
 //! Expression, atomic/packed/descriptor-control operation, call target, and
 //! match-selector IR types for Stage 05 machine bodies.
 
+/// Opaque marker for a captured match subject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompletedValueCapture;
+
 use super::{ArmGuard, DomainInstance, Policy, Statement, Strict, ValueType};
 use crate::SourceOrigin;
 use semantic_vocabulary::{
@@ -335,7 +339,7 @@ pub enum ExpressionKind {
         instantiation: Vec<terminal_psi::TheoremSource>,
     },
     /// Reference to an enclosing match's already-captured place.
-    SavedSubject(arena::Handle<crate::source_state::expression::CompletedValueCapture>),
+    SavedSubject(arena::Handle<crate::body::expressions::CompletedValueCapture>),
     /// Requires prior nominal domain evidence for `subject` even if `predicate` does not read it.
     TestMembership {
         subject: Box<Expression>,
@@ -682,12 +686,12 @@ impl From<MachineId> for CallTarget {
     }
 }
 
-pub use crate::publication::DesignatedOperands;
+pub use lowered_source_publication::DesignatedOperands;
 
 /// Match subject captured once and shared across all arms.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchOperand {
-    pub capture: arena::Handle<crate::source_state::expression::CompletedValueCapture>,
+    pub capture: arena::Handle<crate::body::expressions::CompletedValueCapture>,
     pub value: Expression,
 }
 

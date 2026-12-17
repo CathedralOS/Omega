@@ -8,13 +8,6 @@ version.workspace = true
 [lib]
 path = "package_manager.rs"
 
-[features]
-default = ["legacy-typed-trees"]
-legacy-typed-trees = [
-    "package-compilation/legacy-typed-trees",
-    "project-build/legacy-typed-trees",
-    "source-completion-accounting/legacy-typed-trees",
-]
 
 [dependencies]
 build-consent = { path = "../compiler/build/evaluation/authority/consent" }
@@ -47,12 +40,3 @@ terminal-psi = { path = "../compiler/psi" }
 tokens = { path = "../compiler/source-to-psi/representations/tokens" }
 
 
-[[test]]
-name = "project_preparation"
-path = "tests/project_preparation.rs"
-required-features = ["legacy-typed-trees"]
-
-[[test]]
-name = "diamond_builds"
-path = "tests/diamond_builds.rs"
-required-features = ["legacy-typed-trees"]

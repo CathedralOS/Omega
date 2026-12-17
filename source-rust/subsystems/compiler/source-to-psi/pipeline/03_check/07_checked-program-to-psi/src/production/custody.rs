@@ -21,8 +21,6 @@ pub struct ProducedTerminalProgram {
         psi_publication_records::CallingRelationshipLocation,
     )>,
     pub(crate) exported_data: Vec<psi_publication_records::ExportedDataObject>,
-    #[cfg(feature = "legacy-typed-trees")]
-    pub(crate) source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
     pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>,
 }
 
@@ -32,12 +30,6 @@ impl ProducedTerminalProgram {
     }
     pub const fn semantic_facts(&self) -> Option<&Arc<checked_program::CheckedSemanticFacts>> {
         self.semantic_facts.as_ref()
-    }
-    /// Compiler invocations need the source type applications produced beside
-    /// their checked code. Borrow those existing rows from the same code owner.
-    #[cfg(feature = "legacy-typed-trees")]
-    pub fn source_records(&self) -> &[crate::source_state::SourceRecordCorrespondence] {
-        &self.source_records
     }
     pub fn source_selections(&self) -> Option<&Arc<crate::TerminalSourceSelections>> {
         self.source_selections.as_ref()

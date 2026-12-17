@@ -1,6 +1,6 @@
 //! The published Psi and source-issued declarations that belong to one deployment.
 
-use crate::{PublishedPsi, source_state};
+use crate::PublishedPsi;
 use checked_program_to_psi::PublishedTargetProviders;
 use diagnostics::{Diagnostic, PublicationRefusalKind};
 use std::sync::Arc;
@@ -211,110 +211,6 @@ impl RuntimePermissionDeclarations {
         }
 
         Self::from_parts(grants, services)
-    }
-
-    pub(crate) fn from_checked(
-        source: &source_state::TypedTrees,
-        grants: &[symbols::root_grants::AuthoredRootGrant],
-    ) -> Self {
-        let root_grant_packages: Arc<[Option<semantic_vocabulary::PackageKeyIdentity>]> = grants
-            .iter()
-            .map(|grant| {
-                source
-                    .symbols
-                    .symbol_package_identity(grant.selecting_machine)
-            })
-            .collect();
-        let mut toolchain_digests: Vec<Option<Result<[u8; 32], String>>> = Vec::new();
-        let mut nominal =
-            |symbol: symbols::SymbolHandle| -> Result<RuntimeNominalIdentity, Vec<Diagnostic>> {
-                let unavailable = |reason: &str| {
-                    vec![
-                        Diagnostic::error(format!(
-                            "cannot identify the accepted declaration: {reason}"
-                        ))
-                        .with_refusal_kind(
-                            PublicationRefusalKind::RuntimePermissionDeclarationInvalid,
-                        ),
-                    ]
-                };
-                let symbols = &source.symbols;
-                if !symbols.symbols().nodes().is_valid(symbol) {
-                    return Err(unavailable(
-                        "internal compiler error: stale named declaration",
-                    ));
-                }
-                let owner = if let Some(package) = symbols.symbol_package_identity(symbol) {
-                    RuntimeNominalOwner::Package(package)
-                } else {
-                    let file = symbols
-                        .symbol_provenance_source_span(symbol)
-                        .and_then(|span| symbols.source_file(span))
-                        .filter(|file| file.origin.is_toolchain())
-                        .ok_or_else(|| {
-                            unavailable("declaration without package or toolchain custody")
-                        })?;
-                    let slot_idx = file.source_id.0;
-                    if toolchain_digests.len() <= slot_idx {
-                        toolchain_digests.resize_with(slot_idx + 1, || None);
-                    }
-                    let digest = toolchain_digests[slot_idx]
-                        .get_or_insert_with(|| {
-                            source_admission::source_identity::toolchain_source_identity_digest(
-                                file,
-                            )
-                        })
-                        .as_ref()
-                        .copied()
-                        .map_err(|reason| unavailable(reason))?;
-                    RuntimeNominalOwner::ToolchainSource(digest)
-                };
-                let path = source
-                    .authored_declaration_path(symbol)
-                    .map_err(|reason| unavailable(&reason))?;
-                if path.is_empty() {
-                    return Err(unavailable("declaration without a stable path"));
-                }
-                Ok(RuntimeNominalIdentity { owner, path })
-            };
-        let services: Arc<[RuntimeServiceDeclaration]> = source
-            .traits()
-            .iter()
-            .filter(|service| {
-                service.is_boundary
-                    && source.symbols.symbol_is_in_dependency_scope(
-                        service.symbol,
-                        source_provenance::DependencyScope::Product,
-                    )
-            })
-            .map(|service| {
-                let display_path = source.symbols.display_path(service.symbol, "::");
-                let package = source.symbols.symbol_package_identity(service.symbol);
-                let is_process_exit_service = source.core_vocabulary(service.symbol)
-                    == Some(language_core::core_vocabulary::CoreVocabulary::ProcessExitService);
-                let identity = nominal(service.symbol);
-                let requirements = source
-                    .trait_machine_signatures(service)
-                    .iter()
-                    .map(|method| RuntimeServiceRequirementDeclaration {
-                        callable: source.trait_requirement_callable_identity_text(service, method),
-                        identity: nominal(method.symbol),
-                    })
-                    .collect();
-                RuntimeServiceDeclaration {
-                    display_path,
-                    package,
-                    is_process_exit_service,
-                    identity,
-                    requirements,
-                }
-            })
-            .collect();
-        Self {
-            root_grants: grants.into(),
-            root_grant_packages,
-            services,
-        }
     }
 
     /// Only the root's own checked Build may authorize a provider for the locked product.

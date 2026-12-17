@@ -1,8 +1,0 @@
-use {omega}/build/dependency.omg;
-use {omega}/language/core/process/process_exit.omg as process;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "ring_law_unproven_rejected" };
-    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process|::ProcessExit>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../../../../source/library/system" }), @allowed[..]);
-}
