@@ -20,7 +20,7 @@ use prepared_source::side_table::{
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, ProviderBindingEntry,
     ProviderBindingKind, SpecId, decode_spec_const_value, encode_spec_const_value,
 };
-use symbol_resolved_trees::side_table::ResolvedSideTable;
+use symbol_resolved_trees::side_table::{CallRouteKind, ResolvedSideTable};
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
     StaticMachineArgument, UnaryOperator,
@@ -3386,15 +3386,31 @@ fn evaluate_const_expression_inner(
             )
         }
         ExpressionNode::Call(call) => {
-            if let Some(value_id) = evaluate_const_layout_query_call(
-                syntax,
-                dense_index,
-                typed,
-                prepared,
-                expression_slot,
-                call,
-            ) {
-                return Some(value_id);
+            if let Some(CallRouteKind::DataLayout(query)) = resolved
+                .call_route_for_expression(dense_index, expression)
+                .map(|route| route.kind)
+                && call.arguments.is_empty()
+            {
+                let Some(operand) = layout_type_operand(syntax, call) else {
+                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                    prepared.record_refusal(PrepareRefusal {
+                        kind: PrepareRefusalKind::StaticArityMismatch,
+                        span_start,
+                        span_end,
+                        related_symbol_id: owner_symbol_id,
+                        specialization: None,
+                    });
+                    return None;
+                };
+                return Some(evaluate_const_layout_query_call(
+                    syntax,
+                    dense_index,
+                    typed,
+                    prepared,
+                    expression_slot,
+                    query,
+                    operand,
+                ));
             }
             if !require_const {
                 return None;
@@ -3504,47 +3520,47 @@ fn primitive_layout_query(
     }
 }
 
+fn layout_type_operand<'a>(
+    syntax: &'a SyntaxTrees,
+    call: &'a syntax_trees::expression::TableCallExpression,
+) -> Option<&'a StaticMachineArgument> {
+    if call.receiver.is_valid()
+        || !call.lifetime_arguments.is_empty()
+        || !call.evidence_arguments.is_empty()
+    {
+        return None;
+    }
+    let args = if call.callee.is_valid()
+        && let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = syntax.expressions.expression(call.callee)
+    {
+        if application.member.is_valid()
+            || !application.lifetime_arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+        {
+            return None;
+        }
+        &application.arguments
+    } else {
+        &call.machine_arguments
+    };
+    let [operand] = args.as_ref() else {
+        return None;
+    };
+    (operand.const_literal.is_none() && operand.evidence_projection.is_none()).then_some(operand)
+}
+
 fn evaluate_const_layout_query_call(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     typed: &TypedSideTable,
     prepared: &mut PreparedSideTable,
     expression_slot: u32,
-    call: &syntax_trees::expression::TableCallExpression,
-) -> Option<ConstValueId> {
-    if call.receiver.is_valid()
-        || !syntax
-            .expressions
-            .expression_handles(call.arguments)
-            .is_empty()
-    {
-        return None;
-    }
-    let (callee_name, static_arg) = if call.callee.is_valid() {
-        match syntax.expressions.expression(call.callee) {
-            ExpressionNode::Name {
-                members,
-                application,
-            } => {
-                let static_arg = call
-                    .machine_arguments
-                    .first()
-                    .or_else(|| application.as_ref().and_then(|app| app.arguments.first()))?;
-                let name = syntax
-                    .expressions
-                    .identifier_path_members(*members)
-                    .last()
-                    .map(|ident| ident.as_str(syntax))
-                    .unwrap_or("");
-                (name, static_arg)
-            }
-            _ => return None,
-        }
-    } else {
-        let static_arg = call.machine_arguments.first()?;
-        (call.target.as_str(syntax), static_arg)
-    };
-    let query = DataLayoutQueryKind::from_target_name(callee_name)?;
+    query: DataLayoutQueryKind,
+    static_arg: &StaticMachineArgument,
+) -> ConstValueId {
     let primitive_bytes = if static_arg.type_reference.is_valid() {
         dense_index
             .type_reference_slot(static_arg.type_reference)
@@ -3571,12 +3587,13 @@ fn evaluate_const_layout_query_call(
         prepared.push_const_value(PreparedConstValue::Uint(bytes))
     } else {
         prepared.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
-            "layout_query:{callee_name}"
+            "layout_query:{}",
+            query.target_name()
         )))
     };
     prepared.record_expression_const(expression_slot, value_id);
     prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
-    Some(value_id)
+    value_id
 }
 
 fn append_prepared_const_encoding(

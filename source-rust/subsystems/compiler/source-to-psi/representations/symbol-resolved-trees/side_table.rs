@@ -75,6 +75,8 @@ pub enum CallRouteKind {
     InstalledBuild(BuildOperation),
     /// A sealed CPU query with a resolved case of the corresponding hardware module.
     CpuSupports(language_core::cpu_features::CpuFeature),
+    /// A root layout builtin selected after lexical and overload resolution.
+    DataLayout(language_core::data_layout_queries::DataLayoutQueryKind),
 }
 
 /// Call dispatch route recorded for a call expression on a frozen syntax page.

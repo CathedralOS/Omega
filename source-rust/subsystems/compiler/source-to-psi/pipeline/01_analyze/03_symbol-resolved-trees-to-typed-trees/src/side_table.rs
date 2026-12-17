@@ -16,7 +16,9 @@ use language_core::core_vocabulary::{
 };
 use language_core::{OperationalModality, ReferenceAccess};
 use source_text::{SourceId, SourceSpan};
-use symbol_resolved_trees::side_table::{ResolvedSideTable, ResolvedSyntaxProgram, SymbolId};
+use symbol_resolved_trees::side_table::{
+    CallRouteKind, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
+};
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
     StaticMachineArgument, TableCallExpression, TableDestructurePattern, UnaryOperator,
@@ -9013,6 +9015,14 @@ impl<'input> SideTableTyper<'input> {
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
                 }
+                if matches!(
+                    self.resolved
+                        .call_route_for_expression(self.dense_index, handle)
+                        .map(|route| route.kind),
+                    Some(CallRouteKind::DataLayout(_))
+                ) {
+                    return Some(TypeId::U64);
+                }
                 let leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
                 return match leaf {
                     "code_layout" => {
@@ -9036,7 +9046,6 @@ impl<'input> SideTableTyper<'input> {
                         .and_then(|slot| self.typed.expression_type(slot))
                         .or(Some(TypeId::UNIT)),
                     "embed" => Some(TypeId::UNTYPED_INT),
-                    "size_of" | "align_of" => Some(TypeId::U64),
                     "address_of" => Some(TypeId::ADDRESS),
                     _ if let Some(&math_handle) =
                         self.ast.root_mathematical_definition_handles().iter().find(
