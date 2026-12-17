@@ -2393,3 +2393,165 @@ machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
         }
     }
 }
+
+machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    // 1. Five-target closed-world binary-search stub executing on `eval_alpha_tape`.
+    // Harness stages target ID (passed in R16 by eval_alpha_tape) into R5,
+    // puts arg words into R16=100, R17=23, callee-saved canary R24=777,
+    // calls the dispatch stub via `emit_indirect_call_site`, verifies R24==777,
+    // and HALTs returning R0.
+    mutable code: [u8; 2048];
+    mutable t: |tape|::Tape;
+
+    // Pass 1 (sizing) records exact callee and stub addresses; Pass 2 writes bytes.
+    mutable callee_addrs: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stub_addr: u64 = 0u64;
+    let sized_len: u64 = emit_five_target_program(@mutable t, @mutable code[..], @mutable callee_addrs[..], @mutable stub_addr, false);
+    require_true(sized_len <= code.length && stub_addr > 0u64);
+    t.length = 0u64;
+    t.writing = true;
+    let written_len: u64 = emit_five_target_program(@mutable t, @mutable code[..], @mutable callee_addrs[..], @mutable stub_addr, true);
+    require_true(written_len == sized_len);
+
+    // Every valid target ID routes directly to its callee, preserves R16/R17/R24, and returns cleanly.
+    // Callee k returns R16 + R17 + (k + 1) * 1000 = 123 + (k + 1) * 1000.
+    check_dispatch(@code[..], written_len, 2u64, true, 1123u64);
+    check_dispatch(@code[..], written_len, 5u64, true, 2123u64);
+    check_dispatch(@code[..], written_len, 9u64, true, 3123u64);
+    check_dispatch(@code[..], written_len, 14u64, true, 4123u64);
+    check_dispatch(@code[..], written_len, 21u64, true, 5123u64);
+
+    // Unknown IDs below, between, and above all trap!
+    check_dispatch(@code[..], written_len, 0u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 1u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 3u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 7u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 12u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 18u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 22u64, false, 0u64);
+    check_dispatch(@code[..], written_len, 999u64, false, 0u64);
+
+    // 2. Empty target table emits TRAP and traps on any ID.
+    mutable empty_code: [u8; 128];
+    mutable te: |tape|::Tape;
+    let no_targets: [|encoding|::IndirectDispatchTarget; 0] = [];
+    require_true(|encoding|::emit_indirect_dispatch_stub(@mutable te, @mutable empty_code[..], @no_targets[..]));
+    let empty_len: u64 = te.length;
+    require_true(empty_len == 1u64);
+    te.length = 0u64;
+    te.writing = true;
+    require_true(|encoding|::emit_indirect_dispatch_stub(@mutable te, @mutable empty_code[..], @no_targets[..]));
+    require_true(empty_code[0u64] == |tape|::TRAP);
+    check_dispatch(@empty_code[..], empty_len, 2u64, false, 0u64);
+
+    // 3. Negative twins: unsorted, duplicate, or >= 2^63 machine IDs fail closed.
+    let unsorted: [|encoding|::IndirectDispatchTarget; 2] = [
+        |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: 10u64 },
+        |encoding|::IndirectDispatchTarget { machine_id: 2u64, address: 20u64 }
+    ];
+    let duplicate: [|encoding|::IndirectDispatchTarget; 2] = [
+        |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: 10u64 },
+        |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: 20u64 }
+    ];
+    let high_bit: [|encoding|::IndirectDispatchTarget; 1] = [|encoding|::IndirectDispatchTarget { machine_id: 9223372036854775808u64, address: 10u64 }];
+    mutable t_bad: |tape|::Tape;
+    require_true(!|encoding|::emit_indirect_dispatch_stub(@mutable t_bad, @mutable empty_code[..], @unsorted[..]));
+    require_true(!|encoding|::emit_indirect_dispatch_stub(@mutable t_bad, @mutable empty_code[..], @duplicate[..]));
+    require_true(!|encoding|::emit_indirect_dispatch_stub(@mutable t_bad, @mutable empty_code[..], @high_bit[..]));
+
+    machine emit_callee(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        tag_offset: u64
+    ) -> u64 {
+        let addr: u64 = t.length;
+        |tape|::pair(t, out, |tape|::MOV, 0u8, 16u8);
+        |tape|::pair(t, out, |tape|::ADD, 0u8, 17u8);
+        |tape|::immediate(t, out, 4u8, tag_offset);
+        |tape|::pair(t, out, |tape|::ADD, 0u8, 4u8);
+        |tape|::byte(t, out, |tape|::RET);
+        addr
+    }
+
+    machine emit_five_target_program(
+        t: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        callee_addrs: @mutable [u64],
+        stub_addr: @mutable u64,
+        writing: bool
+    ) -> u64
+        requires callee_addrs.length == 5u64
+        crashes? Trap
+    {
+        // Stage target ID from R16 into R5, then load arg registers + canary R24.
+        |tape|::pair(t, out, |tape|::MOV, |encoding|::INDIRECT_DISPATCH_TARGET_REG, 16u8);
+        |tape|::immediate(t, out, 16u8, 100u64);
+        |tape|::immediate(t, out, 17u8, 23u64);
+        |tape|::immediate(t, out, 24u8, 777u64);
+        |encoding|::emit_indirect_call_site(t, out, $stub_addr, 0u32);
+        // Verify callee-saved canary R24 == 777; trap if clobbered!
+        |tape|::immediate(t, out, 4u8, 777u64);
+        |tape|::pair(t, out, |tape|::JEQ, 24u8, 4u8);
+        let ok_halt: u64 = |tape|::forward(t, out);
+        |tape|::byte(t, out, |tape|::TRAP);
+        |tape|::resolve(t, out, ok_halt);
+        |tape|::byte(t, out, |tape|::HALT);
+        |tape|::byte(t, out, 0u8);
+
+        let a0: u64 = emit_callee(t, out, 1000u64);
+        let a1: u64 = emit_callee(t, out, 2000u64);
+        let a2: u64 = emit_callee(t, out, 3000u64);
+        let a3: u64 = emit_callee(t, out, 4000u64);
+        let a4: u64 = emit_callee(t, out, 5000u64);
+        match !writing {
+            true -> {
+                callee_addrs[0u64] = a0;
+                callee_addrs[1u64] = a1;
+                callee_addrs[2u64] = a2;
+                callee_addrs[3u64] = a3;
+                callee_addrs[4u64] = a4;
+                $stub_addr = t.length;
+            },
+            false -> {}
+        };
+        let targets: [|encoding|::IndirectDispatchTarget; 5] = [
+            |encoding|::IndirectDispatchTarget { machine_id: 2u64, address: callee_addrs[0u64] },
+            |encoding|::IndirectDispatchTarget { machine_id: 5u64, address: callee_addrs[1u64] },
+            |encoding|::IndirectDispatchTarget { machine_id: 9u64, address: callee_addrs[2u64] },
+            |encoding|::IndirectDispatchTarget { machine_id: 14u64, address: callee_addrs[3u64] },
+            |encoding|::IndirectDispatchTarget { machine_id: 21u64, address: callee_addrs[4u64] }
+        ];
+        require_true(|encoding|::emit_indirect_dispatch_stub(t, out, @targets[..]));
+        t.length
+    }
+
+    machine check_dispatch(
+        buf: @[u8],
+        len: u64,
+        target_id: u64,
+        expect_ok: bool,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, target_id, 0u64, 0u8);
+                match expect_ok {
+                    true -> {
+                        require_true(r.ok && r.value == expected);
+                    },
+                    false -> {
+                        require_true(!r.ok);
+                    }
+                };
+            }
+        }
+    }
+}
