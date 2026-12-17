@@ -1,0 +1,1980 @@
+// 1:1 port of instruction-selection structural views, literals, reads, writes, and byte-copy lowering:
+//   - `selection/structural/views_and_bytes/literals.rs`
+//   - `selection/structural/views_and_bytes/byte_field_read.rs`
+//   - `selection/structural/views_and_bytes/byte_view_field_store.rs`
+//   - `selection/structural/views_and_bytes/element_view_write.rs`
+//   - `selection/structural/views_and_bytes/byte_field_store.rs`
+//   - `selection/structural/views_and_bytes/byte_copy.rs`
+// Wires `structural_views_literals_and_writes.omg`.
+
+use structural_views_literals_and_writes.omg as sv;
+
+// Status codes.
+public const VLW_OK: u8 = 0u8;
+public const VLW_ERR_INVALID: u8 = 1u8;
+public const VLW_ERR_CAPACITY: u8 = 2u8;
+public const VLW_ERR_CUSTODY: u8 = 3u8;
+
+// Target architectures (mirrors `target::Architecture`).
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+// Structural multiplicity.
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+// Extent copy constants (mirrors `extent_copy.rs`).
+public const INLINE_MAX_BYTES: u32 = 64u32;
+public const VECTOR128_MIN_BYTES: u32 = 32u32;
+
+// Emitted instruction kinds.
+public const IK_MATERIALIZE_I64: u8 = 1u8;
+public const IK_IMAGE_ADDRESS_BYTE_LITERAL: u8 = 2u8;
+public const IK_FRAME_ADDRESS: u8 = 3u8;
+public const IK_ADDRESS_OFFSET: u8 = 4u8;
+public const IK_BYTE_VIEW_ADDRESS: u8 = 5u8;
+public const IK_ADD_I64: u8 = 6u8;
+public const IK_MUL_I64: u8 = 7u8;
+public const IK_SHIFT_LEFT_I64_IMM: u8 = 8u8;
+public const IK_LOAD8: u8 = 9u8;
+public const IK_LOAD16: u8 = 10u8;
+public const IK_LOAD32: u8 = 11u8;
+public const IK_LOAD64: u8 = 12u8;
+public const IK_LOAD8_INDEXED: u8 = 13u8;
+public const IK_STORE: u8 = 14u8;
+public const IK_PACKED_LOAD128: u8 = 15u8;
+public const IK_PACKED_STORE128: u8 = 16u8;
+public const IK_PACKED_LOAD256: u8 = 17u8;
+public const IK_PACKED_STORE256: u8 = 18u8;
+public const IK_PACKED_LOAD512: u8 = 19u8;
+public const IK_PACKED_STORE512: u8 = 20u8;
+public const IK_COPY_BYTES: u8 = 21u8;
+public const IK_STREAMING_COPY: u8 = 22u8;
+
+// Emitted memory footprint roles.
+public const FP_READ_PLACE: u8 = 1u8;
+public const FP_WRITE_PLACE: u8 = 2u8;
+public const FP_READ_BYTE_SEQUENCE: u8 = 3u8;
+public const FP_WRITE_BYTE_SEQUENCE: u8 = 4u8;
+public const FP_READ_BYTE_SPAN: u8 = 5u8;
+public const FP_WRITE_BYTE_SPAN: u8 = 6u8;
+public const FP_WRITE_ELEMENT_VIEW: u8 = 7u8;
+
+// Constraint keys table (mirrors `Builder::constraints.keys`).
+public data ViewConstraintKeys [copy] {
+    materialize_i64: u32;
+    byte_literal_image_address: u32;
+    has_byte_literal_image_address: bool;
+    frame_address: u32;
+    address_offset: u32;
+    byte_view_address: u32;
+    word_binary: u32;
+    extend_integer_word: u32;
+    load8: u32;
+    has_load8: bool;
+    load16: u32;
+    has_load16: bool;
+    load32: u32;
+    has_load32: bool;
+    load64: u32;
+    has_load64: bool;
+    load8_indexed: u32;
+    has_load8_indexed: bool;
+    store: u32;
+    packed_load_128: u32;
+    packed_store_128: u32;
+    has_packed_128: bool;
+    packed_load_256: u32;
+    packed_store_256: u32;
+    has_packed_256: bool;
+    packed_load_512: u32;
+    packed_store_512: u32;
+    has_packed_512: bool;
+    copy_bytes: u32;
+    has_copy_bytes: bool;
+    streaming_copy: u32;
+    has_streaming_copy: bool;
+}
+
+public data ViewEmittedInst [copy] {
+    kind: u8;
+    constraint_key: u32;
+    imm_u64: u64;
+    imm_u32: u32;
+    imm_u8: u8;
+    op_count: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op3: u32;
+    op4: u32;
+}
+
+public data ViewEmittedFootprint [copy] {
+    role: u8;
+    place: u64;
+    byte_offset: u32;
+    byte_count: u32;
+    dynamic_extent: bool;
+    index_value: u64;
+    length_value: u64;
+    obligation: u64;
+    accepted_fact: u64;
+}
+
+public data ViewLocalSlot [copy] {
+    operation: u64;
+    place: u64;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data ViewPlacePointer [copy] {
+    place: u64;
+    vreg: u32;
+}
+
+public data OffsetAddressCacheEntry [copy] {
+    base_vreg: u32;
+    byte_offset: u32;
+    address_vreg: u32;
+}
+
+public data RuntimeIndexRow [copy] {
+    index_vreg: u32;
+    stride: u64;
+}
+
+public data PointerSlotCrossRow [copy] {
+    index_count: u64;
+    slot_offset: u32;
+}
+
+public data ViewEmitState [copy] {
+    arch: u8;
+    allow_vector128_copy: bool;
+    has_avx512f: bool;
+    keys: ViewConstraintKeys;
+    next_vreg: u32;
+    inst_len: u64;
+    fp_len: u64;
+    slot_len: u64;
+    ptr_len: u64;
+    offset_cache_len: u64;
+}
+
+public data ViewVregResult [copy] {
+    status: u8;
+    vreg: u32;
+}
+
+public data DisplacedPtrResult [copy] {
+    status: u8;
+    pointer_vreg: u32;
+    displacement: u32;
+}
+
+// Low-level emission & lookup helpers.
+machine alloc_vreg(
+    st: @mutable ViewEmitState
+) -> ViewVregResult {
+    transition st.next_vreg == 4294967295u32 {
+        true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
+        false -> {
+            let id: u32 = st.next_vreg;
+            st.next_vreg = id + 1u32;
+            ViewVregResult { status: VLW_OK, vreg: id }
+        }
+    }
+}
+
+machine push_inst(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    inst: ViewEmittedInst
+) -> u8 {
+    let idx: u64 = st.inst_len;
+    transition idx >= insts.length {
+        true -> VLW_ERR_CAPACITY,
+        false -> {
+            insts[idx] = inst;
+            st.inst_len = idx + 1u64;
+            VLW_OK
+        }
+    }
+}
+
+machine push_fp(
+    st: @mutable ViewEmitState,
+    fps: @mutable [ViewEmittedFootprint],
+    fp: ViewEmittedFootprint
+) -> u8 {
+    let idx: u64 = st.fp_len;
+    transition idx >= fps.length {
+        true -> VLW_ERR_CAPACITY,
+        false -> {
+            fps[idx] = fp;
+            st.fp_len = idx + 1u64;
+            VLW_OK
+        }
+    }
+}
+
+machine find_pointer_loop(
+    ptrs: @[ViewPlacePointer],
+    len: u64,
+    idx: u64,
+    place: u64
+) -> ViewVregResult
+    requires len <= ptrs.length && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let p: ViewPlacePointer = ptrs[idx];
+            transition p.place == place {
+                true -> ViewVregResult { status: VLW_OK, vreg: p.vreg },
+                false -> find_pointer_loop(ptrs, len, idx + 1u64, place)
+            }
+        }
+    }
+}
+
+public machine lookup_place_pointer(
+    ptrs: @[ViewPlacePointer],
+    len: u64,
+    place: u64
+) -> ViewVregResult {
+    transition len > ptrs.length {
+        true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
+        false -> find_pointer_loop(ptrs, len, 0u64, place)
+    }
+}
+
+machine find_offset_cache_loop(
+    cache: @[OffsetAddressCacheEntry],
+    len: u64,
+    idx: u64,
+    base_vreg: u32,
+    byte_offset: u32
+) -> ViewVregResult
+    requires len <= cache.length && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let e: OffsetAddressCacheEntry = cache[idx];
+            transition e.base_vreg == base_vreg && e.byte_offset == byte_offset {
+                true -> ViewVregResult { status: VLW_OK, vreg: e.address_vreg },
+                false -> find_offset_cache_loop(cache, len, idx + 1u64, base_vreg, byte_offset)
+            }
+        }
+    }
+}
+
+machine emit_materialize_i64(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    value: u64
+) -> ViewVregResult {
+    let vr: ViewVregResult = alloc_vreg(st);
+    let keys: ViewConstraintKeys = st.keys;
+    transition vr.status != VLW_OK {
+        true -> vr,
+        false -> {
+            let p: u8 = push_inst(
+                st,
+                insts,
+                ViewEmittedInst {
+                    kind: IK_MATERIALIZE_I64,
+                    constraint_key: keys.materialize_i64,
+                    imm_u64: value,
+                    imm_u32: 0u32,
+                    imm_u8: 0u8,
+                    op_count: 1u8,
+                    op0: vr.vreg,
+                    op1: 0u32,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            transition p != VLW_OK {
+                true -> ViewVregResult { status: p, vreg: 0u32 },
+                false -> vr
+            }
+        }
+    }
+}
+
+machine emit_address_offset(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    base_vreg: u32,
+    byte_offset: u32
+) -> ViewVregResult {
+    let vr: ViewVregResult = alloc_vreg(st);
+    let keys: ViewConstraintKeys = st.keys;
+    transition vr.status != VLW_OK {
+        true -> vr,
+        false -> {
+            let p: u8 = push_inst(
+                st,
+                insts,
+                ViewEmittedInst {
+                    kind: IK_ADDRESS_OFFSET,
+                    constraint_key: keys.address_offset,
+                    imm_u64: 0u64,
+                    imm_u32: byte_offset,
+                    imm_u8: 0u8,
+                    op_count: 2u8,
+                    op0: base_vreg,
+                    op1: vr.vreg,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            transition p != VLW_OK {
+                true -> ViewVregResult { status: p, vreg: 0u32 },
+                false -> vr
+            }
+        }
+    }
+}
+
+machine emit_byte_view_address(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    base_vreg: u32,
+    offset_vreg: u32
+) -> ViewVregResult {
+    let vr: ViewVregResult = alloc_vreg(st);
+    let keys: ViewConstraintKeys = st.keys;
+    transition vr.status != VLW_OK {
+        true -> vr,
+        false -> {
+            let p: u8 = push_inst(
+                st,
+                insts,
+                ViewEmittedInst {
+                    kind: IK_BYTE_VIEW_ADDRESS,
+                    constraint_key: keys.byte_view_address,
+                    imm_u64: 0u64,
+                    imm_u32: 0u32,
+                    imm_u8: 0u8,
+                    op_count: 3u8,
+                    op0: base_vreg,
+                    op1: offset_vreg,
+                    op2: vr.vreg,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            transition p != VLW_OK {
+                true -> ViewVregResult { status: p, vreg: 0u32 },
+                false -> vr
+            }
+        }
+    }
+}
+
+machine emit_store(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    base_vreg: u32,
+    value_vreg: u32,
+    byte_offset: u32,
+    byte_size: u8
+) -> u8 {
+    let keys: ViewConstraintKeys = st.keys;
+    push_inst(
+        st,
+        insts,
+        ViewEmittedInst {
+            kind: IK_STORE,
+            constraint_key: keys.store,
+            imm_u64: 0u64,
+            imm_u32: byte_offset,
+            imm_u8: byte_size,
+            op_count: 2u8,
+            op0: base_vreg,
+            op1: value_vreg,
+            op2: 0u32,
+            op3: 0u32,
+            op4: 0u32
+        }
+    )
+}
+
+machine emit_load64(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    base_vreg: u32,
+    byte_offset: u32
+) -> ViewVregResult {
+    let keys: ViewConstraintKeys = st.keys;
+    transition !keys.has_load64 {
+        true -> ViewVregResult { status: VLW_ERR_CUSTODY, vreg: 0u32 },
+        false -> {
+            let vr: ViewVregResult = alloc_vreg(st);
+            transition vr.status != VLW_OK {
+                true -> vr,
+                false -> {
+                    let p: u8 = push_inst(
+                        st,
+                        insts,
+                        ViewEmittedInst {
+                            kind: IK_LOAD64,
+                            constraint_key: keys.load64,
+                            imm_u64: 0u64,
+                            imm_u32: byte_offset,
+                            imm_u8: 8u8,
+                            op_count: 2u8,
+                            op0: base_vreg,
+                            op1: vr.vreg,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32
+                        }
+                    );
+                    transition p != VLW_OK {
+                        true -> ViewVregResult { status: p, vreg: 0u32 },
+                        false -> vr
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Power-of-two shift helper for stride scaling.
+machine pow2_shift_u64(
+    v: u64
+) -> u8 {
+    match v {
+        1u64 -> 0u8,
+        2u64 -> 1u8,
+        4u64 -> 2u8,
+        8u64 -> 3u8,
+        16u64 -> 4u8,
+        32u64 -> 5u8,
+        64u64 -> 6u8,
+        128u64 -> 7u8,
+        256u64 -> 8u8,
+        512u64 -> 9u8,
+        1024u64 -> 10u8,
+        2048u64 -> 11u8,
+        4096u64 -> 12u8,
+        _ -> 255u8
+    }
+}
+
+// Mirrors `structural.rs::add_scaled_stride_lazy`: scales `index_vreg * stride` and adds to `base_vreg`.
+public machine emit_add_scaled_stride(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    base_vreg: u32,
+    index_vreg: u32,
+    stride: u64
+) -> ViewVregResult {
+    transition stride == 0u64 {
+        true -> ViewVregResult { status: VLW_OK, vreg: base_vreg },
+        false -> {
+            transition stride == 1u64 {
+                true -> emit_byte_view_address(st, insts, base_vreg, index_vreg),
+                false -> {
+                    let sh: u8 = pow2_shift_u64(stride);
+                    transition sh < 64u8 {
+                        true -> {
+                            let keys: ViewConstraintKeys = st.keys;
+                            let scaled: ViewVregResult = alloc_vreg(st);
+                            transition scaled.status != VLW_OK {
+                                true -> scaled,
+                                false -> {
+                                    let sp: u8 = push_inst(
+                                        st,
+                                        insts,
+                                        ViewEmittedInst {
+                                            kind: IK_SHIFT_LEFT_I64_IMM,
+                                            constraint_key: keys.extend_integer_word,
+                                            imm_u64: 0u64,
+                                            imm_u32: 0u32,
+                                            imm_u8: sh,
+                                            op_count: 2u8,
+                                            op0: index_vreg,
+                                            op1: scaled.vreg,
+                                            op2: 0u32,
+                                            op3: 0u32,
+                                            op4: 0u32
+                                        }
+                                    );
+                                    transition sp != VLW_OK {
+                                        true -> ViewVregResult { status: sp, vreg: 0u32 },
+                                        false -> emit_byte_view_address(st, insts, base_vreg, scaled.vreg)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let sc: ViewVregResult = emit_materialize_i64(st, insts, stride);
+                            transition sc.status != VLW_OK {
+                                true -> sc,
+                                false -> {
+                                    let keys: ViewConstraintKeys = st.keys;
+                                    let scaled: ViewVregResult = alloc_vreg(st);
+                                    transition scaled.status != VLW_OK {
+                                        true -> scaled,
+                                        false -> {
+                                            let mp: u8 = push_inst(
+                                                st,
+                                                insts,
+                                                ViewEmittedInst {
+                                                    kind: IK_MUL_I64,
+                                                    constraint_key: keys.word_binary,
+                                                    imm_u64: 0u64,
+                                                    imm_u32: 0u32,
+                                                    imm_u8: 0u8,
+                                                    op_count: 3u8,
+                                                    op0: index_vreg,
+                                                    op1: sc.vreg,
+                                                    op2: scaled.vreg,
+                                                    op3: 0u32,
+                                                    op4: 0u32
+                                                }
+                                            );
+                                            transition mp != VLW_OK {
+                                                true -> ViewVregResult { status: mp, vreg: 0u32 },
+                                                false -> emit_byte_view_address(st, insts, base_vreg, scaled.vreg)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scale_indices_range_loop(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    indices: @[RuntimeIndexRow],
+    start: u64,
+    end: u64,
+    root_vreg: u32
+) -> ViewVregResult
+    requires start <= end && end <= indices.length
+    terminates by end - start
+{
+    transition start >= end {
+        true -> ViewVregResult { status: VLW_OK, vreg: root_vreg },
+        false -> {
+            let row: RuntimeIndexRow = indices[start];
+            let next: ViewVregResult = emit_add_scaled_stride(st, insts, root_vreg, row.index_vreg, row.stride);
+            transition next.status != VLW_OK {
+                true -> next,
+                false -> scale_indices_range_loop(st, insts, indices, start + 1u64, end, next.vreg)
+            }
+        }
+    }
+}
+
+// Mirrors `runtime_address.rs::cross_references` + `scale` over pointer-slot crossings and leaf indices.
+machine cross_references_loop(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    place: u64,
+    indices: @[RuntimeIndexRow],
+    slots: @[PointerSlotCrossRow],
+    slot_idx: u64,
+    first_idx: u64,
+    root_vreg: u32
+) -> ViewVregResult
+    requires slot_idx <= slots.length && first_idx <= indices.length
+    terminates by slots.length - slot_idx
+{
+    transition slot_idx >= slots.length {
+        true -> scale_indices_range_loop(st, insts, indices, first_idx, indices.length, root_vreg),
+        false -> {
+            let sr: PointerSlotCrossRow = slots[slot_idx];
+            transition sr.index_count > indices.length - first_idx {
+                true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
+                false -> {
+                    let seg_end: u64 = first_idx + sr.index_count;
+                    let scaled: ViewVregResult = scale_indices_range_loop(st, insts, indices, first_idx, seg_end, root_vreg);
+                    transition scaled.status != VLW_OK {
+                        true -> scaled,
+                        false -> {
+                            let fp_st: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_PLACE,
+                                    place: place,
+                                    byte_offset: sr.slot_offset,
+                                    byte_count: 8u32,
+                                    dynamic_extent: sr.index_count > 0u64,
+                                    index_value: 0u64,
+                                    length_value: 0u64,
+                                    obligation: 0u64,
+                                    accepted_fact: 0u64
+                                }
+                            );
+                            transition fp_st != VLW_OK {
+                                true -> ViewVregResult { status: fp_st, vreg: 0u32 },
+                                false -> {
+                                    let deref: ViewVregResult = emit_load64(st, insts, scaled.vreg, sr.slot_offset);
+                                    transition deref.status != VLW_OK {
+                                        true -> deref,
+                                        false -> cross_references_loop(st, insts, fps, place, indices, slots, slot_idx + 1u64, seg_end, deref.vreg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 1. Byte sequence literal establishment (`literals.rs::establish`)
+// ============================================================================
+public data ByteLiteralSpec [copy] {
+    operation: u64;
+    place: u64;
+    has_scalar_result: bool;
+    place_is_matching_literal: bool;
+    is_borrowed_byte_view: bool;
+    byte_len: u64;
+}
+
+public machine emit_byte_literal_establish(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    slots: @mutable [ViewLocalSlot],
+    ptrs: @mutable [ViewPlacePointer],
+    spec: ByteLiteralSpec
+) -> u8 {
+    let keys: ViewConstraintKeys = st.keys;
+    let plen: u64 = st.ptr_len;
+    let slen: u64 = st.slot_len;
+    transition plen > ptrs.length || slen > slots.length {
+        true -> VLW_ERR_CAPACITY,
+        false -> {
+            let existing: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.place);
+            let plan: |sv|::ByteLiteralEstablishPlan = |sv|::plan_byte_literal_establish(
+                spec.has_scalar_result,
+                spec.place_is_matching_literal,
+                spec.is_borrowed_byte_view,
+                existing.status == VLW_OK,
+                spec.byte_len
+            );
+            transition !plan.valid || !keys.has_byte_literal_image_address {
+                true -> VLW_ERR_INVALID,
+                false -> {
+                    transition slen >= slots.length || plen >= ptrs.length {
+                        true -> VLW_ERR_CAPACITY,
+                        false -> {
+                            slots[slen] = ViewLocalSlot {
+                                operation: spec.operation,
+                                place: spec.place,
+                                byte_size: 16u32,
+                                alignment: 8u32
+                            };
+                            st.slot_len = slen + 1u64;
+                            let backing: ViewVregResult = alloc_vreg(st);
+                            transition backing.status != VLW_OK {
+                                true -> backing.status,
+                                false -> {
+                                    let img_st: u8 = push_inst(
+                                        st,
+                                        insts,
+                                        ViewEmittedInst {
+                                            kind: IK_IMAGE_ADDRESS_BYTE_LITERAL,
+                                            constraint_key: keys.byte_literal_image_address,
+                                            imm_u64: spec.place,
+                                            imm_u32: 0u32,
+                                            imm_u8: 0u8,
+                                            op_count: 1u8,
+                                            op0: backing.vreg,
+                                            op1: 0u32,
+                                            op2: 0u32,
+                                            op3: 0u32,
+                                            op4: 0u32
+                                        }
+                                    );
+                                    let slot_ptr: ViewVregResult = alloc_vreg(st);
+                                    transition img_st != VLW_OK || slot_ptr.status != VLW_OK {
+                                        true -> VLW_ERR_CAPACITY,
+                                        false -> {
+                                            let fa_st: u8 = push_inst(
+                                                st,
+                                                insts,
+                                                ViewEmittedInst {
+                                                    kind: IK_FRAME_ADDRESS,
+                                                    constraint_key: keys.frame_address,
+                                                    imm_u64: spec.place,
+                                                    imm_u32: 0u32,
+                                                    imm_u8: 0u8,
+                                                    op_count: 1u8,
+                                                    op0: slot_ptr.vreg,
+                                                    op1: 0u32,
+                                                    op2: 0u32,
+                                                    op3: 0u32,
+                                                    op4: 0u32
+                                                }
+                                            );
+                                            let st0: u8 = emit_store(st, insts, slot_ptr.vreg, backing.vreg, 0u32, 8u8);
+                                            let len_r: ViewVregResult = emit_materialize_i64(st, insts, plan.length_value);
+                                            transition fa_st != VLW_OK || st0 != VLW_OK || len_r.status != VLW_OK {
+                                                true -> VLW_ERR_CAPACITY,
+                                                false -> {
+                                                    let st1: u8 = emit_store(st, insts, slot_ptr.vreg, len_r.vreg, 8u32, 8u8);
+                                                    transition st1 != VLW_OK {
+                                                        true -> st1,
+                                                        false -> {
+                                                            ptrs[plen] = ViewPlacePointer { place: spec.place, vreg: slot_ptr.vreg };
+                                                            st.ptr_len = plen + 1u64;
+                                                            VLW_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 2. Byte sequence field read (`byte_field_read.rs::{read_byte, payload_pointer}`)
+// ============================================================================
+public data ByteFieldReadSpec [copy] {
+    place: u64;
+    root_vreg: u32;
+    index_vreg: u32;
+    index_value: u64;
+    length_value: u64;
+    obligation: u64;
+    accepted_fact: u64;
+    has_result: bool;
+    index_is_u64: bool;
+    length_is_u64: bool;
+    result_is_u8: bool;
+    is_descriptor: bool;
+    payload_offset: u32;
+}
+
+public machine emit_byte_field_read(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    spec: ByteFieldReadSpec,
+    indices: @[RuntimeIndexRow],
+    pointer_slots: @[PointerSlotCrossRow]
+) -> ViewVregResult {
+    let keys: ViewConstraintKeys = st.keys;
+    let plan: |sv|::ByteFieldReadPlan = |sv|::plan_byte_field_read(
+        spec.has_result,
+        spec.index_is_u64,
+        spec.length_is_u64,
+        spec.result_is_u8,
+        spec.is_descriptor,
+        spec.payload_offset as u64
+    );
+    transition !plan.valid || !keys.has_load8_indexed {
+        true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let root: ViewVregResult = cross_references_loop(st, insts, fps, spec.place, indices, pointer_slots, 0u64, 0u64, spec.root_vreg);
+            transition root.status != VLW_OK {
+                true -> root,
+                false -> {
+                    let payload: ViewVregResult = match plan.payload_op == |sv|::PAYLOAD_OP_ADDRESS_OFFSET {
+                        true -> emit_address_offset(st, insts, root.vreg, spec.payload_offset),
+                        false -> {
+                            let fp_d: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_PLACE,
+                                    place: spec.place,
+                                    byte_offset: spec.payload_offset,
+                                    byte_count: 8u32,
+                                    dynamic_extent: indices.length > 0u64,
+                                    index_value: 0u64,
+                                    length_value: 0u64,
+                                    obligation: 0u64,
+                                    accepted_fact: 0u64
+                                }
+                            );
+                            match fp_d != VLW_OK {
+                                true -> ViewVregResult { status: fp_d, vreg: 0u32 },
+                                false -> emit_load64(st, insts, root.vreg, spec.payload_offset)
+                            }
+                        }
+                    };
+                    transition payload.status != VLW_OK {
+                        true -> payload,
+                        false -> {
+                            let out: ViewVregResult = alloc_vreg(st);
+                            let fp_b: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_BYTE_SEQUENCE,
+                                    place: spec.place,
+                                    byte_offset: spec.payload_offset,
+                                    byte_count: 1u32,
+                                    dynamic_extent: false,
+                                    index_value: spec.index_value,
+                                    length_value: spec.length_value,
+                                    obligation: spec.obligation,
+                                    accepted_fact: spec.accepted_fact
+                                }
+                            );
+                            transition out.status != VLW_OK || fp_b != VLW_OK {
+                                true -> ViewVregResult { status: VLW_ERR_CAPACITY, vreg: 0u32 },
+                                false -> {
+                                    let li_st: u8 = push_inst(
+                                        st,
+                                        insts,
+                                        ViewEmittedInst {
+                                            kind: IK_LOAD8_INDEXED,
+                                            constraint_key: keys.load8_indexed,
+                                            imm_u64: 0u64,
+                                            imm_u32: 0u32,
+                                            imm_u8: 1u8,
+                                            op_count: 3u8,
+                                            op0: payload.vreg,
+                                            op1: spec.index_vreg,
+                                            op2: out.vreg,
+                                            op3: 0u32,
+                                            op4: 0u32
+                                        }
+                                    );
+                                    transition li_st != VLW_OK {
+                                        true -> ViewVregResult { status: li_st, vreg: 0u32 },
+                                        false -> out
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. Byte view field store (`byte_view_field_store.rs::replace`)
+// ============================================================================
+public data ByteViewFieldStoreSpec [copy] {
+    has_scalar_result: bool;
+    has_field: bool;
+    dst_access: u64;
+    src_place: u64;
+    dst_place: u64;
+    src_is_borrowed_byte_view: bool;
+    indices_match: bool;
+    descriptor_offset: u32;
+    has_projection_base: bool;
+    projection_base_vreg: u32;
+}
+
+public machine emit_byte_view_field_store(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    ptrs: @[ViewPlacePointer],
+    spec: ByteViewFieldStoreSpec,
+    indices: @[RuntimeIndexRow]
+) -> u8 {
+    let plen: u64 = st.ptr_len;
+    let plan: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(
+        spec.has_scalar_result,
+        spec.has_field,
+        spec.dst_access,
+        spec.src_place,
+        spec.dst_place,
+        spec.src_is_borrowed_byte_view,
+        spec.indices_match,
+        spec.descriptor_offset as u64
+    );
+    transition !plan.valid || plen > ptrs.length || spec.descriptor_offset > 4294967287u32 {
+        true -> VLW_ERR_INVALID,
+        false -> {
+            let desc_r: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.src_place);
+            let root0: ViewVregResult = match plan.uses_projection_base {
+                true ->
+                    match spec.has_projection_base {
+                        true -> ViewVregResult { status: VLW_OK, vreg: spec.projection_base_vreg },
+                        false -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 }
+                    },
+                false -> find_pointer_loop(ptrs, plen, 0u64, spec.dst_place)
+            };
+            transition desc_r.status != VLW_OK || root0.status != VLW_OK {
+                true -> VLW_ERR_INVALID,
+                false -> {
+                    let root: ViewVregResult = scale_indices_range_loop(st, insts, indices, 0u64, indices.length, root0.vreg);
+                    transition root.status != VLW_OK {
+                        true -> root.status,
+                        false -> {
+                            let fp_r0: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_PLACE,
+                                    place: spec.src_place,
+                                    byte_offset: 0u32,
+                                    byte_count: 8u32,
+                                    dynamic_extent: false,
+                                    index_value: 0u64,
+                                    length_value: 0u64,
+                                    obligation: 0u64,
+                                    accepted_fact: 0u64
+                                }
+                            );
+                            let backing: ViewVregResult = emit_load64(st, insts, desc_r.vreg, 0u32);
+                            let fp_r1: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_PLACE,
+                                    place: spec.src_place,
+                                    byte_offset: 8u32,
+                                    byte_count: 8u32,
+                                    dynamic_extent: false,
+                                    index_value: 0u64,
+                                    length_value: 0u64,
+                                    obligation: 0u64,
+                                    accepted_fact: 0u64
+                                }
+                            );
+                            let extent: ViewVregResult = emit_load64(st, insts, desc_r.vreg, 8u32);
+                            transition fp_r0 != VLW_OK || backing.status != VLW_OK || fp_r1 != VLW_OK || extent.status != VLW_OK {
+                                true -> VLW_ERR_CAPACITY,
+                                false -> {
+                                    let ext_off: u32 = spec.descriptor_offset + 8u32;
+                                    let dyn_ext: bool = indices.length > 0u64;
+                                    let fp_w0: u8 = push_fp(
+                                        st,
+                                        fps,
+                                        ViewEmittedFootprint {
+                                            role: FP_WRITE_PLACE,
+                                            place: spec.dst_place,
+                                            byte_offset: spec.descriptor_offset,
+                                            byte_count: 8u32,
+                                            dynamic_extent: dyn_ext,
+                                            index_value: 0u64,
+                                            length_value: 0u64,
+                                            obligation: 0u64,
+                                            accepted_fact: 0u64
+                                        }
+                                    );
+                                    let st0: u8 = emit_store(st, insts, root.vreg, backing.vreg, spec.descriptor_offset, 8u8);
+                                    let fp_w1: u8 = push_fp(
+                                        st,
+                                        fps,
+                                        ViewEmittedFootprint {
+                                            role: FP_WRITE_PLACE,
+                                            place: spec.dst_place,
+                                            byte_offset: ext_off,
+                                            byte_count: 8u32,
+                                            dynamic_extent: dyn_ext,
+                                            index_value: 0u64,
+                                            length_value: 0u64,
+                                            obligation: 0u64,
+                                            accepted_fact: 0u64
+                                        }
+                                    );
+                                    let st1: u8 = emit_store(st, insts, root.vreg, extent.vreg, ext_off, 8u8);
+                                    transition fp_w0 != VLW_OK || st0 != VLW_OK || fp_w1 != VLW_OK || st1 != VLW_OK {
+                                        true -> VLW_ERR_CAPACITY,
+                                        false -> VLW_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 4. Element view write (`element_view_write.rs::write`)
+// ============================================================================
+public data ElementViewWriteSpec [copy] {
+    place: u64;
+    has_scalar_result: bool;
+    index_is_u64: bool;
+    value_has_scalar_shape: bool;
+    elem_bytes: u64;
+    elem_align: u64;
+    path_is_empty: bool;
+    has_active_view: bool;
+    active_backing_vreg: u32;
+    active_has_byte_offset: bool;
+    active_byte_offset_vreg: u32;
+    direct_backing_vreg: u32;
+    projected_backing_vreg: u32;
+    index_vreg: u32;
+    value_vreg: u32;
+    leaf_offset: u32;
+    leaf_bytes: u32;
+    index_value: u64;
+    length_value: u64;
+    obligation: u64;
+    accepted_fact: u64;
+}
+
+machine emit_scaled_element_index(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    index_vreg: u32,
+    stride: u64,
+    has_view_offset: bool,
+    view_offset_vreg: u32
+) -> ViewVregResult {
+    let keys: ViewConstraintKeys = st.keys;
+    let scaled: ViewVregResult = match stride == 1u64 {
+        true -> ViewVregResult { status: VLW_OK, vreg: index_vreg },
+        false -> {
+            let sh: u8 = pow2_shift_u64(stride);
+            match sh < 64u8 {
+                true -> {
+                    let s_r: ViewVregResult = alloc_vreg(st);
+                    match s_r.status != VLW_OK {
+                        true -> s_r,
+                        false -> {
+                            let sp: u8 = push_inst(
+                                st,
+                                insts,
+                                ViewEmittedInst {
+                                    kind: IK_SHIFT_LEFT_I64_IMM,
+                                    constraint_key: keys.extend_integer_word,
+                                    imm_u64: 0u64,
+                                    imm_u32: 0u32,
+                                    imm_u8: sh,
+                                    op_count: 2u8,
+                                    op0: index_vreg,
+                                    op1: s_r.vreg,
+                                    op2: 0u32,
+                                    op3: 0u32,
+                                    op4: 0u32
+                                }
+                            );
+                            match sp != VLW_OK {
+                                true -> ViewVregResult { status: sp, vreg: 0u32 },
+                                false -> s_r
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let sc: ViewVregResult = emit_materialize_i64(st, insts, stride);
+                    match sc.status != VLW_OK {
+                        true -> sc,
+                        false -> {
+                            let m_r: ViewVregResult = alloc_vreg(st);
+                            match m_r.status != VLW_OK {
+                                true -> m_r,
+                                false -> {
+                                    let mp: u8 = push_inst(
+                                        st,
+                                        insts,
+                                        ViewEmittedInst {
+                                            kind: IK_MUL_I64,
+                                            constraint_key: keys.word_binary,
+                                            imm_u64: 0u64,
+                                            imm_u32: 0u32,
+                                            imm_u8: 0u8,
+                                            op_count: 3u8,
+                                            op0: index_vreg,
+                                            op1: sc.vreg,
+                                            op2: m_r.vreg,
+                                            op3: 0u32,
+                                            op4: 0u32
+                                        }
+                                    );
+                                    match mp != VLW_OK {
+                                        true -> ViewVregResult { status: mp, vreg: 0u32 },
+                                        false -> m_r
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    transition scaled.status != VLW_OK {
+        true -> scaled,
+        false -> {
+            transition !has_view_offset {
+                true -> scaled,
+                false -> {
+                    let sum: ViewVregResult = alloc_vreg(st);
+                    transition sum.status != VLW_OK {
+                        true -> sum,
+                        false -> {
+                            let ap: u8 = push_inst(
+                                st,
+                                insts,
+                                ViewEmittedInst {
+                                    kind: IK_ADD_I64,
+                                    constraint_key: keys.word_binary,
+                                    imm_u64: 0u64,
+                                    imm_u32: 0u32,
+                                    imm_u8: 0u8,
+                                    op_count: 3u8,
+                                    op0: view_offset_vreg,
+                                    op1: scaled.vreg,
+                                    op2: sum.vreg,
+                                    op3: 0u32,
+                                    op4: 0u32
+                                }
+                            );
+                            transition ap != VLW_OK {
+                                true -> ViewVregResult { status: ap, vreg: 0u32 },
+                                false -> sum
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_element_view_write(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    spec: ElementViewWriteSpec
+) -> u8 {
+    let plan: |sv|::ElementViewWritePlan = |sv|::plan_element_view_write(
+        spec.has_scalar_result,
+        spec.index_is_u64,
+        spec.value_has_scalar_shape,
+        spec.elem_bytes,
+        spec.elem_align,
+        spec.path_is_empty,
+        spec.has_active_view,
+        spec.leaf_offset as u64,
+        spec.leaf_bytes as u64
+    );
+    transition !plan.valid || plan.store_bytes > 8u64 {
+        true -> VLW_ERR_INVALID,
+        false -> {
+            let pointer: u32 = match plan.pointer_mode == |sv|::VIEW_PTR_ACTIVE {
+                true -> spec.active_backing_vreg,
+                false ->
+                    match plan.pointer_mode == |sv|::VIEW_PTR_DIRECT_BACKING {
+                        true -> spec.direct_backing_vreg,
+                        false -> spec.projected_backing_vreg
+                    }
+            };
+            let addr: ViewVregResult = match plan.address_mode == |sv|::VIEW_ADDR_SCALED_STRIDE {
+                true -> emit_add_scaled_stride(st, insts, pointer, spec.index_vreg, plan.stride),
+                false -> {
+                    let phys: ViewVregResult = emit_scaled_element_index(
+                        st,
+                        insts,
+                        spec.index_vreg,
+                        plan.stride,
+                        spec.active_has_byte_offset,
+                        spec.active_byte_offset_vreg
+                    );
+                    match phys.status != VLW_OK {
+                        true -> phys,
+                        false -> emit_byte_view_address(st, insts, pointer, phys.vreg)
+                    }
+                }
+            };
+            transition addr.status != VLW_OK {
+                true -> addr.status,
+                false -> {
+                    let fp_st: u8 = push_fp(
+                        st,
+                        fps,
+                        ViewEmittedFootprint {
+                            role: FP_WRITE_ELEMENT_VIEW,
+                            place: spec.place,
+                            byte_offset: spec.leaf_offset,
+                            byte_count: spec.leaf_bytes,
+                            dynamic_extent: false,
+                            index_value: spec.index_value,
+                            length_value: spec.length_value,
+                            obligation: spec.obligation,
+                            accepted_fact: spec.accepted_fact
+                        }
+                    );
+                    let st_st: u8 = emit_store(st, insts, addr.vreg, spec.value_vreg, spec.leaf_offset, plan.store_bytes as u8);
+                    transition fp_st != VLW_OK || st_st != VLW_OK {
+                        true -> VLW_ERR_CAPACITY,
+                        false -> VLW_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5. Byte sequence & field byte stores (`byte_field_store.rs::{replace, replace_byte}`)
+// ============================================================================
+public data ByteSequenceStoreSpec [copy] {
+    has_scalar_result: bool;
+    has_field: bool;
+    dst_place: u64;
+    src_place: u64;
+    dst_access: u64;
+    param_access: u64;
+    dst_multiplicity: u8;
+    has_qualifications: bool;
+    has_projected_qualifications: bool;
+    is_bounded_owned_dest: bool;
+    has_referent: bool;
+    src_is_readable_bytes: bool;
+    length_is_u64: bool;
+    metadata_offset: u32;
+    src_backing_vreg: u32;
+    src_has_view_offset: bool;
+    src_view_offset_vreg: u32;
+    src_payload_offset: u32;
+    dst_place_ptr_vreg: u32;
+    count_vreg: u32;
+    length_value: u64;
+    obligation: u64;
+    accepted_fact: u64;
+}
+
+public machine emit_byte_sequence_store(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    ptrs: @[ViewPlacePointer],
+    spec: ByteSequenceStoreSpec
+) -> u8 {
+    let keys: ViewConstraintKeys = st.keys;
+    let plen: u64 = st.ptr_len;
+    let access_ok: bool = spec.dst_access == |sv|::ACCESS_OWNED || spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW;
+    let loan_ok: bool = match spec.has_referent || spec.dst_access == |sv|::ACCESS_OWNED {
+        true ->
+            match !spec.has_field {
+                true -> spec.dst_multiplicity == MULT_UNRESTRICTED && !spec.has_projected_qualifications && spec.is_bounded_owned_dest,
+                false -> true
+            },
+        false ->
+            spec.param_access == spec.dst_access && (spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW)
+                && spec.dst_multiplicity != MULT_LINEAR && !(spec.has_field && spec.has_qualifications) && !spec.has_projected_qualifications
+    };
+    let meta_off: u32 = match spec.has_field {
+        true -> spec.metadata_offset,
+        false -> 0u32
+    };
+    transition spec.has_scalar_result || !access_ok || !loan_ok || spec.src_place == spec.dst_place || !spec.src_is_readable_bytes || !spec.length_is_u64
+            || !keys.has_copy_bytes || meta_off > 4294967287u32 || plen > ptrs.length {
+        true -> VLW_ERR_INVALID,
+        false -> {
+            let byte_offset: u32 = meta_off + 8u32;
+            let src_ptr: ViewVregResult = match spec.src_has_view_offset {
+                true -> emit_byte_view_address(st, insts, spec.src_backing_vreg, spec.src_view_offset_vreg),
+                false -> ViewVregResult { status: VLW_OK, vreg: spec.src_backing_vreg }
+            };
+            let root: ViewVregResult = match spec.has_referent {
+                true -> emit_load64(st, insts, spec.dst_place_ptr_vreg, 0u32),
+                false ->
+                    match spec.dst_access == |sv|::ACCESS_OWNED {
+                        true -> ViewVregResult { status: VLW_OK, vreg: spec.dst_place_ptr_vreg },
+                        false -> find_pointer_loop(ptrs, plen, 0u64, spec.dst_place)
+                    }
+            };
+            transition src_ptr.status != VLW_OK || root.status != VLW_OK {
+                true -> VLW_ERR_INVALID,
+                false -> {
+                    let dst_ptr: ViewVregResult = emit_address_offset(st, insts, root.vreg, byte_offset);
+                    let cur: ViewVregResult = alloc_vreg(st);
+                    let byt: ViewVregResult = alloc_vreg(st);
+                    transition dst_ptr.status != VLW_OK || cur.status != VLW_OK || byt.status != VLW_OK {
+                        true -> VLW_ERR_CAPACITY,
+                        false -> {
+                            let fp_r: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_READ_BYTE_SPAN,
+                                    place: spec.src_place,
+                                    byte_offset: spec.src_payload_offset,
+                                    byte_count: 0u32,
+                                    dynamic_extent: true,
+                                    index_value: 0u64,
+                                    length_value: spec.length_value,
+                                    obligation: spec.obligation,
+                                    accepted_fact: spec.accepted_fact
+                                }
+                            );
+                            let fp_w: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_WRITE_BYTE_SPAN,
+                                    place: spec.dst_place,
+                                    byte_offset: byte_offset,
+                                    byte_count: 0u32,
+                                    dynamic_extent: true,
+                                    index_value: 0u64,
+                                    length_value: spec.length_value,
+                                    obligation: spec.obligation,
+                                    accepted_fact: spec.accepted_fact
+                                }
+                            );
+                            let cp_st: u8 = push_inst(
+                                st,
+                                insts,
+                                ViewEmittedInst {
+                                    kind: IK_COPY_BYTES,
+                                    constraint_key: keys.copy_bytes,
+                                    imm_u64: 0u64,
+                                    imm_u32: 0u32,
+                                    imm_u8: 0u8,
+                                    op_count: 5u8,
+                                    op0: src_ptr.vreg,
+                                    op1: dst_ptr.vreg,
+                                    op2: spec.count_vreg,
+                                    op3: cur.vreg,
+                                    op4: byt.vreg
+                                }
+                            );
+                            let fp_m: u8 = push_fp(
+                                st,
+                                fps,
+                                ViewEmittedFootprint {
+                                    role: FP_WRITE_PLACE,
+                                    place: spec.dst_place,
+                                    byte_offset: meta_off,
+                                    byte_count: 8u32,
+                                    dynamic_extent: false,
+                                    index_value: 0u64,
+                                    length_value: 0u64,
+                                    obligation: 0u64,
+                                    accepted_fact: 0u64
+                                }
+                            );
+                            let st_m: u8 = emit_store(st, insts, root.vreg, spec.count_vreg, meta_off, 8u8);
+                            transition fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK || fp_m != VLW_OK || st_m != VLW_OK {
+                                true -> VLW_ERR_CAPACITY,
+                                false -> VLW_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ByteFieldByteStoreSpec [copy] {
+    has_scalar_result: bool;
+    dst_place: u64;
+    dst_access: u64;
+    param_access: u64;
+    dst_multiplicity: u8;
+    has_qualifications: bool;
+    has_projected_qualifications: bool;
+    metadata_offset: u32;
+    index_is_u64: bool;
+    length_is_u64: bool;
+    value_is_u8: bool;
+    index_vreg: u32;
+    value_vreg: u32;
+    index_value: u64;
+    length_value: u64;
+    obligation: u64;
+    accepted_fact: u64;
+}
+
+public machine emit_byte_sequence_field_byte_store(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    ptrs: @[ViewPlacePointer],
+    spec: ByteFieldByteStoreSpec
+) -> u8 {
+    let plen: u64 = st.ptr_len;
+    let excl_ok: bool = spec.param_access == spec.dst_access && (spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW);
+    let valid: bool = !spec.has_scalar_result && excl_ok && spec.dst_multiplicity != MULT_LINEAR && !spec.has_qualifications && !spec.has_projected_qualifications
+        && spec.metadata_offset <= 4294967287u32 && spec.index_is_u64 && spec.length_is_u64 && spec.value_is_u8;
+    transition !valid || plen > ptrs.length {
+        true -> VLW_ERR_INVALID,
+        false -> {
+            let root: ViewVregResult = find_pointer_loop(ptrs, plen, 0u64, spec.dst_place);
+            transition root.status != VLW_OK {
+                true -> VLW_ERR_INVALID,
+                false -> {
+                    let payload_offset: u32 = spec.metadata_offset + 8u32;
+                    let payload: ViewVregResult = emit_address_offset(st, insts, root.vreg, payload_offset);
+                    transition payload.status != VLW_OK {
+                        true -> payload.status,
+                        false -> {
+                            let addr: ViewVregResult = emit_byte_view_address(st, insts, payload.vreg, spec.index_vreg);
+                            transition addr.status != VLW_OK {
+                                true -> addr.status,
+                                false -> {
+                                    let fp_st: u8 = push_fp(
+                                        st,
+                                        fps,
+                                        ViewEmittedFootprint {
+                                            role: FP_WRITE_BYTE_SEQUENCE,
+                                            place: spec.dst_place,
+                                            byte_offset: payload_offset,
+                                            byte_count: 1u32,
+                                            dynamic_extent: false,
+                                            index_value: spec.index_value,
+                                            length_value: spec.length_value,
+                                            obligation: spec.obligation,
+                                            accepted_fact: spec.accepted_fact
+                                        }
+                                    );
+                                    let st_st: u8 = emit_store(st, insts, addr.vreg, spec.value_vreg, 0u32, 1u8);
+                                    transition fp_st != VLW_OK || st_st != VLW_OK {
+                                        true -> VLW_ERR_CAPACITY,
+                                        false -> VLW_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 6. Exact extent copy (`byte_copy.rs::{copy, bulk}` + `extent_copy.rs::chunks_with_max`)
+// ============================================================================
+public data CopyEndSpec [copy] {
+    place: u64;
+    pointer_vreg: u32;
+    byte_offset: u32;
+    has_dynamic_elements: bool;
+}
+
+// Mirrors `structural.rs::admits_memory_displacement`.
+public machine admits_memory_displacement(
+    arch: u8,
+    byte_offset: u32,
+    byte_size: u32
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true -> byte_offset <= 2147483647u32,
+        false ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 {
+                        true -> (byte_offset % byte_size) == 0u32 && (byte_offset / byte_size) <= 4095u32,
+                        false -> byte_offset == 0u32
+                    },
+                false -> true
+            }
+    }
+}
+
+// Mirrors `structural.rs::displaced_memory_pointer` with offset-address cache reuse.
+machine resolve_displaced_pointer(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    cache: @mutable [OffsetAddressCacheEntry],
+    pointer_vreg: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    can_reuse_cache: bool
+) -> DisplacedPtrResult {
+    transition admits_memory_displacement(st.arch, byte_offset, byte_size) {
+        true -> DisplacedPtrResult {
+                status: VLW_OK,
+                pointer_vreg: pointer_vreg,
+                displacement: byte_offset
+            },
+        false -> {
+            let clen: u64 = st.offset_cache_len;
+            transition clen > cache.length {
+                true -> DisplacedPtrResult {
+                        status: VLW_ERR_CAPACITY,
+                        pointer_vreg: 0u32,
+                        displacement: 0u32
+                    },
+                false -> {
+                    let hit: ViewVregResult = match can_reuse_cache {
+                        true -> find_offset_cache_loop(cache, clen, 0u64, pointer_vreg, byte_offset),
+                        false -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 }
+                    };
+                    transition hit.status == VLW_OK {
+                        true -> DisplacedPtrResult { status: VLW_OK, pointer_vreg: hit.vreg, displacement: 0u32 },
+                        false -> {
+                            let addr: ViewVregResult = emit_address_offset(st, insts, pointer_vreg, byte_offset);
+                            transition addr.status != VLW_OK {
+                                true -> DisplacedPtrResult { status: addr.status, pointer_vreg: 0u32, displacement: 0u32 },
+                                false -> {
+                                    transition clen < cache.length {
+                                        true -> {
+                                            cache[clen] = OffsetAddressCacheEntry {
+                                                base_vreg: pointer_vreg,
+                                                byte_offset: byte_offset,
+                                                address_vreg: addr.vreg
+                                            };
+                                            st.offset_cache_len = clen + 1u64;
+                                            DisplacedPtrResult { status: VLW_OK, pointer_vreg: addr.vreg, displacement: 0u32 }
+                                        },
+                                        false -> DisplacedPtrResult { status: VLW_OK, pointer_vreg: addr.vreg, displacement: 0u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine next_copy_chunk_width(
+    remaining: u32,
+    max_width: u32
+) -> u32 {
+    match max_width >= 64u32 && remaining >= 64u32 {
+        true -> 64u32,
+        false ->
+            match max_width >= 32u32 && remaining >= 32u32 {
+                true -> 32u32,
+                false ->
+                    match max_width >= 16u32 && remaining >= 16u32 {
+                        true -> 16u32,
+                        false ->
+                            match max_width >= 8u32 && remaining >= 8u32 {
+                                true -> 8u32,
+                                false ->
+                                    match max_width >= 4u32 && remaining >= 4u32 {
+                                        true -> 4u32,
+                                        false ->
+                                            match max_width >= 2u32 && remaining >= 2u32 {
+                                                true -> 2u32,
+                                                false ->
+                                                    match max_width >= 1u32 && remaining >= 1u32 {
+                                                        true -> 1u32,
+                                                        false -> 0u32
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine emit_bulk_byte_copy(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    from: CopyEndSpec,
+    to: CopyEndSpec,
+    byte_size: u32,
+    streaming: bool
+) -> u8 {
+    let keys: ViewConstraintKeys = st.keys;
+    let has_form: bool = match streaming {
+        true -> keys.has_streaming_copy,
+        false -> keys.has_copy_bytes
+    };
+    let form_kind: u8 = match streaming {
+        true -> IK_STREAMING_COPY,
+        false -> IK_COPY_BYTES
+    };
+    let form_key: u32 = match streaming {
+        true -> keys.streaming_copy,
+        false -> keys.copy_bytes
+    };
+    transition !has_form {
+        true -> VLW_ERR_CUSTODY,
+        false -> {
+            let src_r: ViewVregResult = match from.byte_offset == 0u32 {
+                true -> ViewVregResult { status: VLW_OK, vreg: from.pointer_vreg },
+                false -> emit_address_offset(st, insts, from.pointer_vreg, from.byte_offset)
+            };
+            let dst_r: ViewVregResult = match to.byte_offset == 0u32 {
+                true -> ViewVregResult { status: VLW_OK, vreg: to.pointer_vreg },
+                false -> emit_address_offset(st, insts, to.pointer_vreg, to.byte_offset)
+            };
+            let cnt_r: ViewVregResult = emit_materialize_i64(st, insts, byte_size as u64);
+            let s0: ViewVregResult = alloc_vreg(st);
+            let s1: ViewVregResult = alloc_vreg(st);
+            transition src_r.status != VLW_OK || dst_r.status != VLW_OK || cnt_r.status != VLW_OK || s0.status != VLW_OK || s1.status != VLW_OK {
+                true -> VLW_ERR_CAPACITY,
+                false -> {
+                    let fp_r: u8 = push_fp(
+                        st,
+                        fps,
+                        ViewEmittedFootprint {
+                            role: FP_READ_PLACE,
+                            place: from.place,
+                            byte_offset: from.byte_offset,
+                            byte_count: byte_size,
+                            dynamic_extent: from.has_dynamic_elements,
+                            index_value: 0u64,
+                            length_value: 0u64,
+                            obligation: 0u64,
+                            accepted_fact: 0u64
+                        }
+                    );
+                    let fp_w: u8 = push_fp(
+                        st,
+                        fps,
+                        ViewEmittedFootprint {
+                            role: FP_WRITE_PLACE,
+                            place: to.place,
+                            byte_offset: to.byte_offset,
+                            byte_count: byte_size,
+                            dynamic_extent: to.has_dynamic_elements,
+                            index_value: 0u64,
+                            length_value: 0u64,
+                            obligation: 0u64,
+                            accepted_fact: 0u64
+                        }
+                    );
+                    let cp_st: u8 = push_inst(
+                        st,
+                        insts,
+                        ViewEmittedInst {
+                            kind: form_kind,
+                            constraint_key: form_key,
+                            imm_u64: 0u64,
+                            imm_u32: 0u32,
+                            imm_u8: 0u8,
+                            op_count: 5u8,
+                            op0: src_r.vreg,
+                            op1: dst_r.vreg,
+                            op2: cnt_r.vreg,
+                            op3: s0.vreg,
+                            op4: s1.vreg
+                        }
+                    );
+                    transition fp_r != VLW_OK || fp_w != VLW_OK || cp_st != VLW_OK {
+                        true -> VLW_ERR_CAPACITY,
+                        false -> VLW_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_one_copy_chunk(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    cache: @mutable [OffsetAddressCacheEntry],
+    from: CopyEndSpec,
+    to: CopyEndSpec,
+    cursor: u32,
+    width: u32,
+    use_zmm: bool,
+    has_vec_wide: bool,
+    has_vec_128: bool,
+    can_reuse_cache: bool
+) -> u8 {
+    let keys: ViewConstraintKeys = st.keys;
+    transition from.byte_offset > 4294967295u32 - cursor || to.byte_offset > 4294967295u32 - cursor {
+        true -> VLW_ERR_CUSTODY,
+        false -> {
+            let src_off: u32 = from.byte_offset + cursor;
+            let dst_off: u32 = to.byte_offset + cursor;
+            let src_p: DisplacedPtrResult = resolve_displaced_pointer(st, insts, cache, from.pointer_vreg, src_off, width, can_reuse_cache);
+            transition src_p.status != VLW_OK {
+                true -> src_p.status,
+                false -> {
+                    let val: ViewVregResult = alloc_vreg(st);
+                    let fp_r: u8 = push_fp(
+                        st,
+                        fps,
+                        ViewEmittedFootprint {
+                            role: FP_READ_PLACE,
+                            place: from.place,
+                            byte_offset: src_off,
+                            byte_count: width,
+                            dynamic_extent: from.has_dynamic_elements,
+                            index_value: 0u64,
+                            length_value: 0u64,
+                            obligation: 0u64,
+                            accepted_fact: 0u64
+                        }
+                    );
+                    transition val.status != VLW_OK || fp_r != VLW_OK {
+                        true -> VLW_ERR_CAPACITY,
+                        false -> {
+                            let is_wide: bool = has_vec_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
+                            let is_v128: bool = !is_wide && has_vec_128 && width == 16u32;
+                            let load_ok: bool = match is_wide || is_v128 {
+                                true -> true,
+                                false ->
+                                    match width {
+                                        8u32 -> keys.has_load64,
+                                        4u32 -> keys.has_load32,
+                                        2u32 -> keys.has_load16,
+                                        1u32 -> keys.has_load8,
+                                        _ -> false
+                                    }
+                            };
+                            transition !load_ok {
+                                true -> VLW_ERR_CUSTODY,
+                                false -> {
+                                    let load_kind: u8 = match is_wide {
+                                        true ->
+                                            match use_zmm {
+                                                true -> IK_PACKED_LOAD512,
+                                                false -> IK_PACKED_LOAD256
+                                            },
+                                        false ->
+                                            match is_v128 {
+                                                true -> IK_PACKED_LOAD128,
+                                                false ->
+                                                    match width {
+                                                        8u32 -> IK_LOAD64,
+                                                        4u32 -> IK_LOAD32,
+                                                        2u32 -> IK_LOAD16,
+                                                        _ -> IK_LOAD8
+                                                    }
+                                            }
+                                    };
+                                    let load_key: u32 = match is_wide {
+                                        true ->
+                                            match use_zmm {
+                                                true -> keys.packed_load_512,
+                                                false -> keys.packed_load_256
+                                            },
+                                        false ->
+                                            match is_v128 {
+                                                true -> keys.packed_load_128,
+                                                false ->
+                                                    match width {
+                                                        8u32 -> keys.load64,
+                                                        4u32 -> keys.load32,
+                                                        2u32 -> keys.load16,
+                                                        _ -> keys.load8
+                                                    }
+                                            }
+                                    };
+                                    let ld_st: u8 = push_inst(
+                                        st,
+                                        insts,
+                                        ViewEmittedInst {
+                                            kind: load_kind,
+                                            constraint_key: load_key,
+                                            imm_u64: 0u64,
+                                            imm_u32: src_p.displacement,
+                                            imm_u8: width as u8,
+                                            op_count: 2u8,
+                                            op0: src_p.pointer_vreg,
+                                            op1: val.vreg,
+                                            op2: 0u32,
+                                            op3: 0u32,
+                                            op4: 0u32
+                                        }
+                                    );
+                                    let dst_p: DisplacedPtrResult = resolve_displaced_pointer(
+                                        st,
+                                        insts,
+                                        cache,
+                                        to.pointer_vreg,
+                                        dst_off,
+                                        width,
+                                        can_reuse_cache
+                                    );
+                                    let fp_w: u8 = push_fp(
+                                        st,
+                                        fps,
+                                        ViewEmittedFootprint {
+                                            role: FP_WRITE_PLACE,
+                                            place: to.place,
+                                            byte_offset: dst_off,
+                                            byte_count: width,
+                                            dynamic_extent: to.has_dynamic_elements,
+                                            index_value: 0u64,
+                                            length_value: 0u64,
+                                            obligation: 0u64,
+                                            accepted_fact: 0u64
+                                        }
+                                    );
+                                    transition ld_st != VLW_OK || dst_p.status != VLW_OK || fp_w != VLW_OK {
+                                        true -> VLW_ERR_CAPACITY,
+                                        false -> {
+                                            let store_kind: u8 = match is_wide {
+                                                true ->
+                                                    match use_zmm {
+                                                        true -> IK_PACKED_STORE512,
+                                                        false -> IK_PACKED_STORE256
+                                                    },
+                                                false ->
+                                                    match is_v128 {
+                                                        true -> IK_PACKED_STORE128,
+                                                        false -> IK_STORE
+                                                    }
+                                            };
+                                            let store_key: u32 = match is_wide {
+                                                true ->
+                                                    match use_zmm {
+                                                        true -> keys.packed_store_512,
+                                                        false -> keys.packed_store_256
+                                                    },
+                                                false ->
+                                                    match is_v128 {
+                                                        true -> keys.packed_store_128,
+                                                        false -> keys.store
+                                                    }
+                                            };
+                                            push_inst(
+                                                st,
+                                                insts,
+                                                ViewEmittedInst {
+                                                    kind: store_kind,
+                                                    constraint_key: store_key,
+                                                    imm_u64: 0u64,
+                                                    imm_u32: dst_p.displacement,
+                                                    imm_u8: width as u8,
+                                                    op_count: 2u8,
+                                                    op0: dst_p.pointer_vreg,
+                                                    op1: val.vreg,
+                                                    op2: 0u32,
+                                                    op3: 0u32,
+                                                    op4: 0u32
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine byte_copy_chunks_loop(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    cache: @mutable [OffsetAddressCacheEntry],
+    from: CopyEndSpec,
+    to: CopyEndSpec,
+    byte_size: u32,
+    cursor: u32,
+    max_width: u32,
+    use_zmm: bool,
+    has_vec_wide: bool,
+    has_vec_128: bool,
+    can_reuse_cache: bool
+) -> u8
+    requires cursor <= byte_size && max_width >= 1u32
+    terminates by byte_size - cursor
+{
+    transition cursor >= byte_size {
+        true -> VLW_OK,
+        false -> {
+            let rem: u32 = byte_size - cursor;
+            let w: u32 = next_copy_chunk_width(rem, max_width);
+            transition w == 0u32 || w > rem || cursor > byte_size - w {
+                true -> VLW_ERR_CUSTODY,
+                false -> {
+                    let next_cursor: u32 = cursor + w;
+                    let cs: u8 = emit_one_copy_chunk(st, insts, fps, cache, from, to, cursor, w, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache);
+                    transition cs != VLW_OK || next_cursor > byte_size {
+                        true -> cs,
+                        false -> {
+                            transition byte_size - next_cursor >= byte_size - cursor {
+                                true -> VLW_ERR_CUSTODY,
+                                false ->
+                                    byte_copy_chunks_loop(
+                                        st,
+                                        insts,
+                                        fps,
+                                        cache,
+                                        from,
+                                        to,
+                                        byte_size,
+                                        next_cursor,
+                                        max_width,
+                                        use_zmm,
+                                        has_vec_wide,
+                                        has_vec_128,
+                                        can_reuse_cache
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_byte_copy(
+    st: @mutable ViewEmitState,
+    insts: @mutable [ViewEmittedInst],
+    fps: @mutable [ViewEmittedFootprint],
+    cache: @mutable [OffsetAddressCacheEntry],
+    from: CopyEndSpec,
+    to: CopyEndSpec,
+    byte_size: u32,
+    can_reuse_cache: bool
+) -> u8 {
+    transition byte_size > INLINE_MAX_BYTES {
+        true -> emit_bulk_byte_copy(st, insts, fps, from, to, byte_size, false),
+        false -> {
+            let keys: ViewConstraintKeys = st.keys;
+            let use_zmm: bool = byte_size == 64u32 && st.has_avx512f;
+            let vec_bytes: u32 = match use_zmm {
+                true -> 64u32,
+                false -> 32u32
+            };
+            let has_vec_wide: bool = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && st.arch == ARCH_X86_64 && match use_zmm {
+                true -> keys.has_packed_512,
+                false -> keys.has_packed_256
+            };
+            let has_vec_128: bool = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (st.arch == ARCH_AARCH64 || st.arch == ARCH_X86_64)
+                && keys.has_packed_128;
+            let max_width: u32 = match has_vec_wide {
+                true -> vec_bytes,
+                false ->
+                    match has_vec_128 {
+                        true -> 16u32,
+                        false -> 8u32
+                    }
+            };
+            byte_copy_chunks_loop(st, insts, fps, cache, from, to, byte_size, 0u32, max_width, use_zmm, has_vec_wide, has_vec_128, can_reuse_cache)
+        }
+    }
+}
