@@ -1,0 +1,10 @@
+use {system}/calling.omg as abi;
+use {system}/families/posix/byte_view_calling.omg as views;
+
+public boundary trait ProcessInfo: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine process_id() -> i64 reaches none;
+}
+
+public machine entry_start() {
+    _ = ProcessInfo::process_id();
+}

@@ -20,7 +20,9 @@ mod context;
 mod contracts;
 mod declarations;
 mod native_services;
-pub use native_services::{attach_native_services, native_service_surface};
+pub use native_services::{
+    NativeServiceInput, attach_native_services, native_calling_policy, native_service_surface,
+};
 #[path = "indexed/indexed.rs"]
 mod indexed;
 mod structural_laws;
@@ -185,6 +187,10 @@ fn ensure_side_table_extent_structural_type(
 pub fn populate_side_table_proof_scope(
     elaboration: &mut Elaboration,
     policy_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    origins: Option<(
+        &SideTableLoweredRoots,
+        &source_symbol_table::source_inputs::SourceMap,
+    )>,
 ) {
     use proof_applications::{ProofApplicationCall, ProofApplicationMachine, ProofCallMachine};
     use semantic_vocabulary::compiler_evaluation::{
@@ -230,9 +236,18 @@ pub fn populate_side_table_proof_scope(
             .text(saved.callable)
             .unwrap_or("side_table_machine")
             .to_owned();
+        let custody = origins
+            .and_then(|(roots, sources)| {
+                let source = roots.machine_sources.get(machine.id)?.as_ref()?;
+                sources.get(*source)?.package_identity
+            })
+            .map_or(
+                policy_custody,
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
+            );
         let evaluation = Ok(CompilerEvaluationDeclaration {
             name,
-            custody: policy_custody,
+            custody,
             effects: CompilerEvaluationEffects {
                 services: Vec::new(),
                 may_suspend: saved.published_may_suspend,
@@ -444,7 +459,7 @@ pub fn attach_side_table_program_entry_contracts(
     let first_custody = entries[0].custody;
     let has_any_policy = entries.iter().any(|entry| entry.policy_machine.is_some());
     if has_any_policy {
-        populate_side_table_proof_scope(elaboration, first_custody);
+        populate_side_table_proof_scope(elaboration, first_custody, None);
     }
 
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
@@ -1065,7 +1080,22 @@ pub fn lower_from_side_tables_with_extra_roots(
         None,
         EntryScope::PrimaryFile,
     )?;
-    Ok((elaboration, extra_roots))
+    Ok((elaboration, extra_roots.machines))
+}
+
+/// A plan and the helper machines it invokes may come from different packages.
+/// Keep their declaration origins until the proof scope has been published.
+pub struct SideTableLoweredRoots {
+    machines: Vec<(u32, MachineId)>,
+    machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>,
+}
+
+impl SideTableLoweredRoots {
+    pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
+        self.machines
+            .iter()
+            .find_map(|&(candidate, machine)| (candidate == symbol).then_some(machine))
+    }
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -1079,7 +1109,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     target: SideTableTarget<'_>,
 ) -> Checked<(
     Elaboration,
-    Vec<(u32, MachineId)>,
+    SideTableLoweredRoots,
     Vec<SideTableLoweredConformanceMember>,
 )> {
     let (elaboration, _, _, extra_roots, conformance_members) = lower_from_side_tables_internal(
@@ -1391,7 +1421,7 @@ fn lower_from_side_tables_internal(
     Elaboration,
     Vec<SideTableCallSite>,
     SideTableScratchStats,
-    Vec<(u32, MachineId)>,
+    SideTableLoweredRoots,
     Vec<SideTableLoweredConformanceMember>,
 )> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
@@ -2725,11 +2755,30 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
+    let mut machine_sources: arena::IdTable<MachineId, _> = arena::IdTable::default();
+    if !extra_root_machines.is_empty() {
+        for plan in &context.machine_plans {
+            let source = context
+                .machine_decl(plan.source)
+                .map(|declaration| declaration.name.source_span().source_id);
+            let stored = machine_sources.push(source);
+            if stored != plan.machine_id {
+                return Err(refuse(
+                    entry,
+                    Construct::Machine,
+                    Unserved::Machine("policy declaration source order"),
+                ));
+            }
+        }
+    }
     Ok((
         elaboration,
         collected_calls,
         scratch_stats,
-        extra_root_machines,
+        SideTableLoweredRoots {
+            machines: extra_root_machines,
+            machine_sources,
+        },
         conformance_members,
     ))
 }

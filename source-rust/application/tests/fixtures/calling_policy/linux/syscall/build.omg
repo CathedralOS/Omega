@@ -1,0 +1,14 @@
+use main.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "syscall_policy" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |main|::entry_start);
+    Build::bind_native::<ProcessInfo::process_id>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39 });
+    Build::bind_native::<ProcessInfo::process_id>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 172 });
+}

@@ -1288,6 +1288,57 @@ fn compile_product(
         }
     }
 
+    let mut native_services = Vec::new();
+    if !prepared_product.native_supplies.is_empty() {
+        use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+            NativeServiceInput, native_calling_policy, native_service_surface,
+        };
+        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+        for &handle in typed.ast.root_item_handles() {
+            let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
+                continue;
+            };
+            let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+                continue;
+            };
+            let selected = prepared_product
+                .native_supplies
+                .iter()
+                .filter(|supply| {
+                    supply.selection.subject == symbol
+                        && (fallback_targets.is_empty()
+                            || fallback_targets.contains(&supply.selection.target.canonical_name()))
+                })
+                .map(|supply| supply.selection.requirement_name.as_str())
+                .collect::<Vec<_>>();
+            if selected.is_empty() {
+                continue;
+            }
+            let span = definition.name.source_span();
+            let refusal = |reason| vec![Diagnostic::error(reason).with_source_span(span)];
+            let policy =
+                native_calling_policy(&typed.ast, &typed.dense_index, &typed.resolved, definition)
+                    .map_err(refusal)?;
+            if let Some(plan) = policy
+                && !extra_root_symbols.contains(&plan.raw())
+            {
+                extra_root_symbols.push(plan.raw());
+            }
+            let custody = source
+                .parsed
+                .files
+                .get(span.source_id)
+                .and_then(|file| file.package_identity)
+                .or(source.product.subject)
+                .map_or(DeclarationCustody::UnownedUser, DeclarationCustody::Package);
+            native_services.push(NativeServiceInput {
+                surface: native_service_surface(&typed.ast, definition).map_err(refusal)?,
+                selected,
+                policy,
+                custody,
+            });
+        }
+    }
     let (mut elaboration, extra_root_machines, conformance_members) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
@@ -1316,34 +1367,6 @@ fn compile_product(
         })?;
     stats.record_lowered_elaboration(&elaboration);
 
-    if !prepared_product.native_supplies.is_empty() {
-        let mut surfaces = Vec::new();
-        for &handle in typed.ast.root_item_handles() {
-            let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
-                continue;
-            };
-            let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
-                continue;
-            };
-            let selected = prepared_product
-                .native_supplies
-                .iter()
-                .filter(|supply| supply.selection.subject == symbol)
-                .map(|supply| supply.selection.requirement_name.as_str())
-                .collect::<Vec<_>>();
-            if !selected.is_empty() {
-                let surface = prepared_typed_trees_to_lowered_program::side_table_lowering::native_service_surface(
-                    &typed.ast, definition,
-                ).map_err(|reason|vec![Diagnostic::error(reason)])?;
-                surfaces.push((surface, selected));
-            }
-        }
-        prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
-            &mut elaboration,
-            &surfaces,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    }
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
         .iter()
         .map(|entry| {
@@ -1358,12 +1381,9 @@ fn compile_product(
         .iter()
         .zip(physical_param_slices.iter())
         .map(|(entry, params)| {
-            let policy_machine = entry.policy_symbol_id.and_then(|sym_id| {
-                extra_root_machines
-                    .iter()
-                    .find(|&&(id, _)| id == sym_id)
-                    .map(|&(_, machine_id)| machine_id)
-            });
+            let policy_machine = entry
+                .policy_symbol_id
+                .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
                 boundary_schema: entry.boundary_schema,
@@ -1377,13 +1397,20 @@ fn compile_product(
             }
         })
         .collect();
-    // Entry policies and native exports capture callable declarations in their proof scope.
+    // Calling policies and native exports capture callable declarations in their proof scope.
     // Qualify the machines before taking that snapshot.
     crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
         &mut elaboration,
         &typed.ast,
         &source.parsed.files,
     );
+    prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
+        &mut elaboration,
+        &native_services,
+        &extra_root_machines,
+        &source.parsed.files,
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
@@ -1394,6 +1421,7 @@ fn compile_product(
         prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
             &mut elaboration,
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            None,
         );
     }
     if !prepared_provider_selections.is_empty() {
@@ -1461,7 +1489,7 @@ fn compile_product(
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }
-    let entry_selection_declarations: Vec<
+    let mut selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
     > = prepared_entry_contracts
         .iter()
@@ -1476,6 +1504,21 @@ fn compile_product(
         )
         .collect();
 
+    for service in native_services
+        .iter()
+        .filter(|service| service.policy.is_some())
+    {
+        let owner = service.surface.identity_text(service.surface.trait_name);
+        selection_declarations.push(
+            semantic_vocabulary::source_selections::SelectionDeclaration {
+                identity: owner.to_owned(),
+                callable_identity: None,
+                name: owner.to_owned(),
+                custody: service.custody,
+                purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
+            },
+        );
+    }
     let authored_grants: Vec<_> = prepared_product
         .policy
         .grants
@@ -1544,11 +1587,11 @@ fn compile_product(
                 checked.program(),
                 terminal_codec::TerminalPublication::Portable,
             )?;
-        if !entry_selection_declarations.is_empty() {
+        if !selection_declarations.is_empty() {
             let mut questions =
                 semantic_vocabulary::source_selections::SelectionQuestions::default();
             if let Ok(declarations) =
-                arena::IdTable::from_rows(entry_selection_declarations.into_iter().enumerate().map(
+                arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
                     |(idx, decl)| {
                         (
                             semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)

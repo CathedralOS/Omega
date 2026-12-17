@@ -1264,6 +1264,56 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
 }
 
 #[test]
+fn linux_syscalls_require_the_declared_target_supervisor_call() {
+    let build = include_str!("../../fixtures/calling_policy/linux/syscall/build.omg");
+    let source = include_str!("../../fixtures/calling_policy/linux/syscall/main.omg");
+    for (target, policy) in [
+        ("linux_x86_64", "LinuxX86ByteViewCalling"),
+        ("linux_arm64", "LinuxArm64ByteViewCalling"),
+    ] {
+        for selected in [Some(policy), None] {
+            let parent = selected
+                .map(|name| format!(": |abi|::Calling<|views|::{name}>"))
+                .unwrap_or_default();
+            let main = source.replace(
+                ": |abi|::Calling<|views|::LinuxX86ByteViewCalling>",
+                &parent,
+            );
+            let scratch = project::stage(
+                "linux-syscall-policy",
+                &[("build.omg", build), ("main.omg", &main)],
+            );
+            let output = project::omega(
+                scratch.path(),
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--build-input",
+                    "build.omg",
+                    "--build-input",
+                    "main.omg",
+                    "build.omg",
+                ],
+            );
+            let (success, diagnostics) = project::status(&output);
+            if selected.is_some() {
+                assert!(success, "{target} with {policy}: {diagnostics}");
+            } else {
+                assert!(!success, "{target} admitted an ordinary call as a syscall");
+                assert!(
+                    diagnostics.contains("ProcessInfo::process_id")
+                        && diagnostics.contains(
+                            "requires a calling policy with target SupervisorCall entry control"
+                        ),
+                    "{target}: {diagnostics}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn end_to_end_compiler_admits_all_six_target_c_policies_and_refuses_syscall_mismatch() {
     let cases = [
         (

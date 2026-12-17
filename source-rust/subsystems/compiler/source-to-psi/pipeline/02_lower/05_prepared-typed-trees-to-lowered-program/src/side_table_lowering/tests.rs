@@ -2808,6 +2808,7 @@ fn lowers_boundary_declaration_and_boundary_call() {
     super::populate_side_table_proof_scope(
         &mut elaboration,
         semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+        None,
     );
     let scope = &elaboration.module.scalars.scalar_applications.proof_scope;
     let headers: Vec<_> = scope

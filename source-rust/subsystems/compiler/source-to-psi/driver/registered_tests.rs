@@ -1095,10 +1095,7 @@ pub fn compile_adapted_test_via_side_tables(
             })
         })?;
 
-    let selected_test_machine = extra_root_machines
-        .iter()
-        .find(|&&(sym_id, _)| sym_id == test_symbol.raw())
-        .map(|&(_, machine_id)| machine_id);
+    let selected_test_machine = extra_root_machines.machine_for_symbol(test_symbol.raw());
 
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
         .iter()
@@ -1114,12 +1111,9 @@ pub fn compile_adapted_test_via_side_tables(
         .iter()
         .zip(physical_param_slices.iter())
         .map(|(entry, params)| {
-            let policy_machine = entry.policy_symbol_id.and_then(|sym_id| {
-                extra_root_machines
-                    .iter()
-                    .find(|&&(id, _)| id == sym_id)
-                    .map(|&(_, machine_id)| machine_id)
-            });
+            let policy_machine = entry
+                .policy_symbol_id
+                .and_then(|symbol| extra_root_machines.machine_for_symbol(symbol));
             prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
                 target_name: entry.target_name,
                 boundary_schema: entry.boundary_schema,
