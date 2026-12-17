@@ -1,0 +1,31 @@
+// Unified package entrypoints for Stage 03 allocation pressure
+// rematerialization candidate validation and rewrite application.
+
+use candidate_and_structure.omg as cs;
+use application.omg as ap;
+
+public machine pressure_remat_sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    |cs|::sat_add_u64(a, b)
+}
+
+public machine pressure_remat_validate_dense_instruction_ids(
+    ids: @[u64],
+    expected_count: u64,
+    seen_words: @mutable [u64]
+) -> bool {
+    |cs|::validate_dense_instruction_ids(ids, expected_count, seen_words)
+}
+
+public machine pressure_remat_apply_action(
+    action: |cs|::DerivedAction,
+    future_uses: @[|cs|::FutureUseRow],
+    body: @mutable [|ap|::BlockInstructionRow],
+    body_len: u64,
+    terminator: @mutable [|ap|::BlockInstructionRow],
+    settlements: @mutable [|ap|::BoundarySettlementRow]
+) -> |ap|::ApplyResult {
+    |ap|::apply_rematerialization_action(action, future_uses, body, body_len, terminator, settlements)
+}

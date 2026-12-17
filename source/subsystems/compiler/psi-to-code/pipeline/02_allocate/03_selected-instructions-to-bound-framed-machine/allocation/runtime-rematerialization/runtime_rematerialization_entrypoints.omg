@@ -1,0 +1,50 @@
+// Unified package entrypoints for Stage 03 runtime-value rematerialization
+// admission and single-block rewriting.
+
+use admission.omg as adm;
+use rewrite.omg as rw;
+
+public machine runtime_remat_sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    |adm|::sat_add_u64(a, b)
+}
+
+public machine runtime_remat_is_pure_constant_class(
+    remat_class: u64
+) -> bool {
+    |adm|::is_pure_constant_class(remat_class)
+}
+
+public machine runtime_remat_rewrite_block_single(
+    block_index: u64,
+    victim_vreg: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    term_start: u64,
+    term_len: u64,
+    term_operands: @mutable [|adm|::SelectedOperandInfo],
+    succ_bindings: @mutable [|adm|::SuccessorBindingInfo],
+    first_instruction: u64,
+    first_register: u64,
+    out_copies: @mutable [|rw|::EmittedCopy],
+    reuse_views: @mutable [u64],
+    reuse_vregs: @mutable [u64]
+) -> |rw|::RewriteSummary {
+    |rw|::rewrite_block_single(
+        block_index,
+        victim_vreg,
+        insts,
+        operands,
+        term_start,
+        term_len,
+        term_operands,
+        succ_bindings,
+        first_instruction,
+        first_register,
+        out_copies,
+        reuse_views,
+        reuse_vregs
+    )
+}

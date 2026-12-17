@@ -1,0 +1,45 @@
+// Unified package entrypoints for Stage 03 allocation traffic measurement,
+// spill cost accounting, and schedule traffic comparison.
+
+use spill_cost.omg as sc;
+use schedule.omg as sch;
+use traffic.omg as tr;
+
+public machine traffic_is_direct_frame_access(
+    kind: u8
+) -> bool {
+    |sc|::is_direct_frame_access(kind)
+}
+
+public machine traffic_schedule_add(
+    left: |sch|::TrafficCount,
+    right: |sch|::TrafficCount
+) -> |sch|::TrafficCount
+    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64
+{
+    |sch|::traffic_add(left, right)
+}
+
+public machine traffic_schedule_better(
+    cand_stores: u64,
+    cand_reloads: u64,
+    cur_stores: u64,
+    cur_reloads: u64
+) -> bool
+    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64
+{
+    |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
+}
+
+public machine traffic_is_copy_instruction_kind(
+    kind: u8
+) -> bool {
+    |tr|::is_copy_instruction_kind(kind)
+}
+
+public machine traffic_count_recovery_rewrites(
+    transformations: @[u8],
+    history_len: u64
+) -> |tr|::RecoveryRewriteCounts {
+    |tr|::count_recovery_rewrites(transformations, history_len)
+}
