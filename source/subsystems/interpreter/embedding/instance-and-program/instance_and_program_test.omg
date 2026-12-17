@@ -1463,3 +1463,113 @@ public machine test_component_binding_admission_lookup_prepare_and_invoke()
     });
     require_true(invoke_mismatch.status == |cbind|::CBIND_ERR_SNAPSHOT_MISMATCH);
 }
+
+public machine test_program_execution_trust_context_scalar_inputs_and_field_remap()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. Borrow trust admission (`require_produced`, `borrow`, `borrow_admitted`).
+    require_true(|pexec|::admit_borrow_trust(false, false, false) == |pexec|::EXEC_OK);
+    require_true(|pexec|::admit_borrow_trust(true, true, true) == |pexec|::EXEC_OK);
+    require_true(|pexec|::admit_borrow_trust(true, true, false) == |pexec|::EXEC_ERR_PRODUCER_TRUST_REQUIRED);
+    require_true(|pexec|::admit_borrow_trust(true, false, true) == |pexec|::EXEC_ERR_PRODUCER_TRUST_REQUIRED);
+
+    // 2. Program import and external-completion requirement slot filters.
+    require_true(|pexec|::is_program_import_slot(true, false, false));
+    require_true(!|pexec|::is_program_import_slot(false, false, false));
+    require_true(!|pexec|::is_program_import_slot(true, true, false));
+    require_true(!|pexec|::is_program_import_slot(true, false, true));
+
+    require_true(|pexec|::is_external_completion_requirement_slot(true, true));
+    require_true(!|pexec|::is_external_completion_requirement_slot(false, true));
+    require_true(!|pexec|::is_external_completion_requirement_slot(true, false));
+
+    // 3. Raw start_execution synchronization and bound-instance guards.
+    require_true(|pexec|::validate_raw_start_execution(false, 0u64, 0u64) == |pexec|::EXEC_OK);
+    require_true(|pexec|::validate_raw_start_execution(true, 0u64, 0u64) == |pexec|::EXEC_ERR_SYNCHRONIZATION_FAILURE);
+    require_true(|pexec|::validate_raw_start_execution(false, 1u64, 0u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+    require_true(|pexec|::validate_raw_start_execution(false, 0u64, 1u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+
+    // 4. Execution context Arc reuse check.
+    require_true(|pexec|::execution_context_matches(false, false, false, false, false, false));
+    require_true(|pexec|::execution_context_matches(true, true, true, true, true, true));
+    require_true(!|pexec|::execution_context_matches(true, false, true, false, false, false));
+    require_true(!|pexec|::execution_context_matches(true, true, false, false, false, false));
+    require_true(!|pexec|::execution_context_matches(false, false, false, true, true, false));
+
+    // 5. Admitted scalar inputs (coverage allows extra host-import supplies) vs provisional
+    //    scalar application inputs (exact checked-provider equality).
+    let supplies_with_extra: [|pexec|::InstalledSupplyEntry; 2] = [
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 2u64,
+            supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER,
+            provider_machine_id: 20u64
+        },
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 5u64,
+            supply_kind: |pexec|::SUPPLY_KIND_HOST_IMPORT,
+            provider_machine_id: 0u64
+        }
+    ];
+    let supplies_exact: [|pexec|::InstalledSupplyEntry; 1] = [|pexec|::InstalledSupplyEntry { boundary_id: 2u64, supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER, provider_machine_id: 20u64 }];
+    let expected: [|pexec|::CheckedProviderEntry; 1] = [|pexec|::CheckedProviderEntry { boundary_id: 2u64, provider_machine_id: 20u64 }];
+
+    let admitted_ok: |pexec|::AdmittedScalarInputsCheck = |pexec|::AdmittedScalarInputsCheck {
+        has_installation: true,
+        entry_has_declaration: true,
+        primary_admits_entry_machine: true,
+        identity_matches: true,
+        target_machines_match: true,
+        provider_selections_match: true,
+        target_layouts_match: true
+    };
+    require_true(|pexec|::validate_admitted_scalar_inputs(admitted_ok, @supplies_with_extra[..], 2u64, @expected[..], 1u64) == |pexec|::EXEC_OK);
+    require_true(|pexec|::validate_admitted_scalar_inputs(
+        |pexec|::AdmittedScalarInputsCheck {
+            has_installation: true,
+            entry_has_declaration: true,
+            primary_admits_entry_machine: false,
+            identity_matches: true,
+            target_machines_match: true,
+            provider_selections_match: true,
+            target_layouts_match: true
+        },
+        @supplies_with_extra[..],
+        2u64,
+        @expected[..],
+        1u64
+    ) == |pexec|::EXEC_ERR_SCALAR_APPLICATION);
+    require_true(|pexec|::validate_admitted_scalar_inputs(admitted_ok, @supplies_with_extra[..], 0u64, @expected[..], 1u64) == |pexec|::EXEC_ERR_SCALAR_APPLICATION);
+
+    let app_ok: |pexec|::ScalarApplicationInputsCheck = |pexec|::ScalarApplicationInputsCheck {
+        has_installation: true,
+        custody_identity_matches: true,
+        target_machines_match: true,
+        provider_selections_match: true,
+        target_layouts_match: true,
+        observation_entry_matches_resolved: true,
+        application_already_evaluated: false
+    };
+    require_true(|pexec|::validate_scalar_application_inputs(app_ok, @supplies_exact[..], 1u64, @expected[..], 1u64) == |pexec|::EXEC_OK);
+    require_true(|pexec|::validate_scalar_application_inputs(app_ok, @supplies_with_extra[..], 2u64, @expected[..], 1u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+    require_true(|pexec|::validate_scalar_application_inputs(
+        |pexec|::ScalarApplicationInputsCheck {
+            has_installation: true,
+            custody_identity_matches: true,
+            target_machines_match: true,
+            provider_selections_match: true,
+            target_layouts_match: true,
+            observation_entry_matches_resolved: true,
+            application_already_evaluated: true
+        },
+        @supplies_exact[..],
+        1u64,
+        @expected[..],
+        1u64
+    ) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+
+    // 6. Boolean-field error remapping.
+    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, true) == |pexec|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
+    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, false) == |pexec|::FIELD_ERR_SCALAR_FIELD_INVALID);
+    require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_OTHER, true) == |pexec|::FIELD_ERR_OTHER);
+}
