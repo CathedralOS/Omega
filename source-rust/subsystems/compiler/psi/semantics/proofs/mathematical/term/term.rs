@@ -1421,7 +1421,62 @@ impl TermArena {
 
     /// Flattens this valid, hash-consed arena into a single immutable
     /// [`FrozenTermPrefix`] with a fresh monotonic `prefix_id`.
+    #[cfg(test)]
     pub(crate) fn seal_frozen_prefix(&self) -> Arc<FrozenTermPrefix> {
+        self.clone().into_frozen_prefix()
+    }
+
+    /// Snapshots a flat (`base.is_none()`) valid interned arena into a frozen
+    /// prefix by copying its intern slot arrays directly without re-hashing.
+    pub(crate) fn snapshot_flat_frozen_prefix(&self) -> Arc<FrozenTermPrefix> {
+        assert!(
+            self.base.is_none(),
+            "snapshot_flat_frozen_prefix requires a flat arena with no base prefix"
+        );
+        assert!(
+            self.all_valid_and_interned,
+            "only valid interned arenas may be sealed as checked prefixes"
+        );
+        assert_eq!(
+            self.terms.len(),
+            self.terms.storage_slice().len(),
+            "sealed prefix arenas cannot contain freed slots"
+        );
+        let total_len = self.terms.len();
+        let terms = self.terms.storage_slice().to_vec();
+        let mut binding_requirements = self.binding_requirements.clone();
+        binding_requirements.resize(total_len + 1, BindingSummary::NONE);
+        let intern = TermInternTable {
+            slots: self.intern.slots.clone(),
+            len: self.intern.len,
+            dirty: Vec::new(),
+            dirty_limit: 0,
+        };
+        let binary_intern = BinaryInternTable {
+            slots: self.binary_intern.slots.clone(),
+            len: self.binary_intern.len,
+            dirty: Vec::new(),
+            dirty_limit: 0,
+        };
+        let prefix_id = NEXT_PREFIX_ID.fetch_add(1, Ordering::Relaxed);
+        Arc::new(FrozenTermPrefix {
+            prefix_id,
+            terms,
+            binding_requirements,
+            intern,
+            binary_intern,
+            cached_two: self.cached_two,
+            cached_two_zero: self.cached_two_zero,
+            cached_two_one: self.cached_two_one,
+            cached_empty: self.cached_empty,
+            cached_type_zero: self.cached_type_zero,
+            cached_strict_zero: self.cached_strict_zero,
+            cached_vars: self.cached_vars,
+            zero_level_constants: self.zero_level_constants.clone(),
+        })
+    }
+
+    pub(crate) fn into_frozen_prefix(mut self) -> Arc<FrozenTermPrefix> {
         assert!(
             self.all_valid_and_interned,
             "only valid interned arenas may be sealed as checked prefixes"
@@ -1433,52 +1488,97 @@ impl TermArena {
         );
         let base_len = self.base_len();
         let total_len = base_len + self.terms.len();
-        let mut terms = Vec::with_capacity(total_len);
-        let mut binding_requirements = vec![BindingSummary::NONE; total_len + 1];
-        let mut intern = TermInternTable::with_capacity(
-            self.base.as_ref().map_or(0, |base| base.intern.len()) + self.intern.len(),
-        );
-        let mut binary_intern = BinaryInternTable::with_capacity(
-            self.base
-                .as_ref()
-                .map_or(0, |base| base.binary_intern.len())
-                + self.binary_intern.len(),
-        );
-        let mut zero_level_constants = if let Some(base) = &self.base {
-            terms.extend_from_slice(&base.terms);
-            let copy_len = base.binding_requirements.len().min(base_len + 1);
-            binding_requirements[..copy_len]
-                .copy_from_slice(&base.binding_requirements[..copy_len]);
-            let mut zlc = Vec::with_capacity(
-                base.zero_level_constants.len() + self.zero_level_constants.len(),
-            );
-            zlc.extend_from_slice(&base.zero_level_constants);
-            zlc.extend_from_slice(&self.zero_level_constants);
-            zlc
-        } else {
-            self.zero_level_constants.clone()
+        let Some(base) = self.base.take() else {
+            let terms = self.terms.storage_slice().to_vec();
+            let mut binding_requirements = self.binding_requirements;
+            binding_requirements.resize(total_len + 1, BindingSummary::NONE);
+            let mut intern = self.intern;
+            intern.dirty = Vec::new();
+            intern.dirty_limit = 0;
+            let mut binary_intern = self.binary_intern;
+            binary_intern.dirty = Vec::new();
+            binary_intern.dirty_limit = 0;
+            let prefix_id = NEXT_PREFIX_ID.fetch_add(1, Ordering::Relaxed);
+            return Arc::new(FrozenTermPrefix {
+                prefix_id,
+                terms,
+                binding_requirements,
+                intern,
+                binary_intern,
+                cached_two: self.cached_two,
+                cached_two_zero: self.cached_two_zero,
+                cached_two_one: self.cached_two_one,
+                cached_empty: self.cached_empty,
+                cached_type_zero: self.cached_type_zero,
+                cached_strict_zero: self.cached_strict_zero,
+                cached_vars: self.cached_vars,
+                zero_level_constants: self.zero_level_constants,
+            });
         };
+
+        let mut terms = Vec::with_capacity(total_len);
+        terms.extend_from_slice(&base.terms);
         terms.extend_from_slice(self.terms.storage_slice());
+
+        let mut binding_requirements = vec![BindingSummary::NONE; total_len + 1];
+        let copy_len = base.binding_requirements.len().min(base_len + 1);
+        binding_requirements[..copy_len].copy_from_slice(&base.binding_requirements[..copy_len]);
         for (local_slot, &summary) in self.binding_requirements.iter().enumerate().skip(1) {
             let global_slot = base_len + local_slot;
             if global_slot < binding_requirements.len() {
                 binding_requirements[global_slot] = summary;
             }
         }
-        if let Some(base) = &self.base {
+
+        let mut zero_level_constants =
+            Vec::with_capacity(base.zero_level_constants.len() + self.zero_level_constants.len());
+        zero_level_constants.extend_from_slice(&base.zero_level_constants);
+        zero_level_constants.extend_from_slice(&self.zero_level_constants);
+
+        let total_intern = base.intern.len() + self.intern.len();
+        let desired_intern_cap = total_intern
+            .saturating_mul(10)
+            .div_ceil(7)
+            .max(64)
+            .next_power_of_two();
+        let mut intern = if base.intern.slots.len() >= desired_intern_cap {
+            TermInternTable {
+                slots: base.intern.slots.clone(),
+                len: base.intern.len(),
+                dirty: Vec::new(),
+                dirty_limit: 0,
+            }
+        } else {
+            let mut table = TermInternTable::with_capacity(total_intern);
             for idx in base.intern.iter_indices() {
                 let hash = terms[(idx - 1) as usize].fast_hash();
-                intern.insert_unique(hash, idx, |i| terms[(i - 1) as usize].fast_hash());
+                table.insert_unique(hash, idx, |i| terms[(i - 1) as usize].fast_hash());
             }
+            table
+        };
+
+        let total_binary = base.binary_intern.len() + self.binary_intern.len();
+        let desired_binary_cap = total_binary.saturating_mul(2).max(64).next_power_of_two();
+        let mut binary_intern = if base.binary_intern.slots.len() >= desired_binary_cap {
+            BinaryInternTable {
+                slots: base.binary_intern.slots.clone(),
+                len: base.binary_intern.len(),
+                dirty: Vec::new(),
+                dirty_limit: 0,
+            }
+        } else {
+            let mut table = BinaryInternTable::with_capacity(total_binary);
             for slot in base.binary_intern.iter_slots() {
-                binary_intern.insert_unique(
+                table.insert_unique(
                     binary_slot_kind(slot),
                     slot[0],
                     slot[1],
                     binary_slot_result(slot),
                 );
             }
-        }
+            table
+        };
+
         for slot in self.binary_intern.iter_slots() {
             binary_intern.insert_unique(
                 binary_slot_kind(slot),
