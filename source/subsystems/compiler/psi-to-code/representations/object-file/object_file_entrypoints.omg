@@ -1,7 +1,14 @@
-// Parent facade wiring `published` (`published_object`) into `object_file`.
+// Parent facade wiring all 4 direct `object_file` modules (`names`, `object_plan`,
+// `relocation_free_object`, `target_matrix`) plus child package `published`
+// (`published_object`) into `object_file`.
 
+use {wire}/codec_bytes.omg as cb;
 use {published_object}/publication.omg as pub_obj;
 use {published_object}/sections.omg as pub_sec;
+use names.omg as nm;
+use object_plan.omg as op;
+use relocation_free_object.omg as rfo;
+use target_matrix.omg as tm;
 
 public machine can_declare_retained_entry_storage(
     existing_names: @[|pub_sec|::NameSpan],
@@ -34,4 +41,84 @@ public machine verify_staged_object_placement(
         text_structurally_eq,
         fixed_activations_structurally_eq
     )
+}
+
+// Wires `target_matrix`.
+public machine object_target_policy_for(
+    arch: u8,
+    format: u8
+) -> |tm|::ObjectTargetPolicy {
+    |tm|::object_target_policy(arch, format)
+}
+
+public machine text_section_name_matches_target_policy(
+    arch: u8,
+    format: u8,
+    name: @[u8]
+) -> bool {
+    |tm|::text_section_name_matches_policy(arch, format, name)
+}
+
+// Wires `names`.
+public machine write_canonical_private_machine_symbol(
+    machine_id: u64,
+    out: @mutable [u8]
+) -> |tm|::WriteNameResult {
+    |nm|::write_canonical_private_machine_symbol_name(machine_id, out)
+}
+
+public machine matches_canonical_private_machine_symbol(
+    name: @[u8],
+    machine_id: u64
+) -> bool {
+    |nm|::matches_canonical_private_machine_symbol_name(name, machine_id)
+}
+
+public machine find_unique_object_import_symbol(
+    imports: @[|nm|::NormalizedImportRow],
+    symbols: @[|nm|::SymbolPlanView],
+    locator_digest: [u8; 32]
+) -> |cb|::OptU64 {
+    |nm|::find_unique_import_symbol(imports, symbols, locator_digest)
+}
+
+// Wires `object_plan`.
+public machine check_object_plan_bindings(
+    encoded_import_digests: @[[u8; 32]],
+    symbol_import_digests: @[[u8; 32]],
+    scratch_enc: @mutable [[u8; 32]],
+    scratch_sym: @mutable [[u8; 32]],
+    function_ref_hashes: @[u64],
+    expected_private_refs: @[u64],
+    scratch_refs: @mutable [u64]
+) -> u8 {
+    |op|::check_bindings(encoded_import_digests, symbol_import_digests, scratch_enc, scratch_sym, function_ref_hashes, expected_private_refs, scratch_refs)
+}
+
+public machine emit_object_import_relocations(
+    calls: @[|op|::PlacedImportCallView],
+    callbacks: @[|op|::PlacedCallbackArg],
+    symbols: @[|nm|::SymbolPlanView],
+    function_symbols: @[|nm|::FunctionSymbolRow],
+    imports: @[|nm|::NormalizedImportRow],
+    out_records: @mutable [|op|::RelocationRecord]
+) -> |op|::ImportRelocationsResult {
+    |op|::emit_import_relocations(calls, callbacks, symbols, function_symbols, imports, out_records)
+}
+
+// Wires `relocation_free_object`.
+public machine validate_relocation_free_object_plan(
+    hdr: |rfo|::RelocationFreeObjectHeader,
+    text_section_name: @[u8],
+    symbols: @[|rfo|::RelocationFreeFunctionSymbolView],
+    imports: @[|rfo|::RelocationFreeImportView],
+    foreign_calls: @[|rfo|::RelocationFreeForeignCallView],
+    fixed_activations: @[|rfo|::RelocationFreeFixedActivationView],
+    image_addrs: @[|rfo|::RelocationFreeImageAddressView],
+    name_pool: @[u8],
+    used_scratch: @mutable [bool]
+) -> u8
+    requires imports.length <= used_scratch.length
+{
+    |rfo|::validate_relocation_free_object(hdr, text_section_name, symbols, imports, foreign_calls, fixed_activations, image_addrs, name_pool, used_scratch)
 }

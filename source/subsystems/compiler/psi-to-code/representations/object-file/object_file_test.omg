@@ -469,3 +469,128 @@ public machine test_wired_published_object_entrypoints()
     require_true(|ofe|::verify_staged_object_placement(@container, @placed, true, 9999u64, false, false, false) == |pub_obj|::CONTAINER_ERR_PUBLICATION_MISMATCH);
     require_true(|ofe|::verify_staged_object_placement(@container, @placed, false, 1234u64, false, false, false) == |pub_obj|::CONTAINER_ERR_PUBLICATION_MISMATCH);
 }
+
+public machine test_wired_object_file_direct_modules_entrypoints()
+    satisfies ObjectFileTests::run
+    crashes? Trap
+{
+    // 1. target_matrix via facade: positive policy + section match and fail-closed mismatch.
+    let pol: |tm|::ObjectTargetPolicy = |ofe|::object_target_policy_for(|tm|::ARCH_X86_64, |tm|::FMT_ELF);
+    require_true(pol.text_section_alignment == 16u64 && pol.entry_symbol == |tm|::ENTRY_MAIN);
+    let elf_text: [u8; 5] = ".text";
+    let bad_text: [u8; 5] = ".data";
+    require_true(|ofe|::text_section_name_matches_target_policy(|tm|::ARCH_X86_64, |tm|::FMT_ELF, @elf_text[..]));
+    require_true(!|ofe|::text_section_name_matches_target_policy(|tm|::ARCH_X86_64, |tm|::FMT_ELF, @bad_text[..]));
+
+    // 2. names via facade: canonical private machine symbol roundtrip + mismatch rejection.
+    mutable name_buf: [u8; 64];
+    let wr: |tm|::WriteNameResult = |ofe|::write_canonical_private_machine_symbol(77u64, @mutable name_buf[..]);
+    match wr.ok && wr.len <= 64u64 {
+        true -> {
+            require_true(|ofe|::matches_canonical_private_machine_symbol(@name_buf[0u64..wr.len], 77u64));
+            require_true(!|ofe|::matches_canonical_private_machine_symbol(@name_buf[0u64..wr.len], 78u64));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 3. object_plan via facade: check_bindings positive + fail-closed mismatch.
+    mutable d1: [u8; 32];
+    d1[0u64] = 1u8;
+    mutable d2: [u8; 32];
+    d2[0u64] = 2u8;
+    let enc_ok: [[u8; 32]; 1] = [d1];
+    let sym_ok: [[u8; 32]; 1] = [d1];
+    let sym_bad: [[u8; 32]; 1] = [d2];
+    mutable sc_enc: [[u8; 32]; 1];
+    mutable sc_sym: [[u8; 32]; 1];
+    let refs_empty: [u64; 0] = [];
+    mutable sc_refs: [u64; 1];
+    require_true(|ofe|::check_object_plan_bindings(
+        @enc_ok[..],
+        @sym_ok[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_empty[..],
+        @refs_empty[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_OK);
+    require_true(|ofe|::check_object_plan_bindings(
+        @enc_ok[..],
+        @sym_bad[..],
+        @mutable sc_enc[..],
+        @mutable sc_sym[..],
+        @refs_empty[..],
+        @refs_empty[..],
+        @mutable sc_refs[..]
+    ) == |op|::BINDINGS_ERR_IMPORTS_MISMATCH);
+
+    // 4. relocation_free_object via facade: fail-closed non-canonical target + wrong text section rejection.
+    let bad_hdr: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
+        arch: 9u8,
+        object_format: |tm|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        text_alignment: 16u64,
+        text_byte_count: 0u64,
+        actual_text_bytes_len: 0u64,
+        semantic_entry: 0u64,
+        semantic_entry_symbol: 0u64,
+        relocation_record_count: 0u64,
+        relocation_requirements: |rfo|::REQ_PROVEN_NONE_V1
+    };
+    let good_hdr: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
+        arch: |tm|::ARCH_X86_64,
+        object_format: |tm|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64,
+        text_alignment: 16u64,
+        text_byte_count: 0u64,
+        actual_text_bytes_len: 0u64,
+        semantic_entry: 0u64,
+        semantic_entry_symbol: 0u64,
+        relocation_record_count: 0u64,
+        relocation_requirements: |rfo|::REQ_PROVEN_NONE_V1
+    };
+    let no_syms: [|rfo|::RelocationFreeFunctionSymbolView; 0] = [];
+    let no_imps: [|rfo|::RelocationFreeImportView; 0] = [];
+    let no_calls: [|rfo|::RelocationFreeForeignCallView; 0] = [];
+    let no_acts: [|rfo|::RelocationFreeFixedActivationView; 0] = [];
+    let no_addrs: [|rfo|::RelocationFreeImageAddressView; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    mutable used_sc: [bool; 1];
+    require_true(|ofe|::validate_relocation_free_object_plan(
+        bad_hdr,
+        @elf_text[..],
+        @no_syms[..],
+        @no_imps[..],
+        @no_calls[..],
+        @no_acts[..],
+        @no_addrs[..],
+        @empty_pool[..],
+        @mutable used_sc[..]
+    ) == |rfo|::ERR_NON_CANONICAL_TARGET);
+    require_true(|ofe|::validate_relocation_free_object_plan(
+        good_hdr,
+        @bad_text[..],
+        @no_syms[..],
+        @no_imps[..],
+        @no_calls[..],
+        @no_acts[..],
+        @no_addrs[..],
+        @empty_pool[..],
+        @mutable used_sc[..]
+    ) == |rfo|::ERR_WRONG_TEXT_SECTION_NAME);
+    require_true(|ofe|::validate_relocation_free_object_plan(
+        good_hdr,
+        @elf_text[..],
+        @no_syms[..],
+        @no_imps[..],
+        @no_calls[..],
+        @no_acts[..],
+        @no_addrs[..],
+        @empty_pool[..],
+        @mutable used_sc[..]
+    ) == |rfo|::ERR_EMPTY_SYMBOL_TABLE);
+}

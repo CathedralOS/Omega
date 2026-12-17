@@ -1,4 +1,5 @@
-// Parent facade wiring all 21 canonical subpackage modules into `target_operations`:
+// Parent facade wiring all 3 direct modules (`control_flow`, `operations`, `target_operations`)
+// and all 21 canonical subpackage modules into `target_operations`:
 // - `body-plan` (1): `body_plan`
 // - `legalized-operations` (8): `interrupt_geometry`, `legalized_plan`, `native_geometry`,
 //   `reference_geometry`, `scalar_graph`, `structural_inputs`, `structural_step_walker`, `validation`
@@ -28,6 +29,9 @@ use {target_vocabulary}/publication.omg as pubf;
 use {target_vocabulary}/structural_identity.omg as sid;
 use {target_vocabulary}/values.omg as vals;
 use {wire}/hashes/digest_encoder.omg as de;
+use control_flow.omg as cf;
+use operations.omg as toops;
+use target_operations.omg as to;
 
 public data LegalizedFunctionLookupSummary [copy] {
     found: bool;
@@ -226,4 +230,52 @@ public machine digest_target_identity_envelope(
     |sid|::encode_multiplicity(@mutable enc, multiplicity);
     |sid|::encode_access(@mutable enc, access);
     |de|::dde_finish(@enc)
+}
+
+// Wires direct module `control_flow`.
+public machine target_control_graph_operation_count(
+    blocks: @[|cf|::TargetControlBlock],
+    block_start: u64,
+    block_len: u64
+) -> u64 {
+    |cf|::graph_operation_count(blocks, block_start, block_len)
+}
+
+public machine lookup_target_structural_parameter(
+    block: |cf|::TargetControlBlock,
+    parameters: @[|cf|::StructuralParameterDesc],
+    place: u64
+) -> u64
+    ensures result <= parameters.length
+{
+    |cf|::structural_parameter(block, parameters, place)
+}
+
+// Wires direct module `operations`.
+public machine query_target_unit_operation_installation(
+    operation: @|toops|::TargetUnitOperationDesc
+) -> u64 {
+    |toops|::installation_operation(operation)
+}
+
+public machine query_target_unit_operation_result(
+    operation: @|toops|::TargetUnitOperationDesc
+) -> |toops|::StructuralResultQuery {
+    |toops|::structural_result(operation)
+}
+
+// Wires direct module `target_operations`.
+public machine target_operation_plan_has_profile(
+    header: |to|::TargetOperationPlanHeader
+) -> bool {
+    |to|::plan_has_profile(header)
+}
+
+public machine find_target_operation_function(
+    functions: @[|cf|::TargetFunctionDesc],
+    machine_id: u64
+) -> u64
+    ensures result <= functions.length
+{
+    |to|::function(functions, machine_id)
 }

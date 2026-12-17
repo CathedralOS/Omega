@@ -662,3 +662,99 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     require_true(|pubf|::digest32_eq(@d1, @d2));
     require_true(!|pubf|::digest32_eq(@d1, @d3));
 }
+
+public machine test_wired_target_operations_direct_modules_entrypoints()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+{
+    // 1. control_flow via facade: graph_operation_count + structural_parameter hit & miss.
+    let blocks: [|cf|::TargetControlBlock; 2] = [
+        |cf|::TargetControlBlock {
+            block: 1u64,
+            struct_param_start: 0u64,
+            struct_param_len: 1u64,
+            op_start: 0u64,
+            op_len: 3u64,
+            terminator_kind: |cf|::TERM_JUMP
+        },
+        |cf|::TargetControlBlock {
+            block: 2u64,
+            struct_param_start: 1u64,
+            struct_param_len: 0u64,
+            op_start: 3u64,
+            op_len: 4u64,
+            terminator_kind: |cf|::TERM_RETURN
+        }
+    ];
+    require_true(|toe|::target_control_graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
+    require_true(|toe|::target_control_graph_operation_count(@blocks[..], 5u64, 2u64) == 0u64);
+    let params: [|cf|::StructuralParameterDesc; 1] = [|cf|::StructuralParameterDesc { place: 42u64, position: 0u32, structural_type: 9u64, multiplicity: 1u8, access: |tvops|::ACCESS_SHARED }];
+    require_true(|toe|::lookup_target_structural_parameter(blocks[0u64], @params[..], 42u64) == 1u64);
+    require_true(|toe|::lookup_target_structural_parameter(blocks[0u64], @params[..], 99u64) == 0u64);
+
+    // 2. operations via facade: installation_operation + structural_result positive & fail-closed.
+    let install_op: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_INSTALL_STATIC_INTERRUPT,
+        psi_operation: 12u64,
+        view_place: 0u64,
+        direct_result: |toops|::StructuralOperationResultDesc { .. },
+        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
+    };
+    let call_op_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_CALL_STRUCTURAL,
+        psi_operation: 15u64,
+        view_place: 0u64,
+        direct_result: |toops|::StructuralOperationResultDesc { place: 7u64, structural_type: 3u64, multiplicity: 1u8 },
+        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
+    };
+    let call_op_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
+        kind: |toops|::OP_CALL_STRUCTURAL,
+        psi_operation: 15u64,
+        view_place: 0u64,
+        direct_result: |toops|::StructuralOperationResultDesc { place: 0u64, structural_type: 3u64, multiplicity: 1u8 },
+        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
+    };
+    require_true(|toe|::query_target_unit_operation_installation(@install_op) == 12u64);
+    require_true(|toe|::query_target_unit_operation_installation(@call_op_ok) == 0u64);
+    let q_ok: |toops|::StructuralResultQuery = |toe|::query_target_unit_operation_result(@call_op_ok);
+    let q_bad: |toops|::StructuralResultQuery = |toe|::query_target_unit_operation_result(@call_op_bad);
+    require_true(q_ok.operation == 15u64 && q_ok.result.place == 7u64);
+    require_true(q_bad.operation == 0u64);
+
+    // 3. target_operations via facade: plan_has_profile + function lookup positive & fail-closed.
+    let hdr_ok: |to|::TargetOperationPlanHeader = |to|::TargetOperationPlanHeader {
+        target_arch: |tp|::ARCH_X86_64,
+        profile: |tp|::PROFILE_MACOS_ARM64,
+        entry_machine: 10u64,
+        function_count: 1u64,
+        callback_argument_count: 0u64
+    };
+    let hdr_none: |to|::TargetOperationPlanHeader = |to|::TargetOperationPlanHeader {
+        target_arch: |tp|::ARCH_X86_64,
+        profile: |tp|::PROFILE_NONE,
+        entry_machine: 10u64,
+        function_count: 1u64,
+        callback_argument_count: 0u64
+    };
+    require_true(|toe|::target_operation_plan_has_profile(hdr_ok));
+    require_true(!|toe|::target_operation_plan_has_profile(hdr_none));
+    let funcs: [|cf|::TargetFunctionDesc; 2] = [
+        |cf|::TargetFunctionDesc {
+            machine_id: 10u64,
+            attachment: 0u64,
+            entry_block: 1u64,
+            block_start: 0u64,
+            block_len: 2u64
+        },
+        |cf|::TargetFunctionDesc {
+            machine_id: 20u64,
+            attachment: 0u64,
+            entry_block: 0u64,
+            block_start: 0u64,
+            block_len: 0u64
+        }
+    ];
+    require_true(|toe|::find_target_operation_function(@funcs[..], 10u64) == 1u64);
+    require_true(|toe|::find_target_operation_function(@funcs[..], 20u64) == 0u64);
+    require_true(|toe|::find_target_operation_function(@funcs[..], 0u64) == 0u64);
+}
