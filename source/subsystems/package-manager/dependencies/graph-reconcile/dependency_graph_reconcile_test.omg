@@ -739,3 +739,146 @@ public machine test_sorted_package_order_and_kahn_queue_reconciliation(
     bufs.out_edges[0u64].target_node_index = 99u64;
     require_true(|rec|::closure_has_cycle(@bufs.nodes[..], 2u64, @bufs.out_edges[0u64..1u64], 1u64));
 }
+
+machine fill_large_dag_loop(
+    nodes: @mutable [|rec|::AcceptedNode],
+    edges: @mutable [|rec|::ResolvedEdge],
+    idx: u64,
+    pkg_count: u64
+)
+    requires pkg_count <= nodes.length && pkg_count <= edges.length && pkg_count > 1u64 && pkg_count <= 4294967295u64
+    requires idx <= pkg_count
+    terminates by pkg_count - idx
+{
+    transition idx >= pkg_count {
+        true -> {},
+        false -> {
+            let has_out: bool = idx < pkg_count - 1u64;
+            let e_len: u64 = match has_out {
+                true -> 1u64,
+                false -> 0u64
+            };
+            nodes[idx] = |rec|::AcceptedNode {
+                key_id: (idx + 1u64) as u32,
+                custody_hash: idx + 1u64,
+                depth: idx,
+                edges_start: idx,
+                edges_len: e_len,
+                has_conflict: false
+            };
+            match has_out {
+                false -> {},
+                true -> {
+                    edges[idx] = |rec|::ResolvedEdge {
+                        requester_key: (idx + 1u64) as u32,
+                        purpose: |rec|::PURPOSE_PRODUCT,
+                        dependency_index: 0u64,
+                        alias_id: (idx + 2u64) as u32,
+                        target_key: (idx + 2u64) as u32,
+                        target_node_index: idx + 1u64
+                    };
+                }
+            };
+            fill_large_dag_loop(nodes, edges, idx + 1u64, pkg_count)
+        }
+    }
+}
+
+// Test 6: Unbounded flat-u32 Kahn cycle detection past the 16-package / 32-edge cap.
+public machine test_unbounded_csr_cycle_detection(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Touch fixture buffer cleanly while exercising an independent 40-package / 40-edge graph.
+    require_true(bufs.nodes.length == 16u64);
+
+    mutable big_nodes: [|rec|::AcceptedNode; 40];
+    mutable big_edges: [|rec|::ResolvedEdge; 40];
+    fill_large_dag_loop(@mutable big_nodes[..], @mutable big_edges[..], 0u64, 40u64);
+
+    mutable indegrees: [u32; 40];
+    mutable target_indices: [u32; 40];
+    mutable queue: [u32; 40];
+
+    // 1. 40-package, 39-edge chain is acyclic (exceeds both MAX_PACKAGES=16 and MAX_EDGES=32).
+    require_true(!|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        39u64,
+        @mutable indegrees[..],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+
+    // 2. Stale `target_node_index` falls back to key lookup and still recognizes acyclicity.
+    big_edges[10u64].target_node_index = |rec|::NONE_IDX;
+    require_true(!|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        39u64,
+        @mutable indegrees[..],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+
+    // 3. Adding back-edge 39 -> 0 creates a 40-package cycle -> returns true.
+    big_nodes[39u64].edges_start = 39u64;
+    big_nodes[39u64].edges_len = 1u64;
+    big_edges[39u64] = |rec|::ResolvedEdge {
+        requester_key: 40u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 1u32,
+        target_key: 1u32,
+        target_node_index: 0u64
+    };
+    require_true(|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        40u64,
+        @mutable indegrees[..],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+
+    // 4. Fail-closed negative twins on acyclic graph: undersized scratch, unknown target key, OOB edge slice.
+    big_nodes[39u64].edges_len = 0u64;
+    require_true(|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        39u64,
+        @mutable indegrees[0u64..39u64],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+    big_edges[5u64].target_key = 9999u32;
+    big_edges[5u64].target_node_index = |rec|::NONE_IDX;
+    require_true(|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        39u64,
+        @mutable indegrees[..],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+    big_edges[5u64].target_key = 7u32;
+    big_edges[5u64].target_node_index = 6u64;
+    big_nodes[39u64].edges_start = 39u64;
+    big_nodes[39u64].edges_len = 2u64;
+    require_true(|rec|::closure_has_cycle_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[..],
+        39u64,
+        @mutable indegrees[..],
+        @mutable target_indices[..],
+        @mutable queue[..]
+    ));
+}
