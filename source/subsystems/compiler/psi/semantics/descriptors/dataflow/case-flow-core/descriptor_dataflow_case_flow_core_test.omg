@@ -1,5 +1,6 @@
 use case_set_and_survival.omg as cs;
 use destination_overlap_index.omg as doi;
+use case_flow_core_entrypoints.omg as ep;
 
 public trait DescriptorDataflowCaseFlowCoreTests {
     machine run()
@@ -133,4 +134,33 @@ public machine test_destination_overlap_index_rules()
     let ext_rt: [|doi|::DerivationPair; 8] = [p7, p_rt, e, e, e, e, e, e];
     assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 0u64));
     assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 1u64));
+}
+
+public machine test_wired_all_case_flow_core_entrypoints()
+    satisfies DescriptorDataflowCaseFlowCoreTests::run
+    crashes? Trap
+{
+    // case_set_and_survival through facade
+    let empty: |cs|::CaseSet8 = |ep|::case_set_empty();
+    let single: |cs|::CaseSet8 = |ep|::case_set_singleton(7u64);
+    assert_true(!|ep|::case_set_contains(empty, 7u64));
+    assert_true(|ep|::case_set_contains(single, 7u64));
+    assert_true(!|ep|::case_set_contains(single, 8u64));
+    let u_ok: |cs|::UniqueCase = |ep|::case_set_unique(single);
+    let u_empty: |cs|::UniqueCase = |ep|::case_set_unique(empty);
+    assert_true(u_ok.has_unique && u_ok.case_id == 7u64);
+    assert_true(!u_empty.has_unique);
+
+    let mode_owned: u64 = |ep|::classify_survival(true, 1u64, true);
+    assert_true(|ep|::survival_keeps_subject(mode_owned, true, false));
+    assert_true(!|ep|::survival_keeps_subject(mode_owned, false, true));
+
+    // destination_overlap_index through facade
+    let l0: |doi|::Loc4 = |ep|::loc_empty(5u64);
+    let l1: |doi|::Loc4 = |ep|::loc_1(5u64, |ep|::seg_field(2u64));
+    let l2: |doi|::Loc4 = |ep|::loc_1(5u64, |ep|::seg_field(3u64));
+    assert_true(|ep|::loc_equal(l1, l1));
+    assert_true(!|ep|::loc_equal(l1, l2));
+    assert_true(|ep|::loc_overlaps(l0, l1));
+    assert_true(!|ep|::loc_overlaps(l1, l2));
 }

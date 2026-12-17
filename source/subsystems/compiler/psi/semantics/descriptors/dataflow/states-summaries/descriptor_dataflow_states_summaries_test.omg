@@ -1,5 +1,6 @@
 use pending_ranks_and_edges.omg as pre;
 use substitution_and_summaries.omg as ss;
+use states_summaries_entrypoints.omg as ep;
 
 public trait DescriptorDataflowStatesSummariesTests {
     machine run()
@@ -380,4 +381,41 @@ public machine test_rank_table_dense_block_offsets_and_sparse_fallback()
     );
     assert_true(r_sparse.found && r_sparse.row == 1u64 && !r_sparse.used_direct_probe);
     assert_true(!|pre|::lookup_rank_row(@sparse_rows[..], @offsets[..], sparse_olen, |pre|::FlowPositionKey { block_id: 500u64, ordinal: 8u32 }).found);
+}
+
+public machine test_wired_all_states_summaries_entrypoints()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    // pending_ranks_and_edges through facade
+    mutable rwords: [|pre|::RankWord; 2];
+    |ep|::mark_normal_exit(@mutable rwords[..], 5u64);
+    let active1: u64 = |ep|::pending_ranks_insert(@mutable rwords[..], 0u64, 5u64);
+    assert_true(active1 == 1u64);
+    let pop1: |pre|::PopRankResult = |ep|::pending_ranks_pop_last(@mutable rwords[..], active1);
+    assert_true(pop1.rank_handle == 6u64 && pop1.is_normal_exit && pop1.active_words == 0u64);
+    let pop_empty: |pre|::PopRankResult = |ep|::pending_ranks_pop_last(@mutable rwords[..], 0u64);
+    assert_true(pop_empty.rank_handle == 0u64);
+
+    assert_true(|ep|::edge_is_passthrough(0u64, 0u64, 0u64));
+    assert_true(!|ep|::edge_is_passthrough(1u64, 0u64, 0u64));
+
+    // substitution_and_summaries through facade
+    mutable bwords: [|ss|::BooleanWord; 1];
+    |ep|::record_boolean_input(@mutable bwords[..], 0u64, true);
+    let formals: [u64; 1] = [10u64];
+    let hit_true: bool = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 10u64) {
+        |ss|::BooleanInput::KnownTrue -> true,
+        _ -> false
+    };
+    let miss_unk: bool = match |ep|::call_boolean_input(1u64, 1u64, @formals[..], @bwords[..], 99u64) {
+        |ss|::BooleanInput::Unknown -> true,
+        _ -> false
+    };
+    assert_true(hit_true && miss_unk);
+
+    let empty_masks: [|ss|::ResultSlotMask; 0] = [];
+    assert_true(!|ep|::specialization_narrows_result(0u64, @empty_masks[..], @empty_masks[..]));
+    assert_true(|ep|::exported_argument_access_allowed(0u64, true));
+    assert_true(!|ep|::exported_argument_access_allowed(0u64, false));
 }

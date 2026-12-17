@@ -1,5 +1,6 @@
 use resolution_and_expansion.omg as re;
 use read_slot_and_backing.omg as rsb;
+use storage_resolution_entrypoints.omg as ep;
 
 public trait DescriptorDataflowStorageResolutionTests {
     machine run()
@@ -233,4 +234,43 @@ public machine test_late_distinct_origin_prevents_a_single_projection()
     let opaque: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable unavailable[..], true);
     assert_true(opaque.kind == |re|::StorageResolutionKind::OpaqueAlternatives && opaque.unique_count == 2u64);
     assert_true(unavailable[0u64] == 1u64 && unavailable[1u64] == 9u64);
+}
+
+public machine test_wired_all_storage_resolution_entrypoints()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    // read_slot_and_backing through facade
+    let alias_yes: |rsb|::RootAliasing = |ep|::classify_root_aliasing(true, false, false);
+    let alias_no: |rsb|::RootAliasing = |ep|::classify_root_aliasing(false, false, false);
+    assert_true(alias_yes.aliases_backing && alias_yes.borrowed_arrival);
+    assert_true(!alias_no.aliases_backing && !alias_no.borrowed_arrival);
+
+    let origins: [|rsb|::BackingOrigin; 3] = [
+        |rsb|::BackingOrigin::Local,
+        |rsb|::BackingOrigin::External,
+        |rsb|::BackingOrigin::Empty
+    ];
+    let part: |rsb|::BackingPartition = |ep|::partition_descriptor_backing(@origins[..]);
+    assert_true(part.captured_count == 1u64 && part.has_external);
+
+    // resolution_and_expansion through facade
+    mutable exps: [|re|::StorageExpansion; 2];
+    let er: |re|::ExpandResult = |ep|::expand_storage(@mutable exps[..], 0u64, 0u64, 42u64, 1u64);
+    assert_true(er.count == 1u64);
+
+    assert_true(|ep|::collapse_storage_alternatives(0u64, false) == |re|::StorageResolutionKind::Missing);
+    assert_true(|ep|::collapse_storage_alternatives(1u64, false) == |re|::StorageResolutionKind::Projected);
+    assert_true(|ep|::collapse_storage_alternatives(2u64, true) == |re|::StorageResolutionKind::OpaqueAlternatives);
+
+    let fl_orig: |re|::FlowLocation = |ep|::classify_flow_location(false, false, |re|::StorageResolutionKind::Projected, true);
+    let fl_local: |re|::FlowLocation = |ep|::classify_flow_location(false, false, |re|::StorageResolutionKind::Local, true);
+    let fl_miss: |re|::FlowLocation = |ep|::classify_flow_location(false, false, |re|::StorageResolutionKind::Missing, true);
+    assert_true(fl_orig == |re|::FlowLocation::Original);
+    assert_true(fl_local == |re|::FlowLocation::Resolved);
+    assert_true(fl_miss == |re|::FlowLocation::Unavailable);
+
+    mutable vals: [u64; 3] = [5u64, 2u64, 5u64];
+    let dsum: |re|::StorageAlternativesSummary = |ep|::dedup_storage_alternatives(@mutable vals[..], false);
+    assert_true(dsum.kind == |re|::StorageResolutionKind::Alternatives && dsum.unique_count == 2u64);
 }

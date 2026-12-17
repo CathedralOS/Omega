@@ -1,0 +1,64 @@
+// Unified package facade wiring slot-kind classification/keys and write-target
+// overwrite/writability checks into one entrypoint.
+
+use slot_kind_and_keys.omg as sk;
+use write_targets_and_overwrites.omg as wto;
+
+public machine tracks_views(
+    kind: u64
+) -> bool {
+    |sk|::tracks_views(kind)
+}
+
+public machine tracks_references(
+    kind: u64
+) -> bool {
+    |sk|::tracks_references(kind)
+}
+
+public machine slot_inventory_key(
+    kind: u64,
+    scope: u64
+) -> |sk|::InventoryKey {
+    |sk|::slot_inventory_key(kind, scope)
+}
+
+public machine entry_inventory_scope(
+    kind: u64
+) -> u64 {
+    |sk|::entry_inventory_scope(kind)
+}
+
+public machine entry_template_admitted(
+    is_shared_input: bool,
+    has_symbolic_array: bool
+) -> bool {
+    |sk|::entry_template_admitted(is_shared_input, has_symbolic_array)
+}
+
+public machine sseg_field(
+    id: u64
+) -> |wto|::StructSeg {
+    |wto|::sseg_field(id)
+}
+
+public machine step_inline(
+) -> |wto|::PathAccessStep {
+    |wto|::step_inline()
+}
+
+public machine step_referent(
+    ref_access: u64
+) -> |wto|::PathAccessStep {
+    |wto|::step_referent(ref_access)
+}
+
+public machine path_is_writable(
+    root_access: u64,
+    steps: [|wto|::PathAccessStep; 8],
+    len: u64
+) -> bool
+    requires len <= 8u64
+{
+    |wto|::path_is_writable(root_access, steps, len)
+}

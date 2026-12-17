@@ -1,0 +1,73 @@
+// Unified package facade wiring read-slot/backing classification and storage
+// expansion/collapse/dedup resolution into one entrypoint.
+
+use read_slot_and_backing.omg as rsb;
+use resolution_and_expansion.omg as re;
+
+public machine classify_read_slot_path(
+    input: |rsb|::ReadSlotInput
+) -> |rsb|::SlotReadPath
+    reaches none
+{
+    |rsb|::classify_read_slot_path(input)
+}
+
+public machine classify_root_aliasing(
+    is_borrowed_arrival_def: bool,
+    is_reference_root: bool,
+    is_descriptor_root: bool
+) -> |rsb|::RootAliasing {
+    |rsb|::classify_root_aliasing(is_borrowed_arrival_def, is_reference_root, is_descriptor_root)
+}
+
+public machine partition_descriptor_backing(
+    origins: @[|rsb|::BackingOrigin]
+) -> |rsb|::BackingPartition
+    reaches none
+    ensures result.captured_count <= origins.length
+{
+    |rsb|::partition_descriptor_backing(origins)
+}
+
+public machine expand_storage(
+    entries: @mutable [|re|::StorageExpansion],
+    branch_start: u64,
+    count: u64,
+    equation: u64,
+    remaining: u64
+) -> |re|::ExpandResult
+    reaches none
+    requires branch_start <= count && count <= entries.length
+    ensures result.count <= entries.length
+{
+    |re|::expand_storage(entries, branch_start, count, equation, remaining)
+}
+
+public machine collapse_storage_alternatives(
+    distinct_origin_count: u64,
+    has_unavailable_reason: bool
+) -> |re|::StorageResolutionKind
+    reaches none
+{
+    |re|::collapse_storage_alternatives(distinct_origin_count, has_unavailable_reason)
+}
+
+public machine classify_flow_location(
+    ends_with_unknown_contents: bool,
+    packet_resolved: bool,
+    resolution: |re|::StorageResolutionKind,
+    family_valid: bool
+) -> |re|::FlowLocation
+    reaches none
+{
+    |re|::classify_flow_location(ends_with_unknown_contents, packet_resolved, resolution, family_valid)
+}
+
+public machine dedup_storage_alternatives(
+    origins: @mutable [u64],
+    has_unavailable_reason: bool
+) -> |re|::StorageAlternativesSummary
+    ensures result.unique_count <= origins.length
+{
+    |re|::dedup_storage_alternatives(origins, has_unavailable_reason)
+}
