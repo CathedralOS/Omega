@@ -2643,3 +2643,253 @@ public machine test_structural_contents_admission_zeroed_sequences_and_immutable
     require_true(|sc|::validate_immutable_byte_contents(true, true, |sc|::CONTENTS_LEAF_BYTE_FIELD, true, false, false, false).status == |sc|::CONTENTS_ERR_INVALID_BYTE_FIELD_PREDICATES);
     require_true(|sc|::validate_immutable_byte_contents(true, true, |sc|::CONTENTS_LEAF_SCALAR, true, false, true, false).status == |sc|::CONTENTS_ERR_NON_BYTE_STORAGE);
 }
+
+public machine test_scalar_fields_requirements_dfs_entry_validation_and_overrides()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `a_required_leaf_does_not_leak_pending_or_visited_types_into_the_next_walk` (`scalar_fields.rs:288`).
+    let req_fields: [|sfbc|::ScalarReqFieldDecl; 2] = [
+        |sfbc|::ScalarReqFieldDecl {
+            field_id: 2u64,
+            field_identity: 2u64,
+            is_erased: false,
+            field_kind: |sfbc|::SCALAR_REQ_FIELD_STRUCTURAL,
+            child_type_id: 2u64
+        },
+        |sfbc|::ScalarReqFieldDecl {
+            field_id: 3u64,
+            field_identity: 3u64,
+            is_erased: false,
+            field_kind: |sfbc|::SCALAR_REQ_FIELD_STRUCTURAL,
+            child_type_id: 3u64
+        }
+    ];
+    let req_decls: [|sfbc|::ScalarReqTypeDecl; 5] = [
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_RECORD,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 2u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_ALWAYS_REQUIRED,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 3u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_ALWAYS_REQUIRED,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 4u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_FIXED_ARRAY,
+            element_type_id: 5u64,
+            array_extent_is_literal: true,
+            array_length: 1u64,
+            field_start: 0u64,
+            field_count: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 5u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_FIXED_ARRAY,
+            element_type_id: 4u64,
+            array_extent_is_literal: true,
+            array_length: 1u64,
+            field_start: 0u64,
+            field_count: 0u64
+        }
+    ];
+    mutable reqs: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
+    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 1u64));
+    require_true(!|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 4u64));
+    let look5: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 5u64);
+    let look1: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 1u64);
+    let look2: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 2u64);
+    let look3: |sfbc|::TypeContentsLookup = |sfbc|::type_contents_lookup(@reqs, 3u64);
+    require_true(look5.known && !look5.required);
+    require_true(look1.known && look1.required);
+    require_true(!look2.known && !look3.known);
+    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 2u64));
+    require_true(|sfbc|::type_contents_requires_contents(@mutable reqs, @req_decls[..], 5u64, @req_fields[..], 3u64));
+
+    // 2. Entry validation across nested Record -> FixedArray(len=2) -> Record with bounded scalar field.
+    let val_fields: [|sfbc|::ScalarReqFieldDecl; 3] = [
+        |sfbc|::ScalarReqFieldDecl {
+            field_id: 1u64,
+            field_identity: 10u64,
+            is_erased: false,
+            field_kind: |sfbc|::SCALAR_REQ_FIELD_STRUCTURAL,
+            child_type_id: 2u64
+        },
+        |sfbc|::ScalarReqFieldDecl {
+            field_id: 7u64,
+            field_identity: 70u64,
+            is_erased: false,
+            field_kind: |sfbc|::SCALAR_REQ_FIELD_REQUIRES_EVIDENCE,
+            child_type_id: 0u64
+        },
+        |sfbc|::ScalarReqFieldDecl {
+            field_id: 8u64,
+            field_identity: 80u64,
+            is_erased: true,
+            field_kind: |sfbc|::SCALAR_REQ_FIELD_REQUIRES_EVIDENCE,
+            child_type_id: 0u64
+        }
+    ];
+    let val_decls: [|sfbc|::ScalarReqTypeDecl; 4] = [
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_RECORD,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 0u64,
+            field_count: 1u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_FIXED_ARRAY,
+            element_type_id: 3u64,
+            array_extent_is_literal: true,
+            array_length: 2u64,
+            field_start: 0u64,
+            field_count: 0u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 3u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_RECORD,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 1u64,
+            field_count: 2u64
+        },
+        |sfbc|::ScalarReqTypeDecl {
+            type_id: 4u64,
+            shape_kind: |sfbc|::SCALAR_REQ_SHAPE_SUM_OR_MIXED,
+            element_type_id: 0u64,
+            array_extent_is_literal: false,
+            array_length: 0u64,
+            field_start: 1u64,
+            field_count: 1u64
+        }
+    ];
+    let params_ok: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 0u32, root_exists: true, opaque_identity: 42u64, structural_type_id: 1u64, root_path_start: 0u64, root_path_len: 0u64 }];
+    let ev_segs: [|sfbc|::ScalarFieldPathSegment; 4] = [
+        |sfbc|::ScalarFieldPathSegment { kind: |sfbc|::SCALAR_PATH_SEG_FIELD, value: 10u64 },
+        |sfbc|::ScalarFieldPathSegment { kind: |sfbc|::SCALAR_PATH_SEG_FIXED_INDEX, value: 0u64 },
+        |sfbc|::ScalarFieldPathSegment { kind: |sfbc|::SCALAR_PATH_SEG_FIELD, value: 10u64 },
+        |sfbc|::ScalarFieldPathSegment { kind: |sfbc|::SCALAR_PATH_SEG_FIXED_INDEX, value: 1u64 }
+    ];
+    mutable evidence: [|sfbc|::ScalarEvidenceEntry; 2] = [
+        |sfbc|::ScalarEvidenceEntry {
+            opaque_identity: 42u64,
+            path_start: 0u64,
+            path_len: 2u64,
+            field_id: 7u64,
+            satisfies_field: true
+        },
+        |sfbc|::ScalarEvidenceEntry {
+            opaque_identity: 42u64,
+            path_start: 2u64,
+            path_len: 2u64,
+            field_id: 7u64,
+            satisfies_field: true
+        }
+    ];
+    let zero_args: [u32; 1] = [0u32];
+
+    let ok_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+        @val_decls[..],
+        4u64,
+        @val_fields[..],
+        @params_ok[..],
+        1u64,
+        @ev_segs[..],
+        @zero_args[..],
+        0u64,
+        @evidence[..],
+        2u64,
+        @ev_segs[..]
+    );
+    require_true(ok_res.status == |sfbc|::SCALAR_FIELD_OK);
+
+    // Unsatisfying evidence on element 1 fails with argument_index=0, field_id=7.
+    evidence[1u64].satisfies_field = false;
+    let bad_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+        @val_decls[..],
+        4u64,
+        @val_fields[..],
+        @params_ok[..],
+        1u64,
+        @ev_segs[..],
+        @zero_args[..],
+        0u64,
+        @evidence[..],
+        2u64,
+        @ev_segs[..]
+    );
+    require_true(bad_res.status == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID && bad_res.failed_argument_index == 0u32 && bad_res.failed_field_id == 7u64);
+
+    // Zero-initialized argument skips entry evidence requirement.
+    let zero_skip: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+        @val_decls[..],
+        4u64,
+        @val_fields[..],
+        @params_ok[..],
+        1u64,
+        @ev_segs[..],
+        @zero_args[..],
+        1u64,
+        @evidence[..],
+        2u64,
+        @ev_segs[..]
+    );
+    require_true(zero_skip.status == |sfbc|::SCALAR_FIELD_OK);
+
+    // Sum/mixed shape requiring contents rejects as malformed.
+    let sum_param: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 1u32, root_exists: true, opaque_identity: 99u64, structural_type_id: 4u64, root_path_start: 0u64, root_path_len: 0u64 }];
+    let sum_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+        @val_decls[..],
+        4u64,
+        @val_fields[..],
+        @sum_param[..],
+        1u64,
+        @ev_segs[..],
+        @zero_args[..],
+        0u64,
+        @evidence[..],
+        0u64,
+        @ev_segs[..]
+    );
+    require_true(sum_res.status == |sfbc|::SCALAR_FIELD_ERR_MALFORMED);
+
+    // 3. Scalar field bind, boolean structural op, and zero-initialized scalar override rules.
+    require_true(|sfbc|::validate_bind_scalar_field_argument(true, true, true, true, true, false) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|sfbc|::validate_bind_scalar_field_argument(false, true, true, true, true, false) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+    require_true(|sfbc|::validate_bind_scalar_field_argument(true, false, true, true, true, false) == |sfbc|::SCALAR_FIELD_ERR_MALFORMED);
+    require_true(|sfbc|::validate_bind_scalar_field_argument(true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+
+    require_true(|sfbc|::validate_boolean_structural_field_op(false, false, false, false, false) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|sfbc|::validate_boolean_structural_field_op(true, true, true, false, false) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|sfbc|::validate_boolean_structural_field_op(true, true, false, true, true) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|sfbc|::validate_boolean_structural_field_op(true, true, false, true, false) == |sfbc|::SCALAR_FIELD_ERR_BOOLEAN_MISSING);
+    require_true(|sfbc|::validate_boolean_structural_field_op(true, true, false, false, true) == |sfbc|::SCALAR_FIELD_ERR_MALFORMED);
+
+    require_true(|sfbc|::validate_zero_initialized_scalar_override(true, true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|sfbc|::validate_zero_initialized_scalar_override(false, true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+    require_true(|sfbc|::validate_zero_initialized_scalar_override(true, true, true, true, true, true, false) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+}

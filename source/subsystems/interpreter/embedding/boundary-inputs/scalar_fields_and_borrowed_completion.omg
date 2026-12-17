@@ -755,3 +755,1272 @@ public machine type_contents_mark_non_requiring(
     requirements.known_words[2u64] = requirements.known_words[2u64] | requirements.visited_words[2u64];
     requirements.known_words[3u64] = requirements.known_words[3u64] | requirements.visited_words[3u64];
 }
+
+// Entry scalar-field requirement DFS, required-type validation, bind guards,
+// boolean structural field checks, and zero-initialized scalar overrides
+// (mirrors `embedding/boundary_inputs/scalar_fields.rs`).
+
+public const SCALAR_REQ_SHAPE_OPAQUE: u8 = 0u8;
+public const SCALAR_REQ_SHAPE_ALWAYS_REQUIRED: u8 = 1u8;
+public const SCALAR_REQ_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SCALAR_REQ_SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SCALAR_REQ_SHAPE_RECORD: u8 = 4u8;
+public const SCALAR_REQ_SHAPE_SUM_OR_MIXED: u8 = 5u8;
+
+public const SCALAR_REQ_FIELD_PLAIN: u8 = 0u8;
+public const SCALAR_REQ_FIELD_REQUIRES_EVIDENCE: u8 = 1u8;
+public const SCALAR_REQ_FIELD_STRUCTURAL: u8 = 2u8;
+
+public const SCALAR_PATH_SEG_FIELD: u8 = 0u8;
+public const SCALAR_PATH_SEG_FIXED_INDEX: u8 = 1u8;
+
+public const SCALAR_FIELD_OK: u8 = 0u8;
+public const SCALAR_FIELD_ERR_MALFORMED: u8 = 1u8;
+public const SCALAR_FIELD_ERR_ARGUMENT_INVALID: u8 = 2u8;
+public const SCALAR_FIELD_ERR_BOOLEAN_MISSING: u8 = 3u8;
+
+public data ScalarReqFieldDecl [copy] {
+    field_id: u64;
+    field_identity: u64;
+    is_erased: bool;
+    field_kind: u8;
+    child_type_id: u64;
+}
+
+public data ScalarReqTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    element_type_id: u64;
+    array_extent_is_literal: bool;
+    array_length: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data ScalarFieldPathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data ScalarEvidenceEntry [copy] {
+    opaque_identity: u64;
+    path_start: u64;
+    path_len: u64;
+    field_id: u64;
+    satisfies_field: bool;
+}
+
+public data ScalarEntryParameterRoot [copy] {
+    argument_index: u32;
+    root_exists: bool;
+    opaque_identity: u64;
+    structural_type_id: u64;
+    root_path_start: u64;
+    root_path_len: u64;
+}
+
+public data ScalarFieldValidateResult [copy] {
+    status: u8;
+    failed_argument_index: u32;
+    failed_field_id: u64;
+}
+
+const REQ_PENDING_CAPACITY: u64 = 128u64;
+const VAL_STACK_CAPACITY: u64 = 128u64;
+const VAL_ACTIVE_CAPACITY: u64 = 64u64;
+const VAL_PATH_CAPACITY: u64 = 32u64;
+
+data ReqDeclLookup [copy] {
+    found: bool;
+    decl_index: u64;
+}
+
+machine find_scalar_req_decl(
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    target_type_id: u64,
+    index: u64
+) -> ReqDeclLookup
+    requires decl_count <= decls.length
+    requires index <= decl_count
+    ensures !result.found || result.decl_index < decl_count
+    terminates by decl_count - index
+{
+    match index < decl_count {
+        false -> ReqDeclLookup { found: false, decl_index: 0u64 },
+        true ->
+            match decls[index].type_id == target_type_id {
+                true -> ReqDeclLookup { found: true, decl_index: index },
+                false -> find_scalar_req_decl(decls, decl_count, target_type_id, index + 1u64)
+            }
+    }
+}
+
+data InspectReqResult [copy] {
+    required: bool;
+    pending_len: u64;
+}
+
+machine inspect_fields_requirement_loop(
+    fields: @[ScalarReqFieldDecl],
+    field_start: u64,
+    field_count: u64,
+    offset: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> InspectReqResult
+    requires field_start <= fields.length
+    requires field_count <= fields.length - field_start
+    requires offset <= field_count
+    requires pending.length >= REQ_PENDING_CAPACITY
+    requires pending_len <= REQ_PENDING_CAPACITY
+    ensures result.pending_len <= REQ_PENDING_CAPACITY
+    terminates by field_count - offset
+{
+    match offset < field_count {
+        false -> InspectReqResult { required: false, pending_len: pending_len },
+        true -> {
+            let field: ScalarReqFieldDecl = fields[field_start + offset];
+            match field.is_erased {
+                true -> inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len),
+                false ->
+                    match field.field_kind == SCALAR_REQ_FIELD_REQUIRES_EVIDENCE {
+                        true -> InspectReqResult { required: true, pending_len: pending_len },
+                        false ->
+                            match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL {
+                                false -> inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len),
+                                true ->
+                                    match pending_len < REQ_PENDING_CAPACITY {
+                                        false -> InspectReqResult { required: true, pending_len: pending_len },
+                                        true -> {
+                                            pending[pending_len] = field.child_type_id;
+                                            inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine inspect_type_contents_requirement(
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    current_type_id: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> InspectReqResult
+    requires decl_count <= decls.length
+    requires pending.length >= REQ_PENDING_CAPACITY
+    requires pending_len <= REQ_PENDING_CAPACITY
+    ensures result.pending_len <= REQ_PENDING_CAPACITY
+{
+    let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
+    match found.found {
+        false -> InspectReqResult { required: true, pending_len: pending_len },
+        true -> {
+            let decl: ScalarReqTypeDecl = decls[found.decl_index];
+            match decl.shape_kind == SCALAR_REQ_SHAPE_ALWAYS_REQUIRED {
+                true -> InspectReqResult { required: true, pending_len: pending_len },
+                false ->
+                    match decl.shape_kind == SCALAR_REQ_SHAPE_OPAQUE {
+                        true -> InspectReqResult { required: false, pending_len: pending_len },
+                        false ->
+                            match decl.shape_kind == SCALAR_REQ_SHAPE_FIXED_ARRAY {
+                                true ->
+                                    match decl.array_extent_is_literal && decl.array_length == 0u64 {
+                                        true -> InspectReqResult { required: false, pending_len: pending_len },
+                                        false ->
+                                            match pending_len < REQ_PENDING_CAPACITY {
+                                                false -> InspectReqResult { required: true, pending_len: pending_len },
+                                                true -> {
+                                                    pending[pending_len] = decl.element_type_id;
+                                                    InspectReqResult { required: false, pending_len: pending_len + 1u64 }
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match decl.shape_kind == SCALAR_REQ_SHAPE_ELEMENT_VIEW {
+                                        true ->
+                                            match pending_len < REQ_PENDING_CAPACITY {
+                                                false -> InspectReqResult { required: true, pending_len: pending_len },
+                                                true -> {
+                                                    pending[pending_len] = decl.element_type_id;
+                                                    InspectReqResult { required: false, pending_len: pending_len + 1u64 }
+                                                }
+                                            },
+                                        false ->
+                                            match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                                false -> InspectReqResult { required: true, pending_len: pending_len },
+                                                true -> inspect_fields_requirement_loop(fields, decl.field_start, decl.field_count, 0u64, pending, pending_len)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine type_contents_walk_loop(
+    requirements: @mutable TypeContentsRequirements,
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    root_type_id: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    remaining_steps: u64
+) -> bool
+    requires decl_count <= decls.length
+    requires pending.length >= REQ_PENDING_CAPACITY
+    requires pending_len <= REQ_PENDING_CAPACITY
+    terminates by remaining_steps
+{
+    match pending_len == 0u64 {
+        true -> {
+            type_contents_mark_non_requiring(requirements);
+            false
+        },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> {
+                    type_contents_record(requirements, root_type_id, true);
+                    true
+                },
+                false -> {
+                    let current: u64 = pending[pending_len - 1u64];
+                    let popped_len: u64 = pending_len - 1u64;
+                    let cached: TypeContentsLookup = type_contents_lookup(requirements, current);
+                    match cached.known {
+                        true ->
+                            match cached.required {
+                                true -> {
+                                    type_contents_record(requirements, root_type_id, true);
+                                    true
+                                },
+                                false ->
+                                    type_contents_walk_loop(requirements, decls, decl_count, fields, root_type_id, pending, popped_len, remaining_steps - 1u64)
+                            },
+                        false ->
+                            match current < CONTENTS_BITSET_LIMIT {
+                                false -> {
+                                    type_contents_record(requirements, root_type_id, true);
+                                    true
+                                },
+                                true ->
+                                    match type_contents_visit(requirements, current) {
+                                        false ->
+                                            type_contents_walk_loop(
+                                                requirements,
+                                                decls,
+                                                decl_count,
+                                                fields,
+                                                root_type_id,
+                                                pending,
+                                                popped_len,
+                                                remaining_steps - 1u64
+                                            ),
+                                        true -> {
+                                            let inspected: InspectReqResult = inspect_type_contents_requirement(
+                                                decls,
+                                                decl_count,
+                                                fields,
+                                                current,
+                                                pending,
+                                                popped_len
+                                            );
+                                            match inspected.required {
+                                                true -> {
+                                                    type_contents_record(requirements, root_type_id, true);
+                                                    true
+                                                },
+                                                false ->
+                                                    type_contents_walk_loop(
+                                                        requirements,
+                                                        decls,
+                                                        decl_count,
+                                                        fields,
+                                                        root_type_id,
+                                                        pending,
+                                                        inspected.pending_len,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `TypeContentsRequirements::requires_contents` (`scalar_fields.rs:226-259`).
+public machine type_contents_requires_contents(
+    requirements: @mutable TypeContentsRequirements,
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    root_type_id: u64
+) -> bool
+    requires decl_count <= decls.length
+{
+    let cached: TypeContentsLookup = type_contents_lookup(requirements, root_type_id);
+    match cached.known {
+        true -> cached.required,
+        false ->
+            match root_type_id < CONTENTS_BITSET_LIMIT {
+                false -> true,
+                true -> {
+                    type_contents_begin_walk(requirements);
+                    mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
+                    let root_inspected: InspectReqResult = inspect_type_contents_requirement(
+                        decls,
+                        decl_count,
+                        fields,
+                        root_type_id,
+                        @mutable pending[..],
+                        0u64
+                    );
+                    match root_inspected.required || root_inspected.pending_len == 0u64 {
+                        true -> {
+                            type_contents_record(requirements, root_type_id, root_inspected.required);
+                            root_inspected.required
+                        },
+                        false -> {
+                            _ = type_contents_visit(requirements, root_type_id);
+                            type_contents_walk_loop(
+                                requirements,
+                                decls,
+                                decl_count,
+                                fields,
+                                root_type_id,
+                                @mutable pending[..],
+                                root_inspected.pending_len,
+                                512u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `entry::validate` and `entry::validate_required_type` (`scalar_fields.rs:28-151`).
+const VAL_FRAME_TYPE: u8 = 0u8;
+const VAL_FRAME_FIELD: u8 = 1u8;
+const VAL_FRAME_ARRAY: u8 = 2u8;
+const VAL_FRAME_POP_TYPE: u8 = 3u8;
+const VAL_FRAME_POP_PATH: u8 = 4u8;
+
+data ValVisitFrame [copy] {
+    kind: u8;
+    primary: u64;
+    secondary: u64;
+    length: u64;
+}
+
+machine u64_active_contains(
+    active: @[u64],
+    active_len: u64,
+    target: u64,
+    index: u64
+) -> bool
+    requires active_len <= active.length
+    requires index <= active_len
+    terminates by active_len - index
+{
+    match index < active_len {
+        false -> false,
+        true ->
+            match active[index] == target {
+                true -> true,
+                false -> u64_active_contains(active, active_len, target, index + 1u64)
+            }
+    }
+}
+
+machine u32_slice_contains(
+    values: @[u32],
+    count: u64,
+    target: u32,
+    index: u64
+) -> bool
+    requires count <= values.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> false,
+        true ->
+            match values[index] == target {
+                true -> true,
+                false -> u32_slice_contains(values, count, target, index + 1u64)
+            }
+    }
+}
+
+machine path_matches_evidence_loop(
+    path_stack: @[ScalarFieldPathSegment],
+    evidence_segs: @[ScalarFieldPathSegment],
+    ev_start: u64,
+    len: u64,
+    index: u64
+) -> bool
+    requires len <= path_stack.length
+    requires ev_start <= evidence_segs.length
+    requires len <= evidence_segs.length - ev_start
+    requires index <= len
+    terminates by len - index
+{
+    match index < len {
+        false -> true,
+        true -> {
+            let a: ScalarFieldPathSegment = path_stack[index];
+            let b: ScalarFieldPathSegment = evidence_segs[ev_start + index];
+            match a.kind == b.kind && a.value == b.value {
+                false -> false,
+                true -> path_matches_evidence_loop(path_stack, evidence_segs, ev_start, len, index + 1u64)
+            }
+        }
+    }
+}
+
+machine has_satisfying_scalar_evidence(
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment],
+    opaque_identity: u64,
+    path_stack: @[ScalarFieldPathSegment],
+    path_len: u64,
+    field_id: u64,
+    index: u64
+) -> bool
+    requires evidence_count <= evidence.length
+    requires path_len <= path_stack.length
+    requires index <= evidence_count
+    terminates by evidence_count - index
+{
+    match index < evidence_count {
+        false -> false,
+        true -> {
+            let entry: ScalarEvidenceEntry = evidence[index];
+            let matched: bool = match entry.opaque_identity == opaque_identity && entry.field_id == field_id && entry.path_len == path_len && entry.path_start <= evidence_segs.length
+                    && entry.path_len <= evidence_segs.length - entry.path_start {
+                false -> false,
+                true -> path_matches_evidence_loop(path_stack, evidence_segs, entry.path_start, path_len, 0u64)
+            };
+            match matched {
+                true -> entry.satisfies_field,
+                false -> has_satisfying_scalar_evidence(evidence, evidence_count, evidence_segs, opaque_identity, path_stack, path_len, field_id, index + 1u64)
+            }
+        }
+    }
+}
+
+data ValPushResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
+machine push_record_fields_to_val_reverse(
+    fields: @[ScalarReqFieldDecl],
+    field_start: u64,
+    cursor: u64,
+    stack: @mutable [ValVisitFrame],
+    stack_len: u64
+) -> ValPushResult
+    requires field_start <= cursor && cursor <= fields.length
+    requires stack.length >= VAL_STACK_CAPACITY
+    requires stack_len <= VAL_STACK_CAPACITY
+    ensures result.stack_len <= VAL_STACK_CAPACITY
+    terminates by cursor - field_start
+{
+    match cursor == field_start {
+        true -> ValPushResult { ok: true, stack_len: stack_len },
+        false -> {
+            let field_index: u64 = cursor - 1u64;
+            let field: ScalarReqFieldDecl = fields[field_index];
+            match field.is_erased {
+                true -> push_record_fields_to_val_reverse(fields, field_start, field_index, stack, stack_len),
+                false ->
+                    match stack_len < VAL_STACK_CAPACITY {
+                        false -> ValPushResult { ok: false, stack_len: stack_len },
+                        true -> {
+                            stack[stack_len] = ValVisitFrame {
+                                kind: VAL_FRAME_FIELD,
+                                primary: field_index,
+                                secondary: 0u64,
+                                length: 0u64
+                            };
+                            push_record_fields_to_val_reverse(fields, field_start, field_index, stack, stack_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_required_type_loop(
+    requirements: @mutable TypeContentsRequirements,
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment],
+    opaque_identity: u64,
+    argument_index: u32,
+    stack: @mutable [ValVisitFrame],
+    stack_len: u64,
+    active: @mutable [u64],
+    active_len: u64,
+    path_stack: @mutable [ScalarFieldPathSegment],
+    path_len: u64,
+    remaining_steps: u64
+) -> ScalarFieldValidateResult
+    requires decl_count <= decls.length
+    requires evidence_count <= evidence.length
+    requires stack.length >= VAL_STACK_CAPACITY
+    requires stack_len <= VAL_STACK_CAPACITY
+    requires active.length >= VAL_ACTIVE_CAPACITY
+    requires active_len <= VAL_ACTIVE_CAPACITY
+    requires path_stack.length >= VAL_PATH_CAPACITY
+    requires path_len <= VAL_PATH_CAPACITY
+    terminates by remaining_steps
+{
+    match stack_len == 0u64 {
+        true -> ScalarFieldValidateResult {
+                status: SCALAR_FIELD_OK,
+                failed_argument_index: 0u32,
+                failed_field_id: 0u64
+            },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> ScalarFieldValidateResult {
+                        status: SCALAR_FIELD_ERR_MALFORMED,
+                        failed_argument_index: argument_index,
+                        failed_field_id: 0u64
+                    },
+                false -> {
+                    let popped_stack: u64 = stack_len - 1u64;
+                    let frame: ValVisitFrame = stack[popped_stack];
+                    match frame.kind == VAL_FRAME_TYPE {
+                        true -> {
+                            let current_type_id: u64 = frame.primary;
+                            match u64_active_contains(@active[..], active_len, current_type_id, 0u64) || active_len >= VAL_ACTIVE_CAPACITY || popped_stack >= VAL_STACK_CAPACITY {
+                                true ->
+                                    ScalarFieldValidateResult {
+                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                        failed_argument_index: argument_index,
+                                        failed_field_id: 0u64
+                                    },
+                                false -> {
+                                    let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
+                                    match found.found {
+                                        false ->
+                                            ScalarFieldValidateResult {
+                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                failed_argument_index: argument_index,
+                                                failed_field_id: 0u64
+                                            },
+                                        true -> {
+                                            let decl: ScalarReqTypeDecl = decls[found.decl_index];
+                                            active[active_len] = current_type_id;
+                                            let next_active: u64 = active_len + 1u64;
+                                            stack[popped_stack] = ValVisitFrame {
+                                                kind: VAL_FRAME_POP_TYPE,
+                                                primary: 0u64,
+                                                secondary: 0u64,
+                                                length: 0u64
+                                            };
+                                            let after_pop_push: u64 = popped_stack + 1u64;
+                                            match decl.shape_kind == SCALAR_REQ_SHAPE_RECORD {
+                                                true ->
+                                                    match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                                        false ->
+                                                            ScalarFieldValidateResult {
+                                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                failed_argument_index: argument_index,
+                                                                failed_field_id: 0u64
+                                                            },
+                                                        true -> {
+                                                            let pushed: ValPushResult = push_record_fields_to_val_reverse(
+                                                                fields,
+                                                                decl.field_start,
+                                                                decl.field_start + decl.field_count,
+                                                                stack,
+                                                                after_pop_push
+                                                            );
+                                                            match pushed.ok {
+                                                                false ->
+                                                                    ScalarFieldValidateResult {
+                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                        failed_argument_index: argument_index,
+                                                                        failed_field_id: 0u64
+                                                                    },
+                                                                true ->
+                                                                    validate_required_type_loop(
+                                                                        requirements,
+                                                                        decls,
+                                                                        decl_count,
+                                                                        fields,
+                                                                        evidence,
+                                                                        evidence_count,
+                                                                        evidence_segs,
+                                                                        opaque_identity,
+                                                                        argument_index,
+                                                                        stack,
+                                                                        pushed.stack_len,
+                                                                        active,
+                                                                        next_active,
+                                                                        path_stack,
+                                                                        path_len,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match decl.shape_kind == SCALAR_REQ_SHAPE_FIXED_ARRAY {
+                                                        true ->
+                                                            match decl.array_extent_is_literal {
+                                                                false ->
+                                                                    ScalarFieldValidateResult {
+                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                        failed_argument_index: argument_index,
+                                                                        failed_field_id: 0u64
+                                                                    },
+                                                                true ->
+                                                                    match decl.array_length > 0u64 && type_contents_requires_contents(
+                                                                            requirements,
+                                                                            decls,
+                                                                            decl_count,
+                                                                            fields,
+                                                                            decl.element_type_id
+                                                                        ) {
+                                                                        false ->
+                                                                            validate_required_type_loop(
+                                                                                requirements,
+                                                                                decls,
+                                                                                decl_count,
+                                                                                fields,
+                                                                                evidence,
+                                                                                evidence_count,
+                                                                                evidence_segs,
+                                                                                opaque_identity,
+                                                                                argument_index,
+                                                                                stack,
+                                                                                after_pop_push,
+                                                                                active,
+                                                                                next_active,
+                                                                                path_stack,
+                                                                                path_len,
+                                                                                remaining_steps - 1u64
+                                                                            ),
+                                                                        true ->
+                                                                            match after_pop_push < VAL_STACK_CAPACITY {
+                                                                                false ->
+                                                                                    ScalarFieldValidateResult {
+                                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                                        failed_argument_index: argument_index,
+                                                                                        failed_field_id: 0u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    stack[after_pop_push] = ValVisitFrame {
+                                                                                        kind: VAL_FRAME_ARRAY,
+                                                                                        primary: decl.element_type_id,
+                                                                                        secondary: 0u64,
+                                                                                        length: decl.array_length
+                                                                                    };
+                                                                                    validate_required_type_loop(
+                                                                                        requirements,
+                                                                                        decls,
+                                                                                        decl_count,
+                                                                                        fields,
+                                                                                        evidence,
+                                                                                        evidence_count,
+                                                                                        evidence_segs,
+                                                                                        opaque_identity,
+                                                                                        argument_index,
+                                                                                        stack,
+                                                                                        after_pop_push + 1u64,
+                                                                                        active,
+                                                                                        next_active,
+                                                                                        path_stack,
+                                                                                        path_len,
+                                                                                        remaining_steps - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match decl.shape_kind == SCALAR_REQ_SHAPE_OPAQUE || decl.shape_kind == SCALAR_REQ_SHAPE_ELEMENT_VIEW {
+                                                                false ->
+                                                                    ScalarFieldValidateResult {
+                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                        failed_argument_index: argument_index,
+                                                                        failed_field_id: 0u64
+                                                                    },
+                                                                true ->
+                                                                    validate_required_type_loop(
+                                                                        requirements,
+                                                                        decls,
+                                                                        decl_count,
+                                                                        fields,
+                                                                        evidence,
+                                                                        evidence_count,
+                                                                        evidence_segs,
+                                                                        opaque_identity,
+                                                                        argument_index,
+                                                                        stack,
+                                                                        after_pop_push,
+                                                                        active,
+                                                                        next_active,
+                                                                        path_stack,
+                                                                        path_len,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match frame.kind == VAL_FRAME_FIELD {
+                                true ->
+                                    match frame.primary < fields.length {
+                                        false ->
+                                            ScalarFieldValidateResult {
+                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                failed_argument_index: argument_index,
+                                                failed_field_id: 0u64
+                                            },
+                                        true -> {
+                                            let field: ScalarReqFieldDecl = fields[frame.primary];
+                                            match field.field_kind == SCALAR_REQ_FIELD_REQUIRES_EVIDENCE {
+                                                true ->
+                                                    match has_satisfying_scalar_evidence(
+                                                            evidence,
+                                                            evidence_count,
+                                                            evidence_segs,
+                                                            opaque_identity,
+                                                            @path_stack[..],
+                                                            path_len,
+                                                            field.field_id,
+                                                            0u64
+                                                        ) {
+                                                        false ->
+                                                            ScalarFieldValidateResult {
+                                                                status: SCALAR_FIELD_ERR_ARGUMENT_INVALID,
+                                                                failed_argument_index: argument_index,
+                                                                failed_field_id: field.field_id
+                                                            },
+                                                        true ->
+                                                            validate_required_type_loop(
+                                                                requirements,
+                                                                decls,
+                                                                decl_count,
+                                                                fields,
+                                                                evidence,
+                                                                evidence_count,
+                                                                evidence_segs,
+                                                                opaque_identity,
+                                                                argument_index,
+                                                                stack,
+                                                                popped_stack,
+                                                                active,
+                                                                active_len,
+                                                                path_stack,
+                                                                path_len,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    },
+                                                false ->
+                                                    match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL && type_contents_requires_contents(
+                                                            requirements,
+                                                            decls,
+                                                            decl_count,
+                                                            fields,
+                                                            field.child_type_id
+                                                        ) {
+                                                        false ->
+                                                            validate_required_type_loop(
+                                                                requirements,
+                                                                decls,
+                                                                decl_count,
+                                                                fields,
+                                                                evidence,
+                                                                evidence_count,
+                                                                evidence_segs,
+                                                                opaque_identity,
+                                                                argument_index,
+                                                                stack,
+                                                                popped_stack,
+                                                                active,
+                                                                active_len,
+                                                                path_stack,
+                                                                path_len,
+                                                                remaining_steps - 1u64
+                                                            ),
+                                                        true ->
+                                                            match path_len < VAL_PATH_CAPACITY && popped_stack + 2u64 <= VAL_STACK_CAPACITY {
+                                                                false ->
+                                                                    ScalarFieldValidateResult {
+                                                                        status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                        failed_argument_index: argument_index,
+                                                                        failed_field_id: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    path_stack[path_len] = ScalarFieldPathSegment {
+                                                                        kind: SCALAR_PATH_SEG_FIELD,
+                                                                        value: field.field_identity
+                                                                    };
+                                                                    stack[popped_stack] = ValVisitFrame {
+                                                                        kind: VAL_FRAME_POP_PATH,
+                                                                        primary: 0u64,
+                                                                        secondary: 0u64,
+                                                                        length: 0u64
+                                                                    };
+                                                                    stack[popped_stack + 1u64] = ValVisitFrame {
+                                                                        kind: VAL_FRAME_TYPE,
+                                                                        primary: field.child_type_id,
+                                                                        secondary: 0u64,
+                                                                        length: 0u64
+                                                                    };
+                                                                    validate_required_type_loop(
+                                                                        requirements,
+                                                                        decls,
+                                                                        decl_count,
+                                                                        fields,
+                                                                        evidence,
+                                                                        evidence_count,
+                                                                        evidence_segs,
+                                                                        opaque_identity,
+                                                                        argument_index,
+                                                                        stack,
+                                                                        popped_stack + 2u64,
+                                                                        active,
+                                                                        active_len,
+                                                                        path_stack,
+                                                                        path_len + 1u64,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match frame.kind == VAL_FRAME_ARRAY {
+                                        true ->
+                                            match frame.secondary < frame.length {
+                                                false ->
+                                                    validate_required_type_loop(
+                                                        requirements,
+                                                        decls,
+                                                        decl_count,
+                                                        fields,
+                                                        evidence,
+                                                        evidence_count,
+                                                        evidence_segs,
+                                                        opaque_identity,
+                                                        argument_index,
+                                                        stack,
+                                                        popped_stack,
+                                                        active,
+                                                        active_len,
+                                                        path_stack,
+                                                        path_len,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                true ->
+                                                    match path_len < VAL_PATH_CAPACITY && popped_stack + 3u64 <= VAL_STACK_CAPACITY {
+                                                        false ->
+                                                            ScalarFieldValidateResult {
+                                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                failed_argument_index: argument_index,
+                                                                failed_field_id: 0u64
+                                                            },
+                                                        true -> {
+                                                            stack[popped_stack] = ValVisitFrame {
+                                                                kind: VAL_FRAME_ARRAY,
+                                                                primary: frame.primary,
+                                                                secondary: frame.secondary + 1u64,
+                                                                length: frame.length
+                                                            };
+                                                            path_stack[path_len] = ScalarFieldPathSegment {
+                                                                kind: SCALAR_PATH_SEG_FIXED_INDEX,
+                                                                value: frame.secondary
+                                                            };
+                                                            stack[popped_stack + 1u64] = ValVisitFrame {
+                                                                kind: VAL_FRAME_POP_PATH,
+                                                                primary: 0u64,
+                                                                secondary: 0u64,
+                                                                length: 0u64
+                                                            };
+                                                            stack[popped_stack + 2u64] = ValVisitFrame {
+                                                                kind: VAL_FRAME_TYPE,
+                                                                primary: frame.primary,
+                                                                secondary: 0u64,
+                                                                length: 0u64
+                                                            };
+                                                            validate_required_type_loop(
+                                                                requirements,
+                                                                decls,
+                                                                decl_count,
+                                                                fields,
+                                                                evidence,
+                                                                evidence_count,
+                                                                evidence_segs,
+                                                                opaque_identity,
+                                                                argument_index,
+                                                                stack,
+                                                                popped_stack + 3u64,
+                                                                active,
+                                                                active_len,
+                                                                path_stack,
+                                                                path_len + 1u64,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            },
+                                        false ->
+                                            match frame.kind == VAL_FRAME_POP_TYPE && active_len > 0u64 {
+                                                true ->
+                                                    validate_required_type_loop(
+                                                        requirements,
+                                                        decls,
+                                                        decl_count,
+                                                        fields,
+                                                        evidence,
+                                                        evidence_count,
+                                                        evidence_segs,
+                                                        opaque_identity,
+                                                        argument_index,
+                                                        stack,
+                                                        popped_stack,
+                                                        active,
+                                                        active_len - 1u64,
+                                                        path_stack,
+                                                        path_len,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                false ->
+                                                    match frame.kind == VAL_FRAME_POP_PATH && path_len > 0u64 {
+                                                        false ->
+                                                            ScalarFieldValidateResult {
+                                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                failed_argument_index: argument_index,
+                                                                failed_field_id: 0u64
+                                                            },
+                                                        true ->
+                                                            validate_required_type_loop(
+                                                                requirements,
+                                                                decls,
+                                                                decl_count,
+                                                                fields,
+                                                                evidence,
+                                                                evidence_count,
+                                                                evidence_segs,
+                                                                opaque_identity,
+                                                                argument_index,
+                                                                stack,
+                                                                popped_stack,
+                                                                active,
+                                                                active_len,
+                                                                path_stack,
+                                                                path_len - 1u64,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine copy_root_path_segs(
+    src: @[ScalarFieldPathSegment],
+    src_start: u64,
+    dst: @mutable [ScalarFieldPathSegment],
+    count: u64,
+    index: u64
+)
+    requires src_start <= src.length
+    requires count <= src.length - src_start
+    requires count <= dst.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            dst[index] = src[src_start + index];
+            copy_root_path_segs(src, src_start, dst, count, index + 1u64)
+        }
+    }
+}
+
+machine validate_entry_scalar_fields_loop(
+    requirements: @mutable TypeContentsRequirements,
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    params: @[ScalarEntryParameterRoot],
+    param_count: u64,
+    param_index: u64,
+    root_segs: @[ScalarFieldPathSegment],
+    zero_initialized_args: @[u32],
+    zero_init_count: u64,
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment]
+) -> ScalarFieldValidateResult
+    requires decl_count <= decls.length
+    requires param_count <= params.length
+    requires param_index <= param_count
+    requires zero_init_count <= zero_initialized_args.length
+    requires evidence_count <= evidence.length
+    terminates by param_count - param_index
+{
+    match param_index < param_count {
+        false -> ScalarFieldValidateResult {
+                status: SCALAR_FIELD_OK,
+                failed_argument_index: 0u32,
+                failed_field_id: 0u64
+            },
+        true -> {
+            let param: ScalarEntryParameterRoot = params[param_index];
+            match u32_slice_contains(zero_initialized_args, zero_init_count, param.argument_index, 0u64) {
+                true ->
+                    validate_entry_scalar_fields_loop(
+                        requirements,
+                        decls,
+                        decl_count,
+                        fields,
+                        params,
+                        param_count,
+                        param_index + 1u64,
+                        root_segs,
+                        zero_initialized_args,
+                        zero_init_count,
+                        evidence,
+                        evidence_count,
+                        evidence_segs
+                    ),
+                false ->
+                    match param.root_exists {
+                        false ->
+                            ScalarFieldValidateResult {
+                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                failed_argument_index: param.argument_index,
+                                failed_field_id: 0u64
+                            },
+                        true ->
+                            match type_contents_requires_contents(requirements, decls, decl_count, fields, param.structural_type_id) {
+                                false ->
+                                    validate_entry_scalar_fields_loop(
+                                        requirements,
+                                        decls,
+                                        decl_count,
+                                        fields,
+                                        params,
+                                        param_count,
+                                        param_index + 1u64,
+                                        root_segs,
+                                        zero_initialized_args,
+                                        zero_init_count,
+                                        evidence,
+                                        evidence_count,
+                                        evidence_segs
+                                    ),
+                                true ->
+                                    match param.root_path_len <= VAL_PATH_CAPACITY && param.root_path_start <= root_segs.length && param.root_path_len <= root_segs.length - param.root_path_start {
+                                        false ->
+                                            ScalarFieldValidateResult {
+                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                failed_argument_index: param.argument_index,
+                                                failed_field_id: 0u64
+                                            },
+                                        true -> {
+                                            mutable stack: [ValVisitFrame; 128] = zero_value::<[ValVisitFrame; 128]>();
+                                            mutable active: [u64; 64] = zero_value::<[u64; 64]>();
+                                            mutable path_stack: [ScalarFieldPathSegment; 32] = zero_value::<[ScalarFieldPathSegment; 32]>();
+                                            copy_root_path_segs(root_segs, param.root_path_start, @mutable path_stack[..], param.root_path_len, 0u64);
+                                            stack[0u64] = ValVisitFrame {
+                                                kind: VAL_FRAME_TYPE,
+                                                primary: param.structural_type_id,
+                                                secondary: 0u64,
+                                                length: 0u64
+                                            };
+                                            let outcome: ScalarFieldValidateResult = validate_required_type_loop(
+                                                requirements,
+                                                decls,
+                                                decl_count,
+                                                fields,
+                                                evidence,
+                                                evidence_count,
+                                                evidence_segs,
+                                                param.opaque_identity,
+                                                param.argument_index,
+                                                @mutable stack[..],
+                                                1u64,
+                                                @mutable active[..],
+                                                0u64,
+                                                @mutable path_stack[..],
+                                                param.root_path_len,
+                                                2048u64
+                                            );
+                                            match outcome.status != SCALAR_FIELD_OK {
+                                                true -> outcome,
+                                                false ->
+                                                    validate_entry_scalar_fields_loop(
+                                                        requirements,
+                                                        decls,
+                                                        decl_count,
+                                                        fields,
+                                                        params,
+                                                        param_count,
+                                                        param_index + 1u64,
+                                                        root_segs,
+                                                        zero_initialized_args,
+                                                        zero_init_count,
+                                                        evidence,
+                                                        evidence_count,
+                                                        evidence_segs
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_entry_scalar_fields(
+    decls: @[ScalarReqTypeDecl],
+    decl_count: u64,
+    fields: @[ScalarReqFieldDecl],
+    params: @[ScalarEntryParameterRoot],
+    param_count: u64,
+    root_segs: @[ScalarFieldPathSegment],
+    zero_initialized_args: @[u32],
+    zero_init_count: u64,
+    evidence: @[ScalarEvidenceEntry],
+    evidence_count: u64,
+    evidence_segs: @[ScalarFieldPathSegment]
+) -> ScalarFieldValidateResult
+    requires decl_count <= decls.length
+    requires param_count <= params.length
+    requires zero_init_count <= zero_initialized_args.length
+    requires evidence_count <= evidence.length
+{
+    mutable requirements: TypeContentsRequirements = type_contents_requirements_empty();
+    validate_entry_scalar_fields_loop(
+        @mutable requirements,
+        decls,
+        decl_count,
+        fields,
+        params,
+        param_count,
+        0u64,
+        root_segs,
+        zero_initialized_args,
+        zero_init_count,
+        evidence,
+        evidence_count,
+        evidence_segs
+    )
+}
+
+// Mirrors `scalar_fields::bind` per-argument checks (`scalar_fields.rs:382-413`).
+public machine validate_bind_scalar_field_argument(
+    param_exists: bool,
+    root_exists: bool,
+    path_resolved: bool,
+    direct_field_type_matches: bool,
+    integer_admitted: bool,
+    already_bound: bool
+) -> u8 {
+    match param_exists {
+        false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID,
+        true ->
+            match root_exists {
+                false -> SCALAR_FIELD_ERR_MALFORMED,
+                true ->
+                    match path_resolved && direct_field_type_matches && integer_admitted && !already_bound {
+                        true -> SCALAR_FIELD_OK,
+                        false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID
+                    }
+            }
+    }
+}
+
+// Mirrors `scalar_fields::bind` BooleanStructuralField op check (`scalar_fields.rs:421-451`).
+public machine validate_boolean_structural_field_op(
+    source_is_structural_param: bool,
+    root_exists: bool,
+    is_case_payload_carrier: bool,
+    record_carrier_resolved: bool,
+    value_present: bool
+) -> u8 {
+    match source_is_structural_param {
+        false -> SCALAR_FIELD_OK,
+        true ->
+            match root_exists {
+                false -> SCALAR_FIELD_ERR_MALFORMED,
+                true ->
+                    match is_case_payload_carrier {
+                        true -> SCALAR_FIELD_OK,
+                        false ->
+                            match record_carrier_resolved {
+                                false -> SCALAR_FIELD_ERR_MALFORMED,
+                                true ->
+                                    match value_present {
+                                        true -> SCALAR_FIELD_OK,
+                                        false -> SCALAR_FIELD_ERR_BOOLEAN_MISSING
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `scalar_fields::apply_zero_initialized_overrides` (`scalar_fields.rs:455-500`).
+public machine validate_zero_initialized_scalar_override(
+    arg_is_zero_initialized: bool,
+    param_exists: bool,
+    root_exists: bool,
+    path_resolved: bool,
+    direct_field_type_matches: bool,
+    integer_admitted: bool,
+    existing_cell_replaced: bool
+) -> u8 {
+    match arg_is_zero_initialized && param_exists {
+        false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID,
+        true ->
+            match root_exists {
+                false -> SCALAR_FIELD_ERR_MALFORMED,
+                true ->
+                    match path_resolved && direct_field_type_matches && integer_admitted && existing_cell_replaced {
+                        true -> SCALAR_FIELD_OK,
+                        false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID
+                    }
+            }
+    }
+}
