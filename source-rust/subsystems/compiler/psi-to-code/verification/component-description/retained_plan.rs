@@ -9,13 +9,65 @@ execution authority.
 
 use ::wire::digest_encoder::content_identity;
 use service_surface::ServiceMembershipSubject;
-use std::collections::HashSet;
 
 const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
 // Matches `MAX_COMPONENT_DESCRIPTION_BYTES` and `terminal-wire`'s 64 MiB load budget.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ROWS: usize = 4096;
+const EMPTY_REQUIREMENT_SLOT: u32 = u32::MAX;
+const LINEAR_REQUIREMENT_SCAN_LIMIT: usize = 8;
+
+struct RequirementNameIndex {
+    slots: Vec<u32>,
+}
+
+impl RequirementNameIndex {
+    fn with_expected_len(expected_len: usize) -> Self {
+        if expected_len <= LINEAR_REQUIREMENT_SCAN_LIMIT {
+            return Self { slots: Vec::new() };
+        }
+        let slot_count = expected_len.saturating_mul(2).next_power_of_two().max(32);
+        Self {
+            slots: vec![EMPTY_REQUIREMENT_SLOT; slot_count],
+        }
+    }
+
+    fn fnv1a(bytes: &[u8]) -> usize {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash as usize
+    }
+
+    fn insert_unique<'a, T>(
+        &mut self,
+        entries: &[T],
+        requirement: &'a str,
+        mut get_requirement: impl FnMut(&T) -> &'a str,
+    ) -> bool {
+        if self.slots.is_empty() {
+            return !entries
+                .iter()
+                .any(|entry| get_requirement(entry) == requirement);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = Self::fnv1a(requirement.as_bytes()) & mask;
+        loop {
+            let existing = self.slots[slot_index];
+            if existing == EMPTY_REQUIREMENT_SLOT {
+                self.slots[slot_index] = entries.len() as u32;
+                return true;
+            }
+            if get_requirement(&entries[existing as usize]) == requirement {
+                return false;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct ProviderPlanInput<'a> {
@@ -60,8 +112,7 @@ impl<'a> ProviderPlanInput<'a> {
         }
         let method_count = reader.count()?;
         let mut methods = Vec::with_capacity(method_count);
-        let mut seen_method_requirements: Option<HashSet<&'a str>> =
-            (method_count > 8).then(|| HashSet::with_capacity(method_count));
+        let mut seen_method_requirements = RequirementNameIndex::with_expected_len(method_count);
         let mut prev_projections: Vec<&'a str> = Vec::new();
         let mut cur_projections: Vec<&'a str> = Vec::new();
         let mut prev_membership_steps: Vec<BorrowedMembershipStep<'a>> = Vec::new();
@@ -76,11 +127,9 @@ impl<'a> ProviderPlanInput<'a> {
             reader.package()?;
             let requirement = reader.nonempty_string()?;
             let key = (name, requirement);
-            let duplicate_requirement = if let Some(seen) = &mut seen_method_requirements {
-                !seen.insert(requirement)
-            } else {
-                methods.iter().any(|(_, previous)| *previous == requirement)
-            };
+            let duplicate_requirement =
+                !seen_method_requirements
+                    .insert_unique(&methods, requirement, |&(_, previous)| previous);
             if methods.last().is_some_and(|previous| *previous >= key) || duplicate_requirement {
                 return Err("provider plan schema repeats or reorders a method");
             }
@@ -169,8 +218,7 @@ impl<'a> ProviderPlanInput<'a> {
         reader.take(methods.len() * 32)?;
         let row_count = reader.count()?;
         let mut rows = Vec::with_capacity(row_count);
-        let mut seen_row_requirements: Option<HashSet<&'a str>> =
-            (row_count > 8).then(|| HashSet::with_capacity(row_count));
+        let mut seen_row_requirements = RequirementNameIndex::with_expected_len(row_count);
         let mut previous_row_key: Option<(&'a str, &'a str)> = None;
         let mut prev_partition: Vec<u64> = Vec::new();
         let mut cur_partition: Vec<u64> = Vec::new();
@@ -198,12 +246,11 @@ impl<'a> ProviderPlanInput<'a> {
                 (prev_name, prev_req, prev_partition.as_slice())
                     >= (name, requirement, cur_partition.as_slice())
             });
-            let duplicate_requirement = if let Some(seen) = &mut seen_row_requirements {
-                !seen.insert(requirement)
-            } else {
-                rows.iter()
-                    .any(|previous: &ProviderPlanInputRow<'_>| previous.requirement == requirement)
-            };
+            let duplicate_requirement = !seen_row_requirements.insert_unique(
+                &rows,
+                requirement,
+                |previous: &ProviderPlanInputRow<'a>| previous.requirement,
+            );
             let method_index = if out_of_order || duplicate_requirement {
                 return Err("provider plan rows repeat, reorder, or escape the schema");
             } else if let Ok(index) = methods.binary_search(&(name, declared_requirement)) {
@@ -745,5 +792,31 @@ mod borrowed_order_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn requirement_name_index_rejects_duplicates_in_linear_and_indexed_modes() {
+        use super::{LINEAR_REQUIREMENT_SCAN_LIMIT, RequirementNameIndex};
+        let mut small_entries: Vec<&str> = Vec::new();
+        let mut small_index =
+            RequirementNameIndex::with_expected_len(LINEAR_REQUIREMENT_SCAN_LIMIT);
+        assert!(small_index.slots.is_empty());
+        for name in ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"] {
+            assert!(small_index.insert_unique(&small_entries, name, |&s| s));
+            small_entries.push(name);
+            assert!(!small_index.insert_unique(&small_entries, name, |&s| s));
+        }
+
+        let owned: Vec<String> = (0..40).map(|entry| format!("req_name_{entry}")).collect();
+        let mut large_entries: Vec<&str> = Vec::new();
+        let mut large_index = RequirementNameIndex::with_expected_len(owned.len());
+        assert!(!large_index.slots.is_empty());
+        assert!(large_index.slots.len().is_power_of_two());
+        for name in &owned {
+            assert!(large_index.insert_unique(&large_entries, name.as_str(), |&s| s));
+            large_entries.push(name.as_str());
+            assert!(!large_index.insert_unique(&large_entries, name.as_str(), |&s| s));
+        }
+        assert!(!large_index.insert_unique(&large_entries, "req_name_17", |&s| s));
     }
 }

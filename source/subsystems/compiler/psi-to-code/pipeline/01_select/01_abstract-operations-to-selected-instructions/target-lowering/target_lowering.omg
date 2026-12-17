@@ -14,6 +14,9 @@ use {target_lowering_unit_stores_and_case}/unit_stores_and_case.omg as tl_usc;
 
 public const TL_OK: u64 = 0u64;
 public const TL_ERR_QUALIFIED_OPS: u64 = 1u64;
+public const TL_ERR_CALLS_AND_CUSTODY: u64 = 2u64;
+public const TL_ERR_SCALAR_AND_REFERENCES: u64 = 3u64;
+public const TL_ERR_PREPARATION_AND_ROOTS: u64 = 4u64;
 
 public data Stage01TargetLoweringEnvelopeResult [copy] {
     status: u64;
@@ -22,12 +25,179 @@ public data Stage01TargetLoweringEnvelopeResult [copy] {
     invalid_shape_flag: bool;
 }
 
-public machine stage01_target_lowering_ready(
+public data Stage01TargetLoweringSpec [copy] {
+    op_count: u64;
+    accessor_has_suspension_crossing: bool;
+    scalar_result_matches_size: bool;
+    expected_scalar_source_kind: u8;
+    expect_self_ref_rejected: bool;
+    right_lattice_root: u32;
+    expected_unknown_place_error: u8;
+}
+
+public machine default_stage01_target_lowering_spec(
+    op_count: u64
+) -> Stage01TargetLoweringSpec
+    ensures result.op_count == op_count
+{
+    Stage01TargetLoweringSpec {
+        op_count: op_count,
+        accessor_has_suspension_crossing: false,
+        scalar_result_matches_size: true,
+        expected_scalar_source_kind: |tl_fsi|::SRC_NONE,
+        expect_self_ref_rejected: true,
+        right_lattice_root: 7u32,
+        expected_unknown_place_error: |tl_usc|::ERR_UNKNOWN_PLACE
+    }
+}
+
+machine check_accessor_access(
+    has_suspension_crossing: bool
 ) -> bool {
-    let hdr: |tl_dit|::DenseIdMapHeader = |tl_dit|::dense_id_map_empty();
-    let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
-    let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
-    |tl_dit|::dense_id_map_header_valid(hdr, 0u64) && empty_shape.byte_size == 0u32 && !inv_shape.is_valid
+    mutable acc: |tl_bcw|::AccessorAccessSpec;
+    acc.operation = |tl_bcw|::ACC_READ;
+    acc.has_suspension_crossing = has_suspension_crossing;
+    acc.arg_access = |tl_bcw|::ACCESS_SHARED_BORROW;
+    acc.demand_access = |tl_bcw|::ACCESS_SHARED_BORROW;
+    acc.source_type = 1u64;
+    acc.demand_accessor_type = 1u64;
+    acc.is_scalar_value = true;
+    acc.demand_value_type = 2u64;
+    acc.result_kind = |tl_bcw|::RES_SCALAR;
+    acc.result_type = 2u64;
+    |tl_bcw|::validate_accessor_access(@acc) == |tl_bcw|::ERR_OK
+}
+
+machine check_published_scalar_placement(
+    matches_size: bool
+) -> bool {
+    mutable place: |tl_cfc|::PublishedScalarPlacementRequest;
+    place.result_byte_size = 8u64;
+    place.single_register_zero_offset_matches_size = matches_size;
+    |tl_cfc|::validate_published_scalar_result_placement(place)
+}
+
+machine check_phase1_calls_and_custody(
+    spec: Stage01TargetLoweringSpec
+) -> bool {
+    let ok_bcw: bool = check_accessor_access(spec.accessor_has_suspension_crossing);
+    let ok_cfc: bool = check_published_scalar_placement(spec.scalar_result_matches_size);
+    ok_bcw && ok_cfc
+}
+
+machine check_resolved_scalar_source(
+    expected_source_kind: u8
+) -> bool {
+    let zero_tables: |tl_fsi|::ScalarTables;
+    let entry: |tl_fsi|::ScalarDefEntry = |tl_fsi|::resolved_scalar_source(@zero_tables, 0u64);
+    entry.source_kind == expected_source_kind
+}
+
+machine check_opened_reference_field(
+    expect_rejected: bool
+) -> bool {
+    let zero_types: [|tl_or|::TypeDescriptor; 1];
+    let field: |tl_or|::OpenedReferenceField = |tl_or|::opened_reference_field_new(@zero_types[0u64..0u64], 4u64, 4u64);
+    expect_rejected && !field.valid
+}
+
+machine check_phase2_scalar_and_references(
+    spec: Stage01TargetLoweringSpec
+) -> bool {
+    let ok_fsi: bool = check_resolved_scalar_source(spec.expected_scalar_source_kind);
+    let ok_or: bool = check_opened_reference_field(spec.expect_self_ref_rejected);
+    ok_fsi && ok_or
+}
+
+machine check_lattice_meet(
+    right_root: u32
+) -> bool {
+    let left: |tl_prep|::LatticeEntry = |tl_prep|::LatticeEntry { state: |tl_prep|::LATTICE_CANDIDATE, root_identifier: 7u32 };
+    let right: |tl_prep|::LatticeEntry = |tl_prep|::LatticeEntry {
+        state: |tl_prep|::LATTICE_CANDIDATE,
+        root_identifier: right_root
+    };
+    let merged: |tl_prep|::LatticeEntry = |tl_prep|::lattice_meet(left, right);
+    merged.state == |tl_prep|::LATTICE_CANDIDATE && merged.root_identifier == 7u32
+}
+
+machine check_resolve_argument_root(
+    expected_error: u8
+) -> bool {
+    let zero_ctx: |tl_usc|::FunctionRootContext;
+    let root: |tl_usc|::ResolvedRoot = |tl_usc|::resolve_argument_root(@zero_ctx, 0u64, 0u64, 0u8);
+    root.error == expected_error && root.source_kind == |tl_usc|::SRC_NONE
+}
+
+machine check_phase3_preparation_and_roots(
+    spec: Stage01TargetLoweringSpec
+) -> bool {
+    let ok_prep: bool = check_lattice_meet(spec.right_lattice_root);
+    let ok_usc: bool = check_resolve_argument_root(spec.expected_unknown_place_error);
+    ok_prep && ok_usc
+}
+
+public machine admit_stage01_target_lowering_closure(
+    spec: Stage01TargetLoweringSpec
+) -> Stage01TargetLoweringEnvelopeResult
+    requires spec.op_count <= 16u64
+{
+    let zero_ops: [|tl_oib|::FloatOpRow; 16];
+    let zero_decls: [|tl_oib|::BoundaryDeclRow; 1];
+    let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops[0u64..spec.op_count], @zero_decls[0u64..0u64]);
+    transition q_err != 0u8 {
+        true ->
+            Stage01TargetLoweringEnvelopeResult {
+                status: TL_ERR_QUALIFIED_OPS,
+                dense_header_valid: false,
+                empty_shape_bytes: 0u32,
+                invalid_shape_flag: false
+            },
+        false -> {
+            let hdr: |tl_dit|::DenseIdMapHeader = |tl_dit|::dense_id_map_empty();
+            let hdr_ok: bool = |tl_dit|::dense_id_map_header_valid(hdr, 0u64);
+            let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
+            let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
+            transition !check_phase1_calls_and_custody(spec) {
+                true ->
+                    Stage01TargetLoweringEnvelopeResult {
+                        status: TL_ERR_CALLS_AND_CUSTODY,
+                        dense_header_valid: hdr_ok,
+                        empty_shape_bytes: empty_shape.byte_size,
+                        invalid_shape_flag: !inv_shape.is_valid
+                    },
+                false -> {
+                    transition !check_phase2_scalar_and_references(spec) {
+                        true ->
+                            Stage01TargetLoweringEnvelopeResult {
+                                status: TL_ERR_SCALAR_AND_REFERENCES,
+                                dense_header_valid: hdr_ok,
+                                empty_shape_bytes: empty_shape.byte_size,
+                                invalid_shape_flag: !inv_shape.is_valid
+                            },
+                        false -> {
+                            transition !check_phase3_preparation_and_roots(spec) {
+                                true ->
+                                    Stage01TargetLoweringEnvelopeResult {
+                                        status: TL_ERR_PREPARATION_AND_ROOTS,
+                                        dense_header_valid: hdr_ok,
+                                        empty_shape_bytes: empty_shape.byte_size,
+                                        invalid_shape_flag: !inv_shape.is_valid
+                                    },
+                                false ->
+                                    Stage01TargetLoweringEnvelopeResult {
+                                        status: TL_OK,
+                                        dense_header_valid: hdr_ok,
+                                        empty_shape_bytes: empty_shape.byte_size,
+                                        invalid_shape_flag: !inv_shape.is_valid
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_stage01_target_lowering_envelope(
@@ -35,40 +205,11 @@ public machine validate_stage01_target_lowering_envelope(
 ) -> Stage01TargetLoweringEnvelopeResult
     requires op_count <= 16u64
 {
-    let zero_ops: [|tl_oib|::FloatOpRow; 16];
-    let zero_decls: [|tl_oib|::BoundaryDeclRow; 1];
-    let q_err: u8 = |tl_oib|::validate_qualified_numeric_ops(@zero_ops[0u64..op_count], @zero_decls[0u64..0u64]);
-    match q_err == 0u8 {
-        false ->
-            Stage01TargetLoweringEnvelopeResult {
-                status: TL_ERR_QUALIFIED_OPS,
-                dense_header_valid: false,
-                empty_shape_bytes: 0u32,
-                invalid_shape_flag: false
-            },
-        true -> {
-            let zero_acc: |tl_bcw|::AccessorAccessSpec;
-            _ = |tl_bcw|::validate_accessor_access(@zero_acc);
-            let zero_place: |tl_cfc|::PublishedScalarPlacementRequest;
-            _ = |tl_cfc|::validate_published_scalar_result_placement(zero_place);
-            let hdr: |tl_dit|::DenseIdMapHeader = |tl_dit|::dense_id_map_empty();
-            let hdr_ok: bool = |tl_dit|::dense_id_map_header_valid(hdr, 0u64);
-            let zero_tables: |tl_fsi|::ScalarTables;
-            _ = |tl_fsi|::resolved_scalar_source(@zero_tables, 0u64);
-            let empty_shape: |tl_fsa|::ValueShape = |tl_fsa|::empty_value_shape();
-            let zero_types: [|tl_or|::TypeDescriptor; 1];
-            _ = |tl_or|::opened_reference_field_new(@zero_types[0u64..0u64], 0u64, 0u64);
-            let zero_lat: |tl_prep|::LatticeEntry;
-            _ = |tl_prep|::lattice_meet(zero_lat, zero_lat);
-            let inv_shape: |tl_sl|::ValueShape = |tl_sl|::invalid_value_shape();
-            let zero_ctx: |tl_usc|::FunctionRootContext;
-            _ = |tl_usc|::resolve_argument_root(@zero_ctx, 0u64, 0u64, 0u8);
-            Stage01TargetLoweringEnvelopeResult {
-                status: TL_OK,
-                dense_header_valid: hdr_ok,
-                empty_shape_bytes: empty_shape.byte_size,
-                invalid_shape_flag: !inv_shape.is_valid
-            }
-        }
-    }
+    admit_stage01_target_lowering_closure(default_stage01_target_lowering_spec(op_count))
+}
+
+public machine stage01_target_lowering_ready(
+) -> bool {
+    let res: Stage01TargetLoweringEnvelopeResult = validate_stage01_target_lowering_envelope(0u64);
+    res.status == TL_OK && res.dense_header_valid && res.empty_shape_bytes == 0u32 && res.invalid_shape_flag
 }
