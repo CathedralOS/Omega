@@ -4397,6 +4397,31 @@ public machine check_signed(a: i64) -> i64
     let _ = run_inline("positive", positive_source)
         .unwrap_or_else(|errors| panic!("positive core nat math twin must publish: {errors:?}"));
 
+    // Two files export the same equation name. Only the selected definition
+    // states the equality proved by this machine.
+    let (declarations, machine) = positive_source.split_once("public machine").unwrap();
+    let equation = declarations.replace("let StepEq", "public let StepEq");
+    std::fs::write(temp_dir.join("sum.omg"), &equation).unwrap();
+    std::fs::write(
+        temp_dir.join("other.omg"),
+        equation.replace("add(total,", "add(a,"),
+    )
+    .unwrap();
+    let imported = format!(
+        "use sum.omg; use other.omg; use {{omega}}/language/core/math/nat.omg; public machine{}",
+        machine.replace("ensures StepEq", "ensures |sum|::StepEq")
+    );
+    let selected =
+        run_inline("selected", &imported).expect("use the selected equation even with a namesake");
+    assert!(selected.evidence().is_some());
+    let wrong = run_inline("wrong", &imported.replace("|sum|", "|other|"))
+        .expect_err("the other equation is false for nonzero b");
+    assert!(
+        wrong.iter().any(|error| error.refusal_kind
+            == Some(diagnostics::CheckingRefusalKind::UnprovedGuarantee.into())),
+        "{wrong:?}"
+    );
+
     let false_eq_errors = run_inline("negative_false_eq", negative_false_equation)
         .expect_err("false core nat identity must be refused");
     assert!(

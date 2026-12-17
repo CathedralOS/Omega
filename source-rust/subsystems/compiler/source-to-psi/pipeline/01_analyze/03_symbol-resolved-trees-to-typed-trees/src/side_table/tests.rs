@@ -1212,6 +1212,81 @@ fn parse_resolve_and_type_with_bundled_core(
 }
 
 #[test]
+fn qualified_cases_keep_their_declaring_package_across_import_aliases() {
+    let source = "
+        use {omega}/language/core/math/nat.omg as numbers;
+        use {omega}/language/core/math/nat.omg as values;
+        use {omega}/language/core/proof/foundation.omg as proof;
+        data Nat { case Zero; case Succ(prev: Nat); }
+        machine check(value: |numbers|::Nat)
+            requires |proof|::Identity::<|numbers|::Nat>(
+                value, |values|::Nat::Succ { prev: |numbers|::add(value, value) })
+        {}
+    ";
+    let check = |source: &str| {
+        parse_resolve_and_type_with_bundled_core(
+            source,
+            &["proof/foundation.omg", "proof/algebra.omg", "math/nat.omg"],
+        )
+    };
+    let valid = check(source);
+    assert!(valid.resolved.is_ok(), "{:?}", valid.resolved.refusals());
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = check(&source.replace("|values|::Nat::Succ", "Nat::Succ"));
+    assert!(wrong.resolved.is_ok(), "{:?}", wrong.resolved.refusals());
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}
+
+#[test]
+fn expected_type_cannot_retarget_a_namesake_case() {
+    let definition = "public data Reading { case Empty; case Sample(value: u64); }";
+    for constructor in ["Reading::Empty", "Reading::Sample { value: 3u64 }"] {
+        let source =
+            format!("{definition} machine read() -> Reading {{ |sensor|::{constructor} }}");
+        let wrong = type_with_sensor_import(&source, definition);
+        assert!(
+            wrong
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+            "{source}: {:?}",
+            wrong.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn a_destructure_cannot_select_another_packages_case() {
+    let definition = "public data Reading { case Sample(value: u64); }";
+    let source = format!(
+        "{definition} machine read(input: Reading) -> u64 {{
+            match input {{ Reading::Sample {{ value }} -> value }}
+        }}"
+    );
+    let valid = type_with_sensor_import(&source, definition);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = type_with_sensor_import(
+        &source.replace("Reading::Sample", "|sensor|::Reading::Sample"),
+        definition,
+    );
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}
+
+#[test]
 fn qualified_constructor_argument_keeps_the_imported_type_over_a_local_namesake() {
     let source = "
         use {omega}/language/core/concurrency/fence_ordering.omg as order;

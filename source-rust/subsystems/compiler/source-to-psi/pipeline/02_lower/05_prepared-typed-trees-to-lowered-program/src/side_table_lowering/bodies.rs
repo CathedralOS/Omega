@@ -3952,11 +3952,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     }
                 }
-                Err(refuse(
+                let mut error = refuse(
                     self.machine_id,
                     Construct::Machine,
                     Unserved::Expression("unresolved identifier in side-table lowering"),
-                ))
+                );
+                error.source_span = Some(self.context.syntax.expressions.source_span(handle));
+                Err(error)
             }
             ExpressionNode::RequirementBinding(binding) => {
                 let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type

@@ -1763,6 +1763,8 @@ fn index_data_members(
                     true,
                     None,
                 );
+                sink.side_table
+                    .record_variant_owner(variant_symbol, data_symbol);
                 for payload_field in ast.items.data_payload_fields(variant.payload) {
                     let field_name_id = symbols.intern_identifier(ast, &payload_field.name);
                     if let Some(existing) = symbols.find_direct_child_by_name_and_kind(

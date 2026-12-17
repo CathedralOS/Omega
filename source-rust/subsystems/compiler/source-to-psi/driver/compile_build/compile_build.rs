@@ -1373,7 +1373,7 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     #[test]
-    fn side_table_build_bind_fixture_fails_closed_until_build_bind_lowering_lands() {
+    fn side_table_build_bind_checks_designated_product_operands() {
         let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
         let prelude = r#"
@@ -1381,6 +1381,8 @@ public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
     machine prepare(builder: @Build) -> u64 reaches none;
     machine bind(activation: u64) reaches none;
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
+    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none;
 }
 public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
     builder
@@ -1454,84 +1456,128 @@ machine build(builder: @mutable Build) {
         assert!(module.entry.is_some());
         assert!(module.identities.invocation_scope().is_some());
 
-        // Also verify widened Build::* operations (`select_provider`, `bind_native`,
-        // `accept_boundary`, `exclude_crash`) lower cleanly, while an unknown
-        // `Build::bogus` fails closed.
+        // Native locators must come from the installed core declaration.
         let widened_build = r#"
 use main.omg as entries;
+use {omega}/language/core/process/external_binding.omg as native;
 const linux_x86_64: u64 = 1;
 machine build(builder: @mutable Build) {
-    Build::select_provider(builder, linux_x86_64);
-    Build::select_representation(builder, linux_x86_64);
-    Build::bind_native(builder, linux_x86_64);
-    Build::accept_boundary(builder, linux_x86_64);
+    Build::select_provider::<|entries|::Output, |entries|::Writer>(builder, linux_x86_64);
+    Build::select_representation::<|entries|::Handle, |entries|::Word>(builder, linux_x86_64);
+    Build::bind_native::<|entries|::Output::write>(builder, linux_x86_64, |native|::ForeignBinding::<0, 0, 0>::Syscall { number: 1 });
+    Build::accept_boundary::<|entries|::Output>(builder);
     Build::bind(builder, linux_x86_64::ProgramEntry, |entries|::one);
 }
 "#;
-        let mut widened_sources = crate::source_inputs::SourceMap::default();
-        let widened_build_id = widened_sources
-            .add_checked_instance(
-                PathBuf::from("package/build.omg"),
-                widened_build,
-                PathBuf::from("package"),
-                Some(package),
-                SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Build,
-            )
-            .source_id;
-        let widened_prelude_id = widened_sources
-            .add_checked_instance(
-                PathBuf::from("<build-prelude>"),
-                prelude,
-                PathBuf::from("<build-prelude>"),
-                None,
-                SourceOrigin::Toolchain,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Build,
-            )
-            .source_id;
-        let widened_product_id = widened_sources
-            .add_checked_instance(
-                PathBuf::from("package/main.omg"),
-                "public machine one() -> u64 reaches none { 1 }\n",
-                PathBuf::from("package"),
-                Some(package),
-                SourceOrigin::User,
-                source_admission::SourceResolutionStratum::Base,
-                source_provenance::DependencyScope::Product,
-            )
-            .source_id;
-        let widened_offset = widened_build.find("build(").expect("build entry");
-        let widened_parsed = ParsedStageSources::parse(
-            Arc::new(widened_sources),
-            vec![widened_build_id, widened_prelude_id, widened_product_id],
-            vec![
-                crate::source_symbols::SourceScopedTopLevelBinding::new(
+        let compile_selection = |widened_build: &str| {
+            let mut widened_sources = crate::source_inputs::SourceMap::default();
+            let widened_build_id = widened_sources
+                .add_checked_instance(
+                    PathBuf::from("package/build.omg"),
+                    widened_build,
+                    PathBuf::from("package"),
+                    Some(package),
+                    SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Build,
+                )
+                .source_id;
+            let widened_prelude_id = widened_sources
+                .add_checked_instance(
+                    PathBuf::from("<build-prelude>"),
+                    prelude,
+                    PathBuf::from("<build-prelude>"),
+                    None,
+                    SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Build,
+                )
+                .source_id;
+            let widened_product_id = widened_sources
+                .add_checked_instance(
+                    PathBuf::from("package/main.omg"),
+                    "public machine one() -> u64 reaches none { 1 }\n",
+                    PathBuf::from("package"),
+                    Some(package),
+                    SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let core =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../source/library/core");
+            let mut core_file = |relative: &str| {
+                let path = core.join(relative);
+                let text = std::fs::read_to_string(&path).expect("read bundled core declaration");
+                widened_sources
+                    .add_checked_instance(
+                        path,
+                        text,
+                        core.clone(),
+                        None,
+                        SourceOrigin::Toolchain,
+                        SourceResolutionStratum::Base,
+                        DependencyScope::Build,
+                    )
+                    .source_id
+            };
+            let external = core_file("process/external_binding.omg");
+            let reflection = core_file("types/reflect.omg");
+            let option = core_file("types/option.omg");
+            let policy = core_file("numeric/numeric_policy.omg");
+            let integer = core_file("numeric/integer.omg");
+            let widened_offset = widened_build.find("build(").expect("build entry");
+            use crate::source_symbols::SourceScopedTopLevelBinding as Binding;
+            let widened_parsed = ParsedStageSources::parse(
+                Arc::new(widened_sources),
+                vec![
                     widened_build_id,
                     widened_prelude_id,
-                    "Build",
-                ),
-                crate::source_symbols::SourceScopedTopLevelBinding::product_file_import(
-                    widened_build_id,
                     widened_product_id,
-                    "entries",
+                    external,
+                    reflection,
+                    option,
+                    policy,
+                    integer,
+                ],
+                vec![
+                    Binding::file_import(widened_build_id, external, "native"),
+                    Binding::file_import(external, reflection, "reflection"),
+                    Binding::file_import(reflection, option, "option"),
+                    Binding::file_import(reflection, policy, "numeric_policy"),
+                    Binding::file_import(policy, integer, "integer"),
+                    Binding::new(widened_build_id, widened_prelude_id, "Build"),
+                    Binding::product_file_import(widened_build_id, widened_product_id, "entries"),
+                ],
+            )
+            .expect("widened Build::* fixture parses");
+            let widened_stage = BuildStageSource {
+                parsed: widened_parsed,
+                build_sources: vec![widened_build_id],
+                pending_imports: Vec::new(),
+                entry: source_text::SourceSpan::new(
+                    widened_build_id,
+                    Span::new(widened_offset, widened_offset + 5),
                 ),
-            ],
-        )
-        .expect("widened Build::* fixture parses");
-        let widened_stage = BuildStageSource {
-            parsed: widened_parsed,
-            build_sources: vec![widened_build_id],
-            pending_imports: Vec::new(),
-            entry: source_text::SourceSpan::new(
-                widened_build_id,
-                Span::new(widened_offset, widened_offset + 5),
-            ),
+            };
+            widened_stage.compile_side_table_with_timings(&mut CompileTimings::default())
         };
-        widened_stage
-            .compile_side_table_with_timings(&mut CompileTimings::default())
+        compile_selection(widened_build)
             .expect("widened Build::* operations must compile cleanly via side tables");
+        for operands in [
+            "::<|entries|::Output, |entries|::Writer>",
+            "::<|entries|::Output::write>",
+        ] {
+            let errors = compile_selection(&widened_build.replace(operands, ""))
+                .err()
+                .expect("a missing declaration operand must fail");
+            assert!(
+                errors.iter().any(|error| error
+                    .message
+                    .contains("wrong number of Build declaration operands")),
+                "{errors:?}"
+            );
+        }
 
         let bogus_build = r#"
 machine build(builder: @mutable Build) {

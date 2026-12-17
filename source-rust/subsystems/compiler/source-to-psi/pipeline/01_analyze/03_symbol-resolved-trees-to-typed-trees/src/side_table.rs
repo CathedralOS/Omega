@@ -276,7 +276,6 @@ fn new_typer<'input>(
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
-        alias_owner_targets: Vec::new(),
         in_contract: false,
     }
 }
@@ -328,8 +327,6 @@ struct VariantPayloadField {
 #[derive(Debug, Clone)]
 struct DataVariantEntry {
     owner_symbol: u32,
-    source_id: SourceId,
-    owner_name: String,
     variant_name: String,
     fields: Vec<VariantPayloadField>,
 }
@@ -481,7 +478,6 @@ struct SideTableTyper<'input> {
     active_match_variants: Vec<(u32, String)>,
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
     top_level_machines: Vec<(SourceId, String, Option<SymbolId>, TypeId)>,
-    alias_owner_targets: Vec<(String, u32)>,
     in_contract: bool,
 }
 
@@ -1867,54 +1863,6 @@ impl<'input> SideTableTyper<'input> {
             .find(|entry| entry.owner_symbol == owner_symbol && entry.variant_name == variant_name)
     }
 
-    fn lookup_variant_by_names_in(
-        &self,
-        owner_name: Option<&str>,
-        variant_name: &str,
-        source_id: Option<SourceId>,
-        expected_type: Option<TypeId>,
-    ) -> Option<&DataVariantEntry> {
-        let owner_matches = |entry: &DataVariantEntry| {
-            entry.variant_name == variant_name
-                && owner_name.is_none_or(|expected| {
-                    entry.owner_name == expected
-                        || entry.owner_name.rsplit("::").next() == Some(expected)
-                })
-        };
-        if let Some(exp_ty) = expected_type {
-            let exp_peeled = self.typed.type_pool.peel_references(exp_ty);
-            if let Some(exp_row) = self.typed.type_pool.row(exp_peeled)
-                && matches!(exp_row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                && let Some(found) = self
-                    .data_variants
-                    .iter()
-                    .find(|entry| entry.owner_symbol == exp_row.data_first && owner_matches(entry))
-            {
-                return Some(found);
-            }
-        }
-        if let Some(sid) = source_id
-            && let Some(found) = self
-                .data_variants
-                .iter()
-                .find(|entry| entry.source_id == sid && owner_matches(entry))
-        {
-            return Some(found);
-        }
-        if let Some(found) = self.data_variants.iter().find(|entry| owner_matches(entry)) {
-            return Some(found);
-        }
-        let expected_owner = owner_name?;
-        let leaf = expected_owner.rsplit("::").next().unwrap_or(expected_owner);
-        self.alias_owner_targets
-            .iter()
-            .rev()
-            .filter(|(alias, _)| alias == expected_owner || alias == leaf)
-            .find_map(|(_, target_owner)| {
-                self.lookup_variant_by_owner_and_name(*target_owner, variant_name)
-            })
-    }
-
     fn register_declaration_types(&mut self, needed: Option<&[ItemHandle]>) {
         // First pass: register nominal data, trait, capability, domain, alias, and const
         // symbols (plus lifetime counts and compile-time integer const values) so forward
@@ -2157,14 +2105,6 @@ impl<'input> SideTableTyper<'input> {
             if let Some(slot) = item_slot {
                 let _ = self.typed.bind_item_type(slot, expanded_type);
             }
-            let carrier = self.typed.type_pool.peel_references(expanded_type);
-            if let Some(row) = self.typed.type_pool.row(carrier)
-                && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-            {
-                let raw_name = alias.name.as_str(self.ast);
-                let leaf = raw_name.rsplit("::").next().unwrap_or(raw_name).to_owned();
-                self.alias_owner_targets.push((leaf, row.data_first));
-            }
         }
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
@@ -2400,7 +2340,6 @@ impl<'input> SideTableTyper<'input> {
         };
         let saved_lifetimes = self.push_lifetimes(&data.lifetime_parameters);
         let saved_generics = self.push_generic_parameters(owner_symbol.raw(), data.type_parameters);
-        let owner_name = data.name.as_str(self.ast).to_owned();
         if let Some(quotient) = &data.quotient {
             let _ = self.lower_type_reference(quotient.carrier, data.name.source_span());
         }
@@ -2474,8 +2413,6 @@ impl<'input> SideTableTyper<'input> {
                     }
                     self.data_variants.push(DataVariantEntry {
                         owner_symbol: owner_symbol.raw(),
-                        source_id: data.name.source_span().source_id,
-                        owner_name: owner_name.clone(),
                         variant_name,
                         fields: payload_fields,
                     });
@@ -6371,34 +6308,29 @@ impl<'input> SideTableTyper<'input> {
         {
             pattern_type = Some(lowered);
         }
-        let mut variant_name: Option<String> = None;
+        let mut variant_name = None;
         if destructure.head.is_valid() {
-            if let ExpressionNode::Name { members, .. } =
-                self.ast.expressions.expression(destructure.head)
-            {
-                let idents = self.ast.expressions.identifier_path_members(*members);
-                if let Some(last) = idents.last() {
-                    let mut segments = idents
-                        .iter()
-                        .rev()
-                        .flat_map(|name| name.as_str(self.ast).rsplit("::"));
-                    if let Some(case) = segments.next()
-                        && let Some(variant) = self.lookup_variant_by_names_in(
-                            segments.next(),
-                            case,
-                            Some(last.source_span().source_id),
-                            pattern_type,
-                        )
-                    {
-                        variant_name = Some(variant.variant_name.clone());
-                    }
+            let variant_owner = self
+                .resolved
+                .expression_symbol(self.dense_index, destructure.head)
+                .and_then(|symbol| self.resolved.variant_owner(symbol));
+            let head_type = if variant_owner.is_some() {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(destructure.head)
+                {
+                    variant_name = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                        .and_then(|name| name.as_str(self.ast).rsplit("::").next());
                 }
-            }
-            if let Some(head_ty) = self.type_expression(destructure.head, pattern_type)
-                && pattern_type.is_none()
-            {
-                pattern_type = Some(head_ty);
-            }
+                let expected = pattern_type.map(|ty| self.typed.type_pool.peel_references(ty));
+                self.type_at_destination(destructure.head, expected, Destination::Pattern)
+            } else {
+                self.type_expression(destructure.head, pattern_type)
+            };
+            pattern_type = pattern_type.or(head_type);
         }
         if destructure.subject_binding.is_valid()
             && let ExpressionNode::Name { members, .. } =
@@ -6425,7 +6357,7 @@ impl<'input> SideTableTyper<'input> {
             });
         }
         if let Some(target_ty) = pattern_type {
-            if let Some(var_name) = variant_name.as_deref() {
+            if let Some(var_name) = variant_name {
                 let carrier = self.typed.type_pool.peel_references(target_ty);
                 if let Some(row) = self.typed.type_pool.row(carrier)
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
@@ -6435,7 +6367,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.push_case_type_equations_for_variant(target_ty, var_name);
             }
-            self.bind_pattern_fields(target_ty, variant_name.as_deref(), destructure.fields);
+            self.bind_pattern_fields(target_ty, variant_name, destructure.fields);
         } else {
             for field in self.ast.expressions.match_fields(destructure.fields) {
                 match &field.action {
@@ -7196,17 +7128,8 @@ impl<'input> SideTableTyper<'input> {
                             .binary_search_by_key(&symbol.raw(), |entry| entry.0.raw())
                     {
                         self.infer_constant(index)
-                    } else if let [.., owner, _] = idents
-                        && let Some(variant) = self.lookup_variant_by_names_in(
-                            owner.as_str(self.ast).rsplit("::").next(),
-                            name_text,
-                            Some(span.source_id),
-                            expected_type,
-                        )
-                    {
-                        // Case values require a carrier. A bare name can be a value binder
-                        // even when an unrelated sum declares a case with that spelling.
-                        let variant = variant.owner_symbol;
+                    } else if let Some(owner) = self.resolved.variant_owner(symbol) {
+                        let variant = owner.raw();
                         let variant_owner_ty = expected_type
                             .filter(|&exp| {
                                 self.typed.type_pool.row(exp).is_some_and(|row| {
@@ -7688,20 +7611,11 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Call(call) => self.type_call_expression(handle, call, span),
             ExpressionNode::StructLiteral(struct_literal) => {
                 let ctor_text = struct_literal.constructor_name.as_str(self.ast);
-                let mut variant_name: Option<&str> = None;
-                let mut variant_owner_symbol: Option<u32> = None;
-                if let Some((prefix, leaf)) = ctor_text.rsplit_once("::") {
-                    let owner_hint = prefix.rsplit("::").next().unwrap_or(prefix);
-                    if let Some(variant) = self.lookup_variant_by_names_in(
-                        Some(owner_hint),
-                        leaf,
-                        Some(span.source_id),
-                        expected_type,
-                    ) {
-                        variant_name = Some(leaf);
-                        variant_owner_symbol = Some(variant.owner_symbol);
-                    }
-                }
+                let constructor = self.resolved.expression_symbol(self.dense_index, handle);
+                let variant_owner_symbol = constructor
+                    .and_then(|symbol| self.resolved.variant_owner(symbol))
+                    .map(SymbolId::raw);
+                let variant_name = variant_owner_symbol.and_then(|_| ctor_text.rsplit("::").next());
 
                 let nominal_type = if struct_literal.application_type.is_valid() {
                     self.lower_type_reference(struct_literal.application_type, span)
@@ -7715,9 +7629,7 @@ impl<'input> SideTableTyper<'input> {
                         })
                         .or_else(|| self.infer_locator_literal(owner_sym, struct_literal))
                         .or_else(|| Some(self.typed.type_pool.intern_data(owner_sym)))
-                } else if let Some(symbol) =
-                    self.resolved.expression_symbol(self.dense_index, handle)
-                {
+                } else if let Some(symbol) = constructor {
                     expected_type
                         .filter(|&exp| {
                             self.typed.type_pool.row(exp).is_some_and(|row| {

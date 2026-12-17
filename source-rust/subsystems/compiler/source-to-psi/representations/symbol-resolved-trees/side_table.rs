@@ -342,6 +342,8 @@ pub struct ResolvedSideTable {
     pub type_syms: DenseSentinelTable,
     pub item_syms: DenseSentinelTable,
     pub local_syms: DenseSentinelTable,
+    /// Case declarations in increasing symbol order, paired with their data declaration.
+    variant_owners: Vec<(SymbolId, SymbolId)>,
     pub call_routes: Vec<CallRouteEntry>,
     constraint_domains: Vec<ConstraintDomain>,
     static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
@@ -392,6 +394,7 @@ impl PartialEq for ResolvedSideTable {
             && self.type_syms == other.type_syms
             && self.item_syms == other.item_syms
             && self.local_syms == other.local_syms
+            && self.variant_owners == other.variant_owners
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
             && self.static_descriptors == other.static_descriptors
@@ -426,6 +429,7 @@ impl ResolvedSideTable {
             type_syms: DenseSentinelTable::new(counts.type_reference_count),
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
+            variant_owners: Vec::new(),
             call_routes: Vec::new(),
             constraint_domains: Vec::new(),
             static_descriptors: Vec::new(),
@@ -454,6 +458,20 @@ impl ResolvedSideTable {
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
         }
+    }
+
+    /// Register each case as the resolver allocates its symbol.
+    pub fn record_variant_owner(&mut self, variant: SymbolId, owner: SymbolId) {
+        debug_assert!(self.variant_owners.last().is_none_or(|row| row.0 < variant));
+        self.variant_owners.push((variant, owner));
+    }
+
+    pub fn variant_owner(&self, variant: SymbolId) -> Option<SymbolId> {
+        let index = self
+            .variant_owners
+            .binary_search_by_key(&variant, |row| row.0)
+            .ok()?;
+        Some(self.variant_owners[index].1)
     }
 
     pub fn core_observation(&self, symbol: SymbolId) -> Option<CoreObservation> {

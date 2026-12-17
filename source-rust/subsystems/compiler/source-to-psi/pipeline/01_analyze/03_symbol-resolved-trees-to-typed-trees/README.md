@@ -4,6 +4,8 @@ This stage implements [build execution](../../../../../../../wiki/spec/build/exe
 
 ## Source layout
 
+The [side-table typer](src/side_table.rs) takes a case's data declaration from Stage 02. An expected type can supply generic arguments only when it belongs to that declaration. Two packages can declare identical case names and payloads while keeping distinct types.
+
 [`src/lib.rs`](src/lib.rs) exposes the stage API. [`src/lowerer/lowerer.rs`](src/lowerer/lowerer.rs)
 runs both fresh typing and generated-source continuation through the same cohort operations.
 The remaining modules are grouped by responsibility:
