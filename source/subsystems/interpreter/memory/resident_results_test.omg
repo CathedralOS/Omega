@@ -99,6 +99,7 @@ machine prepare(
     b.vm.waiting.serial = 17;
     b.vm.waiting.call = |requests|::Pending {
         serial: 17,
+        scoped_reference: true,
         site: |requests|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 },
         receiver_root: 41,
         result_place: 9,
@@ -301,6 +302,7 @@ public machine test_scoped_reply_executes_the_indexed_release_once(
     |fixtures|::require_ok(first.scoped_reference && !first.aggregate && first.result_type == 22 && first.result_place == 9);
     |fixtures|::require_ok(first.scalar_count == 1 && first.structural_count == 0 && b.vm.tmp_scalars[0].lo == 0);
     let cost: u64 = b.vm.work.usage.total_units;
+    |fixtures|::require_ok(|st|::scoped_result_root(@b.vm) == 42);
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
     match |tests|::respond(b, @calls[..], reply) {
         |eng|::RecordStart::Requested { .. } -> {
@@ -364,4 +366,20 @@ public machine test_consumer_borrows_the_issued_record_until_its_release(
         |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
     };
     |fixtures|::require_ok(b.vm.work.usage.total_units > cost && b.vm.next_root_id == 42 && !|st|::frame_get_place(@b.vm, 9).found);
+}
+
+public machine test_release_keeps_later_places_and_rejects_a_second_release(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    _ = prepare(b, 9, 100);
+    |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 9, |st|::PlaceBinding { root_id: 42,.. }));
+    |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 10, |st|::PlaceBinding { root_id: 43,.. }));
+    |fixtures|::require_ok(|st|::frame_release_place(@mutable b.vm, 9));
+    |fixtures|::require_ok(!|st|::frame_release_place(@mutable b.vm, 9));
+    |fixtures|::require_ok(|st|::frame_get_place(@b.vm, 10).binding.root_id == 43 && b.vm.place_top == 2);
+    |fixtures|::require_ok(|st|::frame_release_place(@mutable b.vm, 10) && revoked(@b.vm));
 }

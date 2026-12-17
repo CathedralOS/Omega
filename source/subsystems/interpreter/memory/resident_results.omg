@@ -118,7 +118,7 @@ machine supply(
                     refused,
                 distance == 0 -> refused,
                 frame.place_base > prior || frame.place_count != prior - frame.place_base || |st|::frame_get_place(vm, call.result_place).found -> refused,
-                prior >= |st|::MAX_PLACE_SLOTS || vm.next_root_id == 18446744073709551615u64 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
+                prior >= |st|::MAX_PLACE_SLOTS || |st|::scoped_result_root(vm) == 0 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 _ -> {
                     let cells: u64 = vm.cell_count;
                     let cases: u64 = vm.case_count;

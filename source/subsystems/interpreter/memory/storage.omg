@@ -704,10 +704,28 @@ public machine frame_set_place(
 // Structural leaf scalar cells & active enum case tags
 // ============================================================================
 
+machine next_root(
+    vm: @InterpreterState
+) -> u64 {
+    |vals|::wadd64(vm.next_root_id, 1u64)
+}
+
+// While a scoped request is paused no operation can allocate storage.
+// The host records this root with the reply and the VM claims it on resume.
+public machine scoped_result_root(
+    vm: @InterpreterState
+) -> u64 {
+    let call: |requests|::Pending = vm.waiting.call;
+    transition {
+        !call.scoped_reference || call.serial == 0 || call.serial != vm.waiting.serial -> 0,
+        _ -> next_root(vm)
+    }
+}
+
 public machine fresh_root_id(
     vm: @mutable InterpreterState
 ) -> u64 {
-    let id: u64 = |vals|::wadd64(vm.next_root_id, 1u64);
+    let id: u64 = next_root(vm);
     vm.next_root_id = id;
     id
 }
