@@ -540,12 +540,18 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
         |cf|::CcmpVregOriginMeta {
             vreg: 1u64,
             is_entry_defined: false,
-            has_entry_fixed_view: true
+            has_entry_fixed_view: true,
+            is_block_parameter: false,
+            has_spill_address_register: false,
+            spill_address_register: 0u64
         },
         |cf|::CcmpVregOriginMeta {
             vreg: 2u64,
             is_entry_defined: true,
-            has_entry_fixed_view: false
+            has_entry_fixed_view: false,
+            is_block_parameter: false,
+            has_spill_address_register: false,
+            spill_address_register: 0u64
         }
     ];
     bufs.insts[0u64] = make_mat_i64(10u64, 1u64, 1u64);
@@ -561,16 +567,19 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
     ];
     mutable use_counts: [u64; 8];
     mutable def_counts: [u64; 8];
+    mutable seen_params: [bool; 8];
     mutable is_multi: [bool; 8];
-    |cf|::count_ccmp_vreg_uses_and_multi_def(
+    let ok: bool = |cf|::count_ccmp_vreg_uses_and_multi_def(
         @vregs[..],
         @bufs.insts[..],
         4u64,
         @edges[..],
         @mutable use_counts[..],
         @mutable def_counts[..],
+        @mutable seen_params[..],
         @mutable is_multi[..]
     );
+    require_true(ok);
     // v1: entry_fixed_view + mk_mat def => multi-def!
     require_true(def_counts[1u64] == 2u64 && is_multi[1u64]);
     // v2: entry_defined + Argument use => single-def, 1 use.
@@ -582,4 +591,148 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
     require_true(def_counts[5u64] == 2u64 && is_multi[5u64]);
     // v6: single Parameter def => single-def, 0 uses.
     require_true(def_counts[6u64] == 1u64 && !is_multi[6u64] && use_counts[6u64] == 0u64);
+}
+
+// Mirrors Rust `#19166`: cross-block NZCV exit liveness blocks folding when a
+// successor reads NZCV on entry unless the terminator overwrites NZCV, while
+// terminator reads always keep NZCV live.
+public machine test_ccmp_cross_block_nzcv_liveness(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_imm(90u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(91u64, 3u64, |cm|::COND_EQ);
+    bufs.insts[2u64] = make_mat_i64(92u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(93u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(94u64, 4u64, 3u64, 5u64, |cm|::COND_ULT);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+
+    // Direct model helper checks:
+    require_true(|cm|::nzcv_live_after_with_exit(@bufs.insts[..], 5u64, 4u64, false, false, true));
+    require_true(!|cm|::nzcv_live_after_with_exit(@bufs.insts[..], 5u64, 4u64, false, true, true));
+    require_true(|cm|::nzcv_live_after_with_exit(@bufs.insts[..], 5u64, 4u64, true, true, false));
+    require_true(!|cm|::nzcv_live_after_with_exit(@bufs.insts[..], 5u64, 4u64, false, false, false));
+
+    // Negative twin: successor reads NZCV on entry and terminator does not overwrite NZCV -> no fold.
+    let succ_live: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains_with_exit_guards(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        false,
+        true,
+        true,
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(!succ_live.changed && succ_live.kept_len == 5u64);
+
+    // Positive twin: terminator overwrites NZCV before entering the successor -> fold succeeds.
+    let term_kills: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains_with_exit_guards(
+        @mutable bufs.insts[..],
+        5u64,
+        false,
+        true,
+        true,
+        true,
+        false,
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(term_kills.changed && term_kills.kept_len == 3u64);
+}
+
+// Mirrors Rust `#19166`: `BlockParameter` deduplication with edge parameters,
+// `SpillAddress` / `LocalStorageSlotId::Spill` / spill `MemoryAccess` use
+// accounting, and fail-closed out-of-range register detection.
+public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    _ = reset_bufs(bufs);
+    // v1: BlockParameter also appearing in edge Parameter -> deduplicated to 1 def.
+    // v2: BlockParameter without edge record + instruction def -> multi-def (2 defs).
+    // v7: SpillAddress origin referencing v4 (used by a MaterializeI64).
+    let vregs: [|cf|::CcmpVregOriginMeta; 3] = [
+        |cf|::CcmpVregOriginMeta {
+            vreg: 1u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: true,
+            has_spill_address_register: false,
+            spill_address_register: 0u64
+        },
+        |cf|::CcmpVregOriginMeta {
+            vreg: 2u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: true,
+            has_spill_address_register: false,
+            spill_address_register: 0u64
+        },
+        |cf|::CcmpVregOriginMeta {
+            vreg: 7u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_block_parameter: false,
+            has_spill_address_register: true,
+            spill_address_register: 4u64
+        }
+    ];
+    bufs.insts[0u64] = make_mat_i64(100u64, 2u64, 0u64);
+    bufs.insts[1u64] = make_mat_i64(101u64, 4u64, 1u64);
+    let edges: [|cf|::CcmpEdgeRegister; 1] = [|cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_PARAMETER, vreg: 1u64 }];
+    let spill_slots: [u64; 1] = [5u64];
+    let spill_accesses: [u64; 1] = [6u64];
+    mutable use_counts: [u64; 8];
+    mutable def_counts: [u64; 8];
+    mutable seen_params: [bool; 8];
+    mutable is_multi: [bool; 8];
+    let ok: bool = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
+        @vregs[..],
+        @bufs.insts[..],
+        2u64,
+        @edges[..],
+        @spill_slots[..],
+        @spill_accesses[..],
+        @mutable use_counts[..],
+        @mutable def_counts[..],
+        @mutable seen_params[..],
+        @mutable is_multi[..]
+    );
+    require_true(ok);
+    require_true(def_counts[1u64] == 1u64 && !is_multi[1u64]);
+    require_true(def_counts[2u64] == 2u64 && is_multi[2u64]);
+    require_true(use_counts[4u64] == 1u64 && use_counts[5u64] == 1u64 && use_counts[6u64] == 1u64);
+
+    // Out-of-bounds spill register fails closed (returns false).
+    let oob_spill_slots: [u64; 1] = [99u64];
+    let bad: bool = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
+        @vregs[..],
+        @bufs.insts[..],
+        2u64,
+        @edges[..],
+        @oob_spill_slots[..],
+        @spill_accesses[..],
+        @mutable use_counts[..],
+        @mutable def_counts[..],
+        @mutable seen_params[..],
+        @mutable is_multi[..]
+    );
+    require_true(!bad);
 }
