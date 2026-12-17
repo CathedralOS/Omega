@@ -1,7 +1,10 @@
-// Positive and negative twin tests verifying the four wired Stage 04 child
-// packages (`encoding-and-layout`, `image`, `image-emission`, and
-// `native-artifact`) through `stage04_emit_entrypoints.omg`.
+// Positive and negative twin tests verifying the five wired Stage 04 child
+// packages (`emit_pipeline`, `encoding-and-layout`, `image`, `image-emission`,
+// and `native-artifact`) through `stage04_emit_entrypoints.omg`.
 
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
 use stage04_emit_entrypoints.omg as s04_ep;
 
 public trait Stage04EmitWiringTests {
@@ -47,4 +50,120 @@ public machine test_wired_stage04_emit_subpackages()
     // 4. native-artifact (`backend_native_artifact`)
     require_ok(|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 2u64, 32u64));
     require_ok(!|s04_ep|::stage04_unique_root_descriptors_ok(1u64, 16u64, 1u64, 16u64));
+}
+
+public data Stage04EmitPipelineBufs {
+    bound: |bound_ir|::BoundFramedMachineProgram;
+    workspace: |emit_pipe|::EmitPipelineWorkspace;
+    image_output: [u8; 65536];
+}
+
+public data Stage04EmitPipelineTestFn = machine(bufs: @mutable Stage04EmitPipelineBufs) crashes? Trap;
+
+public machine with_stage04_emit_pipeline_bufs<const Test: Stage04EmitPipelineTestFn>()
+    crashes? Trap
+{
+    mutable bufs: Stage04EmitPipelineBufs;
+    Test(@mutable bufs);
+}
+
+public trait Stage04EmitPipelineBridgeTests {
+    machine run(
+        bufs: @mutable Stage04EmitPipelineBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
+    bufs: @mutable Stage04EmitPipelineBufs
+)
+    satisfies Stage04EmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
+    bufs.bound.admitted = true;
+    bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.entry_machine_id = 1u64;
+    bufs.bound.function_count = 1u64;
+    bufs.bound.block_count = 1u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bound.functions[0u64] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        ..
+    };
+    bufs.bound.blocks[0u64] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 0u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 19u64,
+        ..
+    };
+    bufs.bound.instructions[1u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 1u8,
+        destination_preg: 1u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 23u64,
+        ..
+    };
+    bufs.bound.instructions[2u64] = |bound_ir|::BoundInstructionEntry {
+        opcode: 3u8,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    bufs.bound.terminators[0u64] = |bound_ir|::BoundTerminatorEntry { terminator_kind: 1u8, condition_preg: 2u8, .. };
+
+    // Positive: emit macOS AArch64 Mach-O executable image through Stage 04 facade.
+    let ok_img: |emit_pipe|::EmittedNativeImage = |s04_ep|::stage04_emit_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(ok_img.admitted && ok_img.status == |emit_pipe|::EMIT_OK);
+    require_ok(ok_img.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(ok_img.text_byte_length > 0u64 && ok_img.image_byte_length > 0u64);
+    require_ok(bufs.image_output[0u64] == 207u8 && bufs.image_output[1u64] == 250u8 && bufs.image_output[2u64] == 237u8 && bufs.image_output[3u64] == 254u8);
+
+    // Negative 1: unsupported target profile fails closed (`EMIT_REFUSAL_UNSUPPORTED_TARGET`).
+    let bad_target: |emit_pipe|::EmittedNativeImage = |s04_ep|::stage04_emit_native_image(
+        @bufs.bound,
+        99u8,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_target.admitted && bad_target.status == |emit_pipe|::EMIT_REFUSAL_UNSUPPORTED_TARGET);
+
+    // Negative 2: architecture mismatch fails closed (`EMIT_REFUSAL_ARCH_MISMATCH`).
+    let bad_arch: |emit_pipe|::EmittedNativeImage = |s04_ep|::stage04_emit_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_arch.admitted && bad_arch.status == |emit_pipe|::EMIT_REFUSAL_ARCH_MISMATCH);
+
+    // Negative 3: unadmitted bound input fails closed (`EMIT_REFUSAL_NOT_ADMITTED`).
+    bufs.bound.admitted = false;
+    let not_admitted: |emit_pipe|::EmittedNativeImage = |s04_ep|::stage04_emit_native_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!not_admitted.admitted && not_admitted.status == |emit_pipe|::EMIT_REFUSAL_NOT_ADMITTED);
 }

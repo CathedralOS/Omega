@@ -1,6 +1,8 @@
-// Parent facade wiring `encoding-and-layout`, `image`, `image-emission`, and
-// `native-artifact` into `bound_framed_machine_to_image`.
+// Parent facade wiring `emit_pipeline`, `encoding-and-layout`, `image`,
+// `image-emission`, and `native-artifact` into `bound_framed_machine_to_image`.
 
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
 use {encoding_and_layout}/resolve_layout.omg as enc_layout;
 use {native_image}/region_extent.omg as img_extent;
 use {backend_image_emission}/callback_stack.omg as img_emit_cb;
@@ -43,4 +45,13 @@ public machine stage04_unique_root_descriptors_ok(
         }
     ];
     |na_runtime|::validate_unique_root_descriptors(@descriptors[..])
+}
+
+public machine stage04_emit_native_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> |emit_pipe|::EmittedNativeImage {
+    |emit_pipe|::emit_batch(@mutable workspace.text_bytes[..], bound, selected_profile, @mutable workspace.state, image_output, 0u64, bound.function_count)
 }
