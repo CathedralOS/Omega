@@ -1,4 +1,5 @@
 use structural_subslice_and_concat.omg as sc;
+use subslice_and_concat_entrypoints.omg as ep;
 use subslice_and_concat_lowering.omg as scl;
 
 public trait StructuralSubsliceAndConcatTests {
@@ -451,4 +452,19 @@ public machine test_subslice_and_byte_concatenation_lowering()
         @lroots[..],
         @rroots[..]
     ) == |scl|::SC_ERR_INVALID);
+}
+
+public machine test_wired_subslice_and_concat_entrypoints()
+    satisfies StructuralSubsliceAndConcatTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::subslice_plan_concat_operand_pointer(true, true, true) == |sc|::CONCAT_PTR_VIEW_OFFSET);
+    assert_true(|ep|::subslice_plan_concat_operand_pointer(false, true, false) == |sc|::CONCAT_PTR_FIELD_PAYLOAD);
+    mutable st: |scl|::ScEmitState;
+    st.byte_view_len = 2u64;
+    mutable insts: [|scl|::ScEmittedInst; 1];
+    mutable views: [|scl|::ScByteViewEntry; 1];
+    mutable op: |scl|::ConcatOperandSpec;
+    let res: |scl|::ScVregResult = |ep|::subslice_emit_concat_operand_pointer(@mutable st, @mutable insts[..], @views[..], op);
+    assert_true(res.status == |scl|::SC_ERR_CAPACITY);
 }

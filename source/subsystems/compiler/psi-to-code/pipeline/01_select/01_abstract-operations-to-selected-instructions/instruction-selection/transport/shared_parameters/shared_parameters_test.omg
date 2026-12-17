@@ -1,5 +1,6 @@
 use dissolve_and_slot_sharing.omg as dss;
 use shared_parameters.omg as sp;
+use shared_parameters_entrypoints.omg as ep;
 
 public trait SharedParametersTests {
     machine run()
@@ -512,4 +513,17 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         @copy_insts[..],
         @bad_copy_accesses[..]
     ));
+}
+
+public machine test_wired_shared_parameters_entrypoints()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    let top: |sp|::RootLatticeValue = |ep|::shared_params_lattice_top();
+    let bottom: |sp|::RootLatticeValue = |ep|::shared_params_lattice_bottom();
+    require_true(top.tag == |sp|::LATTICE_TOP && bottom.tag == |sp|::LATTICE_BOTTOM);
+    mutable insts: [|dss|::CopyInstRow; 1];
+    mutable mem: [|dss|::MemoryAccessRow; 1];
+    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(false, 8u32, 8u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
+    require_true(!|ep|::shared_params_check_owned_copy_dissolvable(true, 8u32, 16u32, 1u32, 1u32, 1u32, 0u32, 1u32, false, false, true, @insts[..], @mem[..]));
 }

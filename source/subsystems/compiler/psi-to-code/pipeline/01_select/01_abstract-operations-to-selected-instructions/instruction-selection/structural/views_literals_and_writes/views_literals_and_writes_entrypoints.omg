@@ -1,0 +1,33 @@
+// Unified package entrypoints for Stage 01 structural views, byte literals,
+// and element-view writes lowering.
+
+use byte_and_element_views_lowering.omg as bev;
+use structural_views_literals_and_writes.omg as sv;
+use views_literals_and_writes_lowering.omg as vlw;
+
+public machine views_plan_byte_literal_establish(
+    has_scalar_result: bool,
+    place_is_matching_literal: bool,
+    is_borrowed_byte_view: bool,
+    pointer_already_registered: bool,
+    literal_length: u64
+) -> |sv|::ByteLiteralEstablishPlan {
+    |sv|::plan_byte_literal_establish(has_scalar_result, place_is_matching_literal, is_borrowed_byte_view, pointer_already_registered, literal_length)
+}
+
+public machine views_lookup_place_pointer(
+    ptrs: @[|vlw|::ViewPlacePointer],
+    len: u64,
+    place: u64
+) -> |vlw|::ViewVregResult {
+    |vlw|::lookup_place_pointer(ptrs, len, place)
+}
+
+public machine views_emit_byte_sequence_length(
+    st: @mutable |bev|::BevEmitState,
+    insts: @mutable [|bev|::BevEmittedInst],
+    fps: @mutable [|bev|::BevEmittedFootprint],
+    spec: |bev|::ByteSequenceLengthSpec
+) -> |bev|::BevVregResult {
+    |bev|::emit_byte_sequence_length(st, insts, fps, spec)
+}

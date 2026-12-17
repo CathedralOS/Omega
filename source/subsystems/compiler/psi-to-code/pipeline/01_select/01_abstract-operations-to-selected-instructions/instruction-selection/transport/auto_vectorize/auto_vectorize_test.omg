@@ -1,4 +1,5 @@
 use auto_vectorize.omg as av;
+use auto_vectorize_entrypoints.omg as ep;
 use body_dag_and_transform.omg as dag;
 
 public trait AutoVectorizeTests {
@@ -450,4 +451,16 @@ public machine test_small_open_map_rehash_and_overwrite()
     entries.entry_count = 1u64;
     let stale_key: u64 = (48u64 - 20u64) * 13u64;
     require_true(!|av|::small_open_map_get(@entries, stale_key).found);
+}
+
+public machine test_wired_auto_vectorize_entrypoints()
+    satisfies AutoVectorizeTests::run
+    crashes? Trap
+{
+    require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 1u8) == |av|::VEC_OP_ADD_U8X16);
+    require_true(|ep|::auto_vectorize_classify_binary_op(|av|::SCALAR_OP_ADD, 7u8) == |av|::VEC_OP_NONE);
+    let b0: |dag|::BasePointerSource = |ep|::auto_vectorize_base_none();
+    let b1: |dag|::BasePointerSource = |dag|::BasePointerSource { kind: |dag|::BASE_KIND_DIRECT, root_vreg: 5u32 };
+    require_true(|ep|::auto_vectorize_base_equal(b0, b0));
+    require_true(!|ep|::auto_vectorize_base_equal(b0, b1));
 }

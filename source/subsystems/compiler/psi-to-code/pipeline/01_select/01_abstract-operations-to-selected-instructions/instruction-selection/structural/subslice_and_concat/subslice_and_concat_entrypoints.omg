@@ -1,0 +1,21 @@
+// Unified package entrypoints for Stage 01 structural subslice and concatenation lowering.
+
+use structural_subslice_and_concat.omg as sc;
+use subslice_and_concat_lowering.omg as scl;
+
+public machine subslice_plan_concat_operand_pointer(
+    is_whole: bool,
+    path_is_empty: bool,
+    has_active_view: bool
+) -> u64 {
+    |sc|::plan_concat_operand_pointer(is_whole, path_is_empty, has_active_view)
+}
+
+public machine subslice_emit_concat_operand_pointer(
+    st: @mutable |scl|::ScEmitState,
+    insts: @mutable [|scl|::ScEmittedInst],
+    byte_views: @[|scl|::ScByteViewEntry],
+    op: |scl|::ConcatOperandSpec
+) -> |scl|::ScVregResult {
+    |scl|::emit_concat_operand_pointer(st, insts, byte_views, op)
+}

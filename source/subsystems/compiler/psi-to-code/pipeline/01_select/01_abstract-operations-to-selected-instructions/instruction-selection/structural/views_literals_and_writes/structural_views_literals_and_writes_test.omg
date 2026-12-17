@@ -1,6 +1,7 @@
-use structural_views_literals_and_writes.omg as sv;
-use views_literals_and_writes_lowering.omg as vlw;
 use byte_and_element_views_lowering.omg as bev;
+use structural_views_literals_and_writes.omg as sv;
+use views_literals_and_writes_entrypoints.omg as ep;
+use views_literals_and_writes_lowering.omg as vlw;
 
 public trait StructuralViewsLiteralsAndWritesTests {
     machine run()
@@ -954,4 +955,27 @@ public machine test_element_views_and_element_establishment()
     ) == |bev|::BEV_OK);
     assert_true(st.slot_len == 3u64 && slots[2u64].byte_size == 8u32);
     assert_true(st.inst_len == 22u64 && insts[19u64].kind == |bev|::BIK_SHIFT_LEFT_I64_IMM && insts[19u64].imm_u8 == 3u8);
+}
+
+public machine test_wired_views_literals_and_writes_entrypoints()
+    satisfies StructuralViewsLiteralsAndWritesTests::run
+    crashes? Trap
+{
+    let lit_ok: |sv|::ByteLiteralEstablishPlan = |ep|::views_plan_byte_literal_establish(false, true, true, false, 12u64);
+    let lit_bad: |sv|::ByteLiteralEstablishPlan = |ep|::views_plan_byte_literal_establish(true, true, true, false, 12u64);
+    assert_true(lit_ok.valid && lit_ok.length_value == 12u64);
+    assert_true(!lit_bad.valid);
+    mutable ptrs: [|vlw|::ViewPlacePointer; 1];
+    ptrs[0u64].place = 7u64;
+    ptrs[0u64].vreg = 33u32;
+    let hit: |vlw|::ViewVregResult = |ep|::views_lookup_place_pointer(@ptrs[..], 1u64, 7u64);
+    let miss: |vlw|::ViewVregResult = |ep|::views_lookup_place_pointer(@ptrs[..], 1u64, 9u64);
+    assert_true(hit.status == 0u8 && hit.vreg == 33u32);
+    assert_true(miss.status != 0u8);
+    mutable bev_st: |bev|::BevEmitState;
+    mutable bev_insts: [|bev|::BevEmittedInst; 1];
+    mutable bev_fps: [|bev|::BevEmittedFootprint; 1];
+    mutable len_spec: |bev|::ByteSequenceLengthSpec;
+    let len_bad: |bev|::BevVregResult = |ep|::views_emit_byte_sequence_length(@mutable bev_st, @mutable bev_insts[..], @mutable bev_fps[..], len_spec);
+    assert_true(len_bad.status == |bev|::BEV_ERR_INVALID);
 }

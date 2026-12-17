@@ -1,0 +1,16 @@
+// Unified package entrypoints for Stage 01 storage aliasing and leaf-copy lowering.
+
+use leaf_copy_lowering.omg as lcl;
+use storage_aliasing_and_leaf_copy.omg as aliasing;
+
+public machine leaf_copy_sorted_contains_u64(
+    sorted: @[u64],
+    target: u64
+) -> bool {
+    |aliasing|::sorted_contains_u64(sorted, target)
+}
+
+public machine leaf_copy_builder_state_new(
+) -> |lcl|::LcBuilderState {
+    |lcl|::lc_builder_state_new()
+}

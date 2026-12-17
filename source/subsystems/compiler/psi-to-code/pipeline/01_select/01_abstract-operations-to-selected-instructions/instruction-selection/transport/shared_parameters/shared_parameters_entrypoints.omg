@@ -1,0 +1,46 @@
+// Unified package entrypoints for Stage 01 shared parameters and slot-sharing dissolution.
+
+use dissolve_and_slot_sharing.omg as dss;
+use shared_parameters.omg as sp;
+
+public machine shared_params_lattice_top(
+) -> |sp|::RootLatticeValue {
+    |sp|::lattice_top()
+}
+
+public machine shared_params_lattice_bottom(
+) -> |sp|::RootLatticeValue {
+    |sp|::lattice_bottom()
+}
+
+public machine shared_params_check_owned_copy_dissolvable(
+    from_is_owned: bool,
+    from_byte_size: u32,
+    copy_byte_size: u32,
+    copy_slot_id: u32,
+    copy_operation_id: u32,
+    copy_place_id: u32,
+    range_start: u32,
+    range_end: u32,
+    copy_has_store64: bool,
+    copy_has_case_dispatch: bool,
+    from_is_unwritten: bool,
+    instructions: @[|dss|::CopyInstRow],
+    memory_accesses: @[|dss|::MemoryAccessRow]
+) -> bool {
+    |dss|::check_owned_copy_dissolvable(
+        from_is_owned,
+        from_byte_size,
+        copy_byte_size,
+        copy_slot_id,
+        copy_operation_id,
+        copy_place_id,
+        range_start,
+        range_end,
+        copy_has_store64,
+        copy_has_case_dispatch,
+        from_is_unwritten,
+        instructions,
+        memory_accesses
+    )
+}
