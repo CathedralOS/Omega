@@ -1,0 +1,64 @@
+// Canonical facade entrypoints for the register-homes representation package.
+// Wires all 5 sibling modules (constraints, literal_fold, post_allocation_manifest,
+// recovery, register_homes).
+
+use constraints.omg as con;
+use literal_fold.omg as lf;
+use post_allocation_manifest.omg as man;
+use recovery.omg as rec;
+use register_homes.omg as rh;
+
+public machine register_homes_count_legality_virtual_registers(
+    plan: @|con|::AllocationLegalityPlan,
+    functions: @[|con|::FunctionAllocationLegality],
+    vreg_pool_len: u64
+) -> u64 {
+    |con|::count_legality_virtual_registers(plan, functions, vreg_pool_len)
+}
+
+public machine register_homes_literal_fold_policy_empty(
+) -> |lf|::LiteralFoldPolicy {
+    |lf|::literal_fold_policy_empty()
+}
+
+public machine register_homes_literal_fold_policy_single(
+    bit: u32
+) -> |lf|::LiteralFoldPolicy {
+    |lf|::literal_fold_policy_single(bit)
+}
+
+public machine register_homes_literal_fold_policy_contains(
+    self_policy: |lf|::LiteralFoldPolicy,
+    other: |lf|::LiteralFoldPolicy
+) -> bool {
+    |lf|::literal_fold_policy_contains(self_policy, other)
+}
+
+public machine register_homes_manifest_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |man|::digest32_eq(a, b)
+}
+
+public machine register_homes_fixed_view_copy_destination_eq(
+    a: @|rec|::FixedViewCopyDestination,
+    b: @|rec|::FixedViewCopyDestination
+) -> bool {
+    |rec|::fixed_view_copy_destination_eq(a, b)
+}
+
+public machine register_homes_plan_handle_of(
+    plan_id: u64,
+    alive: bool
+) -> |rh|::RegisterHomePlanHandle {
+    |rh|::register_home_plan_handle_of(plan_id, alive)
+}
+
+public machine register_homes_plan_handle_names(
+    handle: |rh|::RegisterHomePlanHandle,
+    plan_id: u64,
+    structurally_equal: bool
+) -> bool {
+    |rh|::register_home_plan_handle_names(handle, plan_id, structurally_equal)
+}
