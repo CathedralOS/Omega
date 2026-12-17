@@ -1,4 +1,6 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg as references;
 use prepared_typed_trees_to_lowered_program.omg as stage05;
 use prepared_typed_trees_to_lowered_program_entrypoints.omg as entry;
 
@@ -101,4 +103,8 @@ public machine test_prepared_typed_trees_to_lowered_program_entrypoints_wiring()
 
     mutable prog: [|ir|::MachineProgress; 1];
     require_ok(!|entry|::private_progress_needed(@prog[..], 0u64));
+
+    let empty_refs: |references|::TypeReferenceTable = zero_value::<|references|::TypeReferenceTable>();
+    let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
+    require_ok(!|entry|::lower_syntax_preserves_argument_regions("", @empty_refs, zero_handle, zero_handle));
 }

@@ -32,6 +32,21 @@ use semantic-records/scalars/scalar_terms.omg as sterms;
 use semantic-records/storage/value_ids.omg as vids;
 use foundation_entrypoints.omg as fe;
 use foundation_wiring.omg as fw;
+use declaration-identity/symbol.omg as sym;
+use declaration-scope/declaration_scope.omg as dscope;
+use graphs/reach.omg as greach;
+use language-core/core_vocabulary.omg as cvocab;
+use language-core/source_semantics.omg as ssem;
+use numeric-literals/numeric_literals.omg as numlit;
+use numerics/integer_policy.omg as ipol;
+use numerics/intrinsics.omg as nintr;
+use optimization-selections/selections.omg as osels;
+use semantic-records/proofs/declaration_contracts.omg as dcon;
+use semantic-records/proofs/fact_transport.omg as ftrans;
+use semantic-records/scalars/byte_predicates.omg as bpred;
+use semantic-records/source/authority.omg as sauth;
+use semantic-records/source/source_selections.omg as ssel;
+use test-selection/selection.omg as tsel;
 
 public trait FoundationWiringTests {
     machine run()
@@ -383,4 +398,106 @@ public machine test_wired_remaining_foundation_entrypoints()
     require_true(|fw|::foundation_clamp_budget_workers(0u64) == 1u64);
     require_true(|fe|::fe_foundation_wiring_clamp_budget_workers(0u64) == 1u64);
     require_true(|fe|::fe_foundation_wiring_clamp_budget_workers(4u64) == 4u64);
+}
+
+public machine test_wired_final_foundation_entrypoints()
+    satisfies FoundationWiringTests::run
+    crashes? Trap
+{
+    // 38. declaration-identity/symbol.omg
+    require_true(!|fe|::fe_symbol_handle_is_valid(|sym|::symbol_handle_invalid()));
+
+    // 39. declaration-scope/declaration_scope.omg
+    let ck: |dscope|::DeclarationCustody = |fe|::fe_custody_kind(|dscope|::CUSTODY_TOOLCHAIN);
+    require_true(ck.kind == |dscope|::CUSTODY_TOOLCHAIN);
+
+    // 40. graphs/reach.omg
+    mutable rws: |greach|::ReachWorkspace = zero_value::<|greach|::ReachWorkspace>();
+    rws.row_count = 3u64;
+    |fe|::fe_reach_init(@mutable rws);
+    require_true(rws.row_count == 0u64);
+
+    // 41. language-core/build_ops.omg
+    require_true(|fe|::fe_selection_protocol_name().length > 0u64);
+
+    // 42. language-core/core_vocabulary.omg
+    let cv_a: |cvocab|::CoreVocabulary = |cvocab|::core_vocabulary_new(|cvocab|::CV_CONTENT, 0u8);
+    let cv_b: |cvocab|::CoreVocabulary = |cvocab|::core_vocabulary_new(|cvocab|::CV_INTERVAL_SET, 0u8);
+    require_true(|fe|::fe_core_vocabulary_eq(cv_a, cv_a));
+    require_true(!|fe|::fe_core_vocabulary_eq(cv_a, cv_b));
+
+    // 43. language-core/intrinsics/builtin_function.omg
+    require_true(|fe|::fe_builtin_fn_from_ordinal(0u64).found);
+    require_true(!|fe|::fe_builtin_fn_from_ordinal(9999u64).found);
+
+    // 44. language-core/intrinsics/float_operations.omg
+    require_true(|fe|::fe_float_operation_at(0u64).found);
+    require_true(!|fe|::fe_float_operation_at(9999u64).found);
+
+    // 45. language-core/machine/inline_assembly.omg
+    require_true(|fe|::fe_asm_register_view_from_scratch_slot(0u64).found);
+    require_true(!|fe|::fe_asm_register_view_from_scratch_slot(9999u64).found);
+
+    // 46. language-core/source_semantics.omg
+    require_true(|fe|::fe_ref_access_is_exclusive(|ssem|::REF_MUTABLE));
+    require_true(!|fe|::fe_ref_access_is_exclusive(|ssem|::REF_SHARED));
+
+    // 47. numeric-literals/numeric_literals.omg
+    let lnone: |numlit|::LandedIntegerType = |fe|::fe_landed_none();
+    require_true(lnone.kind == |numlit|::LANDED_NONE);
+
+    // 48. numerics/integer_policy.omg
+    let bridge: |ipol|::IntegerPolicyBridge = |fe|::fe_integer_policy_bridge(|ipol|::PRIM_ADD, 2u8);
+    require_true(bridge.result_law == |ipol|::RESULT_LAW_WRAP_TO_CARRIER);
+
+    // 49. numerics/intrinsics.omg
+    let nf32: |nintr|::NumericType = |fe|::fe_numeric_type_f32();
+    require_true(nf32.kind == |nintr|::NUMERIC_TYPE_F32);
+
+    // 50. optimization-selections/selections.omg
+    require_true(|fe|::fe_opt_selections_is_empty(|osels|::opt_selections_empty()));
+
+    // 51. semantic-records/proofs/declaration_contracts.omg
+    require_true(|fe|::fe_ext_binding_identity_tag(|dcon|::EXT_BIND_SYSCALL) == 2u8);
+    require_true(|fe|::fe_ext_binding_identity_tag(255u8) == 0u8);
+
+    // 52. semantic-records/proofs/fact_transport.omg
+    let esp: |ftrans|::SliceSpan = |fe|::fe_empty_slice_span();
+    require_true(esp.offset == 0u32 && esp.count == 0u32);
+
+    // 53. semantic-records/scalars/byte_predicates.omg
+    require_true(|fe|::fe_bp_is_predicate_bit(|bpred|::BP_VALID_UTF8));
+    require_true(!|fe|::fe_bp_is_predicate_bit(0u8));
+
+    // 54. semantic-records/source/authority.omg
+    require_true(|fe|::fe_authority_class_is_valid(|sauth|::AUTH_FS_CONTENT_READ));
+    require_true(!|fe|::fe_authority_class_is_valid(255u8));
+
+    // 55. semantic-records/source/boundary.omg
+    require_true(|fe|::fe_callback_fingerprint_1("omega", "init") != 0u64);
+
+    // 56. semantic-records/source/dependency_reach.omg
+    require_true(|fe|::fe_deferred_service_prefix().length > 0u64);
+
+    // 57. semantic-records/source/identity.omg
+    require_true(|fe|::fe_work_schedule_identity_is_valid(1u32));
+    require_true(!|fe|::fe_work_schedule_identity_is_valid(0u32));
+
+    // 58. semantic-records/source/source_records.omg
+    require_true(|fe|::fe_integer_binary_kind_is_valid(0u8));
+    require_true(!|fe|::fe_integer_binary_kind_is_valid(255u8));
+
+    // 59. semantic-records/source/source_selections.omg
+    require_true(|fe|::fe_product_target_from_canonical_name("macos_arm64") == |ssel|::TARGET_MACOS_ARM64);
+
+    // 60. test-selection/selection.omg
+    let empty_groups: [|tsel|::Group; 0] = [];
+    let empty_tags: [|tsel|::Text; 0] = [];
+    let empty_sels: [|tsel|::Selector; 0] = [];
+    let sel_res: |tsel|::Selection = |fe|::fe_select_group("", @empty_groups[..], @empty_tags[..], @empty_sels[..], 0u64);
+    let sel_skipped: bool = match sel_res {
+        |tsel|::Selection::Skipped -> true,
+        _ -> false
+    };
+    require_true(sel_skipped);
 }
