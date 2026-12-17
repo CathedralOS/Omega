@@ -1,4 +1,5 @@
 use records_and_arrays_lowering.omg as ral;
+use records_arrays_and_runs_entrypoints.omg as ep;
 use structural_records_arrays_and_runs.omg as rr;
 
 public trait StructuralRecordsArraysAndRunsTests {
@@ -643,4 +644,14 @@ public machine test_structural_array_establish_and_whole_shape_check()
             _ -> false
         }
     );
+}
+
+public machine test_wired_records_arrays_and_runs_entrypoints()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::records_arrays_natural_chunk_width(16u64, 0u64) == 8u64);
+    assert_true(|ep|::records_arrays_natural_chunk_width(3u64, 1u64) == 1u64);
+    assert_true(|ep|::records_arrays_status_is_ok(|ral|::RaStatus::Ok));
+    assert_true(!|ep|::records_arrays_status_is_ok(|ral|::RaStatus::Invalid));
 }

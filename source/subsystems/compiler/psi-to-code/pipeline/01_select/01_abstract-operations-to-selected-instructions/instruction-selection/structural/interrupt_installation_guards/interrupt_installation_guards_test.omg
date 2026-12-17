@@ -1,4 +1,5 @@
 use interrupt_installation_guards.omg as ig;
+use interrupt_installation_guards_entrypoints.omg as ep;
 use interrupt_installation_guards_lowering.omg as igl;
 
 public trait InterruptInstallationGuardsTests {
@@ -539,4 +540,14 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
             _ -> false
         }
     );
+}
+
+public machine test_wired_interrupt_installation_guards_entrypoints()
+    satisfies InterruptInstallationGuardsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::interrupt_guards_validate_roster_len(6u64));
+    assert_true(!|ep|::interrupt_guards_validate_roster_len(5u64));
+    assert_true(|ep|::interrupt_guards_status_is_ok(|igl|::IgStatus::Ok));
+    assert_true(!|ep|::interrupt_guards_status_is_ok(|igl|::IgStatus::Custody));
 }
