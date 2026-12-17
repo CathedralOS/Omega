@@ -141,8 +141,6 @@ impl ProductStage<'_> {
             let mut keep_in_memory = true;
             for (_, items) in cohorts {
                 if items.len() >= 2 {
-                    plan.stats.cohort_count += 1;
-                    plan.stats.cohort_tests += items.len();
                     let cohort_id = next_cohort_id;
                     next_cohort_id += 1;
                     let planned = plan::PlannedTest::prepare_cohort(
@@ -797,6 +795,7 @@ fn discover_registered_test_roots(
             let machine_name = machine.name.as_str(syntax).to_owned();
             group_roots.push(plan::PlannedTestRoot {
                 group: parsed.group_name.clone(),
+                tags: parsed.config.tags.clone(),
                 name: machine_name,
                 declaration: source_admission::RetainedDeclaration::from_source_occurrence(
                     file.clone(),

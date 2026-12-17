@@ -50,7 +50,6 @@ pub(super) fn stage(report: CompletedProduct) -> PreparedNativeTest {
     stage_with_can_exit(report, can_exit)
 }
 
-#[allow(dead_code)]
 pub(super) fn stage_cohort_entry(
     report: CompletedProduct,
     entry: semantic_vocabulary::MachineId,

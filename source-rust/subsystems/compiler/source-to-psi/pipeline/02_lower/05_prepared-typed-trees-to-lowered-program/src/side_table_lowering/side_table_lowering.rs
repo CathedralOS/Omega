@@ -1052,6 +1052,7 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
     indexed_helpers: Vec<IndexedHelper>,
+    specializations: Vec<Option<MachineId>>,
     service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     machines: Vec<(u32, MachineId)>,
     machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>,
@@ -1129,6 +1130,14 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
 }
 
 impl SideTableLoweredRoots {
+    /// A generic adapter has one entry per concrete test in the same module.
+    pub fn machine_for_spec(&self, spec: SpecId) -> Option<MachineId> {
+        self.specializations
+            .get(spec.zero_based_index())
+            .copied()
+            .flatten()
+    }
+
     pub fn service_for_symbol(
         &self,
         owner: symbol_resolved_trees::side_table::SymbolId,
@@ -1699,7 +1708,9 @@ fn lower_from_side_tables_internal(
             .machine_state(plan.source, plan.state_index)
             .map(|state| state.name.as_str(context.syntax))
             .unwrap_or("entry");
-        let nominal = sources
+        // A static callable argument selects a distinct concrete entry. Keep
+        // the nominal root unique even when several applications are published.
+        let mut nominal = sources
             .map(|sources| {
                 declarations::nominal_source(
                     sources,
@@ -1709,6 +1720,21 @@ fn lower_from_side_tables_internal(
                 )
             })
             .transpose()?;
+        if let (Some(owner), Some(files), Some(spec)) = (&mut nominal, sources, plan.spec_id)
+            && let [argument] = context.prepared.specialization_type_args(spec)
+            && let Some(selected) = context.static_machine_source(*argument)
+            && let Some(callee) = context.machine_decl(selected)
+        {
+            let argument = declarations::nominal_source(
+                files,
+                callee.name.source_span().source_id,
+                callee.name.as_str(context.syntax),
+                plan.machine_id,
+            )?;
+            owner
+                .path
+                .push_str(&format!("::<{}>", argument.identity(None)));
+        }
         let scalar = nominal.as_ref().and_then(|source| {
             let context::MachineSource::Item(item) = plan.source else {
                 return None;
@@ -2902,6 +2928,7 @@ fn lower_from_side_tables_internal(
                 })
                 .collect(),
             indexed_helpers: indexed_helpers(&context),
+            specializations: context.spec_to_machine,
             machines: extra_root_machines,
             machine_sources,
         },

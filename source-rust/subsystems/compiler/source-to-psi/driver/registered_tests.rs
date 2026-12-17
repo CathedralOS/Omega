@@ -297,6 +297,7 @@ pub struct SideTableAdaptedTestRequest<'a> {
 
 /// Result of compiling one adapter-wrapped registered test through side tables.
 pub struct SideTableCompiledAdaptedTest {
+    pub entries: Vec<semantic_vocabulary::MachineId>,
     pub psi: crate::PublishedPsi,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub has_target_entry_contract: bool,
@@ -320,6 +321,25 @@ pub fn compile_adapted_test_via_side_tables(
     adapted: &SideTableAdaptedTestRequest<'_>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledAdaptedTest, Vec<Diagnostic>> {
+    compile_adapted_cohort(source, std::slice::from_ref(adapted), timings)
+}
+
+/// Prepare the selected adapter applications together. Each application
+/// must independently prove the invocation of its selected test.
+pub fn compile_adapted_cohort(
+    source: &crate::StageSource<'_>,
+    tests: &[SideTableAdaptedTestRequest<'_>],
+    timings: &mut crate::CompileTimings,
+) -> Result<SideTableCompiledAdaptedTest, Vec<Diagnostic>> {
+    let Some(adapted) = tests.first() else {
+        return Err(vec![Diagnostic::error("empty test cohort")]);
+    };
+    if tests
+        .iter()
+        .any(|test| test.target_name != adapted.target_name)
+    {
+        return Err(vec![Diagnostic::error("inconsistent test adapter cohort")]);
+    }
     use artifacts::compile_timings::source as stages;
     use std::sync::Arc;
     use syntax_trees::item::{Item, TypeParameter, TypeParameterKind};
@@ -351,186 +371,193 @@ pub fn compile_adapted_test_via_side_tables(
                 source_text::SourceSpan::new(source_id, span.span)
             })
     };
-    let rejoined_test_span = rejoin(adapted.test_span);
-    let rejoined_adapter_span = rejoin(adapted.adapter_span);
 
     // 1. Resolve exact test machine symbol.
-    let mut test_candidates = Vec::new();
-    let mut exact_test_symbol = None;
-    for &handle in resolved.ast.root_item_handles() {
-        let Item::Machine(machine) = resolved.ast.root_item(handle) else {
-            continue;
-        };
-        if machine.bodyless
-            || machine.attached_data.is_some()
-            || machine.type_parameters.count() != 0
-        {
-            continue;
+    let mut adapters = Vec::with_capacity(tests.len());
+    let mut test_symbols = Vec::with_capacity(tests.len());
+    for adapted in tests {
+        let rejoined_test_span = rejoin(adapted.test_span);
+        let mut test_candidates = Vec::new();
+        let mut exact_test_symbol = None;
+        for &handle in resolved.ast.root_item_handles() {
+            let Item::Machine(machine) = resolved.ast.root_item(handle) else {
+                continue;
+            };
+            if machine.bodyless
+                || machine.attached_data.is_some()
+                || machine.type_parameters.count() != 0
+            {
+                continue;
+            }
+            if machine.name.as_str(&resolved.ast) != adapted.test_name {
+                continue;
+            }
+            let span = machine.name.source_span();
+            let Some(file) = files.get(span.source_id) else {
+                continue;
+            };
+            if !files.source_is_selected(span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                continue;
+            }
+            let Some(sym) = resolved
+                .side_table
+                .item_symbol(&resolved.dense_index, handle)
+            else {
+                continue;
+            };
+            if (span.source_id == adapted.test_span.source_id
+                || span.source_id == rejoined_test_span.source_id)
+                && span.span.start == adapted.test_span.span.start
+                && span.span.end == adapted.test_span.span.end
+            {
+                exact_test_symbol = Some(sym);
+                break;
+            }
+            test_candidates.push(sym);
         }
-        if machine.name.as_str(&resolved.ast) != adapted.test_name {
-            continue;
-        }
-        let span = machine.name.source_span();
-        let Some(file) = files.get(span.source_id) else {
-            continue;
-        };
-        if !files.source_is_selected(span.source_id)
-            || file.dependency_scope != source_provenance::DependencyScope::Product
-        {
-            continue;
-        }
-        let Some(sym) = resolved
-            .side_table
-            .item_symbol(&resolved.dense_index, handle)
-        else {
-            continue;
-        };
-        if (span.source_id == adapted.test_span.source_id
-            || span.source_id == rejoined_test_span.source_id)
-            && span.span.start == adapted.test_span.span.start
-            && span.span.end == adapted.test_span.span.end
-        {
-            exact_test_symbol = Some(sym);
-            break;
-        }
-        test_candidates.push(sym);
-    }
-    let test_symbol = exact_test_symbol
-        .or_else(|| (test_candidates.len() == 1).then(|| test_candidates[0]))
-        .ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "registered test `{}` could not be resolved to a unique product machine",
-                    adapted.test_name,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.test_span),
-            ]
-        })?;
+        let test_symbol = exact_test_symbol
+            .or_else(|| (test_candidates.len() == 1).then(|| test_candidates[0]))
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "registered test `{}` could not be resolved to a unique product machine",
+                        adapted.test_name,
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                    .with_source_span(adapted.test_span),
+                ]
+            })?;
 
-    // 2. Resolve and validate the adapter machine (body + single `const` machine parameter).
-    let (adapter_qualifier, adapter_leaf) = split_adapter_qualifier(adapted.adapter_path);
-    let adapter_target_source = adapter_qualifier.and_then(|alias| {
-        top_level_bindings
-            .iter()
-            .find_map(|binding| {
-                if binding.reference_source() != rejoined_adapter_span.source_id
-                    && binding.reference_source() != adapted.adapter_span.source_id
-                {
-                    return None;
-                }
-                let (bound_alias, target) = binding.file_alias_target()?;
-                (bound_alias == alias).then_some(target)
-            })
-            .or_else(|| {
-                top_level_bindings.iter().find_map(|binding| {
+        test_symbols.push(test_symbol);
+        let rejoined_adapter_span = rejoin(adapted.adapter_span);
+        // 2. Resolve and validate the adapter machine (body + single `const` machine parameter).
+        let (adapter_qualifier, adapter_leaf) = split_adapter_qualifier(adapted.adapter_path);
+        let adapter_target_source = adapter_qualifier.and_then(|alias| {
+            top_level_bindings
+                .iter()
+                .find_map(|binding| {
+                    if binding.reference_source() != rejoined_adapter_span.source_id
+                        && binding.reference_source() != adapted.adapter_span.source_id
+                    {
+                        return None;
+                    }
                     let (bound_alias, target) = binding.file_alias_target()?;
                     (bound_alias == alias).then_some(target)
                 })
-            })
-    });
-    let owner_package = files
-        .get(rejoined_adapter_span.source_id)
-        .and_then(|file| file.package_identity)
-        .or(source.product.subject);
-    let mut adapter_candidates = Vec::new();
-    for &handle in resolved.ast.root_item_handles() {
-        let Item::Machine(machine) = resolved.ast.root_item(handle) else {
-            continue;
+                .or_else(|| {
+                    top_level_bindings.iter().find_map(|binding| {
+                        let (bound_alias, target) = binding.file_alias_target()?;
+                        (bound_alias == alias).then_some(target)
+                    })
+                })
+        });
+        let owner_package = files
+            .get(rejoined_adapter_span.source_id)
+            .and_then(|file| file.package_identity)
+            .or(source.product.subject);
+        let mut adapter_candidates = Vec::new();
+        for &handle in resolved.ast.root_item_handles() {
+            let Item::Machine(machine) = resolved.ast.root_item(handle) else {
+                continue;
+            };
+            if machine.attached_data.is_some() || machine.name.as_str(&resolved.ast) != adapter_leaf
+            {
+                continue;
+            }
+            let span = machine.name.source_span();
+            let Some(file) = files.get(span.source_id) else {
+                continue;
+            };
+            if !files.source_is_selected(span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                continue;
+            }
+            if let Some(target_source) = adapter_target_source
+                && span.source_id != target_source
+            {
+                continue;
+            }
+            if adapter_target_source.is_none()
+                && let Some(owner) = owner_package
+                && file.package_identity != Some(owner)
+                && !machine.is_public
+            {
+                continue;
+            }
+            if let Some(sym) = resolved
+                .side_table
+                .item_symbol(&resolved.dense_index, handle)
+            {
+                adapter_candidates.push((sym, machine, span));
+            }
+        }
+        let (adapter_symbol, adapter_machine, adapter_decl_span) =
+            match adapter_candidates.as_slice() {
+                [single] => *single,
+                [] => {
+                    return Err(vec![
+                        Diagnostic::error(format!(
+                            "registered test adapter `{}` was not found in the Product",
+                            adapted.adapter_path,
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                        .with_source_span(adapted.adapter_span),
+                    ]);
+                }
+                _ => {
+                    return Err(vec![
+                        Diagnostic::error(format!(
+                            "registered test adapter `{}` is ambiguous in the Product",
+                            adapted.adapter_path,
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                        .with_source_span(adapted.adapter_span),
+                    ]);
+                }
+            };
+        let adapter_type_params = resolved
+            .ast
+            .items
+            .type_parameters(adapter_machine.type_parameters);
+        let adapter_const_type_ref = match adapter_type_params {
+            _ if adapter_machine.bodyless => {
+                return Err(vec![
+                Diagnostic::error(format!(
+                    "test adapter `{}` must define a body and take one static machine parameter",
+                    adapted.adapter_path,
+                ))
+                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                .with_source_span(adapted.adapter_span),
+            ]);
+            }
+            [
+                TypeParameter {
+                    kind: TypeParameterKind::Machine { .. },
+                    ..
+                },
+            ] => None,
+            [
+                TypeParameter {
+                    kind: TypeParameterKind::Const { type_reference },
+                    ..
+                },
+            ] => Some(*type_reference),
+            _ => {
+                return Err(vec![
+                Diagnostic::error(format!(
+                    "test adapter `{}` must define a body and take one static machine parameter",
+                    adapted.adapter_path,
+                ))
+                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                .with_source_span(adapted.adapter_span),
+            ]);
+            }
         };
-        if machine.attached_data.is_some() || machine.name.as_str(&resolved.ast) != adapter_leaf {
-            continue;
-        }
-        let span = machine.name.source_span();
-        let Some(file) = files.get(span.source_id) else {
-            continue;
-        };
-        if !files.source_is_selected(span.source_id)
-            || file.dependency_scope != source_provenance::DependencyScope::Product
-        {
-            continue;
-        }
-        if let Some(target_source) = adapter_target_source
-            && span.source_id != target_source
-        {
-            continue;
-        }
-        if adapter_target_source.is_none()
-            && let Some(owner) = owner_package
-            && file.package_identity != Some(owner)
-            && !machine.is_public
-        {
-            continue;
-        }
-        if let Some(sym) = resolved
-            .side_table
-            .item_symbol(&resolved.dense_index, handle)
-        {
-            adapter_candidates.push((sym, machine, span));
-        }
+        adapters.push((adapter_symbol, adapter_const_type_ref, adapter_decl_span));
     }
-    let (adapter_symbol, adapter_machine, adapter_decl_span) = match adapter_candidates.as_slice() {
-        [single] => *single,
-        [] => {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "registered test adapter `{}` was not found in the Product",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-        }
-        _ => {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "registered test adapter `{}` is ambiguous in the Product",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-        }
-    };
-    let adapter_type_params = resolved
-        .ast
-        .items
-        .type_parameters(adapter_machine.type_parameters);
-    let adapter_const_type_ref = match adapter_type_params {
-        _ if adapter_machine.bodyless => {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "test adapter `{}` must define a body and take one static machine parameter",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-        }
-        [
-            TypeParameter {
-                kind: TypeParameterKind::Machine { .. },
-                ..
-            },
-        ] => None,
-        [
-            TypeParameter {
-                kind: TypeParameterKind::Const { type_reference },
-                ..
-            },
-        ] => Some(*type_reference),
-        _ => {
-            return Err(vec![
-                Diagnostic::error(format!(
-                    "test adapter `{}` must define a body and take one static machine parameter",
-                    adapted.adapter_path,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                .with_source_span(adapted.adapter_span),
-            ]);
-        }
-    };
-    let adapter_display_name = adapter_machine.name.as_str(&resolved.ast).to_owned();
 
     // 3. Admit Product policy / entry bindings when target entry contracts are present.
     let prepared_product = match timings.record_scope(stages::ADMIT_POLICY, |_| {
@@ -561,16 +588,17 @@ pub fn compile_adapted_test_via_side_tables(
     if !typed.is_ok() {
         return Err(typed.typing_diagnostics());
     }
-    if let Some(type_ref) = adapter_const_type_ref {
-        let is_machine_param = type_ref.is_valid()
-            && typed
-                .dense_index
-                .type_reference_slot(type_ref)
-                .and_then(|slot| typed.typed.type_reference_type(slot))
-                .and_then(|ty| typed.typed.type_pool.row(ty))
-                .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Machine);
-        if !is_machine_param {
-            return Err(vec![
+    for (adapted, &(_, adapter_const_type_ref, _)) in tests.iter().zip(&adapters) {
+        if let Some(type_ref) = adapter_const_type_ref {
+            let is_machine_param = type_ref.is_valid()
+                && typed
+                    .dense_index
+                    .type_reference_slot(type_ref)
+                    .and_then(|slot| typed.typed.type_reference_type(slot))
+                    .and_then(|ty| typed.typed.type_pool.row(ty))
+                    .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Machine);
+            if !is_machine_param {
+                return Err(vec![
                 Diagnostic::error(format!(
                     "test adapter `{}` must define a body and take one static machine parameter",
                     adapted.adapter_path,
@@ -578,9 +606,9 @@ pub fn compile_adapted_test_via_side_tables(
                 .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
                 .with_source_span(adapted.adapter_span),
             ]);
+            }
         }
     }
-
     // 5. Stage 04 preparation with callable-adapter specialization `adapter::<test>()`.
     let mut extent_providers = Vec::new();
     if let Some(prepared) = prepared_product.as_ref() {
@@ -615,12 +643,16 @@ pub fn compile_adapted_test_via_side_tables(
             }
         }
     }
-    let adapter_requests = [
-        typed_trees_to_prepared_typed_trees::CallableAdapterRequest {
-            adapter_symbol_id: adapter_symbol.raw(),
-            target_symbol_id: test_symbol.raw(),
-        },
-    ];
+    let adapter_requests: Vec<_> = test_symbols
+        .iter()
+        .zip(&adapters)
+        .map(|(test_symbol, (adapter_symbol, _, _))| {
+            typed_trees_to_prepared_typed_trees::CallableAdapterRequest {
+                adapter_symbol_id: adapter_symbol.raw(),
+                target_symbol_id: test_symbol.raw(),
+            }
+        })
+        .collect();
     let prepared_side_table =
         typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_adapters(
             &typed.ast,
@@ -646,48 +678,55 @@ pub fn compile_adapted_test_via_side_tables(
             .collect());
     }
 
-    let test_spec_id = prepared_side_table
-        .specs
-        .iter()
-        .enumerate()
-        .find_map(|(slot, spec)| {
-            (!spec.is_nested
-                && spec.declaration_symbol_id == test_symbol.raw()
-                && spec.type_args.is_empty())
-            .then(|| prepared_source::side_table::SpecId::from_zero_based(slot))
-        })
-        .ok_or_else(|| {
-            vec![
-                Diagnostic::error(format!(
-                    "source preparation lost monomorphic test `{}`",
-                    adapted.test_name,
-                ))
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-            ]
-        })?;
-    let expected_arg = [prepared_source::side_table::encode_spec_callable(
-        test_spec_id,
-    )];
-    let adapter_spec_id = prepared_side_table
-        .specs
-        .iter()
-        .enumerate()
-        .find_map(|(slot, spec)| {
-            let spec_id = prepared_source::side_table::SpecId::from_zero_based(slot);
-            (!spec.is_nested
-                && spec.declaration_symbol_id == adapter_symbol.raw()
-                && prepared_side_table.specialization_type_args(spec_id) == expected_arg)
-                .then_some(spec_id)
-        })
-        .ok_or_else(|| {
-            vec![
-                Diagnostic::error(
-                    "source preparation lost the selected test adapter specialization",
-                )
-                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-            ]
-        })?;
+    let mut adapter_specs = Vec::with_capacity(tests.len());
+    for ((adapted, test_symbol), (adapter_symbol, _, _)) in
+        tests.iter().zip(&test_symbols).zip(&adapters)
+    {
+        let test_spec_id = prepared_side_table
+            .specs
+            .iter()
+            .enumerate()
+            .find_map(|(slot, spec)| {
+                (!spec.is_nested
+                    && spec.declaration_symbol_id == test_symbol.raw()
+                    && spec.type_args.is_empty())
+                .then(|| prepared_source::side_table::SpecId::from_zero_based(slot))
+            })
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "source preparation lost monomorphic test `{}`",
+                        adapted.test_name,
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
+            })?;
+        let expected_arg = [prepared_source::side_table::encode_spec_callable(
+            test_spec_id,
+        )];
+        let adapter_spec_id = prepared_side_table
+            .specs
+            .iter()
+            .enumerate()
+            .find_map(|(slot, spec)| {
+                let spec_id = prepared_source::side_table::SpecId::from_zero_based(slot);
+                (!spec.is_nested
+                    && spec.declaration_symbol_id == adapter_symbol.raw()
+                    && prepared_side_table.specialization_type_args(spec_id) == expected_arg)
+                    .then_some(spec_id)
+            })
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "source preparation lost the selected test adapter specialization",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
+            })?;
 
+        adapter_specs.push(adapter_spec_id);
+    }
+    let adapter_spec_id = adapter_specs[0];
     // 6. Build entry contracts and provider selections when target contracts exist.
     struct PreparedAdapterEntryContract<'a> {
         target_name: &'a str,
@@ -700,7 +739,12 @@ pub fn compile_adapted_test_via_side_tables(
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     }
     let mut prepared_entry_contracts: Vec<PreparedAdapterEntryContract<'_>> = Vec::new();
-    let mut extra_root_symbols: Vec<u32> = vec![test_symbol.raw()];
+    let mut extra_root_symbols: Vec<u32> = test_symbols.iter().map(|symbol| symbol.raw()).collect();
+    for (symbol, _, _) in &adapters {
+        if !extra_root_symbols.contains(&symbol.raw()) {
+            extra_root_symbols.push(symbol.raw());
+        }
+    }
     if let Some(prepared) = prepared_product.as_ref() {
         for binding in &prepared.root_bindings {
             let Some((target_name, _)) = binding.slot.split_once("::") else {
@@ -933,8 +977,6 @@ pub fn compile_adapted_test_via_side_tables(
             })
         })?;
 
-    let selected_test_machine = extra_root_machines.machine_for_symbol(test_symbol.raw());
-
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
         .iter()
         .map(|entry| {
@@ -1123,41 +1165,49 @@ pub fn compile_adapted_test_via_side_tables(
     })?;
 
     // 9. Fail-closed adapter obligation: every normal return must invoke the selected test.
-    let refuse_adapter = |why: &str| {
-        vec![
-            Diagnostic::error(format!(
-                "test adapter `{adapter_display_name}` {why} selected test `{}`",
-                adapted.test_name,
-            ))
-            .with_refusal_kind(DriverRefusalKind::TestAdapterInvocationUnproved)
-            .with_source_span(adapter_decl_span),
-        ]
-    };
     let checked_module = &checked.program().elaboration().module;
-    let entry_machine = match checked_module.entry {
-        Some(terminal_psi::TargetMachineCallable::Machine(id)) => id,
-        _ => {
-            return Err(vec![
-                Diagnostic::error("accepted test adapter entry lost its Terminal machine")
+    let mut entries = Vec::with_capacity(tests.len());
+    for (((adapted, test_symbol), spec), (_, _, adapter_decl_span)) in tests
+        .iter()
+        .zip(&test_symbols)
+        .zip(adapter_specs)
+        .zip(adapters)
+    {
+        let adapter_display_name = split_adapter_qualifier(adapted.adapter_path).1;
+        let selected_test_machine = extra_root_machines.machine_for_symbol(test_symbol.raw());
+        let refuse_adapter = |why: &str| {
+            vec![
+                Diagnostic::error(format!(
+                    "test adapter `{adapter_display_name}` {why} selected test `{}`",
+                    adapted.test_name,
+                ))
+                .with_refusal_kind(DriverRefusalKind::TestAdapterInvocationUnproved)
+                .with_source_span(adapter_decl_span),
+            ]
+        };
+        let entry_machine = extra_root_machines
+            .machine_for_spec(spec)
+            .ok_or_else(|| refuse_adapter("lost the specialization for"))?;
+        entries.push(entry_machine);
+        let selected_machine =
+            selected_test_machine.ok_or_else(|| refuse_adapter("does not invoke"))?;
+        match invocation_on_return(checked_module, entry_machine, selected_machine).map_err(
+            |why| {
+                vec![
+                    Diagnostic::error(format!(
+                        "internal compiler error: cannot verify test adapter control flow: {why:?}"
+                    ))
                     .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-            ]);
+                ]
+            },
+        )? {
+            InvocationOnReturn::Required => {}
+            InvocationOnReturn::Bypassed => {
+                return Err(refuse_adapter("can return without invoking"));
+            }
+            InvocationOnReturn::Unreached => return Err(refuse_adapter("does not invoke")),
         }
-    };
-    let selected_machine =
-        selected_test_machine.ok_or_else(|| refuse_adapter("does not invoke"))?;
-    match invocation_on_return(checked_module, entry_machine, selected_machine).map_err(|why| {
-        vec![
-            Diagnostic::error(format!(
-                "internal compiler error: cannot verify test adapter control flow: {why:?}"
-            ))
-            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-        ]
-    })? {
-        InvocationOnReturn::Required => {}
-        InvocationOnReturn::Bypassed => return Err(refuse_adapter("can return without invoking")),
-        InvocationOnReturn::Unreached => return Err(refuse_adapter("does not invoke")),
     }
-
     // 10. Stage 07 publication.
     let has_target_entry_contract = !prepared_entry_contracts.is_empty()
         && checked_module
@@ -1198,6 +1248,7 @@ pub fn compile_adapted_test_via_side_tables(
     })?;
 
     Ok(SideTableCompiledAdaptedTest {
+        entries,
         psi,
         behavior_exclusions,
         has_target_entry_contract,

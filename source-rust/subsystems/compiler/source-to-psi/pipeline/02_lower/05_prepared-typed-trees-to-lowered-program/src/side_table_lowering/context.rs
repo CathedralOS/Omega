@@ -285,7 +285,7 @@ pub(crate) struct SideTableContext<'a> {
     )>,
     pub boundaries: BoundaryNamespace,
     /// Dense map from 1-based `SpecId` (`spec_id - 1`) to lowered `MachineId`.
-    spec_to_machine: Vec<Option<MachineId>>,
+    pub(super) spec_to_machine: Vec<Option<MachineId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to source `ItemHandle`.
     symbol_to_item: Vec<Option<ItemHandle>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to conformance member location.
