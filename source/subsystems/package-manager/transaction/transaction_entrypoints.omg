@@ -2,6 +2,7 @@
 // (`planning-and-proposal`, `restricted-build-grants`, `review-and-state`) into
 // `package_manager_transaction_primitives`.
 
+use proposal_encode.omg as pe;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as tx_rev;
@@ -54,4 +55,30 @@ public machine tx_budget_single_source_diff(
         document_bytes: out.document_bytes,
         appended_patches: out.appended_patches
     }
+}
+
+public machine tx_encode_proposal(
+    header: @|pe|::ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[|pe|::ProposalBuildInput],
+    build_input_pool: @[u8],
+    proposed_build: @[u8],
+    build_requests: @[|pe|::ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8],
+    output: @mutable [u8]
+) -> |pe|::ProposalEncodeOutcome {
+    |pe|::encode_proposal(
+        header,
+        target_ids,
+        refresh_keys,
+        build_inputs,
+        build_input_pool,
+        proposed_build,
+        build_requests,
+        build_request_pool,
+        source_text,
+        output
+    )
 }
