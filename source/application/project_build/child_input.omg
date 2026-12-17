@@ -343,6 +343,27 @@ machine check_capture(
     }
 }
 
+// Read the canonical directory through the selected cursor. Keep the
+// parent cursor intact until its own batch has returned.
+public machine descend(
+    cursor: @Cursor,
+    issuer: @|requests|::Host,
+    result: |receiver|::Invocation,
+    product: @[u8],
+    siblings: @mutable |children|::Workspace,
+    scopes: @mutable |scope|::Stack
+) -> |scope|::Step {
+    let start: u64 = match cursor.requester in Requester::ExternalLocal {
+        true -> 0,
+        false -> cursor.member_start
+    };
+    let end: u64 = cursor.member_end;
+    transition {
+        !(cursor.selected in |requests|::Source::Path) || start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
+        _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes)
+    }
+}
+
 machine unchanged(
     host: @|requests|::Host,
     cursor: @Cursor,

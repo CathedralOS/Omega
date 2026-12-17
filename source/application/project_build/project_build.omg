@@ -2511,40 +2511,38 @@ machine accept_child(
     reaches |process|::StandardError
 {
     let depth: u64 = child.scopes.depth;
+    let slot: u64 = child.candidates.pending;
+    let issuer: @|requests|::Host = match depth == 0 {
+        true -> host,
+        false -> @child.nested
+    };
     transition {
-        depth >= child.cursors.length -> fail_child(command, path, "invalid dependency depth"),
+        depth >= child.cursors.length || slot >= issuer.dependencies.length -> fail_child(command, path, "invalid dependency depth"),
         _ -> {
-            let cursor: @|acquisition|::Cursor = @child.cursors[depth];
-            let pos: u64 = cursor.alias.length;
-            let size: u64 = cursor.locator.length;
-            let start: u64 = match cursor.requester in |acquisition|::Requester::ExternalLocal {
-                true -> 0,
-                false -> cursor.member_start
-            };
-            let end: u64 = cursor.member_end;
+            let pos: u64 = issuer.dependencies[slot].locator.offset;
+            let size: u64 = issuer.dependencies[slot].locator.length;
             transition {
-                pos > cursor.spelling.length || size > cursor.spelling.length - pos -> fail_child(command, path, "invalid dependency locator"),
+                pos > issuer.used || size > issuer.used - pos || issuer.used > issuer.text.length -> fail_child(command, path, "invalid dependency locator"),
                 !needs_children(outcome) -> {
-                    report_child(command, @cursor.spelling[pos..pos + size], outcome, child);
+                    report_child(command, @issuer.text[pos..pos + size], outcome, child);
                     false
                 },
                 _ -> {
                     transition outcome {
                         BuildInputResult::Activation { result,.. } -> {
-                            let name: @[u8] = @cursor.spelling[pos..pos + size];
+                            let name: @[u8] = @issuer.text[pos..pos + size];
                             let pending: u64 = |installed|::pending(@child.execution.dependencies);
                             transition {
                                 |children|::package_length(result) == 0 -> fail_child(command, name, "dependency Build did not return a package"),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
-                                !(cursor.selected in |requests|::Source::Path) ->
+                                !(child.cursors[depth].selected in |requests|::Source::Path) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
-                                start >= end || end > cursor.path.length -> fail_child(command, name, "invalid dependency directory"),
                                 child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
                                     fail_child(command, name, "invalid nested dependency owner"),
                                 _ -> {
-                                    transition |scope|::enter(
+                                    transition |acquisition|::descend(
+                                            @child.cursors[depth],
                                             @child.execution.dependencies.host,
-                                            @cursor.path[start..end],
                                             result,
                                             @child.execution.product_text[..],
                                             @mutable child.candidates,
@@ -2555,7 +2553,7 @@ machine accept_child(
                                         |scope|::Step::Invalid -> fail_child(command, name, "invalid nested package return"),
                                         |scope|::Step::Entered -> {
                                             transition |scope|::project(@child.scopes, @mutable child.nested) {
-                                                false -> fail_child(command, name, "invalid nested dependency registrations"),
+                                                false -> fail_child(command, path, "invalid nested dependency registrations"),
                                                 true -> true
                                             }
                                         }
