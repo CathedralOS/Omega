@@ -1,5 +1,6 @@
 // Normal returns settle live affine subtrees in reverse establishment
 // order. Operation results precede the parameters that were live on entry.
+use {psi_wire_block_wire}/block_wire.omg;
 use production/field_projection.omg as projection;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -141,7 +142,7 @@ public machine branch_discards(
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     transition {
-        first > end || end > input.ops.length || !collect(input, first, end) -> false,
+        first > end || end > input.ops.length || !collect(input, first, end, 0) -> false,
         start == input.cleanup_action_count -> true,
         transfers(program, locals, moves, input, base, yes, start) && transfers(program, locals, moves, input, base, no, start) -> {
             input.cleanup_action_count = start;
@@ -300,11 +301,17 @@ public machine return_discards(
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     let param_count: u64 = input.structural_param_count;
+    let last: u64 = input.block_ext_count -| 1;
+    let returned: u64 = match structural_result && input.block_ext_count != 0 && last < input.block_exts.length && (input.block_exts[last].block_slot as u64) == block_index {
+        true -> input.block_exts[last].term_source_place,
+        false -> 0
+    };
     transition {
+        structural_result && returned == 0 -> false,
         first > end || end > input.ops.length -> false,
-        !structural_result && !collect(input, first, end) -> false,
+        !collect(input, first, end, returned) -> false,
         roots.inherited.count != 0 && (structural_result || !settle_inherited(input, roots.inherited)) -> false,
-        !parameters(input, first, end, roots, param_count, !structural_result) -> false,
+        !parameters(input, first, end, roots, param_count, returned) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, false)
     }
@@ -317,7 +324,7 @@ machine settle_inherited(
     inherited: InheritedLocals
 ) -> bool {
     let start: u64 = input.cleanup_action_count;
-    inherited.first < inherited.end && inherited.end <= input.op_count && collect(input, inherited.first, inherited.end) && input.cleanup_action_count -| start == inherited.count
+    inherited.first < inherited.end && inherited.end <= input.op_count && collect(input, inherited.first, inherited.end, 0) && input.cleanup_action_count -| start == inherited.count
 }
 
 machine write_discards(
@@ -369,7 +376,8 @@ machine write_discards(
 machine collect(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
-    end: u64
+    end: u64,
+    returned: u64
 ) -> bool
     terminates by end
 {
@@ -379,8 +387,8 @@ machine collect(
         _ -> {
             let op: |scalar|::ScalarOperation = input.ops[end - 1];
             transition {
-                op.kind == |codec|::OP_STRUCTURAL_DISPATCH && !discard_result(input, op.constant) -> false,
-                _ -> collect(input, first, end - 1)
+                op.kind == |codec|::OP_STRUCTURAL_DISPATCH && !discard_result(input, op.constant, returned) -> false,
+                _ -> collect(input, first, end - 1, returned)
             }
         }
     }
@@ -388,7 +396,8 @@ machine collect(
 
 machine discard_result(
     input: @mutable |codec|::CanonicalPublishInput,
-    index: u64
+    index: u64,
+    returned: u64
 ) -> bool {
     transition {
         index >= input.struct_op_count || index >= input.struct_ops.length -> false,
@@ -396,12 +405,25 @@ machine discard_result(
             let row: |codec|::PublishedStructOp = input.struct_ops[index];
             let result: u64 = row.result_idx as u64;
             transition {
-                row.op_tag != |structural|::OP_ESTABLISH_RECORD && row.op_tag != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && row.op_tag != |structural|::OP_ESTABLISH_SCALAR_CASE && row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_CASE && row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE ->
-                    true,
+                // A call, a constructor and a move all establish a home.
+                // Only the result tag licenses indexing the result table.
+                row.result_kind != |block_wire|::TAG_OP_RESULT_STRUCTURAL -> true,
                 result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
                 _ -> {
                     let home: |codec|::PublishedStructOpResult = input.struct_op_results[result];
-                    transferred(input, home.place_id, 0, input.struct_arg_count) || discard_root(input, home.place_id, home.structural_type, home.multiplicity)
+                    let id: u64 = home.structural_type;
+                    transition {
+                        home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
+                        id == 0 || id > input.structural_type_count || id > input.structural_types.length || home.place_id == 0 -> false,
+                        returned == home.place_id || transferred(input, home.place_id, 0, input.struct_arg_count) -> true,
+                        _ -> {
+                            let shape: u8 = input.structural_types[id - 1].shape_tag;
+                            match shape == |types|::TAG_RECORD_PACKED || shape == |types|::TAG_SUM {
+                                true -> discard_root(input, home.place_id, id, home.multiplicity),
+                                false -> true
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -455,7 +477,7 @@ machine parameters(
     end: u64,
     roots: BlockRoots,
     limit: u64,
-    scalar_result: bool
+    returned: u64
 ) -> bool
     terminates by limit
 {
@@ -464,10 +486,10 @@ machine parameters(
         limit <= roots.first_param -> limit == roots.first_param,
         _ -> {
             let param: |codec|::PublishedStructuralParam = input.structural_params[limit - 1];
-            let retained: bool = scalar_result && !consumed_here(input, roots, limit - 1);
+            let retained: bool = param.place_id != returned && !consumed_here(input, roots, limit - 1);
             transition {
                 param.access == |tags|::ACCESS_OWNED && !settle(input, param, first, end, retained) -> false,
-                _ -> parameters(input, first, end, roots, limit - 1, scalar_result)
+                _ -> parameters(input, first, end, roots, limit - 1, returned)
             }
         }
     }
@@ -478,17 +500,17 @@ machine settle(
     param: |codec|::PublishedStructuralParam,
     first: u64,
     end: u64,
-    scalar_result: bool
+    retained: bool
 ) -> bool
     terminates by end
 {
     let id: u64 = param.structural_type;
     transition {
         end <= first -> {
-            // Only a whole owned record left behind by a scalar or
-            // unit return owes a new discard here. A projected move
+            // Only a whole owned record left behind by the return
+            // owes a new discard here. A projected move
             // below settles its residual fields instead.
-            transition scalar_result && id != 0 && id <= input.structural_types.length && input.structural_types[id - 1].shape_tag == |types|::TAG_RECORD_PACKED {
+            transition retained && id != 0 && id <= input.structural_types.length && input.structural_types[id - 1].shape_tag == |types|::TAG_RECORD_PACKED {
                 true -> discard_root(input, param.place_id, id, param.multiplicity),
                 false -> true
             }
@@ -497,15 +519,15 @@ machine settle(
         _ -> {
             let op: |scalar|::ScalarOperation = input.ops[end - 1];
             transition {
-                op.kind != |codec|::OP_STRUCTURAL_DISPATCH -> settle(input, param, first, end - 1, scalar_result),
+                op.kind != |codec|::OP_STRUCTURAL_DISPATCH -> settle(input, param, first, end - 1, retained),
                 op.constant >= input.struct_ops.length -> false,
                 _ -> {
                     let row: |codec|::PublishedStructOp = input.struct_ops[op.constant];
                     let at: u64 = row.first_a as u64;
                     transition {
-                        row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE -> settle(input, param, first, end - 1, scalar_result),
+                        row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE -> settle(input, param, first, end - 1, retained),
                         at >= input.struct_args.length || row.count_a != 1 -> false,
-                        input.struct_args[at].place_id != param.place_id -> settle(input, param, first, end - 1, scalar_result),
+                        input.struct_args[at].place_id != param.place_id -> settle(input, param, first, end - 1, retained),
                         _ -> {
                             let moved: |codec|::PublishedStructArg = input.struct_args[at];
                             match moved.seg_count == 0 {

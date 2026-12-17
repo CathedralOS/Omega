@@ -1,3 +1,4 @@
+use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
@@ -2080,7 +2081,13 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_CALL_STRUCTURAL);
     require_ok(bufs.workspace.input.struct_op_results[0].place_id == 1 && bufs.workspace.input.struct_ops[1].id_a == 1);
     require_ok(bufs.workspace.input.machines[1].result_place_id == 2 && bufs.workspace.input.machines[1].result_structural_type == 1);
-    require_ok(bufs.workspace.input.block_ext_count == 1 && bufs.workspace.input.block_exts[0].block_slot == 1 && bufs.workspace.input.block_exts[0].term_source_place == 3);
+    // The caller owns place 1 after the call. Its scalar projection
+    // leaves the record to discard. The callee transfers place 3.
+    require_ok(bufs.workspace.input.block_ext_count == 2 && bufs.workspace.input.cleanup_action_count == 1);
+    require_ok(bufs.workspace.input.block_exts[0].block_slot == 0 && bufs.workspace.input.block_exts[0].cleanup_count == 1);
+    require_ok(bufs.workspace.input.cleanup_actions[0].place_id == 1 && bufs.workspace.input.block_exts[0].first_cleanup == 0);
+    require_ok(bufs.workspace.input.block_exts[1].block_slot == 1 && bufs.workspace.input.block_exts[1].term_source_place == 3);
+    require_ok(bufs.workspace.input.block_exts[1].cleanup_count == 0);
     program.blocks[1].term_val_a = read;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.blocks[1].term_val_a = zero;
@@ -8430,7 +8437,11 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
         ..
     };
     input.struct_op_result_count = 1;
-    input.struct_ops[0] = |canonical_publish|::PublishedStructOp { op_tag: |structural|::OP_ESTABLISH_RECORD, .. };
+    input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_ESTABLISH_RECORD,
+        result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
+        ..
+    };
     input.struct_op_count = 1;
     input.ops[0] = |scalar_body|::ScalarOperation { kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH, .. };
     input.op_count = 1;
