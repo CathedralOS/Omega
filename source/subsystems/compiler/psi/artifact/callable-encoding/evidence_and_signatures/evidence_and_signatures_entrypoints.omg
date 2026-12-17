@@ -1,0 +1,16 @@
+use evidence.omg as ev;
+use signatures.omg as sig;
+
+public machine evidence_and_signatures_decode_lane_kind(
+    buf: @[u8],
+    offset: u64
+) -> |sig|::ReadU8 {
+    |ev|::decode_lane_kind(buf, offset)
+}
+
+public machine evidence_and_signatures_read_u8(
+    buf: @[u8],
+    offset: u64
+) -> |sig|::ReadU8 {
+    |sig|::read_u8(buf, offset)
+}

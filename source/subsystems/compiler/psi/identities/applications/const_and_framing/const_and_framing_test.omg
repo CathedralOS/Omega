@@ -1,5 +1,6 @@
 use const_value_framing.omg as cvf;
 use type_framing_and_partitions.omg as tfp;
+use const_and_framing_entrypoints.omg as ep;
 
 public trait ConstAndFramingTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -140,4 +140,19 @@ public machine test_lifetime_partition_and_framed_atom_scanning()
     require_true(!|tfp|::validate_hex_byte_atom(@hex_upper[..], 0u64).ok);
     require_true(!|tfp|::validate_hex_byte_atom(@hex_lead_zero[..], 0u64).ok);
     require_true(!|tfp|::validate_hex_byte_atom(@hex_wrong_len[..], 0u64).ok);
+}
+
+public machine test_wired_const_and_framing_entrypoints()
+    satisfies ConstAndFramingTests::run
+    crashes? Trap
+{
+    require_true(|ep|::const_and_framing_is_canonical_decimal("42"));
+    require_true(!|ep|::const_and_framing_is_canonical_decimal("042"));
+
+    let good_hex: @[u8] = "(2:0aff)";
+    let bad_hex: @[u8] = "(2:0AFF)";
+    let ok_h: |tfp|::HexAtomResult = |ep|::const_and_framing_validate_hex_byte_atom(good_hex, 0u64);
+    let bad_h: |tfp|::HexAtomResult = |ep|::const_and_framing_validate_hex_byte_atom(bad_hex, 0u64);
+    require_true(ok_h.ok && ok_h.hex_len == 4u64);
+    require_true(!bad_h.ok);
 }

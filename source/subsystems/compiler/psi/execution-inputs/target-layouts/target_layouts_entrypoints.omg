@@ -1,0 +1,16 @@
+use target_context.omg as tc;
+use target_layouts.omg as tl;
+
+public machine target_layouts_identity_eq(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool {
+    |tc|::identity_eq(left, right)
+}
+
+public machine target_layouts_find_resolved_record(
+    record_ids: @[u32],
+    id: u32
+) -> |tl|::OptU64 {
+    |tl|::find_resolved_record(record_ids, id)
+}

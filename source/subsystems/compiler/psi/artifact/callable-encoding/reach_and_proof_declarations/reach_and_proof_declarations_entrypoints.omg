@@ -1,0 +1,15 @@
+use proof_decl_and_formals_codec.omg as pdfc;
+use reach_wire_codec.omg as rwc;
+
+public machine reach_and_proof_is_valid_callable_invocation_tag(
+    tag: u8
+) -> bool {
+    |pdfc|::is_valid_callable_invocation_tag(tag)
+}
+
+public machine reach_and_proof_read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> |rwc|::ReadU32Result {
+    |rwc|::read_u32_le(bytes, offset)
+}

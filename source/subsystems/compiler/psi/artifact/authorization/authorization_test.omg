@@ -7,6 +7,7 @@ use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use authorization.omg as auth;
 use selection_questions.omg as sq;
+use authorization_entrypoints.omg as ep;
 
 public data AuthTestBufs {
     issuer: |auth|::HostTrustIssuer;
@@ -533,4 +534,25 @@ public machine test_authorization_fail_closed_tags_and_ids(
     };
     bufs.packet.decl_count = 2u64;
     require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_DUP_DECL);
+}
+
+public machine test_wired_authorization_entrypoints(
+    bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    mutable id_a: |auth|::TerminalArtifactIdentity;
+    mutable id_b: |auth|::TerminalArtifactIdentity;
+    id_a[0u64] = 1u8;
+    id_b[0u64] = 1u8;
+    require_true(|ep|::authorization_artifact_identity_eq(@id_a, @id_b));
+    id_b[0u64] = 2u8;
+    require_true(!|ep|::authorization_artifact_identity_eq(@id_a, @id_b));
+
+    let empty_span: |sq|::TextSpan = |ep|::authorization_text_span_empty();
+    require_true(empty_span.len == 0u64);
+    |sq|::module_view_init(@mutable bufs.module_view, false);
+    |sq|::packet_init(@mutable bufs.packet);
+    require_true(|ep|::authorization_validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_OK);
 }

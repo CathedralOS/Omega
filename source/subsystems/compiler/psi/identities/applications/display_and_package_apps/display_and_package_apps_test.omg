@@ -1,5 +1,6 @@
 use callable_display_parser.omg as cdp;
 use package_application_matcher.omg as pam;
+use display_and_package_apps_entrypoints.omg as ep;
 
 public trait DisplayAndPackageAppsTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -140,4 +140,23 @@ public machine test_package_application_witness_substitution_and_uses()
     require_true(|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 4u64, 100u32, @mutable dfs_stack[..]));
     require_true(!|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 6u64, 100u32, @mutable dfs_stack[..]));
     require_true(|pam|::application_uses_witness(@nodes[..], @arg_indices[..], 6u64, 200u32, @mutable dfs_stack[..]));
+}
+
+public machine test_wired_display_and_package_apps_entrypoints()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap
+{
+    let ok_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("foo(x)");
+    let bad_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("no_parens");
+    require_true(ok_call.ok && ok_call.tag_len == 3u64);
+    require_true(!bad_call.ok);
+
+    let nodes: [|pam|::TypeAppNode; 2] = [
+        |pam|::TypeAppNode { kind: 1u8, id: 1u32, first_arg: 0u64, arg_count: 1u64 },
+        |pam|::TypeAppNode { kind: 0u8, id: 100u32, first_arg: 0u64, arg_count: 0u64 }
+    ];
+    let args: [u64; 1] = [1u64];
+    mutable stack: [u64; 4];
+    require_true(|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 100u32, @mutable stack[..]));
+    require_true(!|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 200u32, @mutable stack[..]));
 }

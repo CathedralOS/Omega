@@ -1,0 +1,15 @@
+use const_value_framing.omg as cvf;
+use type_framing_and_partitions.omg as tfp;
+
+public machine const_and_framing_is_canonical_decimal(
+    spelling: @[u8]
+) -> bool {
+    |cvf|::is_canonical_decimal(spelling)
+}
+
+public machine const_and_framing_validate_hex_byte_atom(
+    bytes: @[u8],
+    pos: u64
+) -> |tfp|::HexAtomResult {
+    |tfp|::validate_hex_byte_atom(bytes, pos)
+}
