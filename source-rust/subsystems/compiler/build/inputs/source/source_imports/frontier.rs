@@ -18,6 +18,51 @@ use source_compiler::SourceSyntax;
 use source_compiler::representations::source_inputs::SourceMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+#[inline]
+fn is_clean_posix_path(bytes: &[u8]) -> bool {
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut seg_start = 1usize;
+    let mut i = 1usize;
+    while i <= bytes.len() {
+        let is_end = i == bytes.len() || bytes[i] == b'/';
+        if is_end {
+            let seg_len = i - seg_start;
+            if seg_len == 0
+                || (seg_len == 1 && bytes[seg_start] == b'.')
+                || (seg_len == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.')
+            {
+                return false;
+            }
+            seg_start = i + 1;
+        } else if bytes[i] == b'\\' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(not(unix))]
+#[inline]
+fn is_clean_posix_path(_bytes: &[u8]) -> bool {
+    false
+}
+
+#[inline]
+fn clean_posix_starts_with(path: &[u8], root: &[u8]) -> bool {
+    path.starts_with(root)
+        && (path.len() == root.len() || root.len() == 1 || path[root.len()] == b'/')
+}
+
 #[derive(Clone, Default, record_storage::Record)]
 pub(crate) struct SourceStorage {
     // A successor can execute under its predecessor's completed Product owner.
@@ -291,20 +336,40 @@ impl SourceStorage {
         root: &Path,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Vec<PathBuf> {
+        let root_bytes = root.as_os_str().as_encoded_bytes();
+        let root_clean = is_clean_posix_path(root_bytes);
         let parent = self
             .package_roots
             .iter()
-            .find(|owner| owner.root == root)
+            .find(|owner| {
+                let owner_bytes = owner.root.as_os_str().as_encoded_bytes();
+                if root_clean && is_clean_posix_path(owner_bytes) {
+                    owner_bytes == root_bytes
+                } else {
+                    owner.root == root
+                }
+            })
             .and_then(|owner| owner.local_lineage.as_ref());
         let mut nested: Vec<PathBuf> = self
             .package_roots
             .iter()
             .filter_map(|owner| {
-                if owner.root == root {
-                    return None;
-                }
-                if owner.root.starts_with(root) {
-                    return Some(owner.root.clone());
+                let owner_bytes = owner.root.as_os_str().as_encoded_bytes();
+                let owner_clean = root_clean && is_clean_posix_path(owner_bytes);
+                if owner_clean {
+                    if owner_bytes == root_bytes {
+                        return None;
+                    }
+                    if clean_posix_starts_with(owner_bytes, root_bytes) {
+                        return Some(owner.root.clone());
+                    }
+                } else {
+                    if owner.root == root {
+                        return None;
+                    }
+                    if owner.root.starts_with(root) {
+                        return Some(owner.root.clone());
+                    }
                 }
                 let (parent, child) = (parent?, owner.local_lineage.as_ref()?);
                 if parent.source_context() != child.source_context() {
@@ -1112,10 +1177,18 @@ impl SourceStorage {
         if let Some((root, kind)) = self.installed_roots.source_for(path) {
             return (root.to_owned(), None, kind.origin());
         }
-        if let Some(core) = &self.core_root
-            && path.starts_with(core)
-        {
-            return (core.clone(), None, core_source_origin(core, path));
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        let path_clean = is_clean_posix_path(path_bytes);
+        if let Some(core) = &self.core_root {
+            let core_bytes = core.as_os_str().as_encoded_bytes();
+            let in_core = if path_clean && is_clean_posix_path(core_bytes) {
+                clean_posix_starts_with(path_bytes, core_bytes)
+            } else {
+                path.starts_with(core)
+            };
+            if in_core {
+                return (core.clone(), None, core_source_origin(core, path));
+            }
         }
 
         if origin_override == Some(SourceOrigin::Toolchain)
@@ -1139,11 +1212,28 @@ impl SourceStorage {
             );
         }
 
-        let package = self
-            .package_roots
-            .iter()
-            .filter(|package| path.starts_with(&package.root))
-            .max_by_key(|package| package.root.components().count());
+        let package = if path_clean
+            && self
+                .package_roots
+                .iter()
+                .all(|package| is_clean_posix_path(package.root.as_os_str().as_encoded_bytes()))
+        {
+            let mut best: Option<(&RegisteredPackageRoot, usize)> = None;
+            for package in &self.package_roots {
+                let root_bytes = package.root.as_os_str().as_encoded_bytes();
+                if clean_posix_starts_with(path_bytes, root_bytes)
+                    && best.is_none_or(|(_, best_len)| root_bytes.len() >= best_len)
+                {
+                    best = Some((package, root_bytes.len()));
+                }
+            }
+            best.map(|(package, _)| package)
+        } else {
+            self.package_roots
+                .iter()
+                .filter(|package| path.starts_with(&package.root))
+                .max_by_key(|package| package.root.components().count())
+        };
         match package {
             Some(package) => (package.root.clone(), package.identity, SourceOrigin::User),
             None => (

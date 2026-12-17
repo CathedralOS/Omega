@@ -4,13 +4,216 @@ use super::{CapturedSourceNode, CapturedSourceTree};
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg(unix)]
+#[inline]
+fn is_clean_posix_path(bytes: &[u8]) -> bool {
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut seg_start = 1usize;
+    let mut i = 1usize;
+    while i <= bytes.len() {
+        let is_end = i == bytes.len() || bytes[i] == b'/';
+        if is_end {
+            let seg_len = i - seg_start;
+            if seg_len == 0
+                || (seg_len == 1 && bytes[seg_start] == b'.')
+                || (seg_len == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.')
+            {
+                return false;
+            }
+            seg_start = i + 1;
+        } else if bytes[i] == b'\\' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(not(unix))]
+#[inline]
+fn is_clean_posix_path(_bytes: &[u8]) -> bool {
+    false
+}
+
+#[inline]
+fn clean_posix_starts_with(path: &[u8], root: &[u8]) -> bool {
+    path.starts_with(root)
+        && (path.len() == root.len() || root.len() == 1 || path[root.len()] == b'/')
+}
+
+#[inline]
+fn hash_path_bytes(bytes: &[u8]) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (bytes.len() as u64).wrapping_mul(K);
+    let mut rest = bytes;
+    while rest.len() >= 8 {
+        let word = u64::from_ne_bytes([
+            rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], rest[7],
+        ]);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[8..];
+    }
+    if rest.len() >= 4 {
+        let word = u32::from_ne_bytes([rest[0], rest[1], rest[2], rest[3]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[4..];
+    }
+    if rest.len() >= 2 {
+        let word = u16::from_ne_bytes([rest[0], rest[1]]) as u64;
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(K);
+        rest = &rest[2..];
+    }
+    if let Some(&tail) = rest.first() {
+        hash = (hash.rotate_left(5) ^ u64::from(tail)).wrapping_mul(K);
+    }
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash as u32
+}
+
+#[inline]
+fn rfind_slash(bytes: &[u8]) -> Option<usize> {
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'/' {
+            return Some(i);
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, Default)]
+struct CaptureRootIndex {
+    all_clean: bool,
+    /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_capture_slot)`.
+    buckets: Vec<(u32, u32)>,
+}
+
+impl CaptureRootIndex {
+    fn rebuild(&mut self, captures: &[(PathBuf, Arc<CapturedSourceTree>)]) {
+        self.buckets.clear();
+        if captures.is_empty() {
+            self.all_clean = true;
+            return;
+        }
+        let all_clean = captures
+            .iter()
+            .all(|(root, _)| is_clean_posix_path(root.as_os_str().as_encoded_bytes()));
+        self.all_clean = all_clean;
+        if !all_clean {
+            return;
+        }
+        let capacity = captures
+            .len()
+            .saturating_mul(10)
+            .div_ceil(7)
+            .next_power_of_two()
+            .max(8);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for (index, (root, _)) in captures.iter().enumerate() {
+            let hash_low = hash_path_bytes(root.as_os_str().as_encoded_bytes());
+            let one_based = u32::try_from(index + 1).expect("capture root count exceeds u32");
+            let mut slot = (hash_low as usize) & mask;
+            while buckets[slot].1 != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (hash_low, one_based);
+        }
+        self.buckets = buckets;
+    }
+
+    #[inline]
+    fn lookup_exact(
+        &self,
+        captures: &[(PathBuf, Arc<CapturedSourceTree>)],
+        target: &[u8],
+    ) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let hash_low = hash_path_bytes(target);
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_low as usize) & mask;
+        loop {
+            let (stored_hash, one_based) = self.buckets[slot];
+            if one_based == 0 {
+                return None;
+            }
+            if stored_hash == hash_low {
+                let index = (one_based - 1) as usize;
+                if captures[index].0.as_os_str().as_encoded_bytes() == target {
+                    return Some(index);
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn deepest_match(
+        &self,
+        captures: &[(PathBuf, Arc<CapturedSourceTree>)],
+        clean_abs: &[u8],
+    ) -> Option<usize> {
+        if let Some(index) = self.lookup_exact(captures, clean_abs) {
+            return Some(index);
+        }
+        let mut end = clean_abs.len();
+        while let Some(slash) = rfind_slash(&clean_abs[..end]) {
+            let prefix = if slash == 0 {
+                &clean_abs[..1]
+            } else {
+                &clean_abs[..slash]
+            };
+            if let Some(index) = self.lookup_exact(captures, prefix) {
+                return Some(index);
+            }
+            if slash == 0 {
+                break;
+            }
+            end = slash;
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct SourceFileSystem {
     captures: Vec<(PathBuf, Arc<CapturedSourceTree>)>,
+    root_index: CaptureRootIndex,
 }
+
+impl PartialEq for SourceFileSystem {
+    fn eq(&self, other: &Self) -> bool {
+        self.captures.len() == other.captures.len()
+            && self
+                .captures
+                .iter()
+                .zip(&other.captures)
+                .all(|((lr, lt), (rr, rt))| {
+                    (lr.as_os_str() == rr.as_os_str() || lr == rr)
+                        && (Arc::ptr_eq(lt, rt) || lt == rt)
+                })
+    }
+}
+
+impl Eq for SourceFileSystem {}
 
 impl record_storage::Record for SourceFileSystem {
     fn write(
@@ -45,7 +248,12 @@ impl record_storage::Record for SourceFileSystem {
                 return Err(input.error("duplicate map key"));
             }
         }
-        Ok(Self { captures })
+        let mut root_index = CaptureRootIndex::default();
+        root_index.rebuild(&captures);
+        Ok(Self {
+            captures,
+            root_index,
+        })
     }
 }
 
@@ -81,9 +289,28 @@ fn find_capture_slot(
 
 impl SourceFileSystem {
     fn get_capture(&self, root: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
+        let root_bytes = root.as_os_str().as_encoded_bytes();
+        if self.root_index.all_clean && is_clean_posix_path(root_bytes) {
+            return self
+                .root_index
+                .lookup_exact(&self.captures, root_bytes)
+                .map(|slot| (&self.captures[slot].0, &self.captures[slot].1));
+        }
         find_capture_slot(&self.captures, root)
             .ok()
             .map(|slot| (&self.captures[slot].0, &self.captures[slot].1))
+    }
+
+    #[inline]
+    fn deepest_capture_for(&self, absolute: &Path) -> Option<(&PathBuf, &Arc<CapturedSourceTree>)> {
+        let abs_bytes = absolute.as_os_str().as_encoded_bytes();
+        if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
+            return self
+                .root_index
+                .deepest_match(&self.captures, abs_bytes)
+                .map(|slot| (&self.captures[slot].0, &self.captures[slot].1));
+        }
+        Self::deepest_capture_in(&self.captures, absolute)
     }
 
     fn deepest_capture_in<'a>(
@@ -125,8 +352,7 @@ impl SourceFileSystem {
     }
 
     pub fn has_captured_namespace(&self, canonical_root: &Path) -> bool {
-        canonical_root.is_absolute()
-            && Self::deepest_capture_in(&self.captures, canonical_root).is_some()
+        canonical_root.is_absolute() && self.deepest_capture_for(canonical_root).is_some()
     }
 
     /// Mount an authenticated whole directory. A previously acquired instance of
@@ -223,6 +449,7 @@ impl SourceFileSystem {
         merged.extend(left);
         merged.extend(right.map(|(root, tree)| (root.clone(), Arc::clone(tree))));
         self.captures = merged;
+        self.root_index.rebuild(&self.captures);
         Ok(())
     }
 
@@ -243,11 +470,13 @@ impl SourceFileSystem {
         match self.captures.last() {
             None => {
                 self.captures.push((root, tree));
+                self.root_index.rebuild(&self.captures);
                 return Ok(());
             }
             Some((existing, _)) => match existing.cmp(&root) {
                 std::cmp::Ordering::Less => {
                     self.captures.push((root, tree));
+                    self.root_index.rebuild(&self.captures);
                     return Ok(());
                 }
                 std::cmp::Ordering::Equal => {
@@ -268,6 +497,7 @@ impl SourceFileSystem {
             }
             Err(slot) => self.captures.insert(slot, (root, tree)),
         }
+        self.root_index.rebuild(&self.captures);
         Ok(())
     }
 
@@ -381,13 +611,38 @@ impl SourceFileSystem {
     ) -> io::Result<Option<(PathBuf, Arc<CapturedSourceTree>)>> {
         match self.route(directory)? {
             SourcePath::Captured { root, .. } => {
-                let has_nested = self.captures.iter().any(|(mount, _)| {
-                    mount.as_path() != root
-                        && mount.starts_with(directory)
-                        && !excluded_paths
-                            .iter()
-                            .any(|excluded| mount.starts_with(excluded))
-                });
+                let has_nested = if self.captures.len() <= 1 {
+                    false
+                } else {
+                    let dir_bytes = directory.as_os_str().as_encoded_bytes();
+                    let dir_clean = is_clean_posix_path(dir_bytes);
+                    let root_bytes = root.as_os_str().as_encoded_bytes();
+                    self.captures.iter().any(|(mount, _)| {
+                        let mount_bytes = mount.as_os_str().as_encoded_bytes();
+                        let same_root = if self.root_index.all_clean && dir_clean {
+                            mount_bytes == root_bytes
+                        } else {
+                            mount.as_path() == root
+                        };
+                        if same_root {
+                            return false;
+                        }
+                        let under_dir = if self.root_index.all_clean && dir_clean {
+                            clean_posix_starts_with(mount_bytes, dir_bytes)
+                        } else {
+                            mount.starts_with(directory)
+                        };
+                        under_dir
+                            && !excluded_paths.iter().any(|excluded| {
+                                let excl_bytes = excluded.as_os_str().as_encoded_bytes();
+                                if self.root_index.all_clean && is_clean_posix_path(excl_bytes) {
+                                    clean_posix_starts_with(mount_bytes, excl_bytes)
+                                } else {
+                                    mount.starts_with(excluded)
+                                }
+                            })
+                    })
+                };
                 if has_nested {
                     Ok(None)
                 } else {
@@ -498,6 +753,29 @@ impl SourceFileSystem {
         &'a self,
         absolute: &'a Path,
     ) -> io::Result<Option<SourcePath<'a>>> {
+        #[cfg(unix)]
+        {
+            let abs_bytes = absolute.as_os_str().as_encoded_bytes();
+            if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
+                if let Some(slot) = self.root_index.deepest_match(&self.captures, abs_bytes) {
+                    let (root, tree) = &self.captures[slot];
+                    let root_bytes = root.as_os_str().as_encoded_bytes();
+                    let rel_bytes = if abs_bytes.len() == root_bytes.len() {
+                        &b""[..]
+                    } else if root_bytes.len() == 1 {
+                        &abs_bytes[1..]
+                    } else {
+                        &abs_bytes[root_bytes.len() + 1..]
+                    };
+                    return Ok(Some(SourcePath::Captured {
+                        root,
+                        tree,
+                        relative: Cow::Borrowed(Path::new(OsStr::from_bytes(rel_bytes))),
+                    }));
+                }
+                return Ok(None);
+            }
+        }
         let has_dot = absolute
             .components()
             .any(|component| matches!(component, Component::CurDir | Component::ParentDir));
@@ -515,6 +793,29 @@ impl SourceFileSystem {
     }
 
     fn route_capture_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
+        #[cfg(unix)]
+        {
+            let abs_bytes = absolute.as_os_str().as_encoded_bytes();
+            if self.root_index.all_clean && is_clean_posix_path(abs_bytes) {
+                if let Some(slot) = self.root_index.deepest_match(&self.captures, abs_bytes) {
+                    let (root, tree) = &self.captures[slot];
+                    let root_bytes = root.as_os_str().as_encoded_bytes();
+                    let rel_bytes = if abs_bytes.len() == root_bytes.len() {
+                        &b""[..]
+                    } else if root_bytes.len() == 1 {
+                        &abs_bytes[1..]
+                    } else {
+                        &abs_bytes[root_bytes.len() + 1..]
+                    };
+                    return Ok(Some(SourcePath::Captured {
+                        root,
+                        tree,
+                        relative: Cow::Owned(PathBuf::from(OsStr::from_bytes(rel_bytes))),
+                    }));
+                }
+                return Ok(None);
+            }
+        }
         let has_dot = absolute
             .components()
             .any(|component| matches!(component, Component::CurDir | Component::ParentDir));
@@ -535,7 +836,7 @@ impl SourceFileSystem {
         &'a self,
         absolute: &'a Path,
     ) -> io::Result<Option<SourcePath<'a>>> {
-        let Some((root, tree)) = Self::deepest_capture_in(&self.captures, absolute) else {
+        let Some((root, tree)) = self.deepest_capture_for(absolute) else {
             return Ok(None);
         };
         let relative = absolute
@@ -549,7 +850,7 @@ impl SourceFileSystem {
     }
 
     fn route_capture_ancestors_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
-        let Some((root, tree)) = Self::deepest_capture_in(&self.captures, absolute) else {
+        let Some((root, tree)) = self.deepest_capture_for(absolute) else {
             return Ok(None);
         };
         let relative = absolute
@@ -792,5 +1093,28 @@ mod unit_tests {
             .expect("excluded nested sub-mount yields parent mount");
         assert_eq!(mount_root, PathBuf::from("/workspace"));
         assert!(Arc::ptr_eq(&tree, &root_tree));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_posix_path_classifier_and_prefix_checks_handle_boundaries() {
+        assert!(is_clean_posix_path(b"/"));
+        assert!(is_clean_posix_path(b"/a"));
+        assert!(is_clean_posix_path(b"/a/.hidden/..foo/file.omg"));
+        assert!(!is_clean_posix_path(b""));
+        assert!(!is_clean_posix_path(b"relative/path"));
+        assert!(!is_clean_posix_path(b"//"));
+        assert!(!is_clean_posix_path(b"/a/"));
+        assert!(!is_clean_posix_path(b"/a//b"));
+        assert!(!is_clean_posix_path(b"/."));
+        assert!(!is_clean_posix_path(b"/.."));
+        assert!(!is_clean_posix_path(b"/a/./b"));
+        assert!(!is_clean_posix_path(b"/a/../b"));
+        assert!(!is_clean_posix_path(b"/a\\b"));
+
+        assert!(clean_posix_starts_with(b"/a/b/c", b"/"));
+        assert!(clean_posix_starts_with(b"/a/b", b"/a/b"));
+        assert!(clean_posix_starts_with(b"/a/b/c", b"/a/b"));
+        assert!(!clean_posix_starts_with(b"/a/bc", b"/a/b"));
     }
 }
