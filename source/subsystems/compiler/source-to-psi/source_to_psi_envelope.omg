@@ -26,6 +26,7 @@ use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/storage_types.omg as field_storage;
 use {checked_program_to_psi}/production/stored_views.omg as views;
 
 public data ParseAndResolveResult [copy] {
@@ -1152,8 +1153,9 @@ machine direct_field(
     // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count
-            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && (|field_storage|::scalar_field(typed, ty) || float_scalar(typed, ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA
+            || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
+            && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
