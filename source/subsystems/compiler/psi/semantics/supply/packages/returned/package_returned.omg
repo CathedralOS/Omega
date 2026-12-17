@@ -694,14 +694,10 @@ machine witness_dfs(
                                                         true -> {
                                                             let row: TypeSpec = types[tidx];
                                                             match row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY {
-                                                                true ->
-                                                                    match next_sp < MAX_WORK {
-                                                                        true -> {
-                                                                            stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
-                                                                            PushWorkResult { ok: true, sp: next_sp + 1u64 }
-                                                                        },
-                                                                        false -> PushWorkResult { ok: false, sp: next_sp }
-                                                                    },
+                                                                true -> {
+                                                                    stack[next_sp] = WorkItem { is_callable: false, id: row.child_type };
+                                                                    PushWorkResult { ok: true, sp: next_sp + 1u64 }
+                                                                },
                                                                 _ -> push_record_fields(fields_pool, row.fields_start, row.fields_len, stack, next_sp, 0u64)
                                                             }
                                                         },
