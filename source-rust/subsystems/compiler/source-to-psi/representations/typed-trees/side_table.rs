@@ -223,46 +223,73 @@ pub struct TypeRow {
     pub data_third: u32,
 }
 
+const HASH_STEP_MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
+const HASH_FINAL_MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
+
 #[inline]
-const fn mix_type_hash(mut value: u64) -> u64 {
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    value ^= value >> 33;
-    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-    value ^ (value >> 33)
+const fn finalize_hash_u32(mut value: u64) -> u32 {
+    value ^= value >> 32;
+    value = value.wrapping_mul(HASH_FINAL_MULTIPLIER);
+    ((value >> 32) ^ value) as u32
 }
 
 #[inline]
-fn hash_type_words(mut acc: u64, words: &[u32]) -> u64 {
+const fn fold_hash_word(acc: u64, word: u32) -> u64 {
+    (acc ^ (word as u64)).wrapping_mul(HASH_STEP_MULTIPLIER)
+}
+
+#[inline]
+const fn hash_row_header(kind: TypeKind, first: u32, second: u32) -> u64 {
+    ((((first as u64) << 32) | (second as u64)).wrapping_mul(HASH_STEP_MULTIPLIER))
+        ^ (kind as u8 as u64)
+}
+
+#[inline]
+fn hash_type_words_u32(mut acc: u64, words: &[u32]) -> u32 {
     for &word in words {
-        acc = mix_type_hash(acc ^ u64::from(word));
+        acc = fold_hash_word(acc, word);
     }
-    acc
+    finalize_hash_u32(acc)
+}
+
+#[inline]
+fn hash_type_ids_u32(mut acc: u64, ids: &[TypeId]) -> u32 {
+    for &id in ids {
+        acc = fold_hash_word(acc, id.raw());
+    }
+    finalize_hash_u32(acc)
+}
+
+#[inline]
+fn type_ids_match_raw(ids: &[TypeId], raw: &[u32]) -> bool {
+    ids.len() == raw.len() && ids.iter().zip(raw.iter()).all(|(id, &r)| id.raw() == r)
 }
 
 /// Open-addressed hash table indexing [`TypePool::rows`] by canonical structural identity.
 #[derive(Debug, Clone, Default)]
 struct TypeRowIndex {
-    /// 1-based [`TypeId`] raw values (`0` = empty slot).
-    buckets: Vec<u32>,
-    /// Precomputed structural hashes aligned with `TypePool::rows[..indexed_rows]`.
-    hashes: Vec<u64>,
+    /// `(hash, 1-based TypeId raw)` pairs (`(_, 0)` = empty slot).
+    buckets: Vec<(u32, u32)>,
     indexed_rows: usize,
 }
 
 #[inline]
-const fn hash_array_extent(extent: FixedArrayExtent) -> u64 {
+const fn hash_array_extent(extent: FixedArrayExtent) -> u32 {
     match extent {
         FixedArrayExtent::Missing => 0,
-        FixedArrayExtent::Literal(value) => mix_type_hash(1 ^ mix_type_hash(value)),
+        FixedArrayExtent::Literal(value) => {
+            finalize_hash_u32(value.wrapping_mul(HASH_STEP_MULTIPLIER) ^ 1)
+        }
         FixedArrayExtent::ConstParameter { symbol_slot } => {
-            mix_type_hash(2 ^ mix_type_hash(symbol_slot as u64))
+            finalize_hash_u32((symbol_slot as u64).wrapping_mul(HASH_STEP_MULTIPLIER) ^ 2)
         }
         FixedArrayExtent::Expression {
             module_slot,
             expression_slot,
-        } => mix_type_hash(
-            3 ^ mix_type_hash(((module_slot as u64) << 32) | (expression_slot as u64)),
+        } => finalize_hash_u32(
+            (((module_slot as u64) << 32) | (expression_slot as u64))
+                .wrapping_mul(HASH_STEP_MULTIPLIER)
+                ^ 3,
         ),
     }
 }
@@ -270,10 +297,8 @@ const fn hash_array_extent(extent: FixedArrayExtent) -> u64 {
 /// Open-addressed hash table indexing [`TypePool::array_extents`] in O(1).
 #[derive(Debug, Clone, Default)]
 struct ArrayExtentIndex {
-    /// 1-based array extent IDs (`0` = empty slot).
-    buckets: Vec<u32>,
-    /// Precomputed hashes aligned with `TypePool::array_extents[..indexed_extents]`.
-    hashes: Vec<u64>,
+    /// `(hash, 1-based array extent ID)` pairs (`(_, 0)` = empty slot).
+    buckets: Vec<(u32, u32)>,
     indexed_extents: usize,
 }
 
@@ -461,73 +486,127 @@ impl TypePool {
         }
     }
 
+    #[inline]
+    const fn seeded_builtin_id(
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> Option<TypeId> {
+        if data_third != 0 {
+            return None;
+        }
+        match kind {
+            TypeKind::Unit if data_first == 0 && data_second == 0 => Some(TypeId::UNIT),
+            TypeKind::Bool if data_first == 0 && data_second == 0 => Some(TypeId::BOOL),
+            TypeKind::Never if data_first == 0 && data_second == 0 => Some(TypeId::NEVER),
+            TypeKind::Str if data_first == 0 && data_second == 0 => Some(TypeId::STR),
+            TypeKind::Int => match (data_first, data_second) {
+                (0, 8) => Some(TypeId::U8),
+                (0, 16) => Some(TypeId::U16),
+                (0, 32) => Some(TypeId::U32),
+                (0, 64) => Some(TypeId::U64),
+                (1, 8) => Some(TypeId::I8),
+                (1, 16) => Some(TypeId::I16),
+                (1, 32) => Some(TypeId::I32),
+                (1, 64) => Some(TypeId::I64),
+                (0, 0) => Some(TypeId::ADDRESS),
+                (1, 0) => Some(TypeId::ISIZE),
+                _ => None,
+            },
+            TypeKind::Float if data_second == 0 => match data_first {
+                32 => Some(TypeId::F32),
+                64 => Some(TypeId::F64),
+                _ => None,
+            },
+            TypeKind::UntypedInt if data_first == 0 && data_second == 0 => {
+                Some(TypeId::UNTYPED_INT)
+            }
+            TypeKind::UntypedFloat if data_first == 0 && data_second == 0 => {
+                Some(TypeId::UNTYPED_FLOAT)
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
     fn hash_row_parts(
         &self,
         kind: TypeKind,
         data_first: u32,
         data_second: u32,
         data_third: u32,
-    ) -> u64 {
-        let base = mix_type_hash(u64::from(kind as u8));
+    ) -> u32 {
         match kind {
-            TypeKind::Machine => {
-                let acc =
-                    mix_type_hash(base ^ (((data_third as u64) << 32) | u64::from(data_second)));
-                hash_type_words(acc, self.arguments_slice(data_first, data_second))
-            }
-            TypeKind::GenericInstance => {
-                let acc =
-                    mix_type_hash(base ^ (((data_first as u64) << 32) | u64::from(data_third)));
-                hash_type_words(acc, self.arguments_slice(data_second, data_third))
-            }
-            TypeKind::Tuple => {
-                let acc = mix_type_hash(base ^ u64::from(data_second));
-                hash_type_words(acc, self.arguments_slice(data_first, data_second))
-            }
-            _ => mix_type_hash(
-                base ^ (((data_first as u64) << 32) | u64::from(data_second))
-                    ^ (u64::from(data_third).rotate_left(17)),
+            TypeKind::Machine => hash_type_words_u32(
+                hash_row_header(TypeKind::Machine, data_third, data_second),
+                self.arguments_slice(data_first, data_second),
+            ),
+            TypeKind::GenericInstance => hash_type_words_u32(
+                hash_row_header(TypeKind::GenericInstance, data_first, data_third),
+                self.arguments_slice(data_second, data_third),
+            ),
+            TypeKind::Tuple => hash_type_words_u32(
+                hash_row_header(TypeKind::Tuple, data_second, 0),
+                self.arguments_slice(data_first, data_second),
+            ),
+            _ => finalize_hash_u32(
+                hash_row_header(kind, data_first, data_second) ^ (u64::from(data_third) << 8),
             ),
         }
     }
 
+    #[cold]
     fn rebuild_intern_index(&mut self, min_capacity: usize) {
         let capacity = min_capacity
             .max(self.rows.len().saturating_mul(2))
             .next_power_of_two()
             .max(64);
         let mask = capacity - 1;
-        let mut buckets = vec![0u32; capacity];
-        let mut hashes = Vec::with_capacity(self.rows.len());
+        let mut buckets = vec![(0u32, 0u32); capacity];
         for (slot_index, &row) in self.rows.iter().enumerate() {
             let hash =
                 self.hash_row_parts(row.kind, row.data_first, row.data_second, row.data_third);
-            hashes.push(hash);
             let mut bucket = (hash as usize) & mask;
-            while buckets[bucket] != 0 {
+            while buckets[bucket].1 != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = (slot_index as u32) + 1;
+            buckets[bucket] = (hash, (slot_index as u32) + 1);
         }
         self.intern_index = TypeRowIndex {
             buckets,
-            hashes,
             indexed_rows: self.rows.len(),
         };
     }
 
-    /// Interns a canonical [`TypeRow`], returning an existing [`TypeId`] when structurally equal.
-    pub fn intern(
-        &mut self,
-        kind: TypeKind,
-        data_first: u32,
-        data_second: u32,
-        data_third: u32,
-    ) -> TypeId {
-        if self.intern_index.indexed_rows != self.rows.len()
-            || self.intern_index.buckets.is_empty()
-            || (self.rows.len() + 1) * 10 >= self.intern_index.buckets.len() * 7
+    #[cold]
+    fn grow_intern_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.rows.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for &(entry_hash, entry_id) in &self.intern_index.buckets {
+            if entry_id == 0 {
+                continue;
+            }
+            let mut bucket = (entry_hash as usize) & mask;
+            while buckets[bucket].1 != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = (entry_hash, entry_id);
+        }
+        self.intern_index.buckets = buckets;
+    }
+
+    #[inline]
+    fn ensure_intern_index_capacity(&mut self) {
+        if self.intern_index.indexed_rows != self.rows.len() || self.intern_index.buckets.is_empty()
         {
+            let target_cap = self.rows.len().saturating_mul(2).max(64);
+            self.rebuild_intern_index(target_cap);
+        } else if (self.rows.len() + 1) * 10 >= self.intern_index.buckets.len() * 7 {
             let target_cap = self
                 .intern_index
                 .buckets
@@ -535,13 +614,23 @@ impl TypePool {
                 .saturating_mul(2)
                 .max(self.rows.len().saturating_mul(2))
                 .max(64);
-            self.rebuild_intern_index(target_cap);
+            self.grow_intern_index(target_cap);
         }
+    }
+
+    fn intern_indexed(
+        &mut self,
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> TypeId {
+        self.ensure_intern_index_capacity();
         let hash = self.hash_row_parts(kind, data_first, data_second, data_third);
         let mask = self.intern_index.buckets.len() - 1;
         let mut bucket = (hash as usize) & mask;
         loop {
-            let entry_id = self.intern_index.buckets[bucket];
+            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
             if entry_id == 0 {
                 let slot_index = self.rows.len();
                 self.rows.push(TypeRow {
@@ -550,62 +639,108 @@ impl TypePool {
                     data_second,
                     data_third,
                 });
-                self.intern_index.hashes.push(hash);
                 self.intern_index.indexed_rows = self.rows.len();
-                self.intern_index.buckets[bucket] = (slot_index as u32) + 1;
+                self.intern_index.buckets[bucket] = (hash, (slot_index as u32) + 1);
                 return TypeId::from_zero_based(slot_index);
             }
-            let slot_index = (entry_id - 1) as usize;
-            if self.intern_index.hashes[slot_index] == hash
-                && self.row_matches(
+            if entry_hash == hash {
+                let slot_index = (entry_id - 1) as usize;
+                if self.row_matches(
                     self.rows[slot_index],
                     kind,
                     data_first,
                     data_second,
                     data_third,
-                )
-            {
-                return TypeId::from_zero_based(slot_index);
+                ) {
+                    return TypeId::from_zero_based(slot_index);
+                }
             }
             bucket = (bucket + 1) & mask;
         }
     }
 
+    /// Interns a canonical [`TypeRow`], returning an existing [`TypeId`] when structurally equal.
+    #[inline]
+    pub fn intern(
+        &mut self,
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> TypeId {
+        if (kind as u8) <= (TypeKind::UntypedFloat as u8)
+            && let Some(builtin_id) =
+                Self::seeded_builtin_id(kind, data_first, data_second, data_third)
+            && self.rows.get(builtin_id.zero_based_index()).copied()
+                == Some(TypeRow {
+                    kind,
+                    data_first,
+                    data_second,
+                    data_third,
+                })
+        {
+            return builtin_id;
+        }
+        self.intern_indexed(kind, data_first, data_second, data_third)
+    }
+
     /// Interns a reference type (`@T` or `@mutable T`).
+    #[inline]
     pub fn intern_reference(&mut self, referent: TypeId, access: u32) -> TypeId {
-        self.intern(TypeKind::Reference, referent.raw(), access, 0)
+        self.intern_indexed(TypeKind::Reference, referent.raw(), access, 0)
     }
 
     /// Interns a slice type (`[T]`).
+    #[inline]
     pub fn intern_slice(&mut self, element: TypeId) -> TypeId {
-        self.intern(TypeKind::Slice, element.raw(), 0, 0)
+        self.intern_indexed(TypeKind::Slice, element.raw(), 0, 0)
     }
 
+    #[cold]
     fn rebuild_extent_index(&mut self, min_capacity: usize) {
         let capacity = min_capacity
             .max(self.array_extents.len().saturating_mul(2))
             .next_power_of_two()
             .max(32);
         let mask = capacity - 1;
-        let mut buckets = vec![0u32; capacity];
-        let mut hashes = Vec::with_capacity(self.array_extents.len());
+        let mut buckets = vec![(0u32, 0u32); capacity];
         for (slot_index, &extent) in self.array_extents.iter().enumerate() {
             let hash = hash_array_extent(extent);
-            hashes.push(hash);
             let mut bucket = (hash as usize) & mask;
-            while buckets[bucket] != 0 {
+            while buckets[bucket].1 != 0 {
                 bucket = (bucket + 1) & mask;
             }
-            buckets[bucket] = u32::try_from(slot_index)
+            let one_based = u32::try_from(slot_index)
                 .ok()
                 .and_then(|value| value.checked_add(1))
                 .expect("array extent id exceeds u32");
+            buckets[bucket] = (hash, one_based);
         }
         self.extent_index = ArrayExtentIndex {
             buckets,
-            hashes,
             indexed_extents: self.array_extents.len(),
         };
+    }
+
+    #[cold]
+    fn grow_extent_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.array_extents.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(32);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for &(entry_hash, entry_id) in &self.extent_index.buckets {
+            if entry_id == 0 {
+                continue;
+            }
+            let mut bucket = (entry_hash as usize) & mask;
+            while buckets[bucket].1 != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = (entry_hash, entry_id);
+        }
+        self.extent_index.buckets = buckets;
     }
 
     /// Interns a fixed-size array type (`[T; N]`), returning `None` if `extent` is [`FixedArrayExtent::Missing`].
@@ -615,8 +750,10 @@ impl TypePool {
         }
         if self.extent_index.indexed_extents != self.array_extents.len()
             || self.extent_index.buckets.is_empty()
-            || (self.array_extents.len() + 1) * 10 >= self.extent_index.buckets.len() * 7
         {
+            let target_cap = self.array_extents.len().saturating_mul(2).max(32);
+            self.rebuild_extent_index(target_cap);
+        } else if (self.array_extents.len() + 1) * 10 >= self.extent_index.buckets.len() * 7 {
             let target_cap = self
                 .extent_index
                 .buckets
@@ -624,13 +761,13 @@ impl TypePool {
                 .saturating_mul(2)
                 .max(self.array_extents.len().saturating_mul(2))
                 .max(32);
-            self.rebuild_extent_index(target_cap);
+            self.grow_extent_index(target_cap);
         }
         let hash = hash_array_extent(extent);
         let mask = self.extent_index.buckets.len() - 1;
         let mut bucket = (hash as usize) & mask;
         let extent_id = loop {
-            let raw = self.extent_index.buckets[bucket];
+            let (entry_hash, raw) = self.extent_index.buckets[bucket];
             if raw == 0 {
                 let next_index = self.array_extents.len();
                 let new_id = u32::try_from(next_index)
@@ -638,20 +775,19 @@ impl TypePool {
                     .and_then(|value| value.checked_add(1))
                     .expect("array extent id exceeds u32");
                 self.array_extents.push(extent);
-                self.extent_index.hashes.push(hash);
-                self.extent_index.buckets[bucket] = new_id;
+                self.extent_index.buckets[bucket] = (hash, new_id);
                 self.extent_index.indexed_extents = self.array_extents.len();
                 break new_id;
             }
-            let slot_index = (raw - 1) as usize;
-            if self.extent_index.hashes[slot_index] == hash
-                && self.array_extents[slot_index] == extent
-            {
-                break raw;
+            if entry_hash == hash {
+                let slot_index = (raw - 1) as usize;
+                if self.array_extents[slot_index] == extent {
+                    break raw;
+                }
             }
             bucket = (bucket + 1) & mask;
         };
-        Some(self.intern(TypeKind::Array, element.raw(), extent_id, 0))
+        Some(self.intern_indexed(TypeKind::Array, element.raw(), extent_id, 0))
     }
 
     /// Returns the [`FixedArrayExtent`] of an array [`TypeId`], or [`FixedArrayExtent::Missing`].
@@ -669,24 +805,50 @@ impl TypePool {
     }
 
     /// Interns a nominal `data` declaration type by its 1-based symbol ID.
+    #[inline]
     pub fn intern_data(&mut self, symbol_id: u32) -> TypeId {
-        self.intern(TypeKind::Data, symbol_id, 0, 0)
+        self.intern_indexed(TypeKind::Data, symbol_id, 0, 0)
     }
 
     /// Interns a tuple type from its element [`TypeId`] slice.
     pub fn intern_tuple(&mut self, elements: &[TypeId]) -> TypeId {
-        let start_offset =
-            u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
         let element_count = u32::try_from(elements.len()).expect("tuple arity exceeds u32");
-        self.arguments.extend(elements.iter().map(|ty| ty.raw()));
-        let interned = self.intern(TypeKind::Tuple, start_offset, element_count, 0);
-        // Reclaim newly appended arguments if an identical tuple already existed earlier.
-        if let Some(row) = self.row(interned)
-            && row.data_first != start_offset
-        {
-            self.arguments.truncate(start_offset as usize);
+        self.ensure_intern_index_capacity();
+        let hash = hash_type_ids_u32(hash_row_header(TypeKind::Tuple, element_count, 0), elements);
+        let mask = self.intern_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
+            if entry_id == 0 {
+                let start_offset =
+                    u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
+                self.arguments.extend(elements.iter().map(|ty| ty.raw()));
+                let slot_index = self.rows.len();
+                self.rows.push(TypeRow {
+                    kind: TypeKind::Tuple,
+                    data_first: start_offset,
+                    data_second: element_count,
+                    data_third: 0,
+                });
+                self.intern_index.indexed_rows = self.rows.len();
+                self.intern_index.buckets[bucket] = (hash, (slot_index as u32) + 1);
+                return TypeId::from_zero_based(slot_index);
+            }
+            if entry_hash == hash {
+                let slot_index = (entry_id - 1) as usize;
+                let existing = self.rows[slot_index];
+                if existing.kind == TypeKind::Tuple
+                    && existing.data_second == element_count
+                    && type_ids_match_raw(
+                        elements,
+                        self.arguments_slice(existing.data_first, element_count),
+                    )
+                {
+                    return TypeId::from_zero_based(slot_index);
+                }
+            }
+            bucket = (bucket + 1) & mask;
         }
-        interned
     }
 
     /// Interns a generic type application (`Owner<Arg0, Arg1, ...>`).
@@ -695,48 +857,101 @@ impl TypePool {
         owner_symbol_id: u32,
         type_arguments: &[u32],
     ) -> TypeId {
-        let (start_offset, argument_count) = self.append_arguments(type_arguments);
-        let interned = self.intern(
-            TypeKind::GenericInstance,
-            owner_symbol_id,
-            start_offset,
-            argument_count,
+        let argument_count =
+            u32::try_from(type_arguments.len()).expect("type argument count exceeds u32");
+        self.ensure_intern_index_capacity();
+        let hash = hash_type_words_u32(
+            hash_row_header(TypeKind::GenericInstance, owner_symbol_id, argument_count),
+            type_arguments,
         );
-        if let Some(row) = self.row(interned)
-            && row.data_second != start_offset
-        {
-            self.arguments.truncate(start_offset as usize);
+        let mask = self.intern_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
+            if entry_id == 0 {
+                let start_offset =
+                    u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
+                self.arguments.extend_from_slice(type_arguments);
+                let slot_index = self.rows.len();
+                self.rows.push(TypeRow {
+                    kind: TypeKind::GenericInstance,
+                    data_first: owner_symbol_id,
+                    data_second: start_offset,
+                    data_third: argument_count,
+                });
+                self.intern_index.indexed_rows = self.rows.len();
+                self.intern_index.buckets[bucket] = (hash, (slot_index as u32) + 1);
+                return TypeId::from_zero_based(slot_index);
+            }
+            if entry_hash == hash {
+                let slot_index = (entry_id - 1) as usize;
+                let existing = self.rows[slot_index];
+                if existing.kind == TypeKind::GenericInstance
+                    && existing.data_first == owner_symbol_id
+                    && existing.data_third == argument_count
+                    && self.arguments_slice(existing.data_second, argument_count) == type_arguments
+                {
+                    return TypeId::from_zero_based(slot_index);
+                }
+            }
+            bucket = (bucket + 1) & mask;
         }
-        interned
     }
 
     /// Interns a machine signature type `(Param0, Param1, ...) -> ReturnType`.
     pub fn intern_machine(&mut self, parameter_types: &[TypeId], return_type: TypeId) -> TypeId {
-        let start_offset =
-            u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
         let parameter_count =
             u32::try_from(parameter_types.len()).expect("machine parameter count exceeds u32");
-        self.arguments
-            .extend(parameter_types.iter().map(|ty| ty.raw()));
-        let interned = self.intern(
-            TypeKind::Machine,
-            start_offset,
-            parameter_count,
-            return_type.raw(),
+        let return_raw = return_type.raw();
+        self.ensure_intern_index_capacity();
+        let hash = hash_type_ids_u32(
+            hash_row_header(TypeKind::Machine, return_raw, parameter_count),
+            parameter_types,
         );
-        if let Some(row) = self.row(interned)
-            && row.data_first != start_offset
-        {
-            self.arguments.truncate(start_offset as usize);
+        let mask = self.intern_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let (entry_hash, entry_id) = self.intern_index.buckets[bucket];
+            if entry_id == 0 {
+                let start_offset =
+                    u32::try_from(self.arguments.len()).expect("type argument pool exceeds u32");
+                self.arguments
+                    .extend(parameter_types.iter().map(|ty| ty.raw()));
+                let slot_index = self.rows.len();
+                self.rows.push(TypeRow {
+                    kind: TypeKind::Machine,
+                    data_first: start_offset,
+                    data_second: parameter_count,
+                    data_third: return_raw,
+                });
+                self.intern_index.indexed_rows = self.rows.len();
+                self.intern_index.buckets[bucket] = (hash, (slot_index as u32) + 1);
+                return TypeId::from_zero_based(slot_index);
+            }
+            if entry_hash == hash {
+                let slot_index = (entry_id - 1) as usize;
+                let existing = self.rows[slot_index];
+                if existing.kind == TypeKind::Machine
+                    && existing.data_third == return_raw
+                    && existing.data_second == parameter_count
+                    && type_ids_match_raw(
+                        parameter_types,
+                        self.arguments_slice(existing.data_first, parameter_count),
+                    )
+                {
+                    return TypeId::from_zero_based(slot_index);
+                }
+            }
+            bucket = (bucket + 1) & mask;
         }
-        interned
     }
 
     /// Interns a `u64` const-integer static argument.
+    #[inline]
     pub fn intern_const_u64(&mut self, value: u64) -> TypeId {
         let low_bits = (value & u64::from(u32::MAX)) as u32;
         let high_bits = (value >> 32) as u32;
-        self.intern(
+        self.intern_indexed(
             TypeKind::ConstInteger,
             TypeId::U64.raw(),
             low_bits,
@@ -778,7 +993,18 @@ impl TypePool {
     }
 
     /// Peels outer [`TypeKind::Reference`] layers with a bounded step budget.
-    pub fn peel_references(&self, mut current: TypeId) -> TypeId {
+    #[inline]
+    pub fn peel_references(&self, current: TypeId) -> TypeId {
+        let Some(row) = self.row(current) else {
+            return current;
+        };
+        if row.kind != TypeKind::Reference {
+            return current;
+        }
+        self.peel_references_loop(current)
+    }
+
+    fn peel_references_loop(&self, mut current: TypeId) -> TypeId {
         let max_steps = self.rows.len();
         for _ in 0..max_steps {
             let Some(row) = self.row(current) else {
@@ -797,6 +1023,7 @@ impl TypePool {
 
     /// Returns `true` when `actual` is directly compatible with `expected` (including `Never`
     /// and untyped numeric literal materialization).
+    #[inline]
     pub fn types_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
         if expected == actual || actual == TypeId::NEVER || expected == TypeId::NEVER {
             return true;
@@ -811,6 +1038,7 @@ impl TypePool {
     }
 
     /// Unifies two types, preferring concrete types over `Never` and untyped literals.
+    #[inline]
     pub fn unify_types(&self, first: TypeId, second: TypeId) -> Option<TypeId> {
         if first == second {
             return Some(first);
@@ -882,8 +1110,9 @@ struct AppliedCallArgument {
     argument_type: TypeId,
 }
 
-fn hash_call_argument((slot, ordinal): (u32, u32)) -> u64 {
-    mix_type_hash((u64::from(slot) << 32) | u64::from(ordinal))
+#[inline]
+const fn hash_call_argument((slot, ordinal): (u32, u32)) -> u32 {
+    hash_u64_pair(slot, ordinal)
 }
 
 /// A named conformance selected an inherited body. The trait application
@@ -979,36 +1208,39 @@ pub struct TypedSideTableCounts {
     pub symbol_count: usize,
 }
 
-/// Flat power-of-two open-addressed index (`0 = empty`, `1..=N = 1-based entry index`)
+/// Flat power-of-two open-addressed index (`(_, 0) = empty`, `(hash, 1..=N) = 1-based entry index`)
 /// backing sparse side-table vectors in O(1) amortized time without `HashMap`/`BTreeMap`
 /// or `Vec::insert` shifts.
 #[derive(Debug, Clone, Default)]
 struct SparseEntryIndex {
-    buckets: Vec<u32>,
+    buckets: Vec<(u32, u32)>,
     indexed_len: usize,
 }
 
 impl SparseEntryIndex {
+    #[cold]
     fn rebuild<T, K: Copy + Eq>(
         &mut self,
         entries: &[T],
         min_entries: usize,
         key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> u64,
+        hash_key: impl Fn(K) -> u32,
     ) {
         let needed = entries.len().max(min_entries);
         let capacity = needed.saturating_mul(2).next_power_of_two().max(16);
         self.buckets.clear();
-        self.buckets.resize(capacity, 0);
+        self.buckets.resize(capacity, (0, 0));
         let mask = capacity - 1;
         for (index, entry) in entries.iter().enumerate() {
             let key = key_of(entry);
-            let mut bucket = (hash_key(key) as usize) & mask;
+            let hash = hash_key(key);
+            let mut bucket = (hash as usize) & mask;
             loop {
-                let slot = self.buckets[bucket];
-                if slot == 0 || key_of(&entries[(slot - 1) as usize]) == key {
+                let (entry_hash, slot) = self.buckets[bucket];
+                if slot == 0 || (entry_hash == hash && key_of(&entries[(slot - 1) as usize]) == key)
+                {
                     // Later entries win on duplicate keys, matching reverse-linear fallback.
-                    self.buckets[bucket] = (index as u32) + 1;
+                    self.buckets[bucket] = (hash, (index as u32) + 1);
                     break;
                 }
                 bucket = (bucket + 1) & mask;
@@ -1017,42 +1249,76 @@ impl SparseEntryIndex {
         self.indexed_len = entries.len();
     }
 
+    #[cold]
+    fn grow_buckets(&mut self, min_entries: usize) {
+        let capacity = min_entries
+            .saturating_mul(2)
+            .next_power_of_two()
+            .max(self.buckets.len().saturating_mul(2))
+            .max(16);
+        let mask = capacity - 1;
+        let mut next = vec![(0u32, 0u32); capacity];
+        for &(entry_hash, slot) in &self.buckets {
+            if slot == 0 {
+                continue;
+            }
+            let mut bucket = (entry_hash as usize) & mask;
+            while next[bucket].1 != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            next[bucket] = (entry_hash, slot);
+        }
+        self.buckets = next;
+    }
+
+    #[inline]
     fn record<T, K: Copy + Eq>(
         &mut self,
         entries: &mut Vec<T>,
         entry: T,
         key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> u64,
+        hash_key: impl Fn(K) -> u32,
     ) {
         assert!(
             entries.len() < u32::MAX as usize,
             "sparse typed side-table exceeds u32"
         );
-        if self.indexed_len != entries.len()
-            || self.buckets.is_empty()
-            || (entries.len() + 1).saturating_mul(2) > self.buckets.len()
-        {
+        if self.indexed_len != entries.len() || self.buckets.is_empty() {
             self.rebuild(entries, entries.len() + 1, &key_of, &hash_key);
+        } else if (entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.grow_buckets(entries.len() + 1);
         }
         let key = key_of(&entry);
+        let hash = hash_key(key);
         let mask = self.buckets.len() - 1;
-        let mut bucket = (hash_key(key) as usize) & mask;
+        let mut bucket = (hash as usize) & mask;
         loop {
-            let slot = self.buckets[bucket];
+            let (entry_hash, slot) = self.buckets[bucket];
             if slot == 0 {
                 entries.push(entry);
                 let one_based = entries.len() as u32;
-                self.buckets[bucket] = one_based;
+                self.buckets[bucket] = (hash, one_based);
                 self.indexed_len = entries.len();
                 return;
             }
-            let position = (slot - 1) as usize;
-            if key_of(&entries[position]) == key {
-                entries[position] = entry;
-                return;
+            if entry_hash == hash {
+                let position = (slot - 1) as usize;
+                if key_of(&entries[position]) == key {
+                    entries[position] = entry;
+                    return;
+                }
             }
             bucket = (bucket + 1) & mask;
         }
+    }
+
+    #[cold]
+    fn find_linear<T, K: Copy + Eq>(
+        entries: &[T],
+        key: K,
+        key_of: impl Fn(&T) -> K,
+    ) -> Option<usize> {
+        entries.iter().rposition(|entry| key_of(entry) == key)
     }
 
     #[inline]
@@ -1061,36 +1327,160 @@ impl SparseEntryIndex {
         entries: &[T],
         key: K,
         key_of: impl Fn(&T) -> K,
-        hash_key: impl Fn(K) -> u64,
+        hash_key: impl Fn(K) -> u32,
     ) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
         if self.indexed_len == entries.len() && !self.buckets.is_empty() {
+            let hash = hash_key(key);
             let mask = self.buckets.len() - 1;
-            let mut bucket = (hash_key(key) as usize) & mask;
+            let mut bucket = (hash as usize) & mask;
             loop {
-                let slot = self.buckets[bucket];
+                let (entry_hash, slot) = self.buckets[bucket];
                 if slot == 0 {
                     return None;
                 }
-                let position = (slot - 1) as usize;
-                if key_of(&entries[position]) == key {
-                    return Some(position);
+                if entry_hash == hash {
+                    let position = (slot - 1) as usize;
+                    if key_of(&entries[position]) == key {
+                        return Some(position);
+                    }
                 }
                 bucket = (bucket + 1) & mask;
             }
         }
         // Fallback when `entries` was decoded via `record_storage` or mutated directly.
-        entries.iter().rposition(|entry| key_of(entry) == key)
+        Self::find_linear(entries, key, key_of)
+    }
+}
+
+/// Direct-mapped index for expression-keyed side-table vectors (`call_targets`,
+/// `member_fields`), avoiding hashing and bucket growth whenever slots lie within
+/// `expr_types.len()` and falling back to [`SparseEntryIndex`] otherwise.
+#[derive(Debug, Clone, Default)]
+enum ExpressionEntryIndex {
+    #[default]
+    Empty,
+    Dense {
+        slots: Vec<u32>,
+        indexed_len: usize,
+    },
+    Sparse(SparseEntryIndex),
+}
+
+impl ExpressionEntryIndex {
+    #[inline]
+    fn record<T>(
+        &mut self,
+        entries: &mut Vec<T>,
+        entry: T,
+        slot_count: usize,
+        slot_of: impl Fn(&T) -> u32,
+    ) {
+        if let Self::Dense { slots, indexed_len } = self
+            && *indexed_len == entries.len()
+            && let Some(cell) = slots.get_mut(slot_of(&entry) as usize)
+        {
+            if *cell == 0 {
+                assert!(
+                    entries.len() < u32::MAX as usize,
+                    "sparse typed side-table exceeds u32"
+                );
+                entries.push(entry);
+                *cell = entries.len() as u32;
+                *indexed_len = entries.len();
+            } else {
+                entries[(*cell - 1) as usize] = entry;
+            }
+            return;
+        }
+        self.record_slow(entries, entry, slot_count, slot_of);
+    }
+
+    #[cold]
+    fn record_slow<T>(
+        &mut self,
+        entries: &mut Vec<T>,
+        entry: T,
+        slot_count: usize,
+        slot_of: impl Fn(&T) -> u32,
+    ) {
+        let new_slot = slot_of(&entry) as usize;
+        if !matches!(self, Self::Sparse(_))
+            && new_slot < slot_count
+            && entries
+                .iter()
+                .all(|existing| (slot_of(existing) as usize) < slot_count)
+        {
+            let mut slots = vec![0u32; slot_count];
+            for (index, existing) in entries.iter().enumerate() {
+                slots[slot_of(existing) as usize] = (index as u32) + 1;
+            }
+            let cell = &mut slots[new_slot];
+            if *cell == 0 {
+                assert!(
+                    entries.len() < u32::MAX as usize,
+                    "sparse typed side-table exceeds u32"
+                );
+                entries.push(entry);
+                *cell = entries.len() as u32;
+            } else {
+                entries[(*cell - 1) as usize] = entry;
+            }
+            *self = Self::Dense {
+                slots,
+                indexed_len: entries.len(),
+            };
+            return;
+        }
+        if !matches!(self, Self::Sparse(_)) {
+            *self = Self::Sparse(SparseEntryIndex::default());
+        }
+        if let Self::Sparse(sparse) = self {
+            sparse.record(entries, entry, slot_of, hash_u32_key);
+        }
+    }
+
+    #[inline]
+    fn find<T>(
+        &self,
+        entries: &[T],
+        expression_slot: u32,
+        slot_of: impl Fn(&T) -> u32,
+    ) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Dense { slots, indexed_len } if *indexed_len == entries.len() => {
+                let one_based = *slots.get(expression_slot as usize)?;
+                (one_based != 0).then_some((one_based - 1) as usize)
+            }
+            Self::Sparse(sparse) => sparse.find(entries, expression_slot, slot_of, hash_u32_key),
+            _ => SparseEntryIndex::find_linear(entries, expression_slot, slot_of),
+        }
     }
 }
 
 #[inline]
-const fn hash_u32_key(key: u32) -> u64 {
-    mix_type_hash(key as u64)
+const fn hash_u32_key(mut key: u32) -> u32 {
+    key ^= key >> 16;
+    key = key.wrapping_mul(0x7feb_352d);
+    key ^= key >> 15;
+    key = key.wrapping_mul(0x846c_a68b);
+    key ^ (key >> 16)
 }
 
 #[inline]
-const fn hash_field_application_key(key: (TypeId, u32)) -> u64 {
-    mix_type_hash(((key.0.raw() as u64) << 32) | (key.1 as u64))
+const fn hash_u64_pair(first: u32, second: u32) -> u32 {
+    let packed = ((first as u64) << 32) | (second as u64);
+    finalize_hash_u32(packed.wrapping_mul(HASH_STEP_MULTIPLIER))
+}
+
+#[inline]
+const fn hash_field_application_key(key: (TypeId, u32)) -> u32 {
+    hash_u64_pair(key.0.raw(), key.1)
 }
 
 /// Additive Stage 03 typed side-table indexed by pure dense `u32` slots (`0 = NONE`).
@@ -1123,9 +1513,9 @@ pub struct TypedSideTable {
     #[record(skip)]
     coercions_index: SparseEntryIndex,
     #[record(skip)]
-    member_fields_index: SparseEntryIndex,
+    member_fields_index: ExpressionEntryIndex,
     #[record(skip)]
-    call_targets_index: SparseEntryIndex,
+    call_targets_index: ExpressionEntryIndex,
     #[record(skip)]
     applied_call_arguments_index: SparseEntryIndex,
     #[record(skip)]
@@ -1183,8 +1573,8 @@ impl TypedSideTable {
             type_refusals: Vec::new(),
             metrics: TypedMetrics::default(),
             coercions_index: SparseEntryIndex::default(),
-            member_fields_index: SparseEntryIndex::default(),
-            call_targets_index: SparseEntryIndex::default(),
+            member_fields_index: ExpressionEntryIndex::Empty,
+            call_targets_index: ExpressionEntryIndex::Empty,
             applied_call_arguments_index: SparseEntryIndex::default(),
             trait_default_calls_index: SparseEntryIndex::default(),
             field_applications_index: SparseEntryIndex::default(),
@@ -1258,6 +1648,7 @@ impl TypedSideTable {
     }
 
     /// Records or updates a sparse [`CoercionEntry`] keyed by `expression_slot` in O(1) amortized time.
+    #[inline]
     pub fn record_coercion(&mut self, entry: CoercionEntry) {
         self.coercions_index.record(
             &mut self.coercions,
@@ -1280,6 +1671,7 @@ impl TypedSideTable {
     }
 
     /// Records or updates a sparse member-field binding keyed by `expression_slot` in O(1) amortized time.
+    #[inline]
     pub fn record_member_field(&mut self, expression_slot: u32, field_symbol: u32) {
         self.member_fields_index.record(
             &mut self.member_fields,
@@ -1287,23 +1679,23 @@ impl TypedSideTable {
                 expression_slot,
                 field_symbol,
             },
+            self.expr_types.len(),
             |existing| existing.expression_slot,
-            hash_u32_key,
         );
     }
 
     /// Looks up the resolved field symbol for member-access `expression_slot` in O(1).
     #[inline]
     pub fn member_field_for_expression(&self, expression_slot: u32) -> Option<u32> {
-        let position = self.member_fields_index.find(
-            &self.member_fields,
-            expression_slot,
-            |entry| entry.expression_slot,
-            hash_u32_key,
-        )?;
+        let position =
+            self.member_fields_index
+                .find(&self.member_fields, expression_slot, |entry| {
+                    entry.expression_slot
+                })?;
         Some(self.member_fields[position].field_symbol)
     }
 
+    #[inline]
     pub fn record_trait_default_call(&mut self, call: TraitDefaultCall) {
         self.trait_default_calls_index.record(
             &mut self.trait_default_calls,
@@ -1313,6 +1705,7 @@ impl TypedSideTable {
         );
     }
 
+    #[inline]
     pub fn trait_default_call(&self, expression_slot: u32) -> Option<&TraitDefaultCall> {
         let position = self.trait_default_calls_index.find(
             &self.trait_default_calls,
@@ -1324,6 +1717,7 @@ impl TypedSideTable {
     }
 
     /// Records or updates a sparse overloaded call target keyed by `expression_slot` in O(1) amortized time.
+    #[inline]
     pub fn record_call_target(&mut self, expression_slot: u32, target_symbol: u32) {
         self.call_targets_index.record(
             &mut self.call_targets,
@@ -1331,23 +1725,23 @@ impl TypedSideTable {
                 expression_slot,
                 target_symbol,
             },
+            self.expr_types.len(),
             |existing| existing.expression_slot,
-            hash_u32_key,
         );
     }
 
     /// Looks up the resolved call target symbol for `expression_slot` in O(1).
     #[inline]
     pub fn call_target_for_expression(&self, expression_slot: u32) -> Option<u32> {
-        let position = self.call_targets_index.find(
-            &self.call_targets,
-            expression_slot,
-            |entry| entry.expression_slot,
-            hash_u32_key,
-        )?;
+        let position =
+            self.call_targets_index
+                .find(&self.call_targets, expression_slot, |entry| {
+                    entry.expression_slot
+                })?;
         Some(self.call_targets[position].target_symbol)
     }
 
+    #[inline]
     pub fn record_applied_call_argument(
         &mut self,
         expression_slot: u32,
@@ -1366,6 +1760,7 @@ impl TypedSideTable {
         );
     }
 
+    #[inline]
     pub fn applied_call_argument(&self, expression_slot: u32, ordinal: u32) -> Option<TypeId> {
         let position = self.applied_call_arguments_index.find(
             &self.applied_call_arguments,
@@ -1395,6 +1790,7 @@ impl TypedSideTable {
     }
 
     /// Records or updates an instantiated field type keyed by `(receiver_type, field_symbol)` in O(1) amortized time.
+    #[inline]
     pub fn record_field_application(&mut self, entry: FieldApplicationEntry) {
         self.field_applications_index.record(
             &mut self.field_applications,
@@ -1556,5 +1952,234 @@ mod intern_index_tests {
             Some(expr_id)
         );
         assert_eq!(decoded.array_extents.len(), 98);
+    }
+
+    #[test]
+    fn type_pool_builtin_fast_path_covers_all_seeded_builtins_and_respects_custom_rows() {
+        let mut pool = TypePool::new();
+        let expected = [
+            ((TypeKind::Unit, 0, 0, 0), TypeId::UNIT),
+            ((TypeKind::Bool, 0, 0, 0), TypeId::BOOL),
+            ((TypeKind::Never, 0, 0, 0), TypeId::NEVER),
+            ((TypeKind::Str, 0, 0, 0), TypeId::STR),
+            ((TypeKind::Int, 0, 8, 0), TypeId::U8),
+            ((TypeKind::Int, 0, 16, 0), TypeId::U16),
+            ((TypeKind::Int, 0, 32, 0), TypeId::U32),
+            ((TypeKind::Int, 0, 64, 0), TypeId::U64),
+            ((TypeKind::Int, 1, 8, 0), TypeId::I8),
+            ((TypeKind::Int, 1, 16, 0), TypeId::I16),
+            ((TypeKind::Int, 1, 32, 0), TypeId::I32),
+            ((TypeKind::Int, 1, 64, 0), TypeId::I64),
+            ((TypeKind::Int, 0, 0, 0), TypeId::ADDRESS),
+            ((TypeKind::Int, 1, 0, 0), TypeId::ISIZE),
+            ((TypeKind::Float, 32, 0, 0), TypeId::F32),
+            ((TypeKind::Float, 64, 0, 0), TypeId::F64),
+            ((TypeKind::UntypedInt, 0, 0, 0), TypeId::UNTYPED_INT),
+            ((TypeKind::UntypedFloat, 0, 0, 0), TypeId::UNTYPED_FLOAT),
+        ];
+        for ((kind, d1, d2, d3), id) in expected {
+            assert_eq!(pool.intern(kind, d1, d2, d3), id);
+        }
+        assert!(
+            pool.intern_index.buckets.is_empty(),
+            "builtin fast path should not allocate intern buckets"
+        );
+        // Non-canonical width integer still interns into the row table.
+        let i128_ty = pool.intern(TypeKind::Int, 1, 128, 0);
+        assert_eq!(i128_ty.raw(), 19);
+        assert_eq!(pool.intern(TypeKind::Int, 1, 128, 0), i128_ty);
+
+        // Hand-built pool with non-standard row ordering falls back safely to indexed interning.
+        let mut custom = TypePool {
+            rows: vec![TypeRow {
+                kind: TypeKind::Bool,
+                data_first: 0,
+                data_second: 0,
+                data_third: 0,
+            }],
+            arguments: Vec::new(),
+            array_extents: Vec::new(),
+            intern_index: TypeRowIndex::default(),
+            extent_index: ArrayExtentIndex::default(),
+        };
+        assert_eq!(custom.intern(TypeKind::Bool, 0, 0, 0), TypeId::UNIT);
+        assert_eq!(custom.intern(TypeKind::Unit, 0, 0, 0), TypeId::BOOL);
+    }
+
+    #[test]
+    fn type_pool_slice_backed_interning_avoids_argument_growth_on_hits_and_matches_rebuild() {
+        let mut pool = TypePool::new();
+        let tuple = pool.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]);
+        let generic_inst = pool.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]);
+        let mach = pool.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL);
+        let empty_tuple = pool.intern_tuple(&[]);
+        let empty_mach = pool.intern_machine(&[], TypeId::UNIT);
+        let arg_len = pool.arguments.len();
+
+        // Repeated hits must not touch `arguments` even across bucket grows.
+        for sym in 1..=200u32 {
+            let _ = pool.intern_data(sym);
+        }
+        assert_eq!(
+            pool.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]),
+            tuple
+        );
+        assert_eq!(
+            pool.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]),
+            generic_inst
+        );
+        assert_eq!(
+            pool.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL),
+            mach
+        );
+        assert_eq!(pool.intern_tuple(&[]), empty_tuple);
+        assert_eq!(pool.intern_machine(&[], TypeId::UNIT), empty_mach);
+        assert_eq!(pool.arguments.len(), arg_len);
+
+        // Rebuilt index from decoded rows must match hashes identically.
+        let mut decoded = TypePool {
+            rows: pool.rows.clone(),
+            arguments: pool.arguments.clone(),
+            array_extents: pool.array_extents.clone(),
+            intern_index: TypeRowIndex::default(),
+            extent_index: ArrayExtentIndex::default(),
+        };
+        assert_eq!(
+            decoded.intern_tuple(&[TypeId::U32, TypeId::BOOL, TypeId::STR]),
+            tuple
+        );
+        assert_eq!(
+            decoded.intern_generic_instance(77, &[TypeId::U64.raw(), tuple.raw()]),
+            generic_inst
+        );
+        assert_eq!(
+            decoded.intern_machine(&[generic_inst, TypeId::I32], TypeId::BOOL),
+            mach
+        );
+        assert_eq!(decoded.intern_tuple(&[]), empty_tuple);
+        assert_eq!(decoded.intern_machine(&[], TypeId::UNIT), empty_mach);
+        assert_eq!(decoded.arguments.len(), arg_len);
+    }
+
+    #[test]
+    fn sparse_entry_index_grows_preserves_updates_and_recovers_from_duplicate_external_push() {
+        let mut entries = Vec::new();
+        let mut index = SparseEntryIndex::default();
+
+        for i in 0..200u32 {
+            index.record(
+                &mut entries,
+                CallTargetEntry {
+                    expression_slot: i * 3 + 1,
+                    target_symbol: 1000 + i,
+                },
+                |e| e.expression_slot,
+                hash_u32_key,
+            );
+        }
+        assert_eq!(entries.len(), 200);
+        for i in 0..200u32 {
+            let pos = index
+                .find(&entries, i * 3 + 1, |e| e.expression_slot, hash_u32_key)
+                .expect("recorded key should resolve after bucket grows");
+            assert_eq!(entries[pos].target_symbol, 1000 + i);
+        }
+        assert_eq!(
+            index.find(&entries, 999_999, |e| e.expression_slot, hash_u32_key),
+            None
+        );
+
+        // External push with a duplicate key invalidates the index; rebuild must keep the latest entry.
+        entries.push(CallTargetEntry {
+            expression_slot: 1,
+            target_symbol: 9999,
+        });
+        assert_eq!(
+            index
+                .find(&entries, 1, |e| e.expression_slot, hash_u32_key)
+                .map(|p| entries[p].target_symbol),
+            Some(9999)
+        );
+        index.record(
+            &mut entries,
+            CallTargetEntry {
+                expression_slot: 777_777,
+                target_symbol: 42,
+            },
+            |e| e.expression_slot,
+            hash_u32_key,
+        );
+        assert_eq!(
+            index
+                .find(&entries, 1, |e| e.expression_slot, hash_u32_key)
+                .map(|p| entries[p].target_symbol),
+            Some(9999)
+        );
+        assert_eq!(
+            index
+                .find(&entries, 777_777, |e| e.expression_slot, hash_u32_key)
+                .map(|p| entries[p].target_symbol),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn expression_entry_index_uses_dense_slots_and_falls_back_on_out_of_range_or_external_push() {
+        let mut table = TypedSideTable::from_counts(TypedSideTableCounts {
+            expression_count: 64,
+            type_reference_count: 0,
+            item_count: 0,
+            statement_count: 0,
+            symbol_count: 0,
+        });
+        assert!(matches!(
+            table.call_targets_index,
+            ExpressionEntryIndex::Empty
+        ));
+
+        for slot in (0..64u32).step_by(3) {
+            table.record_call_target(slot, 500 + slot);
+            table.record_member_field(slot, 900 + slot);
+        }
+        assert!(matches!(
+            table.call_targets_index,
+            ExpressionEntryIndex::Dense { .. }
+        ));
+        assert!(matches!(
+            table.member_fields_index,
+            ExpressionEntryIndex::Dense { .. }
+        ));
+
+        // Update in place in dense mode.
+        table.record_call_target(6, 7777);
+        assert_eq!(table.call_target_for_expression(6), Some(7777));
+        assert_eq!(table.call_target_for_expression(7), None);
+        assert_eq!(table.call_target_for_expression(999), None);
+        assert_eq!(table.member_field_for_expression(9), Some(909));
+
+        // External push with duplicate slot invalidates dense index; next record rebuilds dense.
+        table.call_targets.push(CallTargetEntry {
+            expression_slot: 3,
+            target_symbol: 8888,
+        });
+        assert_eq!(table.call_target_for_expression(3), Some(8888));
+        table.record_call_target(10, 1234);
+        assert!(matches!(
+            table.call_targets_index,
+            ExpressionEntryIndex::Dense { .. }
+        ));
+        assert_eq!(table.call_target_for_expression(3), Some(8888));
+        assert_eq!(table.call_target_for_expression(10), Some(1234));
+
+        // Out-of-range slot transitions cleanly to Sparse without losing existing bindings.
+        table.record_call_target(128, 4242);
+        assert!(matches!(
+            table.call_targets_index,
+            ExpressionEntryIndex::Sparse(_)
+        ));
+        assert_eq!(table.call_target_for_expression(3), Some(8888));
+        assert_eq!(table.call_target_for_expression(6), Some(7777));
+        assert_eq!(table.call_target_for_expression(10), Some(1234));
+        assert_eq!(table.call_target_for_expression(128), Some(4242));
     }
 }
