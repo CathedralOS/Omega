@@ -252,12 +252,32 @@ fn require_applicable(
     }
 }
 
+struct RewrittenBodies {
+    functions: Vec<SelectedFunction>,
+    inlined_callees: Vec<selected_instructions::InlinedCalleeRecord>,
+}
+
+impl RewrittenBodies {
+    fn publish(self, input: &SelectedInstructionPlan) -> SelectedInstructionPlan {
+        crate::rewritten_plan_with_inlined_callees(input, self.functions, self.inlined_callees)
+    }
+}
+
 fn execute(
     rewrite: StructuralRewrite,
     input: &SelectedInstructionPlan,
     environment: &ValidatedTargetRegisterEnvironment,
     budget: optimization_core::OptimizationWorkBudget,
 ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
+    Ok(rewrite_bodies(rewrite, input, environment, budget)?.publish(input))
+}
+
+fn rewrite_bodies(
+    rewrite: StructuralRewrite,
+    input: &SelectedInstructionPlan,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: optimization_core::OptimizationWorkBudget,
+) -> Result<RewrittenBodies, StructuralRewriteError> {
     if input.target != environment.target() {
         return Err(StructuralRewriteError::custody_because(
             "the register environment names another target",
@@ -268,11 +288,10 @@ fn execute(
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
-    Ok(crate::rewritten_plan_with_inlined_callees(
-        input,
+    Ok(RewrittenBodies {
         functions,
         inlined_callees,
-    ))
+    })
 }
 
 /// Build one instruction from a target constraint row, which must describe
