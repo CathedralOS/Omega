@@ -5,7 +5,6 @@
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
-use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
 data Binding [copy] {
@@ -19,7 +18,8 @@ data FieldRange [copy] {
 }
 
 data Registers {
-    shared: [FieldRange; 64];
+    inputs: [FieldRange; 64];
+    written: u64;
     // A saved program can name the same literal with a different ID
     // at every operation. Only distinct definitions consume registers.
     slots: [Binding; |ir|::MAX_ABSTRACT_OPERATIONS];
@@ -92,9 +92,8 @@ machine bind(
     }
 }
 
-// A shared formal cannot be stored through or moved. Its checked
-// fields keep their incoming values across every block of the function.
-// Locals may share a layout with a formal, never its register range.
+// An incoming field has an ABI register even when the caller transfers
+// ownership. Local places may share its layout but never this range.
 machine record_parameters(
     map: @mutable Registers,
     rows: @|inputs|::Table,
@@ -111,14 +110,9 @@ machine record_parameters(
             let row: |inputs|::Input = rows.rows[slot];
             let end: u64 = first +| row.count;
             transition {
-                row.place == 0 || row.place > map.shared.length || end > map.count -> false,
+                row.place == 0 || row.place > map.inputs.length || end > map.count -> false,
                 _ -> {
-                    match row.access == |tags|::ACCESS_SHARED_BORROW {
-                        true -> {
-                            map.shared[row.place - 1] = FieldRange { first: first, count: row.count };
-                        },
-                        false -> {}
-                    };
+                    map.inputs[row.place - 1] = FieldRange { first: first, count: row.count };
                     record_parameters(map, rows, slot + 1, remaining - 1, end)
                 }
             }
@@ -126,20 +120,62 @@ machine record_parameters(
     }
 }
 
-machine shared_register(
+machine input_register(
     map: @Registers,
     op: |body|::ScalarOperation
 ) -> u64 {
-    // Narrow carriers still need the field load's sign/zero extension.
     transition {
-        op.result.scalar_type.width != 64 || op.left == 0 || op.left > map.shared.length -> 0,
+        op.left == 0 || op.left > map.inputs.length -> 0,
         _ -> {
-            let range: FieldRange = map.shared[op.left - 1];
+            let range: FieldRange = map.inputs[op.left - 1];
             match op.constant < range.count {
                 true -> range.first +| op.constant +| 1,
                 false -> 0
             }
         }
+    }
+}
+
+// The decoded machine restricts field stores to the entry block. Scan
+// before compaction so the answer is independent of block storage order.
+// A move consumes a place without changing any incoming scalar value.
+machine mark_writes(
+    map: @mutable Registers,
+    ops: @[|body|::ScalarOperation],
+    i: u64
+)
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    transition i < ops.length {
+        false -> {},
+        true -> {
+            match ops[i].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
+                true -> {
+                    let reg: u64 = input_register(map, ops[i]);
+                    match reg > 0 && reg <= 64 {
+                        true -> {
+                            map.written = map.written | (1u64 << (reg - 1));
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            mark_writes(map, ops, i + 1)
+        }
+    }
+}
+
+machine unchanged_register(
+    map: @Registers,
+    op: |body|::ScalarOperation
+) -> u64 {
+    // Narrow carriers still need the field load's sign/zero extension.
+    let reg: u64 = input_register(map, op);
+    transition op.result.scalar_type.width == 64 && reg > 0 && reg <= 64 && (map.written & (1u64 << (reg - 1))) == 0 {
+        true -> reg,
+        false -> 0
     }
 }
 
@@ -230,7 +266,7 @@ machine block_results(
             let previous: u64 = match {
                 op.obligation != 0 || op.result.id == 0 -> 0,
                 op.kind == |body|::INTEGER_CONSTANT -> prior_integer(@ops[..kept], op, 0),
-                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> shared_register(map, op),
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, op),
                 _ -> 0
             };
             let wire: u64 = op.result.id;
@@ -399,6 +435,7 @@ public machine compact(
         !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> false,
         first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> false,
         _ -> {
+            mark_writes(@mutable map, @ops[..], 0);
             transition {
                 !block_parameters(@mutable map, blocks, first, count) -> false,
                 !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> false,
