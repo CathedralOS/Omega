@@ -3412,6 +3412,7 @@ dependencies = [
  "arena",
  "diagnostics",
  "language-core",
+ "layout-planning",
  "numeric-literals",
  "numerics",
  "prepared-source",

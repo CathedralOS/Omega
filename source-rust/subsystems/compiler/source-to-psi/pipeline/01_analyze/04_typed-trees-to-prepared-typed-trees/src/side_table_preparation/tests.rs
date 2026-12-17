@@ -1808,31 +1808,98 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
     );
 }
 
+fn layout_query(
+    syntax: &mut SyntaxTrees,
+    query: &str,
+    name: &str,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> ExpressionHandle {
+    syntax
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            callee: ExpressionHandle::default(),
+            receiver: ExpressionHandle::default(),
+            target: Identifier::generated(query),
+            target_is_static: false,
+            lifetime_arguments: Box::new([]),
+            machine_arguments: Box::new([StaticMachineArgument {
+                type_reference,
+                path: if type_reference.is_valid() {
+                    Box::new([])
+                } else {
+                    Box::new([Identifier::generated(name)])
+                },
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            }]),
+            arguments: Default::default(),
+            evidence_arguments: Default::default(),
+            operational_acknowledgement: Default::default(),
+        })))
+}
+
+#[test]
+fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands() {
+    for (name, bits, size, alignment) in [
+        ("Unit", 0, 0, 1),
+        ("u1", 1, 1, 1),
+        ("u24", 24, 3, 4),
+        ("i33", 33, 5, 8),
+        ("u128", 128, 16, 8),
+        ("i4096", 4096, 512, 8),
+    ] {
+        for (query, expected) in [("size_of", size), ("align_of", alignment)] {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let reference = syntax.type_references.insert_unit();
+            let mut items = Vec::new();
+            for (label, operand) in [("NAMED", Default::default()), ("TYPED", reference)] {
+                let initializer = layout_query(&mut syntax, query, name, operand);
+                items.push(syntax.push_root_item(Item::Const(ConstDefinition::from(
+                    ConstSyntax {
+                        name: Identifier::generated(label),
+                        initializer,
+                        ..Default::default()
+                    },
+                ))));
+            }
+            let dense = syntax.dense_index();
+            let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+            let symbols = [SymbolId::from_zero_based(1), SymbolId::from_zero_based(2)];
+            for (item, symbol) in items.into_iter().zip(symbols) {
+                resolved.bind_item_symbol(&dense, item, symbol);
+            }
+            let mut typed = build_typed_side_table(&syntax, 3);
+            let ty = if bits == 0 {
+                TypeId::UNIT
+            } else {
+                typed.type_pool.intern(
+                    TypeKind::Int,
+                    u32::from(name.starts_with('i')),
+                    bits,
+                    TypeId::NONE,
+                )
+            };
+            typed.bind_type_reference_type(dense.type_reference_slot(reference).unwrap(), ty);
+            let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+            for symbol in symbols {
+                let id = prepared.symbol_const_id(symbol.raw()).unwrap();
+                assert_eq!(
+                    prepared.const_value(id),
+                    Some(PreparedConstValue::Uint(expected)),
+                    "{query}::<{name}>()"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // const BYTE_PLUS_ONE = size_of::<u8>() + 1;
-    let size_u8_call =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("size_of"),
-                target_is_static: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([StaticMachineArgument {
-                    type_reference: Default::default(),
-                    path: Box::new([Identifier::generated("u8")]),
-                    application: None,
-                    const_literal: None,
-                    evidence_projection: None,
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            })));
+    let size_u8_call = layout_query(&mut syntax, "size_of", "u8", Default::default());
     let lit_one = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
@@ -1852,26 +1919,7 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
     })));
 
     // const MAIN_PLUS_ONE = size_of::<Main>() + 1; (deferred target-layout query)
-    let size_main_call =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
-                callee: ExpressionHandle::default(),
-                receiver: ExpressionHandle::default(),
-                target: Identifier::generated("size_of"),
-                target_is_static: false,
-                lifetime_arguments: Box::new([]),
-                machine_arguments: Box::new([StaticMachineArgument {
-                    type_reference: Default::default(),
-                    path: Box::new([Identifier::generated("Main")]),
-                    application: None,
-                    const_literal: None,
-                    evidence_projection: None,
-                }]),
-                arguments: Default::default(),
-                evidence_arguments: Default::default(),
-                operational_acknowledgement: Default::default(),
-            })));
+    let size_main_call = layout_query(&mut syntax, "size_of", "Main", Default::default());
     let lit_one_b = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
