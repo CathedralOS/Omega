@@ -3216,3 +3216,224 @@ machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
         };
     }
 }
+
+public machine test_byte_literals_fields_and_sums_execute_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code: [u8; 8192];
+
+    // 1. Byte-sequence literal (11 bytes = 1 LE u64 word + 3 tail bytes),
+    //    ByteSequenceRead (1/4/8-byte LE), ByteSequenceWrite (1/4/8-byte LE),
+    //    and ByteSequenceStore (length word at offset 0 + payload at offset 8).
+    check_literal_read_write_and_store(@mutable code[..]);
+
+    // 2. Mixed-width signed/unsigned scalar record fields (i8 at +0, i16 at +2, i32 at +4, u64 at +8).
+    check_mixed_scalar_fields(@mutable code[..]);
+
+    // 3. Tagged sum (2-byte LE selector at offset 0) and ZeroSentinel sum (4-byte payload at offset 0)
+    //    establish + membership checks.
+    check_tagged_and_zero_sentinel_sums(@mutable code[..]);
+
+    // 4. Negative twins: immutable write, invalid widths, out-of-bounds tag, ZeroSentinel ordinal > 1, reg >= 32.
+    mutable tb: |tape|::Tape;
+    require_true(!|operations|::emit_store_byte_literal(@mutable tb, @mutable code[..], 32u8, "abc"));
+    require_true(!|operations|::emit_byte_sequence_read(@mutable tb, @mutable code[..], 16u8, 17u8, 2u8, 0u8));
+    require_true(!|operations|::emit_byte_sequence_write(@mutable tb, @mutable code[..], 16u8, 17u8, 18u8, 1u8, true));
+    require_true(!|operations|::emit_byte_sequence_write(@mutable tb, @mutable code[..], 16u8, 17u8, 18u8, 2u8, false));
+    require_true(!|operations|::emit_byte_sequence_store(@mutable tb, @mutable code[..], 32u8, 17u8, 18u8));
+    require_true(!|operations|::emit_structural_scalar_field_read(@mutable tb, @mutable code[..], 16u8, 0u64, 3u8, false, 0u8));
+    require_true(!|operations|::emit_structural_scalar_field_store(@mutable tb, @mutable code[..], 16u8, 0u64, 17u8, 3u8));
+    require_true(!|operations|::emit_sum_establish_tag(@mutable tb, @mutable code[..], 16u8, 8u64, |operations|::ALPHA_SUM_TAGGED, 6u64, 4u8, 1u64, 1u64));
+    require_true(!|operations|::emit_sum_establish_tag(@mutable tb, @mutable code[..], 16u8, 8u64, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 2u64, 2u64));
+    require_true(!|operations|::emit_sum_case_membership(@mutable tb, @mutable code[..], 16u8, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 2u64, 0u8));
+    require_true(!|operations|::emit_sum_case_membership(@mutable tb, @mutable code[..], 16u8, 9u8, 0u64, 1u8, 0u64, 0u8));
+
+    machine check_literal_read_write_and_store(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_lit_program(@mutable t, code_buf);
+        let len: u64 = t.length;
+        require_true(len <= code_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_lit_program(@mutable t, code_buf);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                let want: u64 = 33u64 +% 11u64 +% 1734700399u64 +% 90u64 +% 1u64;
+                require_true(r.ok && r.value == want);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+
+        machine emit_lit_program(
+            tp: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            |tape|::immediate(tp, out, 16u8, 0u64);
+            require_true(|operations|::emit_store_byte_literal(tp, out, 16u8, "0123omeg89!"));
+            |tape|::immediate(tp, out, 17u8, 10u64);
+            require_true(|operations|::emit_byte_sequence_read(tp, out, 16u8, 17u8, 1u8, 20u8));
+            |tape|::immediate(tp, out, 17u8, 4u64);
+            require_true(|operations|::emit_byte_sequence_read(tp, out, 16u8, 17u8, 4u8, 21u8));
+            |tape|::immediate(tp, out, 18u8, 64u64);
+            |tape|::immediate(tp, out, 19u8, 11u64);
+            require_true(|operations|::emit_byte_sequence_store(tp, out, 18u8, 16u8, 19u8));
+            |tape|::immediate(tp, out, 17u8, 0u64);
+            require_true(|operations|::emit_byte_sequence_read(tp, out, 18u8, 17u8, 8u8, 22u8));
+            |tape|::immediate(tp, out, 24u8, 72u64);
+            |tape|::immediate(tp, out, 25u8, 90u64);
+            require_true(|operations|::emit_byte_sequence_write(tp, out, 24u8, 17u8, 25u8, 1u8, false));
+            require_true(|operations|::emit_byte_sequence_read(tp, out, 24u8, 17u8, 1u8, 23u8));
+            |tape|::immediate(tp, out, 27u8, 128u64);
+            |tape|::immediate(tp, out, 28u8, 1234605616436508552u64);
+            require_true(|operations|::emit_byte_sequence_write(tp, out, 27u8, 17u8, 28u8, 8u8, false));
+            require_true(|operations|::emit_byte_sequence_read(tp, out, 27u8, 17u8, 8u8, 29u8));
+            |tape|::immediate(tp, out, 26u8, 0u64);
+            |tape|::pair(tp, out, |tape|::JEQ, 28u8, 29u8);
+            let eq_ok: u64 = |tape|::forward(tp, out);
+            |tape|::byte(tp, out, |tape|::JMP);
+            let eq_done: u64 = |tape|::forward(tp, out);
+            |tape|::resolve(tp, out, eq_ok);
+            |tape|::immediate(tp, out, 26u8, 1u64);
+            |tape|::resolve(tp, out, eq_done);
+            |tape|::pair(tp, out, |tape|::MOV, 0u8, 20u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 22u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 23u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 26u8);
+            |tape|::byte(tp, out, |tape|::HALT);
+            |tape|::byte(tp, out, 0u8);
+        }
+    }
+
+    machine check_mixed_scalar_fields(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_fields_prog(@mutable t, code_buf);
+        let len: u64 = t.length;
+        require_true(len <= code_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_fields_prog(@mutable t, code_buf);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                // (-5) + (-300) + (-70000) + 100000 = 29695.
+                require_true(r.ok && r.value == 29695u64);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+
+        machine emit_fields_prog(
+            tp: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            |tape|::immediate(tp, out, 16u8, 0u64);
+            require_true(|operations|::emit_zero_words(tp, out, 16u8, 16u64));
+            |tape|::immediate(tp, out, 17u8, 251u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tp, out, 16u8, 0u64, 17u8, 1u8));
+            |tape|::immediate(tp, out, 17u8, 65236u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tp, out, 16u8, 2u64, 17u8, 2u8));
+            |tape|::immediate(tp, out, 17u8, 4294897296u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tp, out, 16u8, 4u64, 17u8, 4u8));
+            |tape|::immediate(tp, out, 17u8, 100000u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tp, out, 16u8, 8u64, 17u8, 8u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tp, out, 16u8, 0u64, 1u8, true, 20u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tp, out, 16u8, 2u64, 2u8, true, 21u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tp, out, 16u8, 4u64, 4u8, true, 22u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tp, out, 16u8, 8u64, 8u8, false, 23u8));
+            |tape|::pair(tp, out, |tape|::MOV, 0u8, 20u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 22u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 23u8);
+            |tape|::byte(tp, out, |tape|::HALT);
+            |tape|::byte(tp, out, 0u8);
+        }
+    }
+
+    machine check_tagged_and_zero_sentinel_sums(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        emit_sum_prog(@mutable t, code_buf);
+        let len: u64 = t.length;
+        require_true(len <= code_buf.length);
+        t.length = 0u64;
+        t.writing = true;
+        emit_sum_prog(@mutable t, code_buf);
+        require_true(t.length == len);
+        match len <= code_buf.length {
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(code_buf, len, 0u64, 0u64, 0u8);
+                // Bitmask of 6 membership checks = 1 + 4 + 32 = 37.
+                require_true(r.ok && r.value == 37u64);
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+
+        machine emit_sum_prog(
+            tp: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            |tape|::immediate(tp, out, 0u8, 0u64);
+            |tape|::immediate(tp, out, 16u8, 0u64);
+            require_true(|operations|::emit_sum_establish_tag(tp, out, 16u8, 16u64, |operations|::ALPHA_SUM_TAGGED, 0u64, 2u8, 2u64, 300u64));
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_TAGGED, 0u64, 2u8, 300u64, 20u8));
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_TAGGED, 0u64, 2u8, 301u64, 20u8));
+            |tape|::immediate(tp, out, 21u8, 2u64);
+            |tape|::pair(tp, out, |tape|::MUL, 20u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+
+            |tape|::immediate(tp, out, 16u8, 32u64);
+            require_true(|operations|::emit_sum_establish_tag(tp, out, 16u8, 8u64, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 0u64, 0u64));
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 0u64, 20u8));
+            |tape|::immediate(tp, out, 21u8, 4u64);
+            |tape|::pair(tp, out, |tape|::MUL, 20u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 1u64, 20u8));
+            |tape|::immediate(tp, out, 21u8, 8u64);
+            |tape|::pair(tp, out, |tape|::MUL, 20u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+
+            require_true(|operations|::emit_sum_establish_tag(tp, out, 16u8, 8u64, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 1u64, 1u64));
+            |tape|::immediate(tp, out, 22u8, 42u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tp, out, 16u8, 0u64, 22u8, 4u8));
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 0u64, 20u8));
+            |tape|::immediate(tp, out, 21u8, 16u64);
+            |tape|::pair(tp, out, |tape|::MUL, 20u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+            require_true(|operations|::emit_sum_case_membership(tp, out, 16u8, |operations|::ALPHA_SUM_ZERO_SENTINEL, 0u64, 4u8, 1u64, 20u8));
+            |tape|::immediate(tp, out, 21u8, 32u64);
+            |tape|::pair(tp, out, |tape|::MUL, 20u8, 21u8);
+            |tape|::pair(tp, out, |tape|::ADD, 0u8, 20u8);
+
+            |tape|::byte(tp, out, |tape|::HALT);
+            |tape|::byte(tp, out, 0u8);
+        }
+    }
+}
