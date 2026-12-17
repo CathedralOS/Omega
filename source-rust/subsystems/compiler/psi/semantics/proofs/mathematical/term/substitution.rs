@@ -370,6 +370,7 @@ impl Remapping<'_> {
 enum Work {
     Enter { term: TermHandle, scope: u32 },
     Finish { term: TermHandle, scope: u32 },
+    FinishBinarySecondPreserved { term: TermHandle, scope: u32 },
 }
 
 const INITIAL_DAG_TABLE_SLOTS: usize = 256;
@@ -664,7 +665,13 @@ fn remap(
             return Ok(rebuild_binary_if_changed(arena, root, c0, c1)
                 .expect("binary root matched binary_children"));
         }
-        Some((first, second, second_scope, first_preserved))
+        Some((
+            first,
+            second,
+            second_scope,
+            first_preserved,
+            second_preserved,
+        ))
     } else {
         let root_slots = root_node.subterms();
         let root_count = root_slots.len();
@@ -723,22 +730,35 @@ fn remap(
 
     #[cfg(test)]
     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
-    pending[0] = Work::Finish { term: root, scope };
-    let mut pending_len = 1usize;
-    if let Some((first, second, second_scope, first_preserved)) = binary_root {
-        pending[1] = Work::Enter {
-            term: second,
-            scope: second_scope,
-        };
-        pending_len = 2;
-        if first_preserved {
-            values[0] = first;
-            values_len = 1;
+    let mut pending_len;
+    if let Some((first, second, second_scope, first_preserved, second_preserved)) = binary_root {
+        if second_preserved {
+            pending[0] = Work::FinishBinarySecondPreserved { term: root, scope };
+            pending[1] = Work::Enter { term: first, scope };
+            pending_len = 2;
         } else {
-            pending[2] = Work::Enter { term: first, scope };
-            pending_len = 3;
+            pending[0] = Work::Finish { term: root, scope };
+            pending[1] = Work::Enter {
+                term: second,
+                scope: second_scope,
+            };
+            pending_len = 2;
+            if first_preserved {
+                values[0] = first;
+                values_len = 1;
+            } else if arena.node(first).is_leaf() {
+                #[cfg(test)]
+                REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                values[0] = operation.leaf_small(arena, first, scope, &mut shifted_arg)?;
+                values_len = 1;
+            } else {
+                pending[2] = Work::Enter { term: first, scope };
+                pending_len = 3;
+            }
         }
     } else {
+        pending[0] = Work::Finish { term: root, scope };
+        pending_len = 1;
         let root_slots = arena.node(root).subterms();
         let root_count = root_slots.len();
         for i in (0..root_count).rev() {
@@ -816,10 +836,58 @@ fn remap(
                     values[values_len] = result;
                     values_len += 1;
                 } else if let Some((first, second, second_binders)) = binary_children(node) {
+                    let second_scope = operation.child_scope(scope, second_binders);
                     let first_preserved = operation.preserves(arena, first, scope);
-                    let needed_pending = if first_preserved { 2 } else { 3 };
+                    let second_preserved = operation.preserves(arena, second, second_scope);
+                    let first_leaf = !first_preserved && arena.node(first).is_leaf();
+                    let second_leaf = !second_preserved && arena.node(second).is_leaf();
+                    if (first_preserved || first_leaf) && (second_preserved || second_leaf) {
+                        if values_len >= SMALL_REMAP_VALUES_CAP {
+                            pending[pending_len] = work;
+                            pending_len += 1;
+                            return spill_remap_to_scratch(
+                                arena,
+                                operation,
+                                &pending[..pending_len],
+                                &values[..values_len],
+                                &seen[..seen_len],
+                                &shifted_arg,
+                            );
+                        }
+                        #[cfg(test)]
+                        REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                        let c0 = if first_preserved {
+                            first
+                        } else {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            operation.leaf_small(arena, first, scope, &mut shifted_arg)?
+                        };
+                        let c1 = if second_preserved {
+                            second
+                        } else {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            operation.leaf_small(arena, second, second_scope, &mut shifted_arg)?
+                        };
+                        let result = rebuild_binary_if_changed(arena, term, c0, c1)
+                            .expect("binary node matched binary_children");
+                        if seen_len < SMALL_REMAP_SEEN_CAP {
+                            seen[seen_len] = (term, scope, result);
+                            seen_len += 1;
+                        }
+                        values[values_len] = result;
+                        values_len += 1;
+                        continue;
+                    }
+                    let first_immediate = first_preserved || first_leaf;
+                    let needed_pending = if second_preserved || first_immediate {
+                        2
+                    } else {
+                        3
+                    };
                     if pending_len + needed_pending > SMALL_REMAP_WORK_CAP
-                        || (first_preserved && values_len >= SMALL_REMAP_VALUES_CAP)
+                        || (first_immediate && values_len >= SMALL_REMAP_VALUES_CAP)
                         || seen_len >= SMALL_REMAP_SEEN_CAP
                     {
                         pending[pending_len] = work;
@@ -835,19 +903,32 @@ fn remap(
                     }
                     #[cfg(test)]
                     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
-                    pending[pending_len] = Work::Finish { term, scope };
-                    pending_len += 1;
-                    pending[pending_len] = Work::Enter {
-                        term: second,
-                        scope: operation.child_scope(scope, second_binders),
-                    };
-                    pending_len += 1;
-                    if first_preserved {
-                        values[values_len] = first;
-                        values_len += 1;
-                    } else {
+                    if second_preserved {
+                        pending[pending_len] = Work::FinishBinarySecondPreserved { term, scope };
+                        pending_len += 1;
                         pending[pending_len] = Work::Enter { term: first, scope };
                         pending_len += 1;
+                    } else {
+                        pending[pending_len] = Work::Finish { term, scope };
+                        pending_len += 1;
+                        pending[pending_len] = Work::Enter {
+                            term: second,
+                            scope: second_scope,
+                        };
+                        pending_len += 1;
+                        if first_preserved {
+                            values[values_len] = first;
+                            values_len += 1;
+                        } else if first_leaf {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            values[values_len] =
+                                operation.leaf_small(arena, first, scope, &mut shifted_arg)?;
+                            values_len += 1;
+                        } else {
+                            pending[pending_len] = Work::Enter { term: first, scope };
+                            pending_len += 1;
+                        }
                     }
                 } else {
                     let slots = node.subterms();
@@ -970,6 +1051,61 @@ fn remap(
                 values[values_len] = result;
                 values_len += 1;
             }
+            Work::FinishBinarySecondPreserved { term, scope } => {
+                values_len -= 1;
+                let c0 = values[values_len];
+                let result = match *arena.node(term) {
+                    Term::Apply { function, argument } => {
+                        if c0 == function {
+                            term
+                        } else {
+                            arena.insert_apply(c0, argument)
+                        }
+                    }
+                    Term::Pi { domain, codomain } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_pi(c0, codomain)
+                        }
+                    }
+                    Term::Lambda { domain, body } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_lambda(c0, body)
+                        }
+                    }
+                    Term::Refl { ty, value } => {
+                        if c0 == ty {
+                            term
+                        } else {
+                            arena.insert_refl(c0, value)
+                        }
+                    }
+                    Term::Sigma { domain, codomain } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_sigma(c0, codomain)
+                        }
+                    }
+                    Term::Pair { first, second } => {
+                        if c0 == first {
+                            term
+                        } else {
+                            arena.insert_pair(c0, second)
+                        }
+                    }
+                    _ => unreachable!("FinishBinarySecondPreserved only covers binary nodes"),
+                };
+                if seen_len < SMALL_REMAP_SEEN_CAP {
+                    seen[seen_len] = (term, scope, result);
+                    seen_len += 1;
+                }
+                values[values_len] = result;
+                values_len += 1;
+            }
         }
     }
     debug_assert_eq!(values_len, 1);
@@ -1026,15 +1162,63 @@ fn remap_with_scratch_loop(
                         operation.leaf(arena, term, scope, &mut scratch.shifted_argument)?;
                     scratch.values.push(result);
                 } else if let Some((first, second, second_binders)) = binary_children(node) {
-                    scratch.pending.push(Work::Finish { term, scope });
-                    scratch.pending.push(Work::Enter {
-                        term: second,
-                        scope: operation.child_scope(scope, second_binders),
-                    });
-                    if operation.preserves(arena, first, scope) {
-                        scratch.values.push(first);
-                    } else {
+                    let second_scope = operation.child_scope(scope, second_binders);
+                    let first_preserved = operation.preserves(arena, first, scope);
+                    let second_preserved = operation.preserves(arena, second, second_scope);
+                    let first_leaf = !first_preserved && arena.node(first).is_leaf();
+                    let second_leaf = !second_preserved && arena.node(second).is_leaf();
+                    if (first_preserved || first_leaf) && (second_preserved || second_leaf) {
+                        let c0 = if first_preserved {
+                            first
+                        } else {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            operation.leaf(arena, first, scope, &mut scratch.shifted_argument)?
+                        };
+                        let c1 = if second_preserved {
+                            second
+                        } else {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            operation.leaf(
+                                arena,
+                                second,
+                                second_scope,
+                                &mut scratch.shifted_argument,
+                            )?
+                        };
+                        let result = rebuild_binary_if_changed(arena, term, c0, c1)
+                            .expect("binary node matched binary_children");
+                        scratch.put(term, scope, result);
+                        scratch.values.push(result);
+                        continue;
+                    }
+                    if second_preserved {
+                        scratch
+                            .pending
+                            .push(Work::FinishBinarySecondPreserved { term, scope });
                         scratch.pending.push(Work::Enter { term: first, scope });
+                    } else {
+                        scratch.pending.push(Work::Finish { term, scope });
+                        scratch.pending.push(Work::Enter {
+                            term: second,
+                            scope: second_scope,
+                        });
+                        if first_preserved {
+                            scratch.values.push(first);
+                        } else if first_leaf {
+                            #[cfg(test)]
+                            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                            let mapped = operation.leaf(
+                                arena,
+                                first,
+                                scope,
+                                &mut scratch.shifted_argument,
+                            )?;
+                            scratch.values.push(mapped);
+                        } else {
+                            scratch.pending.push(Work::Enter { term: first, scope });
+                        }
                     }
                 } else {
                     let slots = node.subterms();
@@ -1124,6 +1308,56 @@ fn remap_with_scratch_loop(
                             term
                         }
                     }
+                };
+                scratch.put(term, scope, result);
+                scratch.values.push(result);
+            }
+            Work::FinishBinarySecondPreserved { term, scope } => {
+                let c0 = scratch.values.pop().expect("first child result");
+                let result = match *arena.node(term) {
+                    Term::Apply { function, argument } => {
+                        if c0 == function {
+                            term
+                        } else {
+                            arena.insert_apply(c0, argument)
+                        }
+                    }
+                    Term::Pi { domain, codomain } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_pi(c0, codomain)
+                        }
+                    }
+                    Term::Lambda { domain, body } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_lambda(c0, body)
+                        }
+                    }
+                    Term::Refl { ty, value } => {
+                        if c0 == ty {
+                            term
+                        } else {
+                            arena.insert_refl(c0, value)
+                        }
+                    }
+                    Term::Sigma { domain, codomain } => {
+                        if c0 == domain {
+                            term
+                        } else {
+                            arena.insert_sigma(c0, codomain)
+                        }
+                    }
+                    Term::Pair { first, second } => {
+                        if c0 == first {
+                            term
+                        } else {
+                            arena.insert_pair(c0, second)
+                        }
+                    }
+                    _ => unreachable!("FinishBinarySecondPreserved only covers binary nodes"),
                 };
                 scratch.put(term, scope, result);
                 scratch.values.push(result);

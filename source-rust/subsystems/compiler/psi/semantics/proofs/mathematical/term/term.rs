@@ -760,6 +760,10 @@ struct TermInternTable {
     /// 1-based `arena_index` of an append-only interned `TermHandle` (gen 1).
     slots: Vec<[u32; 2]>,
     len: usize,
+    /// Slot positions dirtied since the last clear when sparse clearing beats
+    /// zeroing the whole table (`dirty_limit > 0`).
+    dirty: Vec<u32>,
+    dirty_limit: usize,
 }
 
 impl TermInternTable {
@@ -772,6 +776,17 @@ impl TermInternTable {
         Self {
             slots: vec![[0u32; 2]; cap],
             len: 0,
+            dirty: Vec::new(),
+            dirty_limit: 0,
+        }
+    }
+
+    #[inline]
+    fn record_dirty(&mut self, pos: usize) {
+        if self.dirty.len() < self.dirty_limit {
+            self.dirty.push(pos as u32);
+        } else if self.dirty_limit != 0 {
+            self.dirty_limit = 0;
         }
     }
 
@@ -839,6 +854,7 @@ impl TermInternTable {
             debug_assert!(self.slots[pos][0] == 0);
             self.slots[pos] = [intern_tag(hash), index];
             self.len += 1;
+            self.record_dirty(pos);
         } else {
             self.insert_unique_cold(hash, index, hash_of_index);
         }
@@ -862,6 +878,7 @@ impl TermInternTable {
             if self.slots[pos][0] == 0 {
                 self.slots[pos] = [tag, index];
                 self.len += 1;
+                self.record_dirty(pos);
                 return;
             }
             pos = (pos + 1) & mask;
@@ -890,6 +907,8 @@ impl TermInternTable {
             next[pos] = slot;
         }
         self.slots = next;
+        self.dirty.clear();
+        self.dirty_limit = 0;
     }
 
     #[inline]
@@ -897,11 +916,25 @@ impl TermInternTable {
         if self.slots.len() > 2048 {
             self.slots = Vec::new();
             self.len = 0;
+            self.dirty = Vec::new();
+            self.dirty_limit = 0;
             return;
         }
         if self.len != 0 {
-            self.slots.fill([0u32; 2]);
+            if self.dirty_limit != 0 {
+                for &pos in &self.dirty {
+                    self.slots[pos as usize] = [0u32; 2];
+                }
+            } else {
+                self.slots.fill([0u32; 2]);
+            }
             self.len = 0;
+            self.dirty.clear();
+            self.dirty_limit = if self.slots.len() > 128 {
+                self.slots.len() / 8
+            } else {
+                0
+            };
         }
     }
 
@@ -962,6 +995,10 @@ struct BinaryInternTable {
     /// `[first, second, kind_and_result]` where `first == 0` marks an empty slot.
     slots: Vec<[u32; 3]>,
     len: usize,
+    /// Slot positions dirtied since the last clear when sparse clearing beats
+    /// zeroing the whole table (`dirty_limit > 0`).
+    dirty: Vec<u32>,
+    dirty_limit: usize,
 }
 
 impl BinaryInternTable {
@@ -974,6 +1011,17 @@ impl BinaryInternTable {
         Self {
             slots: vec![[0u32; 3]; cap],
             len: 0,
+            dirty: Vec::new(),
+            dirty_limit: 0,
+        }
+    }
+
+    #[inline]
+    fn record_dirty(&mut self, pos: usize) {
+        if self.dirty.len() < self.dirty_limit {
+            self.dirty.push(pos as u32);
+        } else if self.dirty_limit != 0 {
+            self.dirty_limit = 0;
         }
     }
 
@@ -1047,6 +1095,7 @@ impl BinaryInternTable {
             debug_assert!(self.slots[pos][0] == 0);
             self.slots[pos] = pack_binary_slot(kind, first, second, result);
             self.len += 1;
+            self.record_dirty(pos);
         } else {
             self.insert_unique_cold_with_hash(hash, kind, first, second, result);
         }
@@ -1083,6 +1132,7 @@ impl BinaryInternTable {
             if self.slots[pos][0] == 0 {
                 self.slots[pos] = pack_binary_slot(kind, first, second, result);
                 self.len += 1;
+                self.record_dirty(pos);
                 return;
             }
             pos = (pos + 1) & mask;
@@ -1116,6 +1166,8 @@ impl BinaryInternTable {
             next[pos] = slot;
         }
         self.slots = next;
+        self.dirty.clear();
+        self.dirty_limit = 0;
     }
 
     #[inline]
@@ -1123,11 +1175,25 @@ impl BinaryInternTable {
         if self.slots.len() > 2048 {
             self.slots = Vec::new();
             self.len = 0;
+            self.dirty = Vec::new();
+            self.dirty_limit = 0;
             return;
         }
         if self.len != 0 {
-            self.slots.fill([0u32; 3]);
+            if self.dirty_limit != 0 {
+                for &pos in &self.dirty {
+                    self.slots[pos as usize] = [0u32; 3];
+                }
+            } else {
+                self.slots.fill([0u32; 3]);
+            }
             self.len = 0;
+            self.dirty.clear();
+            self.dirty_limit = if self.slots.len() > 128 {
+                self.slots.len() / 8
+            } else {
+                0
+            };
         }
     }
 

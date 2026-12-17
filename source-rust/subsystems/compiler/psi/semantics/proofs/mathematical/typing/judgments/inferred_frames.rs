@@ -109,10 +109,7 @@ pub(super) fn resume_inferred_frame<'a>(
         }
         Pending::LambdaBody { domain, prefix } => {
             context.bindings.truncate(prefix);
-            inferred = arena.insert(Term::Pi {
-                domain,
-                codomain: inferred,
-            });
+            inferred = arena.insert_pi(domain, inferred);
         }
         Pending::PairFirst { second } => {
             pending.push(Pending::PairSecond {
@@ -122,10 +119,7 @@ pub(super) fn resume_inferred_frame<'a>(
         }
         Pending::PairSecond { first_type } => {
             let codomain = shift(arena, inferred, 0, 1);
-            inferred = arena.insert(Term::Sigma {
-                domain: first_type,
-                codomain,
-            });
+            inferred = arena.insert_sigma(first_type, codomain);
         }
         Pending::ApplyFunction { function, argument } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
@@ -294,7 +288,7 @@ pub(super) fn resume_inferred_frame<'a>(
                     actual_type: head,
                 });
             };
-            let elimination = Box::new(IdentityElimination {
+            let elim = spines.push_elimination(IdentityElimination {
                 motive,
                 base,
                 endpoint,
@@ -302,31 +296,40 @@ pub(super) fn resume_inferred_frame<'a>(
                 ty,
                 fixed,
             });
-            pending.push(Pending::IdentityEndpoint {
-                elimination,
-                recorded,
-            });
+            pending.push(Pending::IdentityEndpoint { elim, recorded });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: endpoint,
                 expected: ty,
                 sort: None,
             }));
         }
-        Pending::IdentityMotiveDomain(frame) => {
+        Pending::IdentityMotiveDomain(frame_idx) => {
+            let frame = spines.identity_motives[frame_idx as usize];
             let shared_domain =
                 inferred_sort_handle(arena, context, frame.proof_domain, inferred, budget)?;
+            if frame.proof_domain == frame.expected_domain {
+                return super::compared::finish_identity_motive(
+                    arena,
+                    context,
+                    pending,
+                    spines.eliminations[frame.elim as usize],
+                    frame.motive_codomain,
+                    frame.prefix,
+                    budget,
+                );
+            }
             let query = comparison::Query::ordinary(
                 frame.proof_domain,
                 frame.expected_domain,
                 shared_domain,
             );
-            pending.push(Pending::Compared(Compared::IdentityMotive(frame)));
+            pending.push(Pending::Compared(Compared::IdentityMotive(frame_idx)));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
         }
         Pending::MotiveType {
             motive,
             scrutinee_type,
-            use_kind,
+            use_idx,
         } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
             let Term::Pi { domain, codomain } = *arena.node(head) else {
@@ -335,12 +338,17 @@ pub(super) fn resume_inferred_frame<'a>(
                     actual_type: head,
                 });
             };
+            if context.has_checked_environment() && domain == scrutinee_type {
+                return super::compared::finish_motive_match(
+                    arena, context, pending, spines, motive, domain, codomain, use_idx, budget,
+                );
+            }
             pending.push(Pending::MotiveDomain {
                 motive,
                 domain,
                 codomain,
                 scrutinee_type,
-                use_kind,
+                use_idx,
             });
             return Ok(StepOutcome::Next(Operation::Infer(domain)));
         }
@@ -349,16 +357,21 @@ pub(super) fn resume_inferred_frame<'a>(
             domain,
             codomain,
             scrutinee_type,
-            use_kind,
+            use_idx,
         } => {
             let shared_domain = inferred_sort_handle(arena, context, domain, inferred, budget)?;
+            if domain == scrutinee_type {
+                return super::compared::finish_motive_match(
+                    arena, context, pending, spines, motive, domain, codomain, use_idx, budget,
+                );
+            }
             let query = comparison::Query::ordinary(domain, scrutinee_type, shared_domain);
             pending.push(Pending::Compared(Compared::Motive {
                 motive,
                 domain,
                 codomain,
                 scrutinee_type,
-                use_kind,
+                use_idx,
             }));
             return Ok(StepOutcome::Next(Operation::Convert(query)));
         }
@@ -374,14 +387,15 @@ pub(super) fn resume_inferred_frame<'a>(
                     actual_type: head,
                 });
             };
+            let use_idx = spines.push_motive_use(MotiveUse::Box {
+                payload,
+                body,
+                scrutinee,
+            });
             pending.push(Pending::MotiveType {
                 motive,
                 scrutinee_type: head,
-                use_kind: Box::new(MotiveUse::Box {
-                    payload,
-                    body,
-                    scrutinee,
-                }),
+                use_idx,
             });
             return Ok(StepOutcome::Next(Operation::Infer(motive)));
         }
@@ -413,10 +427,7 @@ pub(super) fn resume_inferred_frame<'a>(
                 return Err(CoreError::SquashTargetNotStrict { proposition });
             }
             let codomain = shift(arena, proposition, 0, 1);
-            let function_type = arena.insert(Term::Pi {
-                domain: carrier,
-                codomain,
-            });
+            let function_type = arena.insert_pi(carrier, codomain);
             pending.push(Pending::ReturnType { ty: proposition });
             return Ok(StepOutcome::Next(Operation::Check {
                 term: function,
@@ -469,8 +480,7 @@ pub(super) fn resume_inferred_frame<'a>(
         Pending::EmptyTarget { ty, scrutinee } => {
             inferred_sort_is_strict(arena, context, ty, inferred, budget)?;
             let empty = arena.insert(Term::Empty);
-            let strict_zero =
-                arena.insert(Term::Sort(Sort::Strict(crate::term::Level::Constant(0))));
+            let strict_zero = arena.insert_strict_zero();
             pending.push(Pending::ReturnType { ty });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
                 term: scrutinee,

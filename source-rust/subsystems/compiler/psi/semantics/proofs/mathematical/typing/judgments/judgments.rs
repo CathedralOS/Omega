@@ -76,6 +76,9 @@ fn drive<'a>(
 pub(super) struct SpineBuffers {
     pub(super) args: Vec<TermHandle>,
     pub(super) prefixes: Vec<TermHandle>,
+    eliminations: Vec<IdentityElimination>,
+    motive_uses: Vec<MotiveUse>,
+    identity_motives: Vec<IdentityMotiveFrame>,
 }
 
 impl SpineBuffers {
@@ -83,12 +86,37 @@ impl SpineBuffers {
     pub(super) fn clear(&mut self) {
         self.args.clear();
         self.prefixes.clear();
+        self.eliminations.clear();
+        self.motive_uses.clear();
+        self.identity_motives.clear();
     }
 
     #[inline]
     pub(super) fn truncate(&mut self, len: usize) {
         self.args.truncate(len);
         self.prefixes.truncate(len);
+    }
+
+    #[inline]
+    fn push_elimination(&mut self, elimination: IdentityElimination) -> u32 {
+        let index = u32::try_from(self.eliminations.len()).expect("elimination stack overflow");
+        self.eliminations.push(elimination);
+        index
+    }
+
+    #[inline]
+    fn push_motive_use(&mut self, use_kind: MotiveUse) -> u32 {
+        let index = u32::try_from(self.motive_uses.len()).expect("motive use stack overflow");
+        self.motive_uses.push(use_kind);
+        index
+    }
+
+    #[inline]
+    fn push_identity_motive(&mut self, frame: IdentityMotiveFrame) -> u32 {
+        let index =
+            u32::try_from(self.identity_motives.len()).expect("identity motive stack overflow");
+        self.identity_motives.push(frame);
+        index
     }
 }
 
@@ -340,6 +368,11 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
 
     #[inline]
     fn clear(&mut self) {
+        if self.entries.capacity() > 512 || self.buckets.len() > 1024 {
+            self.entries = Vec::new();
+            self.buckets = Vec::new();
+            return;
+        }
         if !self.entries.is_empty() {
             self.entries.clear();
             if !self.buckets.is_empty() {
@@ -463,27 +496,74 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
     }
 }
 
+const MAX_DENSE_LOCAL_DELTA: usize = 8_192;
+const MAX_RETAINED_SCOPE_ZERO: usize = 4_096;
+
+#[derive(Clone, Copy)]
+struct ScopeZeroSlot {
+    stamp: u32,
+    generation: u32,
+    ty: TermHandle,
+}
+
+impl ScopeZeroSlot {
+    const EMPTY: Self = Self {
+        stamp: 0,
+        generation: 0,
+        ty: TermHandle::invalid(),
+    };
+}
+
+#[inline]
+fn dense_existing_terms(arena: &TermArena) -> usize {
+    let base = arena.base_len_u32() as usize;
+    let len = arena.len();
+    // For frozen-prefix delta arenas, the local suffix (`base + 1..=len`) holds
+    // the obligation's own terms; indexing it directly avoids hash probing on
+    // every local scope-0 inference while keeping the frozen prefix sparse.
+    if base > 0 && len.saturating_sub(base) <= MAX_DENSE_LOCAL_DELTA {
+        base
+    } else {
+        len
+    }
+}
+
 /// One drive keeps its signature, universe scope and initial bindings.
 /// Inference and comparison can both extend that context. Distinguish
 /// their actual local bindings even at the same depth.
-#[derive(Default)]
 pub(crate) struct InferredTypes {
     initial_bindings: usize,
     // A judgment may touch only one high-index term from a large local arena.
     // Index pre-existing terms by full handle and allocate dense slots only
-    // for the suffix created during this judgment. Handles are one-based.
+    // for the suffix created after `existing_terms`. Handles are one-based.
     existing_terms: usize,
     scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>,
     active_bindings: Vec<(TermHandle, InferenceScope)>,
     existing_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
-    scope_zero: Vec<Option<(u32, TermHandle)>>,
+    scope_zero: Vec<ScopeZeroSlot>,
+    scope_zero_stamp: u32,
     types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>,
+}
+
+impl Default for InferredTypes {
+    fn default() -> Self {
+        Self {
+            initial_bindings: 0,
+            existing_terms: 0,
+            scopes: FlatOpenMap::default(),
+            active_bindings: Vec::new(),
+            existing_scope_zero: FlatOpenMap::default(),
+            scope_zero: Vec::new(),
+            scope_zero_stamp: 1,
+            types: FlatOpenMap::default(),
+        }
+    }
 }
 
 impl InferredTypes {
     pub(crate) fn for_arena(arena: &TermArena) -> Self {
         Self {
-            existing_terms: arena.len(),
+            existing_terms: dense_existing_terms(arena),
             ..Self::default()
         }
     }
@@ -497,11 +577,22 @@ impl InferredTypes {
 
     pub(crate) fn reset_for_arena(&mut self, arena: &TermArena) {
         self.initial_bindings = 0;
-        self.existing_terms = arena.len();
+        let next_existing = dense_existing_terms(arena);
+        self.existing_terms = next_existing;
         self.scopes.clear();
         self.active_bindings.clear();
         self.existing_scope_zero.clear();
-        self.scope_zero.clear();
+        if self.scope_zero.capacity() > MAX_RETAINED_SCOPE_ZERO {
+            self.scope_zero = Vec::new();
+            self.scope_zero_stamp = 1;
+        } else if (arena.base_len_u32() == 0 && next_existing == arena.len())
+            || self.scope_zero_stamp == u32::MAX
+        {
+            self.scope_zero.clear();
+            self.scope_zero_stamp = 1;
+        } else {
+            self.scope_zero_stamp += 1;
+        }
         self.types.clear();
     }
 
@@ -537,7 +628,7 @@ impl InferredTypes {
     fn under_arena(arena: &TermArena, context: &Context) -> Self {
         Self {
             initial_bindings: context.len(),
-            existing_terms: arena.len(),
+            existing_terms: dense_existing_terms(arena),
             ..Self::default()
         }
     }
@@ -549,12 +640,9 @@ impl InferredTypes {
             if index <= self.existing_terms {
                 return self.existing_scope_zero.get(term);
             }
-            let (generation, ty) = self
-                .scope_zero
-                .get(index - self.existing_terms - 1)
-                .copied()
-                .flatten()?;
-            (generation == term.generation()).then_some(ty)
+            let entry = *self.scope_zero.get(index - self.existing_terms - 1)?;
+            (entry.stamp == self.scope_zero_stamp && entry.generation == term.generation())
+                .then_some(entry.ty)
         } else {
             self.types.get((scope, term))
         }
@@ -570,9 +658,13 @@ impl InferredTypes {
             }
             let slot = index - self.existing_terms - 1;
             if slot >= self.scope_zero.len() {
-                self.scope_zero.resize(slot + 1, None);
+                self.scope_zero.resize(slot + 1, ScopeZeroSlot::EMPTY);
             }
-            self.scope_zero[slot] = Some((term.generation(), ty));
+            self.scope_zero[slot] = ScopeZeroSlot {
+                stamp: self.scope_zero_stamp,
+                generation: term.generation(),
+                ty,
+            };
         } else {
             self.types.insert((scope, term), ty);
         }
@@ -809,6 +901,7 @@ enum IdentityUse {
     Reflexivity { value: TermHandle },
 }
 
+#[derive(Clone, Copy)]
 struct IdentityElimination {
     motive: TermHandle,
     base: TermHandle,
@@ -818,8 +911,9 @@ struct IdentityElimination {
     fixed: TermHandle,
 }
 
+#[derive(Clone, Copy)]
 enum MotiveUse {
-    Identity(IdentityElimination),
+    Identity(u32),
     Two {
         zero_branch: TermHandle,
         one_branch: TermHandle,
@@ -832,8 +926,9 @@ enum MotiveUse {
     },
 }
 
+#[derive(Clone, Copy)]
 struct IdentityMotiveFrame {
-    elimination: IdentityElimination,
+    elim: u32,
     proof_domain: TermHandle,
     motive_codomain: TermHandle,
     expected_domain: TermHandle,
@@ -860,16 +955,16 @@ struct CheckLambdaAnnotationFrame {
 
 enum Compared {
     Endpoint {
-        elimination: Box<IdentityElimination>,
+        elim: u32,
         recorded: TermHandle,
     },
-    IdentityMotive(Box<IdentityMotiveFrame>),
+    IdentityMotive(u32),
     Motive {
         motive: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: Box<MotiveUse>,
+        use_idx: u32,
     },
     Argument {
         domain: TermHandle,
@@ -915,10 +1010,10 @@ enum Pending<'a> {
         proof: TermHandle,
     },
     IdentityEndpoint {
-        elimination: Box<IdentityElimination>,
+        elim: u32,
         recorded: TermHandle,
     },
-    IdentityMotiveDomain(Box<IdentityMotiveFrame>),
+    IdentityMotiveDomain(u32),
     IdentityBase {
         motive: TermHandle,
         endpoint: TermHandle,
@@ -928,14 +1023,14 @@ enum Pending<'a> {
     MotiveType {
         motive: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: Box<MotiveUse>,
+        use_idx: u32,
     },
     MotiveDomain {
         motive: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         scrutinee_type: TermHandle,
-        use_kind: Box<MotiveUse>,
+        use_idx: u32,
     },
     CaseScrutinee {
         motive: TermHandle,
@@ -1179,4 +1274,37 @@ fn existing_terms_stay_sparse_across_inference_resets() {
     inferred.insert(scope, fresh, carrier);
     assert!(inferred.scope_zero.is_empty());
     assert_eq!(inferred.get(scope, fresh), Some(carrier));
+}
+
+#[test]
+fn frozen_prefix_local_terms_use_dense_stamped_scope_zero() {
+    let mut base_arena = TermArena::new();
+    let two = base_arena.insert_two();
+    let zero = base_arena.insert_two_zero();
+    let frozen = base_arena.seal_frozen_prefix();
+
+    let mut arena = TermArena::from_frozen_prefix(frozen);
+    let local_a = arena.insert_apply(two, zero);
+    let local_b = arena.insert_apply(local_a, zero);
+
+    let mut inferred = InferredTypes::default();
+    inferred.reset_for_arena(&arena);
+    let scope = InferenceScope(0);
+    inferred.insert(scope, local_a, two);
+    inferred.insert(scope, local_b, zero);
+    assert_eq!(inferred.get(scope, local_a), Some(two));
+    assert_eq!(inferred.get(scope, local_b), Some(zero));
+    assert!(inferred.existing_scope_zero.is_empty());
+    assert_eq!(inferred.scope_zero.len(), 2);
+
+    // Resetting against the same frozen prefix invalidates prior entries via
+    // stamp bump without shrinking or zeroing the dense buffer.
+    let prior_stamp = inferred.scope_zero_stamp;
+    inferred.reset_for_arena(&arena);
+    assert_eq!(inferred.scope_zero_stamp, prior_stamp + 1);
+    assert_eq!(inferred.get(scope, local_a), None);
+    assert_eq!(inferred.get(scope, local_b), None);
+    inferred.insert(scope, local_a, zero);
+    assert_eq!(inferred.get(scope, local_a), Some(zero));
+    assert_eq!(inferred.get(scope, local_b), None);
 }

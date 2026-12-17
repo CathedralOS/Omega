@@ -3,6 +3,148 @@
 use super::operations::StepOutcome;
 use super::*;
 
+pub(super) fn finish_identity_motive<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    elimination: IdentityElimination,
+    motive_codomain: TermHandle,
+    prefix: usize,
+    budget: &mut Budget,
+) -> Result<StepOutcome<'a>, CoreError> {
+    context.bindings.truncate(prefix);
+    let head = weak_head_normalize(arena, context.signature(), motive_codomain, budget)?;
+    match arena.node(head) {
+        Term::Sort(Sort::Type(_)) => {}
+        Term::Sort(Sort::Strict(_)) => {
+            return Err(CoreError::StrictIdentityMotiveCodomain {
+                codomain: motive_codomain,
+            });
+        }
+        _ => {
+            return Err(CoreError::IdentityMotiveCodomainNotAUniverse {
+                codomain: motive_codomain,
+            });
+        }
+    }
+    let refl = arena.insert_refl(elimination.ty, elimination.fixed);
+    let at_fixed = arena.insert_apply(elimination.motive, elimination.fixed);
+    let base_type = arena.insert_apply(at_fixed, refl);
+    pending.push(Pending::IdentityBase {
+        motive: elimination.motive,
+        endpoint: elimination.endpoint,
+        proof: elimination.proof,
+    });
+    Ok(StepOutcome::Next(Operation::CheckFormed {
+        term: elimination.base,
+        expected: base_type,
+        sort: None,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_motive_match<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    spines: &mut SpineBuffers,
+    motive: TermHandle,
+    domain: TermHandle,
+    codomain: TermHandle,
+    use_idx: u32,
+    budget: &mut Budget,
+) -> Result<StepOutcome<'a>, CoreError> {
+    let head = weak_head_normalize(arena, context.signature(), codomain, budget)?;
+    match spines.motive_uses[use_idx as usize] {
+        MotiveUse::Identity(elim) => {
+            let elimination = spines.eliminations[elim as usize];
+            let Term::Pi {
+                domain: proof_domain,
+                codomain: motive_codomain,
+            } = *arena.node(head)
+            else {
+                return Err(CoreError::IdentityMotiveCodomainNotAFunction { codomain });
+            };
+            let prefix = context.bindings.len();
+            context.bindings.push(domain);
+            let shifted_ty = shift(arena, elimination.ty, 0, 1);
+            let shifted_fixed = shift(arena, elimination.fixed, 0, 1);
+            let bound = arena.insert_variable(0);
+            let expected_domain = arena.insert(Term::Id {
+                ty: shifted_ty,
+                left: shifted_fixed,
+                right: bound,
+            });
+            if context.has_checked_environment() && proof_domain == expected_domain {
+                return finish_identity_motive(
+                    arena,
+                    context,
+                    pending,
+                    elimination,
+                    motive_codomain,
+                    prefix,
+                    budget,
+                );
+            }
+            let frame_idx = spines.push_identity_motive(IdentityMotiveFrame {
+                elim,
+                proof_domain,
+                motive_codomain,
+                expected_domain,
+                prefix,
+            });
+            pending.push(Pending::IdentityMotiveDomain(frame_idx));
+            Ok(StepOutcome::Next(Operation::Infer(proof_domain)))
+        }
+        MotiveUse::Two {
+            zero_branch,
+            one_branch,
+            scrutinee,
+        } => {
+            match arena.node(head) {
+                Term::Sort(Sort::Type(_)) => {}
+                Term::Sort(Sort::Strict(_)) => {
+                    return Err(CoreError::StrictCaseMotiveCodomain { codomain });
+                }
+                _ => {
+                    return Err(CoreError::CaseMotiveCodomainNotAUniverse { codomain });
+                }
+            }
+            let two = arena.insert_two();
+            let type_zero = arena.insert_type_zero();
+            pending.push(Pending::CaseScrutinee {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            });
+            Ok(StepOutcome::Next(Operation::CheckFormed {
+                term: scrutinee,
+                expected: two,
+                sort: Some(type_zero),
+            }))
+        }
+        MotiveUse::Box {
+            payload,
+            body,
+            scrutinee,
+        } => {
+            if !matches!(arena.node(head), Term::Sort(_)) {
+                return Err(CoreError::BoxMotiveCodomainNotAUniverse { codomain });
+            }
+            let body_type = box_body_type(arena, payload, motive);
+            pending.push(Pending::ReturnApplication {
+                function: motive,
+                argument: scrutinee,
+            });
+            Ok(StepOutcome::Next(Operation::Check {
+                term: body,
+                expected: body_type,
+            }))
+        }
+    }
+}
+
 pub(super) fn resume_compared<'a>(
     arena: &mut TermArena,
     context: &mut Context,
@@ -14,10 +156,8 @@ pub(super) fn resume_compared<'a>(
     budget: &mut Budget,
 ) -> Result<StepOutcome<'a>, CoreError> {
     match conclusion {
-        Compared::Endpoint {
-            elimination,
-            recorded,
-        } => {
+        Compared::Endpoint { elim, recorded } => {
+            let elimination = spines.eliminations[elim as usize];
             if !equal {
                 return Err(CoreError::TypeMismatch {
                     expected: recorded,
@@ -25,74 +165,45 @@ pub(super) fn resume_compared<'a>(
                 });
             }
 
-            let motive = elimination.motive;
-            let ty = elimination.ty;
+            let use_idx = spines.push_motive_use(MotiveUse::Identity(elim));
             pending.push(Pending::MotiveType {
-                motive,
-                scrutinee_type: ty,
-                use_kind: Box::new(MotiveUse::Identity(*elimination)),
+                motive: elimination.motive,
+                scrutinee_type: elimination.ty,
+                use_idx,
             });
-            Ok(StepOutcome::Next(Operation::Infer(motive)))
+            Ok(StepOutcome::Next(Operation::Infer(elimination.motive)))
         }
-        Compared::IdentityMotive(frame) => {
+        Compared::IdentityMotive(frame_idx) => {
             let IdentityMotiveFrame {
-                elimination,
+                elim,
                 proof_domain,
                 motive_codomain,
                 expected_domain,
                 prefix,
-            } = *frame;
+            } = spines.identity_motives[frame_idx as usize];
             if !equal {
                 return Err(CoreError::TypeMismatch {
                     expected: expected_domain,
                     actual: proof_domain,
                 });
             }
-
-            context.bindings.truncate(prefix);
-            let head = weak_head_normalize(arena, context.signature(), motive_codomain, budget)?;
-            match arena.node(head) {
-                Term::Sort(Sort::Type(_)) => {}
-                Term::Sort(Sort::Strict(_)) => {
-                    return Err(CoreError::StrictIdentityMotiveCodomain {
-                        codomain: motive_codomain,
-                    });
-                }
-                _ => {
-                    return Err(CoreError::IdentityMotiveCodomainNotAUniverse {
-                        codomain: motive_codomain,
-                    });
-                }
-            }
-            let refl = arena.insert(Term::Refl {
-                ty: elimination.ty,
-                value: elimination.fixed,
-            });
-            let at_fixed = arena.insert(Term::Apply {
-                function: elimination.motive,
-                argument: elimination.fixed,
-            });
-            let base_type = arena.insert(Term::Apply {
-                function: at_fixed,
-                argument: refl,
-            });
-            pending.push(Pending::IdentityBase {
-                motive: elimination.motive,
-                endpoint: elimination.endpoint,
-                proof: elimination.proof,
-            });
-            Ok(StepOutcome::Next(Operation::CheckFormed {
-                term: elimination.base,
-                expected: base_type,
-                sort: None,
-            }))
+            let elimination = spines.eliminations[elim as usize];
+            finish_identity_motive(
+                arena,
+                context,
+                pending,
+                elimination,
+                motive_codomain,
+                prefix,
+                budget,
+            )
         }
         Compared::Motive {
             motive,
             domain,
             codomain,
             scrutinee_type,
-            use_kind,
+            use_idx,
         } => {
             if !equal {
                 return Err(CoreError::TypeMismatch {
@@ -100,86 +211,9 @@ pub(super) fn resume_compared<'a>(
                     actual: domain,
                 });
             }
-
-            let head = weak_head_normalize(arena, context.signature(), codomain, budget)?;
-            match *use_kind {
-                MotiveUse::Identity(elimination) => {
-                    let Term::Pi {
-                        domain: proof_domain,
-                        codomain: motive_codomain,
-                    } = *arena.node(head)
-                    else {
-                        return Err(CoreError::IdentityMotiveCodomainNotAFunction { codomain });
-                    };
-                    let prefix = context.bindings.len();
-                    context.bindings.push(domain);
-                    let shifted_ty = shift(arena, elimination.ty, 0, 1);
-                    let shifted_fixed = shift(arena, elimination.fixed, 0, 1);
-                    let bound = arena.insert(Term::Variable(0));
-                    let expected_domain = arena.insert(Term::Id {
-                        ty: shifted_ty,
-                        left: shifted_fixed,
-                        right: bound,
-                    });
-                    pending.push(Pending::IdentityMotiveDomain(Box::new(
-                        IdentityMotiveFrame {
-                            elimination,
-                            proof_domain,
-                            motive_codomain,
-                            expected_domain,
-                            prefix,
-                        },
-                    )));
-                    Ok(StepOutcome::Next(Operation::Infer(proof_domain)))
-                }
-                MotiveUse::Two {
-                    zero_branch,
-                    one_branch,
-                    scrutinee,
-                } => {
-                    match arena.node(head) {
-                        Term::Sort(Sort::Type(_)) => {}
-                        Term::Sort(Sort::Strict(_)) => {
-                            return Err(CoreError::StrictCaseMotiveCodomain { codomain });
-                        }
-                        _ => {
-                            return Err(CoreError::CaseMotiveCodomainNotAUniverse { codomain });
-                        }
-                    }
-                    let two = arena.insert(Term::Two);
-                    let type_zero =
-                        arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(0))));
-                    pending.push(Pending::CaseScrutinee {
-                        motive,
-                        zero_branch,
-                        one_branch,
-                        scrutinee,
-                    });
-                    Ok(StepOutcome::Next(Operation::CheckFormed {
-                        term: scrutinee,
-                        expected: two,
-                        sort: Some(type_zero),
-                    }))
-                }
-                MotiveUse::Box {
-                    payload,
-                    body,
-                    scrutinee,
-                } => {
-                    if !matches!(arena.node(head), Term::Sort(_)) {
-                        return Err(CoreError::BoxMotiveCodomainNotAUniverse { codomain });
-                    }
-                    let body_type = box_body_type(arena, payload, motive);
-                    pending.push(Pending::ReturnApplication {
-                        function: motive,
-                        argument: scrutinee,
-                    });
-                    Ok(StepOutcome::Next(Operation::Check {
-                        term: body,
-                        expected: body_type,
-                    }))
-                }
-            }
+            finish_motive_match(
+                arena, context, pending, spines, motive, domain, codomain, use_idx, budget,
+            )
         }
         Compared::Argument {
             domain,
