@@ -1,3 +1,5 @@
+use {pm_review_document_and_report}/review_document_and_report.omg as rdr;
+use inspect_entrypoints.omg as ie;
 use rendering.omg as ren;
 use source_request.omg as sreq;
 use source_report.omg as srep;
@@ -791,4 +793,53 @@ public machine test_source_inspection_and_policy_rendering(
     assert_true(|pol|::render_invocations_line(@mutable bo_inv, @mutable bufs.out_buf[..], @lbl_inv[..], true, @invs[..], @absent_msg[..], @call_pool[..]) == |pol|::POLICY_RENDER_OK);
     let exp_inv: [u8; 58] = "    checked-invocations parameter 0, parameter 1.run, net\n";
     assert_true(bo_inv.writer.len == 58u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..58u64], @exp_inv[..]));
+}
+
+machine test_wired_review_document_and_report_entrypoints(
+    _bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    // 1. Report input consistency (positive + target mismatch + fresh/unavailable conflict).
+    mutable inp: |rdr|::ReportCheckInput = |rdr|::ReportCheckInput {
+        requested_target: 1u32,
+        has_accepted: true,
+        accepted_target: 1u32,
+        accepted_source_fp: 100u64,
+        has_fresh: true,
+        has_unavailable: false,
+        fresh_source_target: 1u32,
+        fresh_source_fp: 200u64,
+        changes_candidate_fp: 200u64,
+        has_changes_baseline_fp: true,
+        changes_baseline_fp: 100u64,
+        reviews_len: 3u64,
+        expected_occurrence_count: 3u64,
+        all_occurrences_consistent: true
+    };
+    assert_true(|ie|::validate_inspection_report_inputs(inp) == |rdr|::REPORT_OK);
+    inp.accepted_target = 2u32;
+    assert_true(|ie|::validate_inspection_report_inputs(inp) == |rdr|::ERR_ACCEPTED_TARGET_MISMATCH);
+    inp.accepted_target = 1u32;
+    inp.has_unavailable = true;
+    assert_true(|ie|::validate_inspection_report_inputs(inp) == |rdr|::ERR_FRESH_AND_UNAVAILABLE);
+    inp.has_unavailable = false;
+    inp.changes_baseline_fp = 101u64;
+    assert_true(|ie|::validate_inspection_report_inputs(inp) == |rdr|::ERR_FRESH_CONTEXT_MISMATCH);
+
+    // 2. Package name disambiguation (collision vs unique name).
+    let pkgs: [|rdr|::PackageSummary; 3] = [
+        |rdr|::PackageSummary { name_id: 10u64, identity_id: 1u64 },
+        |rdr|::PackageSummary { name_id: 10u64, identity_id: 2u64 },
+        |rdr|::PackageSummary { name_id: 20u64, identity_id: 3u64 }
+    ];
+    assert_true(|ie|::inspection_package_needs_disambiguation(@pkgs[..], 3u64, 10u64, 1u64));
+    assert_true(!|ie|::inspection_package_needs_disambiguation(@pkgs[..], 3u64, 20u64, 3u64));
+
+    // 3. Sorted review key check (sorted vs unsorted fail-closed).
+    let sorted_keys: [u64; 3] = [1u64, 5u64, 5u64];
+    let unsorted_keys: [u64; 3] = [5u64, 1u64, 9u64];
+    assert_true(|ie|::inspection_reviews_sorted_by_key(@sorted_keys[..], 3u64));
+    assert_true(!|ie|::inspection_reviews_sorted_by_key(@unsorted_keys[..], 3u64));
 }

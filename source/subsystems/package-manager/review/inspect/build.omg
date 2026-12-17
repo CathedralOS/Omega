@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use inspect_test.omg as itest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_review_inspect" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "review-document-and-report" }));
     _ = builder.tests.group::<|itest|::ReviewInspectTests::run, |itest|::with_review_inspect_bufs>();
 }
