@@ -398,8 +398,7 @@ public machine sorted_register_insert(
         terminates by write_index - insert_index
     {
         transition write_index > insert_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 table[write_index] = table[write_index - 1u64];
                 shift_right(table, insert_index, write_index - 1u64)
@@ -435,5 +434,471 @@ public machine validate_component_provider_slot(
     match !receiver_matches || slot_already_present {
         true -> STATE_ERR_COMPONENT_CONFLICT,
         false -> STATE_OK
+    }
+}
+
+// Stateful `TerminalProcessorStateEnvironment`, supply attachment, and
+// `TerminalEffectHandler` default abandonment/buffer-dispatch rules
+// (mirrors `embedding/boundary_effects/boundary_effects.rs:94-200`, `393-408`, `590-822`).
+
+public const PROCESSOR_REG_CAPACITY: u64 = 16u64;
+
+public const ABANDONED_SETTLED: u8 = 0u8;
+public const ABANDONED_OUTSTANDING: u8 = 1u8;
+
+public const HANDLER_BUFFER_DISPATCH_RESULT: u8 = 0u8;
+public const HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED: u8 = 1u8;
+public const HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED: u8 = 2u8;
+
+public data CpuFeatureQueryResult [copy] {
+    known: bool;
+    supported: bool;
+}
+
+public data PortInputLookup [copy] {
+    found: bool;
+    value: u8;
+}
+
+public data ProcessorStateEnvironment [copy] {
+    target: u8;
+    has_cpu_features: bool;
+    cpu_feature_mask: u64;
+    system_registers: [SortedRegisterEntry; 16];
+    system_register_count: u64;
+    has_descriptor_tables: bool;
+    descriptor_tables: DescriptorTableState;
+    has_msrs: bool;
+    model_specific_registers: [SortedRegisterEntry; 16];
+    msr_count: u64;
+    has_port_inputs: bool;
+    port_inputs: [SortedRegisterEntry; 16];
+    port_input_count: u64;
+    interrupt_control: bool;
+}
+
+public machine processor_state_x86_64(
+) -> ProcessorStateEnvironment
+    ensures result.system_register_count == 0u64
+    ensures result.msr_count == 0u64
+    ensures result.port_input_count == 0u64
+    reaches none
+{
+    mutable env: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
+    env.target = TARGET_X86_64;
+    env
+}
+
+public machine processor_state_aarch64(
+) -> ProcessorStateEnvironment
+    ensures result.system_register_count == 0u64
+    ensures result.msr_count == 0u64
+    ensures result.port_input_count == 0u64
+    reaches none
+{
+    mutable env: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
+    env.target = TARGET_AARCH64;
+    env
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_cpu_features`.
+public machine processor_state_with_cpu_features(
+    env: @mutable ProcessorStateEnvironment,
+    feature_target: u8,
+    feature_mask: u64
+) -> u8
+    reaches none
+{
+    match env.target == feature_target {
+        false -> STATE_ERR_TARGET_MISMATCH,
+        true -> {
+            env.has_cpu_features = true;
+            env.cpu_feature_mask = feature_mask;
+            STATE_OK
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::runtime_cpu_supports`.
+public machine processor_state_runtime_cpu_supports(
+    env: @ProcessorStateEnvironment,
+    feature_target: u8,
+    feature_bit: u64
+) -> CpuFeatureQueryResult
+    reaches none
+{
+    match env.target == feature_target && env.has_cpu_features {
+        false -> CpuFeatureQueryResult { known: false, supported: false },
+        true -> CpuFeatureQueryResult {
+                known: true,
+                supported: (env.cpu_feature_mask & feature_bit) != 0u64
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::cpu_supports` combined with `TargetCpuFeaturePolicies`.
+public machine processor_state_cpu_supports(
+    env: @ProcessorStateEnvironment,
+    policy_guaranteed_mask: u64,
+    policy_disabled_mask: u64,
+    feature_target: u8,
+    feature_bit: u64
+) -> CpuFeatureQueryResult
+    reaches none
+{
+    match env.target == feature_target {
+        false -> CpuFeatureQueryResult { known: false, supported: false },
+        true ->
+            match (policy_disabled_mask & feature_bit) != 0u64 {
+                true -> CpuFeatureQueryResult { known: true, supported: false },
+                false ->
+                    match (policy_guaranteed_mask & feature_bit) != 0u64 {
+                        true -> CpuFeatureQueryResult { known: true, supported: true },
+                        false ->
+                            match env.has_cpu_features {
+                                false -> CpuFeatureQueryResult { known: false, supported: false },
+                                true -> CpuFeatureQueryResult {
+                                        known: true,
+                                        supported: (env.cpu_feature_mask & feature_bit) != 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_system_register`.
+public machine processor_state_with_system_register(
+    env: @mutable ProcessorStateEnvironment,
+    register_key: u32,
+    register_target: u8,
+    is_rflags: bool,
+    value: u64
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_processor_system_register_install(env.target, register_target, is_rflags);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match env.system_register_count <= PROCESSOR_REG_CAPACITY {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(
+                        @mutable env.system_registers[..],
+                        env.system_register_count,
+                        register_key,
+                        value
+                    );
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            env.system_register_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_descriptor_tables`.
+public machine processor_state_with_descriptor_tables(
+    env: @mutable ProcessorStateEnvironment,
+    state: DescriptorTableState
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false -> {
+            env.has_descriptor_tables = true;
+            env.descriptor_tables = state;
+            STATE_OK
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_model_specific_register`.
+public machine processor_state_with_model_specific_register(
+    env: @mutable ProcessorStateEnvironment,
+    index: u32,
+    value: u64
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match env.msr_count <= PROCESSOR_REG_CAPACITY {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(@mutable env.model_specific_registers[..], env.msr_count, index, value);
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            env.has_msrs = true;
+                            env.msr_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_port_input`.
+public machine processor_state_with_port_input(
+    env: @mutable ProcessorStateEnvironment,
+    port: u16,
+    value: u8
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false ->
+            match env.port_input_count <= PROCESSOR_REG_CAPACITY {
+                false -> STATE_ERR_TABLE_FULL,
+                true -> {
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(
+                        @mutable env.port_inputs[..],
+                        env.port_input_count,
+                        port as u32,
+                        value as u64
+                    );
+                    match inserted.status != STATE_OK {
+                        true -> inserted.status,
+                        false -> {
+                            env.has_port_inputs = true;
+                            env.port_input_count = inserted.new_length;
+                            STATE_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::with_interrupt_control`.
+public machine processor_state_with_interrupt_control(
+    env: @mutable ProcessorStateEnvironment
+) -> u8
+    reaches none
+{
+    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    match guard != STATE_OK {
+        true -> guard,
+        false -> {
+            env.interrupt_control = true;
+            STATE_OK
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::{system_register, model_specific_register, read_port_input}`.
+public machine processor_state_system_register(
+    env: @ProcessorStateEnvironment,
+    register_key: u32
+) -> SortedRegisterLookup
+    reaches none
+{
+    match env.system_register_count <= PROCESSOR_REG_CAPACITY {
+        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
+        true -> sorted_register_get(@env.system_registers[..], env.system_register_count, register_key)
+    }
+}
+
+public machine processor_state_model_specific_register(
+    env: @ProcessorStateEnvironment,
+    index: u32
+) -> SortedRegisterLookup
+    reaches none
+{
+    match env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+        false -> SortedRegisterLookup { found: false, register_value: 0u64 },
+        true -> sorted_register_get(@env.model_specific_registers[..], env.msr_count, index)
+    }
+}
+
+public machine processor_state_read_port_input(
+    env: @ProcessorStateEnvironment,
+    port: u16
+) -> PortInputLookup
+    reaches none
+{
+    match env.has_port_inputs && env.port_input_count <= PROCESSOR_REG_CAPACITY {
+        false -> PortInputLookup { found: false, value: 0u8 },
+        true -> {
+            let hit: SortedRegisterLookup = sorted_register_get(@env.port_inputs[..], env.port_input_count, port as u32);
+            match hit.found {
+                false -> PortInputLookup { found: false, value: 0u8 },
+                true -> PortInputLookup { found: true, value: (hit.register_value & 255u64) as u8 }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::supports_*` predicates.
+public machine processor_state_supports_system_read(
+    env: @ProcessorStateEnvironment,
+    register_key: u32
+) -> bool
+    reaches none
+{
+    processor_state_system_register(env, register_key).found
+}
+
+public machine processor_state_supports_system_write(
+    env: @ProcessorStateEnvironment,
+    register_key: u32,
+    has_write_intrinsic: bool
+) -> bool
+    reaches none
+{
+    has_write_intrinsic && processor_state_system_register(env, register_key).found
+}
+
+public machine processor_state_supports_descriptor_tables(
+    env: @ProcessorStateEnvironment
+) -> bool
+    reaches none
+{
+    env.has_descriptor_tables
+}
+
+public machine processor_state_supports_msrs(
+    env: @ProcessorStateEnvironment
+) -> bool
+    reaches none
+{
+    env.has_msrs
+}
+
+public machine processor_state_supports_port_read(
+    env: @ProcessorStateEnvironment
+) -> bool
+    reaches none
+{
+    env.has_port_inputs
+}
+
+public machine processor_state_supports_interrupt_control(
+    env: @ProcessorStateEnvironment
+) -> bool
+    reaches none
+{
+    env.interrupt_control
+}
+
+// In-place update for an existing sorted register key (never inserts unseeded keys).
+machine sorted_register_update_existing(
+    entries: @mutable [SortedRegisterEntry],
+    active_length: u64,
+    target_key: u32,
+    new_value: u64
+) -> bool
+    requires active_length <= entries.length
+    reaches none
+{
+    let pos: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
+    match pos < active_length && entries[pos].register_key == target_key {
+        false -> false,
+        true -> {
+            entries[pos].register_value = new_value;
+            true
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::write_system_register`:
+// requires write intrinsic + seeded register, and clears `cpu_features` on CR0/CR4 writes.
+public machine processor_state_write_system_register(
+    env: @mutable ProcessorStateEnvironment,
+    register_key: u32,
+    has_write_intrinsic: bool,
+    invalidates_cpu_features_cr0_or_cr4: bool,
+    value: u64
+) -> bool
+    reaches none
+{
+    match has_write_intrinsic && env.system_register_count <= PROCESSOR_REG_CAPACITY {
+        false -> false,
+        true -> {
+            let updated: bool = sorted_register_update_existing(@mutable env.system_registers[..], env.system_register_count, register_key, value);
+            match updated {
+                false -> false,
+                true -> {
+                    match invalidates_cpu_features_cr0_or_cr4 {
+                        true -> {
+                            env.has_cpu_features = false;
+                            env.cpu_feature_mask = 0u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `TerminalProcessorStateEnvironment::write_model_specific_register`.
+public machine processor_state_write_model_specific_register(
+    env: @mutable ProcessorStateEnvironment,
+    index: u32,
+    value: u64
+) -> bool
+    reaches none
+{
+    match env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+        false -> false,
+        true -> sorted_register_update_existing(@mutable env.model_specific_registers[..], env.msr_count, index, value)
+    }
+}
+
+// Mirrors `TerminalRuntimeSupplies::with_processor_state` (`boundary_effects.rs:393-408`).
+public machine validate_with_processor_state_supply(
+    has_target_machines: bool,
+    target_matches_environment: bool
+) -> u8
+    reaches none
+{
+    match has_target_machines && target_matches_environment {
+        true -> STATE_OK,
+        false -> STATE_ERR_TARGET_MISMATCH
+    }
+}
+
+// Mirrors `TerminalEffectHandler::settle_abandoned_effect` default (`boundary_effects.rs:104-115`).
+public machine classify_default_abandoned_effect(
+    effect_ready: bool,
+    host_computation_done: bool
+) -> u8
+    reaches none
+{
+    match effect_ready && host_computation_done {
+        true -> ABANDONED_SETTLED,
+        false -> ABANDONED_OUTSTANDING
+    }
+}
+
+// Mirrors `TerminalEffectHandler::handle_effect_with_{buffers,byte_buffers}` defaults (`boundary_effects.rs:174-199`).
+public machine classify_default_handler_buffers(
+    storage_buffer_count: u64,
+    byte_buffer_count: u64
+) -> u8
+    reaches none
+{
+    match storage_buffer_count > 0u64 {
+        true -> HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED,
+        false ->
+            match byte_buffer_count > 0u64 {
+                true -> HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED,
+                false -> HANDLER_BUFFER_DISPATCH_RESULT
+            }
     }
 }

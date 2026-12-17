@@ -2072,3 +2072,95 @@ public machine test_byte_buffers_argument_lanes_loans_and_owner_home_search()
     let parsed_bad: |bb|::StructuralFieldFrameParse = |bb|::parse_structural_field_binding_frame(@segs_case_field[..], 2u64);
     require_true(!parsed_bad.ok);
 }
+
+public machine test_processor_state_environment_cpu_features_msrs_ports_and_defaults()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `processor_state_resolves_runtime_cpu_features_from_its_supplied_set` (`boundary_effects.rs:860`).
+    let avx_bit: u64 = 1u64;
+    let avx2_bit: u64 = 2u64;
+    let avx512f_bit: u64 = 4u64;
+    let avx512bw_bit: u64 = 8u64;
+    let policy_guaranteed: u64 = 16u64;
+    let policy_disabled: u64 = avx512f_bit;
+    let observed_mask: u64 = avx_bit | avx2_bit;
+    let cr4_key: u32 = 4u32;
+
+    mutable state: |pss|::ProcessorStateEnvironment = |pss|::processor_state_x86_64();
+    let q_unseeded: |pss|::CpuFeatureQueryResult = |pss|::processor_state_cpu_supports(
+        @state,
+        policy_guaranteed,
+        policy_disabled,
+        |pss|::TARGET_X86_64,
+        avx_bit
+    );
+    require_true(!q_unseeded.known);
+
+    require_true(|pss|::processor_state_with_cpu_features(@mutable state, |pss|::TARGET_X86_64, observed_mask) == |pss|::STATE_OK);
+    require_true(|pss|::processor_state_with_system_register(@mutable state, cr4_key, |pss|::TARGET_X86_64, false, 0u64) == |pss|::STATE_OK);
+    require_true(|pss|::processor_state_supports_system_read(@state, cr4_key));
+    require_true(|pss|::processor_state_supports_system_write(@state, cr4_key, true));
+    require_true(!|pss|::processor_state_supports_system_write(@state, cr4_key, false));
+
+    let q_avx: |pss|::CpuFeatureQueryResult = |pss|::processor_state_cpu_supports(@state, policy_guaranteed, policy_disabled, |pss|::TARGET_X86_64, avx_bit);
+    require_true(q_avx.known && q_avx.supported);
+    let q_bw: |pss|::CpuFeatureQueryResult = |pss|::processor_state_cpu_supports(@state, policy_guaranteed, policy_disabled, |pss|::TARGET_X86_64, avx512bw_bit);
+    require_true(q_bw.known && !q_bw.supported);
+    let q_dis: |pss|::CpuFeatureQueryResult = |pss|::processor_state_cpu_supports(@state, policy_guaranteed, policy_disabled, |pss|::TARGET_X86_64, avx512f_bit);
+    require_true(q_dis.known && !q_dis.supported);
+    let q_rt: |pss|::CpuFeatureQueryResult = |pss|::processor_state_runtime_cpu_supports(@state, |pss|::TARGET_X86_64, avx2_bit);
+    require_true(q_rt.known && q_rt.supported);
+
+    // Writing CR4 updates the register and clears cached runtime CPU features.
+    require_true(|pss|::processor_state_write_system_register(@mutable state, cr4_key, true, true, 1u64));
+    let cr4_after: |pss|::SortedRegisterLookup = |pss|::processor_state_system_register(@state, cr4_key);
+    require_true(cr4_after.found && cr4_after.register_value == 1u64);
+    require_true(!|pss|::processor_state_cpu_supports(@state, policy_guaranteed, policy_disabled, |pss|::TARGET_X86_64, avx_bit).known);
+    // Unseeded register write fails.
+    require_true(!|pss|::processor_state_write_system_register(@mutable state, 99u32, true, false, 7u64));
+
+    // AArch64 rejects x86_64 CPU features and x86-only port inputs.
+    mutable arm_state: |pss|::ProcessorStateEnvironment = |pss|::processor_state_aarch64();
+    require_true(|pss|::processor_state_with_cpu_features(@mutable arm_state, |pss|::TARGET_X86_64, observed_mask) == |pss|::STATE_ERR_TARGET_MISMATCH);
+    require_true(|pss|::processor_state_with_port_input(@mutable arm_state, 1016u16, 0u8) == |pss|::STATE_ERR_REQUIRES_X86_64);
+    require_true(|pss|::processor_state_with_interrupt_control(@mutable arm_state) == |pss|::STATE_ERR_REQUIRES_X86_64);
+
+    // 2. Mirrors `processor_state_maintains_sorted_msrs_and_ports` (`boundary_effects.rs:894`).
+    let efer_msr: u32 = 3221225600u32; // 0xC000_0080
+    let apic_msr: u32 = 27u32; // 0x1B
+    let com1_port: u16 = 1016u16; // 0x3F8
+    require_true(|pss|::processor_state_with_model_specific_register(@mutable state, efer_msr, 1u64) == |pss|::STATE_OK);
+    require_true(|pss|::processor_state_with_model_specific_register(@mutable state, apic_msr, 2u64) == |pss|::STATE_OK);
+    require_true(|pss|::processor_state_with_port_input(@mutable state, com1_port, 65u8) == |pss|::STATE_OK);
+    require_true(|pss|::processor_state_with_interrupt_control(@mutable state) == |pss|::STATE_OK);
+    let dt: |pss|::DescriptorTableState = zero_value::<|pss|::DescriptorTableState>();
+    require_true(|pss|::processor_state_with_descriptor_tables(@mutable state, dt) == |pss|::STATE_OK);
+
+    require_true(|pss|::processor_state_supports_msrs(@state));
+    require_true(|pss|::processor_state_supports_port_read(@state));
+    require_true(|pss|::processor_state_supports_interrupt_control(@state));
+    require_true(|pss|::processor_state_supports_descriptor_tables(@state));
+
+    let m_apic: |pss|::SortedRegisterLookup = |pss|::processor_state_model_specific_register(@state, apic_msr);
+    let m_efer: |pss|::SortedRegisterLookup = |pss|::processor_state_model_specific_register(@state, efer_msr);
+    require_true(m_apic.found && m_apic.register_value == 2u64);
+    require_true(m_efer.found && m_efer.register_value == 1u64);
+    require_true(|pss|::processor_state_write_model_specific_register(@mutable state, apic_msr, 153u64));
+    require_true(!|pss|::processor_state_write_model_specific_register(@mutable state, 999u32, 1u64));
+    let m_apic_after: |pss|::SortedRegisterLookup = |pss|::processor_state_model_specific_register(@state, apic_msr);
+    require_true(m_apic_after.found && m_apic_after.register_value == 153u64);
+    let p_com1: |pss|::PortInputLookup = |pss|::processor_state_read_port_input(@state, com1_port);
+    require_true(p_com1.found && p_com1.value == 65u8);
+
+    // 3. `with_processor_state` supply check and default handler abandonment/buffer rules.
+    require_true(|pss|::validate_with_processor_state_supply(true, true) == |pss|::STATE_OK);
+    require_true(|pss|::validate_with_processor_state_supply(false, true) == |pss|::STATE_ERR_TARGET_MISMATCH);
+    require_true(|pss|::validate_with_processor_state_supply(true, false) == |pss|::STATE_ERR_TARGET_MISMATCH);
+
+    require_true(|pss|::classify_default_abandoned_effect(true, true) == |pss|::ABANDONED_SETTLED);
+    require_true(|pss|::classify_default_abandoned_effect(true, false) == |pss|::ABANDONED_OUTSTANDING);
+    require_true(|pss|::classify_default_handler_buffers(0u64, 0u64) == |pss|::HANDLER_BUFFER_DISPATCH_RESULT);
+    require_true(|pss|::classify_default_handler_buffers(1u64, 0u64) == |pss|::HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED);
+    require_true(|pss|::classify_default_handler_buffers(0u64, 2u64) == |pss|::HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED);
+}
