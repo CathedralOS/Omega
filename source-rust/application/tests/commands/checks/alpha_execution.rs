@@ -134,6 +134,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
         ),
         ("alpha-byte-and-view-fields", BYTE_AND_VIEW_FIELDS, false),
         ("alpha-wide-arguments", WIDE_ARGUMENTS, false),
+        ("alpha-indirect-calls", INDIRECT_CALLS, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -1057,5 +1058,109 @@ machine test_table() crashes? Trap {
 machine main() crashes? Trap {
     test_lexer();
     test_table();
+}
+"#;
+
+const INDIRECT_CALLS: &str = r#"
+data BinOp = machine(left: u64, right: u64) -> u64 reaches none;
+data UnaryOp = machine(value: u64) -> u64 reaches none;
+data WideOp = machine(
+    a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64
+) -> u64 reaches none;
+
+data Counter {
+    total: u64;
+    steps: u64;
+}
+
+data WideResult {
+    lo: u64;
+    mid: u64;
+    hi: u64;
+}
+
+data MutStep = machine(counter: @mutable Counter, delta: u64) -> WideResult reaches none;
+
+data DispatchBox {
+    op: BinOp;
+    bias: u64;
+}
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine add_pair(left: u64, right: u64) -> u64 { left +% right }
+machine mul_pair(left: u64, right: u64) -> u64 { left *% right }
+machine sub_pair(left: u64, right: u64) -> u64 { left -% right }
+
+machine inc_one(value: u64) -> u64 { value +% 1 }
+machine double_val(value: u64) -> u64 { value *% 2 }
+machine add_ten(value: u64) -> u64 { value +% 10 }
+
+machine sum_nine(
+    a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64
+) -> u64 {
+    a +% b +% c +% d +% e +% f +% g +% h +% i
+}
+
+machine apply_bin(op: BinOp, a: u64, b: u64) -> u64 {
+    op(a, b)
+}
+
+machine apply_wide(op: WideOp, base: u64) -> u64 {
+    op(base, base +% 1, base +% 2, base +% 3, base +% 4, base +% 5, base +% 6, base +% 7, base +% 8)
+}
+
+machine bump_and_pack(counter: @mutable Counter, delta: u64) -> WideResult {
+    counter.total = counter.total +% delta;
+    counter.steps = counter.steps +% 1;
+    WideResult {
+        lo: counter.total,
+        mid: counter.steps,
+        hi: counter.total *% 10 +% counter.steps
+    }
+}
+
+machine select_unary(idx: u64) -> UnaryOp {
+    match idx {
+        0 -> inc_one,
+        1 -> double_val,
+        _ -> add_ten
+    }
+}
+
+machine main() crashes? Trap {
+    let f1: BinOp = add_pair;
+    let f2: BinOp = mul_pair;
+    expect(apply_bin(f1, 20, 22) == 42);
+    expect(apply_bin(f2, 6, 7) == 42);
+
+    let chosen: BinOp = match apply_bin(f1, 1, 2) == 3 {
+        true -> sub_pair,
+        false -> add_pair
+    };
+    let box_val: DispatchBox = DispatchBox { op: chosen, bias: 5 };
+    let box_fn: BinOp = box_val.op;
+    expect(box_fn(50, 8) +% box_val.bias == 47);
+
+    let u0: UnaryOp = select_unary(0);
+    let u1: UnaryOp = select_unary(1);
+    let u2: UnaryOp = select_unary(2);
+    expect(u0(9) == 10);
+    expect(u1(9) == 18);
+    expect(u2(9) == 19);
+
+    let wide_fn: WideOp = sum_nine;
+    expect(apply_wide(wide_fn, 1) == 45);
+
+    mutable counter: Counter = Counter { total: 100, steps: 2 };
+    let step: MutStep = bump_and_pack;
+    let packed: WideResult = step(@mutable counter, 25);
+    expect(counter.total == 125 && counter.steps == 3);
+    expect(packed.lo == 125 && packed.mid == 3 && packed.hi == 1253);
 }
 "#;

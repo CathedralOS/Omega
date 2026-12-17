@@ -16,7 +16,7 @@ use semantic_vocabulary::{BlockId, MachineId, ValueId};
 use Register::Fixed;
 pub(crate) use binding::bind;
 pub(crate) use encoding::Tape;
-pub(crate) use selection::{SelectedFunction, select};
+pub(crate) use selection::{SelectedFunction, select_with_descriptors};
 
 // R0 carries scalar results. The seed's hidden return stack descends from
 // 0x10000000, so our activation records grow upwards from the same boundary.
@@ -38,6 +38,8 @@ pub(crate) enum Label {
     Function(MachineId),
     Block(MachineId, BlockId),
     Local(MachineId, usize),
+    IndirectDispatch,
+    IndirectDispatchNode(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,4 +92,55 @@ impl Tape {
         ])?;
         Ok(tape)
     }
+}
+
+/// Emit a closed-world binary-search dispatch stub for indirect Alpha calls.
+/// The caller places the target `MachineId` in `AUXILIARY` (`R5`) and reaches
+/// `Label::IndirectDispatch` via `CALL`, leaving its return address on the
+/// hardware stack so the dispatched callee returns directly to the call site.
+/// Only `SCRATCH` (`R3`) is clobbered; `R0`, `R1`, `R2`, `R16..R23`, and
+/// `R24..R31` remain untouched.
+pub(crate) fn indirect_dispatch_code(targets: &[MachineId]) -> Vec<Instruction> {
+    fn emit_subtree(targets: &[MachineId], next_node: &mut usize, out: &mut Vec<Instruction>) {
+        if targets.is_empty() {
+            out.push(Instruction::Trap);
+            return;
+        }
+        if targets.len() == 1 {
+            out.extend([
+                Instruction::Imm(selection::SCRATCH, targets[0].get()),
+                Instruction::JumpEqual(
+                    selection::AUXILIARY,
+                    selection::SCRATCH,
+                    Label::Function(targets[0]),
+                ),
+                Instruction::Trap,
+            ]);
+            return;
+        }
+        let mid = targets.len() / 2;
+        let pivot = targets[mid];
+        let left = &targets[..mid];
+        let right = &targets[mid + 1..];
+        let left_label = Label::IndirectDispatchNode(*next_node);
+        *next_node += 1;
+        out.extend([
+            Instruction::Imm(selection::SCRATCH, pivot.get()),
+            Instruction::JumpEqual(
+                selection::AUXILIARY,
+                selection::SCRATCH,
+                Label::Function(pivot),
+            ),
+            Instruction::JumpLess(selection::AUXILIARY, selection::SCRATCH, left_label),
+        ]);
+        emit_subtree(right, next_node, out);
+        out.push(Instruction::Label(left_label));
+        emit_subtree(left, next_node, out);
+    }
+
+    let mut out = Vec::with_capacity(targets.len().saturating_mul(4) + 2);
+    out.push(Instruction::Label(Label::IndirectDispatch));
+    let mut next_node = 0usize;
+    emit_subtree(targets, &mut next_node, &mut out);
+    out
 }

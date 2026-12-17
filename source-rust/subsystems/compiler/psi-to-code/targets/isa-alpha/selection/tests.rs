@@ -32,6 +32,9 @@ fn selector() -> Selector<'static> {
         value_types: Vec::new(),
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     }
 }
 
@@ -91,9 +94,13 @@ fn eval_selected_with_locals_and_output(
     let mut tape = Tape::default();
     tape.append(&bound).unwrap();
     let bytes = tape.finish().unwrap();
+    eval_alpha_tape(&bytes)
+}
 
+fn eval_alpha_tape(bytes: &[u8]) -> Result<(u64, Vec<u8>), ()> {
     let mut mem = vec![0u8; 4096];
     let mut regs = [0u64; 256];
+    let mut return_stack = Vec::new();
     let mut stdout = Vec::new();
     regs[1] = 256; // frame base inside test RAM
     regs[2] = WORD_BYTES; // STRIDE constant register
@@ -216,6 +223,14 @@ fn eval_selected_with_locals_and_output(
             0x12 => {
                 stdout.push((regs[usize::from(bytes[pc + 1])] & 0xff) as u8);
                 pc += 2;
+            }
+            0x13 => {
+                let target = u64::from_le_bytes(bytes[pc + 1..pc + 9].try_into().unwrap()) as usize;
+                return_stack.push(pc + 9);
+                pc = target;
+            }
+            0x14 => {
+                pc = return_stack.pop().ok_or(())?;
             }
             0xff => return Err(()),
             opcode => panic!("unexpected opcode {opcode:#x} at pc {pc}"),
@@ -920,6 +935,8 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
         entry: id(1),
         prologue: vec![],
         blocks: vec![entry, block(2, 3), block(3, 4), transfer, receiver],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
     function.optimize();
     let (code, accesses) = function.into_allocation_input();
@@ -2816,6 +2833,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         value_types: vec![(v(5), u64_closed)],
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
     sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], arr_storage)
         .unwrap();
@@ -2939,6 +2959,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         value_types: vec![],
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
     sel_proj
         .establish_fields(
@@ -3106,6 +3129,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         value_types: vec![],
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
     sel_param
         .establish_fields(
@@ -3341,6 +3367,9 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
         value_types: vec![],
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
 
     // Fail-closed: cannot bind shared-borrow place p(3) to mutable block parameter p(5).
@@ -3804,6 +3833,9 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         value_types: vec![(v(4), u8_closed)],
         code: vec![],
         next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
     };
     let owned_holder = StructuralArgument {
         place: p(1),
@@ -3879,4 +3911,45 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         eval_selected_with_locals(&sel.code, &inputs, v(8), total_words).unwrap(),
         u64::from(b'!')
     );
+}
+
+#[test]
+fn indirect_dispatch_stub_routes_and_traps_on_alpha_vm() {
+    use super::super::{Tape, indirect_dispatch_code};
+    let targets: Vec<MachineId> = [2u64, 5, 7, 11, 13, 19, 23]
+        .into_iter()
+        .map(|raw| MachineId::new(raw).unwrap())
+        .collect();
+    let run_target = |query: u64| -> Result<u64, String> {
+        let mut tape = Tape::default();
+        let mut code = vec![
+            Instruction::Imm(Fixed(16), 100),
+            Instruction::Imm(AUXILIARY, query),
+            Instruction::Call(Label::IndirectDispatch),
+            Instruction::Halt(RESULT),
+        ];
+        for &target in &targets {
+            code.extend([
+                Instruction::Label(Label::Function(target)),
+                Instruction::Imm(RESULT, target.get()),
+                Instruction::Add(RESULT, Fixed(16)),
+                Instruction::Return,
+            ]);
+        }
+        code.extend(indirect_dispatch_code(&targets));
+        tape.append(&code)?;
+        let bytes = tape.finish()?;
+        eval_alpha_tape(&bytes)
+            .map(|(result, _)| result)
+            .map_err(|()| "trapped".to_owned())
+    };
+    for &target in &targets {
+        assert_eq!(run_target(target.get()).unwrap(), 100 + target.get());
+    }
+    for unknown in [0u64, 1, 6, 12, 24, u64::MAX] {
+        assert!(
+            run_target(unknown).is_err(),
+            "expected trap for unknown target {unknown}"
+        );
+    }
 }

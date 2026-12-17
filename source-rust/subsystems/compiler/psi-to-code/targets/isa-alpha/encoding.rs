@@ -12,6 +12,8 @@ pub(crate) struct Tape {
     function_offsets: Vec<(MachineId, usize)>,
     block_offsets: Vec<((MachineId, BlockId), usize)>,
     local_offsets: Vec<((MachineId, usize), usize)>,
+    indirect_dispatch_offset: Option<usize>,
+    indirect_dispatch_node_offsets: Vec<(usize, usize)>,
     fixups: Vec<(usize, Label)>,
 }
 
@@ -59,6 +61,17 @@ impl Tape {
             Label::Local(machine, local) => {
                 insert_sorted_unique(&mut self.local_offsets, (machine, local), offset)
             }
+            Label::IndirectDispatch => {
+                if self.indirect_dispatch_offset.is_some() {
+                    false
+                } else {
+                    self.indirect_dispatch_offset = Some(offset);
+                    true
+                }
+            }
+            Label::IndirectDispatchNode(node) => {
+                insert_sorted_unique(&mut self.indirect_dispatch_node_offsets, node, offset)
+            }
         }
     }
 
@@ -67,6 +80,10 @@ impl Tape {
             Label::Function(machine) => lookup_sorted(&self.function_offsets, &machine),
             Label::Block(machine, block) => lookup_sorted(&self.block_offsets, &(machine, block)),
             Label::Local(machine, local) => lookup_sorted(&self.local_offsets, &(machine, local)),
+            Label::IndirectDispatch => self.indirect_dispatch_offset,
+            Label::IndirectDispatchNode(node) => {
+                lookup_sorted(&self.indirect_dispatch_node_offsets, &node)
+            }
         }
     }
 

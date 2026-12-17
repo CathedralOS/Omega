@@ -19,8 +19,8 @@ use legalized_operations::{
     LegalizedStructuralCaseSuccessor,
 };
 use semantic_vocabulary::{
-    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralCaseId,
-    StructuralFieldId, StructuralTypeId,
+    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, MachineDescriptorId,
+    PlaceId, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
 use target_vocabulary::{BoundaryExecutionBinding, NativeCallTarget};
 use terminal_psi::{
@@ -37,7 +37,7 @@ use super::{
 
 pub(super) const SCRATCH: Register = Fixed(3);
 const RIGHT_SCRATCH: Register = Fixed(4);
-const AUXILIARY: Register = Fixed(5);
+pub(super) const AUXILIARY: Register = Fixed(5);
 const TEMP1: Register = Fixed(9);
 const TEMP2: Register = Fixed(10);
 const TEMP3: Register = Fixed(11);
@@ -136,6 +136,7 @@ enum OwnedArgPassing {
 
 struct Selector<'a> {
     machine: MachineId,
+    descriptors: &'a [(MachineDescriptorId, MachineId)],
     resolver: Option<StructuralLayoutResolver<'a>>,
     result_passing: AlphaResultPassing,
     sret_slot: Option<usize>,
@@ -159,6 +160,8 @@ struct Selector<'a> {
     sum_cases: Vec<((PlaceId, StructuralCaseId), usize)>,
     byte_locals: Vec<(PlaceId, LocalByteSequence)>,
     value_types: Vec<(ValueId, ClosedScalarType)>,
+    indirect_targets: Vec<MachineId>,
+    uses_indirect_dispatch: bool,
     code: Vec<Instruction>,
     next_label: usize,
 }
@@ -173,6 +176,8 @@ struct Block {
 pub(crate) struct SelectedFunction {
     pub(crate) machine: MachineId,
     pub(crate) locals: usize,
+    pub(crate) indirect_targets: Vec<MachineId>,
+    pub(crate) uses_indirect_dispatch: bool,
     entry: BlockId,
     prologue: Vec<Instruction>,
     blocks: Vec<Block>,
@@ -401,7 +406,7 @@ fn plain_scalar_type(field: &StructuralFieldDeclaration) -> Option<ClosedScalarT
     }
     let closed = ClosedScalarType::try_from(field.field_type.scalar_type()?).ok()?;
     let supported = match closed {
-        ClosedScalarType::Boolean => true,
+        ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => true,
         ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
         _ => false,
     };
@@ -833,7 +838,7 @@ fn resolve_local_element_view_with_access(
             let closed = ClosedScalarType::try_from(scalar)
                 .map_err(|_| format!("unclosed Alpha element view scalar {scalar:?}"))?;
             let supported = match closed {
-                ClosedScalarType::Boolean => true,
+                ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => true,
                 ClosedScalarType::Integer(int) => integer::width(int.as_checking()).is_ok(),
                 _ => false,
             };
@@ -892,7 +897,10 @@ fn resolve_structural_array_layout(
     })
 }
 
-pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunction, String> {
+pub(crate) fn select_with_descriptors(
+    function: &LegalizedScalarFunction,
+    descriptors: &[(MachineDescriptorId, MachineId)],
+) -> Result<SelectedFunction, String> {
     if function.call_plan.policy != CallingPolicy::Alpha {
         return Err("invalid Alpha function calling convention".into());
     }
@@ -901,7 +909,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     function.visit_closed_types(|kind| {
         if valid.is_ok() {
             valid = match kind {
-                ClosedScalarType::Boolean => Ok(()),
+                ClosedScalarType::Boolean | ClosedScalarType::Callable(_) => Ok(()),
                 ClosedScalarType::Integer(integer) => {
                     integer::width(integer.as_checking()).map(|_| ())
                 }
@@ -1505,6 +1513,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     byte_locals.sort_unstable_by_key(|&(place, _)| place);
     let mut selector = Selector {
         machine: function.machine,
+        descriptors,
         resolver: structural_geometry.map(|(resolver, _)| resolver),
         result_passing,
         sret_slot,
@@ -1528,6 +1537,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         sum_cases,
         byte_locals,
         value_types,
+        indirect_targets: Vec::new(),
+        uses_indirect_dispatch: false,
         code: vec![
             Instruction::Label(Label::Function(function.machine)),
             Instruction::EnterFrame,
@@ -1612,6 +1623,8 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     Ok(SelectedFunction {
         machine: function.machine,
         locals: next_local_word,
+        indirect_targets: selector.indirect_targets,
+        uses_indirect_dispatch: selector.uses_indirect_dispatch,
         entry: function.entry_block,
         prologue,
         blocks,
@@ -1645,6 +1658,21 @@ impl<'a> Selector<'a> {
                 }
                 .map_err(|_| "integer constant exceeds an Alpha register")?;
                 self.code.push(Instruction::Imm(Value(result()?), bits));
+            }
+            Operation::MachineAddress { machine } => {
+                self.indirect_targets.push(*machine);
+                self.code
+                    .push(Instruction::Imm(Value(result()?), machine.get()));
+            }
+            Operation::SelectMachine { descriptor } => {
+                let pos = self
+                    .descriptors
+                    .binary_search_by_key(descriptor, |&(id, _)| id)
+                    .map_err(|_| format!("unknown Alpha machine descriptor {descriptor:?}"))?;
+                let machine = self.descriptors[pos].1;
+                self.indirect_targets.push(machine);
+                self.code
+                    .push(Instruction::Imm(Value(result()?), machine.get()));
             }
             Operation::BooleanNot { operand } => {
                 self.code.extend([
@@ -6017,8 +6045,12 @@ impl<'a> Selector<'a> {
         result: Option<ValueId>,
         next: Option<&Terminator>,
     ) -> Result<(), String> {
-        let NativeCallTarget::Machine(callee) = call.target else {
-            return Err("Alpha requires a direct machine call".into());
+        let (direct_callee, indirect_callee) = match call.target {
+            NativeCallTarget::Machine(callee) => (Some(callee), None),
+            NativeCallTarget::Callable { callee, .. } => {
+                self.uses_indirect_dispatch = true;
+                (None, Some(callee))
+            }
         };
         if call.suspension_crossing.is_some()
             || (result.is_some() && call.structural_result.is_some())
@@ -6324,6 +6356,17 @@ impl<'a> Selector<'a> {
                 }
             }
         }
+        let indirect_callee_staging = if let Some(callee_value) = indirect_callee {
+            if usize::from(reg_staging_index) >= 256 - usize::from(FIRST_STAGING) {
+                return Err("Alpha staging register bank exhausted".into());
+            }
+            let staging = Fixed(FIRST_STAGING + reg_staging_index);
+            self.code
+                .push(Instruction::Mov(staging, Value(callee_value)));
+            Some(staging)
+        } else {
+            None
+        };
         self.code.extend(writes);
         if let Some(structural_result) = &call.structural_result
             && matches!(call_result, AlphaResultPassing::IndirectSret { .. })
@@ -6333,8 +6376,9 @@ impl<'a> Selector<'a> {
         }
         // Never tear down the caller frame before a call carrying borrowed
         // pointers, caller-owned indirect argument copies, outgoing stack
-        // arguments, or structural results.
-        let tail = outgoing_stack_bytes == 0
+        // arguments, indirect dispatch, or structural results.
+        let tail = direct_callee.is_some()
+            && outgoing_stack_bytes == 0
             && !has_structural_args
             && call.structural_result.is_none()
             && match next {
@@ -6345,7 +6389,9 @@ impl<'a> Selector<'a> {
                 },
                 _ => false,
             };
-        if tail {
+        if let Some(callee) = direct_callee
+            && tail
+        {
             self.code.extend([
                 Instruction::LeaveFrame,
                 Instruction::Jump(Label::Function(callee)),
@@ -6357,7 +6403,14 @@ impl<'a> Selector<'a> {
                     Instruction::Add(FRAME, SCRATCH),
                 ]);
             }
-            self.code.push(Instruction::Call(Label::Function(callee)));
+            if let Some(staging) = indirect_callee_staging {
+                self.code.extend([
+                    Instruction::Mov(AUXILIARY, staging),
+                    Instruction::Call(Label::IndirectDispatch),
+                ]);
+            } else if let Some(callee) = direct_callee {
+                self.code.push(Instruction::Call(Label::Function(callee)));
+            }
             if outgoing_stack_bytes != 0 {
                 self.code.extend([
                     Instruction::Imm(SCRATCH, outgoing_stack_bytes),

@@ -27,7 +27,20 @@ pub(super) fn produce<'contract>(
             "Alpha cannot call native provider bodies",
         )]);
     }
-    let bytes = lower(root, observation).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let mut descriptors: Vec<(
+        semantic_vocabulary::MachineDescriptorId,
+        semantic_vocabulary::MachineId,
+    )> = artifact
+        .semantic_module()
+        .execution
+        .callables
+        .descriptors
+        .iter()
+        .map(|descriptor| (descriptor.id, descriptor.machine))
+        .collect();
+    descriptors.sort_unstable_by_key(|&(id, _)| id);
+    let bytes =
+        lower(root, &descriptors, observation).map_err(|reason| vec![Diagnostic::error(reason)])?;
     let providers = NativeImageProviders::from_admission(
         planned.providers,
         planning.admission.providers.selected_provider_plans,
@@ -49,6 +62,10 @@ pub(super) fn produce<'contract>(
 
 fn lower(
     target: target_lowering::TargetLoweringOutput,
+    descriptors: &[(
+        semantic_vocabulary::MachineDescriptorId,
+        semantic_vocabulary::MachineId,
+    )],
     observation: &NativePipelineObservation,
 ) -> Result<Vec<u8>, String> {
     let count = |functions: &[SelectedFunction]| {
@@ -70,7 +87,7 @@ fn lower(
             let functions = plan
                 .scalar_functions
                 .iter()
-                .map(isa_alpha::select)
+                .map(|function| isa_alpha::select_with_descriptors(function, descriptors))
                 .collect::<Result<Vec<_>, _>>()?;
             let size = count(&functions);
             Ok(((tape, functions), size))
@@ -83,9 +100,30 @@ fn lower(
             Ok(((tape, functions), size))
         },
         |(tape, functions)| {
+            let mut defined_machines: Vec<semantic_vocabulary::MachineId> =
+                functions.iter().map(|function| function.machine).collect();
+            defined_machines.sort_unstable();
+            let mut uses_indirect_dispatch = false;
+            let mut indirect_targets = Vec::new();
+            for function in &functions {
+                uses_indirect_dispatch |= function.uses_indirect_dispatch;
+                indirect_targets.extend_from_slice(&function.indirect_targets);
+            }
+            indirect_targets.sort_unstable();
+            indirect_targets.dedup();
+            for &target_machine in &indirect_targets {
+                if defined_machines.binary_search(&target_machine).is_err() {
+                    return Err(format!(
+                        "Alpha indirect callable target {target_machine:?} is not defined in this program"
+                    ));
+                }
+            }
             let mut code = Vec::new();
             for function in functions {
                 code.extend(allocate(function)?);
+            }
+            if uses_indirect_dispatch {
+                code.extend(isa_alpha::indirect_dispatch_code(&indirect_targets));
             }
             let size = code.len() as u64;
             Ok(((tape, code), size))
