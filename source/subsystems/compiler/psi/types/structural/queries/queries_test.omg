@@ -101,7 +101,7 @@ machine populate_chain_step(
 }
 
 // Mirrors `queries.rs::contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap`.
-machine contains_walks_cycles_and_deep_chain_test()
+public machine contains_walks_cycles_and_deep_chain_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
 {
@@ -217,7 +217,7 @@ machine contains_walks_cycles_and_deep_chain_test()
     ));
 }
 
-machine field_case_lookup_and_initializer_test()
+public machine field_case_lookup_and_initializer_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
 {
@@ -338,7 +338,7 @@ machine field_case_lookup_and_initializer_test()
 
 // Mirrors `atomic_outcomes.rs::outcome_cannot_establish_another_multiplicity_or_declaration_predicate`
 // plus `fields.rs` carrier & leaf-declaration predicates.
-machine atomic_outcomes_and_field_carriers_test()
+public machine atomic_outcomes_and_field_carriers_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
 {
@@ -458,7 +458,7 @@ machine fill_chain_records_step(
     }
 }
 
-machine initializer_shape_and_walk_overflow_test()
+public machine initializer_shape_and_walk_overflow_test()
     satisfies PsiTypesStructuralQueriesTests::run
     crashes? Trap
 {

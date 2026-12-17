@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine theorem_parameters_and_invariants_test()
+public machine theorem_parameters_and_invariants_test()
     satisfies PsiProofsTheoremsTests::run
     crashes? Trap
 {
@@ -130,7 +130,7 @@ machine theorem_parameters_and_invariants_test()
     expect(!|th|::recursive_edge_has_strict_descent(edge_zero_caller));
 }
 
-machine proof_application_scope_lookup_test()
+public machine proof_application_scope_lookup_test()
     satisfies PsiProofsTheoremsTests::run
     crashes? Trap
 {

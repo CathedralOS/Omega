@@ -22,7 +22,7 @@ machine require_true(
     }
 }
 
-machine schema_join_and_services_test()
+public machine schema_join_and_services_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
@@ -92,7 +92,7 @@ machine schema_join_and_services_test()
         && !|svc|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
 }
 
-machine non_observation_walk_test()
+public machine non_observation_walk_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
@@ -300,7 +300,7 @@ machine non_observation_walk_test()
     require_true(|nonobs|::requires_checked_non_observation(@p_dup_type[..], 1u64, @bad_types[..], 4u64, @cases[..], @fields[..]));
 }
 
-machine reach_parameter_slot_test()
+public machine reach_parameter_slot_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
@@ -323,7 +323,7 @@ machine reach_parameter_slot_test()
     require_true(!|reach|::resolve_reach_parameter_slot(true, 1u64, 0u64, 1u64).valid);
 }
 
-machine reach_argument_identity_test()
+public machine reach_argument_identity_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {

@@ -86,7 +86,7 @@ machine mk_path2(
     }
 }
 
-machine test_overlap_at_exact_capacity(
+public machine test_overlap_at_exact_capacity(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -109,7 +109,7 @@ machine test_overlap_at_exact_capacity(
     require_true(!absorbed.overflow && absorbed.concrete && absorbed.param_count == 0u64)
 }
 
-machine test_join_forwarded_reach(
+public machine test_join_forwarded_reach(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -182,7 +182,7 @@ machine test_join_forwarded_reach(
     require_true(missing.status == |ec|::EC_ERR_SELECTION && missing.concrete_count == 0u64 && missing.parameter_count == 0u64)
 }
 
-machine test_set_evaluation_with_shared_selections(
+public machine test_set_evaluation_with_shared_selections(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -206,7 +206,7 @@ machine test_set_evaluation_with_shared_selections(
     require_true(empty.status == |ec|::EC_OK && empty.count == 0u64)
 }
 
-machine test_set_evaluation_rejects_unresolved_selections(
+public machine test_set_evaluation_rejects_unresolved_selections(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -225,7 +225,7 @@ machine test_set_evaluation_rejects_unresolved_selections(
     require_true(invalid.status == |ec|::EC_ERR_SELECTION && invalid.count == 0u64)
 }
 
-machine test_set_join_reuses_duplicate_slots(
+public machine test_set_join_reuses_duplicate_slots(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -266,7 +266,7 @@ machine test_set_join_reuses_duplicate_slots(
 }
 
 // Test 1: Boolean & set dependency join, absorption, evaluation, and telescope validation.
-machine test_bool_and_set_dependency_algebra_and_telescope_validation(
+public machine test_bool_and_set_dependency_algebra_and_telescope_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -328,7 +328,7 @@ machine test_bool_and_set_dependency_algebra_and_telescope_validation(
 }
 
 // Test 2: In-place write-frame path prefix minimization and target composition.
-machine test_write_frame_path_prefix_minimization_and_compose_target(
+public machine test_write_frame_path_prefix_minimization_and_compose_target(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -367,7 +367,7 @@ machine test_write_frame_path_prefix_minimization_and_compose_target(
     require_true(!c3.ok);
 }
 
-machine test_write_target_composition(
+public machine test_write_target_composition(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -395,7 +395,7 @@ machine test_write_target_composition(
 }
 
 // Test 3: Write-frame dependency evaluation (Exact, Whole, Invoked opaque ceiling) and published validation.
-machine test_write_frame_evaluate_and_published_validation(
+public machine test_write_frame_evaluate_and_published_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -503,7 +503,7 @@ machine test_write_frame_evaluate_and_published_validation(
     require_true(jwf_op.is_opaque);
 }
 
-machine test_join_reclaims_covered_paths_before_inserting(
+public machine test_join_reclaims_covered_paths_before_inserting(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -592,7 +592,7 @@ machine test_join_reclaims_covered_paths_before_inserting(
     require_true(mapping_full.is_opaque && mapping_full.concrete_count == 0u64 && mapping_full.mapping_count == 0u64)
 }
 
-machine test_concrete_writes_do_not_truncate(
+public machine test_concrete_writes_do_not_truncate(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -628,7 +628,7 @@ machine test_concrete_writes_do_not_truncate(
     require_true(!empty.is_opaque && empty.out_count == 0u64)
 }
 
-machine test_whole_target_is_emitted_once(
+public machine test_whole_target_is_emitted_once(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -660,7 +660,7 @@ machine test_whole_target_is_emitted_once(
     require_true(bufs.out_paths[0u64].formal == 2u32 && bufs.out_paths[0u64].f0 == 7u32)
 }
 
-machine test_later_callback_prefix_reclaims_concrete_slots(
+public machine test_later_callback_prefix_reclaims_concrete_slots(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -721,7 +721,7 @@ machine test_later_callback_prefix_reclaims_concrete_slots(
     require_true(opaque.is_opaque && opaque.out_count == 0u64)
 }
 
-machine test_published_write_frame_mappings(
+public machine test_published_write_frame_mappings(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -819,7 +819,7 @@ machine digests_equal(
 }
 
 // Test 4: Template contract commitment binds base, telescope, all 5 bool deps, and write frame.
-machine test_template_contract_commitment_and_validation(
+public machine test_template_contract_commitment_and_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
@@ -1134,7 +1134,7 @@ machine test_template_contract_commitment_and_validation(
 }
 
 // Test 5: Published write-frame commitment distinguishes empty, opaque, structural fields, and native address.
-machine test_commit_published_write_frame_and_set_dep_join(
+public machine test_commit_published_write_frame_and_set_dep_join(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run

@@ -13,15 +13,14 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
     }
 }
 
-machine native_layout_for_target_test()
+public machine native_layout_for_target_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
     crashes? Trap
 {
@@ -105,7 +104,7 @@ machine native_layout_for_target_test()
         && r_hit.realization_index == 1u64 && r_miss.status == |nl|::FOR_TARGET_ERR_NO_REALIZATION && r_multi.status == |nl|::FOR_TARGET_ERR_MULTIPLE_REALIZATIONS);
 }
 
-machine foreign_record_storage_and_opaque_carrier_test()
+public machine foreign_record_storage_and_opaque_carrier_test()
     satisfies PsiLayoutsNativeLayoutsTests::run
     crashes? Trap
 {

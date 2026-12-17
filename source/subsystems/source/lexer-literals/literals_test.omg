@@ -121,7 +121,7 @@ public machine test_quoted_escape_boundaries_with_short_destination(
     require_true(literal.decoded_len == 3 && bufs.decoded[0] == 97 && bufs.decoded[1] == 255 && bufs.decoded[2] == 42);
 }
 
-machine lex_numeric_spans(
+public machine lex_numeric_spans(
     bufs: @mutable LiteralsTestBufs
 )
     satisfies LiteralsTests::run

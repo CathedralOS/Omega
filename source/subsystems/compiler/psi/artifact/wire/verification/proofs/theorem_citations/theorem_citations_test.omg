@@ -28,7 +28,7 @@ machine require_true(
     }
 }
 
-machine test_supply_sites_and_parameters_roster()
+public machine test_supply_sites_and_parameters_roster()
     satisfies TheoremCitationsTests::run
     crashes? Trap
     reaches none
@@ -128,7 +128,7 @@ machine test_supply_sites_and_parameters_roster()
     require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
 }
 
-machine test_application_subjects_and_recorded_roles()
+public machine test_application_subjects_and_recorded_roles()
     satisfies TheoremCitationsTests::run
     crashes? Trap
     reaches none
