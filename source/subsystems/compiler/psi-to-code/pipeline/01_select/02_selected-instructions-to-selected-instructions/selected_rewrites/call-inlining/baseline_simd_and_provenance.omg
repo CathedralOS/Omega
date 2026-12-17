@@ -86,6 +86,7 @@ public data CallSiteProvenanceInput [copy] {
     edge_count: u64;
     edges: [u64; 8];
     obligation_count: u64;
+    inlined_obligation_count: u64;
     work_count: u64;
     work: [WorkSettlementRow; 8];
 }
@@ -97,6 +98,7 @@ public data SplitCallProvenanceResult [copy] {
     entry_edge_count: u64;
     entry_edges: [u64; 8];
     entry_obligation_count: u64;
+    entry_inlined_obligation_count: u64;
     entry_work_count: u64;
     entry_work: [WorkSettlementRow; 8];
     tail_exit_work_count: u64;
@@ -1120,6 +1122,7 @@ public data SplitCallProvenanceSliceSummary [copy] {
     entry_operation_id: u64;
     entry_edge_count: u64;
     entry_obligation_count: u64;
+    entry_inlined_obligation_count: u64;
     entry_work_count: u64;
     tail_exit_work_count: u64;
 }
@@ -1148,6 +1151,28 @@ machine edge_in_list_loop(
     }
 }
 
+machine work_site_seen_before_loop(
+    work: @[WorkSettlementRow],
+    prior_index: u64,
+    limit: u64,
+    site_kind: u64,
+    site_id: u64
+) -> bool
+    requires prior_index <= limit && limit <= work.length
+    terminates by limit - prior_index
+{
+    transition prior_index < limit {
+        true -> {
+            let prior: WorkSettlementRow = work[prior_index];
+            match prior.site_kind == site_kind && prior.site_id == site_id {
+                true -> true,
+                _ -> work_site_seen_before_loop(work, prior_index + 1, limit, site_kind, site_id)
+            }
+        },
+        _ -> false
+    }
+}
+
 machine work_settles_only_claimed_sites_loop(
     work: @[WorkSettlementRow],
     work_count: u64,
@@ -1163,12 +1188,17 @@ machine work_settles_only_claimed_sites_loop(
     transition work_index < work_count {
         true -> {
             let item: WorkSettlementRow = work[work_index];
-            let claimed: bool = match item.site_kind == WORK_SITE_OPERATION {
-                true -> item.site_id == call_operation_id,
-                _ ->
-                    match item.site_kind == WORK_SITE_EDGE {
-                        true -> edge_in_list_loop(entry_edges, entry_edge_count, item.site_id, 0),
-                        _ -> false
+            let valid_item: bool = item.work_units != 0u64 && !work_site_seen_before_loop(work, 0u64, work_index, item.site_kind, item.site_id);
+            let claimed: bool = match valid_item {
+                false -> false,
+                true ->
+                    match item.site_kind == WORK_SITE_OPERATION {
+                        true -> item.site_id == call_operation_id,
+                        _ ->
+                            match item.site_kind == WORK_SITE_EDGE {
+                                true -> edge_in_list_loop(entry_edges, entry_edge_count, item.site_id, 0),
+                                _ -> false
+                            }
                     }
             };
             match claimed {
@@ -1288,6 +1318,7 @@ public machine split_call_site_provenance_into(
     tail_return_edge_id: u64,
     edges: @[u64],
     obligation_count: u64,
+    inlined_obligation_count: u64,
     work: @[WorkSettlementRow],
     out_entry_edges: @mutable [u64],
     out_entry_work: @mutable [WorkSettlementRow],
@@ -1300,6 +1331,7 @@ public machine split_call_site_provenance_into(
         entry_operation_id: 0,
         entry_edge_count: 0,
         entry_obligation_count: 0,
+        entry_inlined_obligation_count: 0,
         entry_work_count: 0,
         tail_exit_work_count: 0
     };
@@ -1313,6 +1345,7 @@ public machine split_call_site_provenance_into(
                 entry_operation_id: 0,
                 entry_edge_count: 0,
                 entry_obligation_count: 0,
+                entry_inlined_obligation_count: 0,
                 entry_work_count: 0,
                 tail_exit_work_count: 0
             },
@@ -1335,7 +1368,7 @@ public machine split_call_site_provenance_into(
                                 out_tail_exit_work,
                                 0
                             );
-                            match entry_edge_count == 0 && counts.entry_work_count == 0 && obligation_count == 0 {
+                            match entry_edge_count == 0 && counts.entry_work_count == 0 && obligation_count == 0 && inlined_obligation_count == 0 {
                                 true ->
                                     SplitCallProvenanceSliceSummary {
                                         valid: true,
@@ -1344,6 +1377,7 @@ public machine split_call_site_provenance_into(
                                         entry_operation_id: 0,
                                         entry_edge_count: 0,
                                         entry_obligation_count: 0,
+                                        entry_inlined_obligation_count: 0,
                                         entry_work_count: 0,
                                         tail_exit_work_count: counts.tail_exit_work_count
                                     },
@@ -1365,6 +1399,7 @@ public machine split_call_site_provenance_into(
                                                 entry_operation_id: call_operation_id,
                                                 entry_edge_count: entry_edge_count,
                                                 entry_obligation_count: obligation_count,
+                                                entry_inlined_obligation_count: inlined_obligation_count,
                                                 entry_work_count: counts.entry_work_count,
                                                 tail_exit_work_count: counts.tail_exit_work_count
                                             },
@@ -1377,7 +1412,7 @@ public machine split_call_site_provenance_into(
                             match edges.length > 0 {
                                 true -> invalid,
                                 _ ->
-                                    match work.length == 0 && obligation_count == 0 {
+                                    match work.length == 0 && obligation_count == 0 && inlined_obligation_count == 0 {
                                         true ->
                                             SplitCallProvenanceSliceSummary {
                                                 valid: true,
@@ -1386,6 +1421,7 @@ public machine split_call_site_provenance_into(
                                                 entry_operation_id: 0,
                                                 entry_edge_count: 0,
                                                 entry_obligation_count: 0,
+                                                entry_inlined_obligation_count: 0,
                                                 entry_work_count: 0,
                                                 tail_exit_work_count: 0
                                             },
@@ -1408,6 +1444,7 @@ public machine split_call_site_provenance_into(
                                                         entry_operation_id: call_operation_id,
                                                         entry_edge_count: 0,
                                                         entry_obligation_count: obligation_count,
+                                                        entry_inlined_obligation_count: inlined_obligation_count,
                                                         entry_work_count: work.length,
                                                         tail_exit_work_count: 0
                                                     }
@@ -1436,6 +1473,7 @@ public machine split_call_site_provenance(
         input.tail_return_edge_id,
         @input.edges[0u64..input.edge_count],
         input.obligation_count,
+        input.inlined_obligation_count,
         @input.work[0u64..input.work_count],
         @mutable out.entry_edges[..],
         @mutable out.entry_work[..],
@@ -1446,6 +1484,7 @@ public machine split_call_site_provenance(
     out.entry_operation_id = summary.entry_operation_id;
     out.entry_edge_count = summary.entry_edge_count;
     out.entry_obligation_count = summary.entry_obligation_count;
+    out.entry_inlined_obligation_count = summary.entry_inlined_obligation_count;
     out.entry_work_count = summary.entry_work_count;
     out.tail_exit_work_count = summary.tail_exit_work_count;
     out
