@@ -1,5 +1,6 @@
 use casts.omg as c;
 use constant_values.omg as cv;
+use typing_conversions_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -483,4 +484,33 @@ public machine test_selects_callable_and_leaf_agreement()
         }),
         |cv|::STATUS_VIOLATION
     );
+}
+
+public machine test_wired_all_typing_conversions_entrypoints()
+    satisfies Stage05TypingConversionsTests::run
+    crashes? Trap
+{
+    // casts.omg through facade
+    let empty_routes: [|c|::IssuanceRoute; 0] = [];
+    assert_eq_u64(|ep|::check_domain_issuance(|c|::ISSUANCE_UNRESTRICTED, 1u64, 1u64, @empty_routes[..]).status, |c|::STATUS_OK);
+    assert_eq_u64(|ep|::check_domain_issuance(|c|::ISSUANCE_ONLY_ROUTES, 1u64, 1u64, @empty_routes[..]).status, |c|::STATUS_VIOLATION);
+
+    // constant_values.omg through facade
+    let zero_row: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
+        kind: 0u64,
+        subject_or_entry: 0u64,
+        measurement: 0u64,
+        scalar_type_id: 0u64
+    };
+    mutable rows: [|cv|::ScalarApplicationRow; 2] = [zero_row, zero_row];
+    let src: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
+        kind: 1u64,
+        subject_or_entry: 42u64,
+        measurement: 0u64,
+        scalar_type_id: 7u64
+    };
+    let reg: |cv|::RegisterAppResult = |ep|::register_scalar_application(@mutable rows[..], 0u64, src);
+    assert_eq_u64(reg.new_count, 1u64);
+    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], reg.new_count, reg.app_id), 7u64);
+    assert_eq_u64(|ep|::lookup_scalar_application_type(@rows[..], reg.new_count, 99u64), 0u64);
 }

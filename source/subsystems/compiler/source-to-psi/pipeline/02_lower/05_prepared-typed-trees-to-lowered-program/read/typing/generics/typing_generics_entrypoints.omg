@@ -1,0 +1,88 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/generics`.
+// Wires `static_contexts.omg` and `templates.omg` behind a single package facade.
+
+use static_contexts.omg as sc;
+use templates.omg as tmpl;
+
+// --- static_contexts.omg ---
+
+public machine static_reach_contexts(
+    reach_params: @[|sc|::StaticReachParamRow],
+    roster: @[|sc|::OwnerParamRosterRow],
+    source_calls: @[|sc|::SourceCallRow],
+    call_sites: @mutable [|sc|::CallSiteBindingRow],
+    origins_scratch: @mutable [|sc|::OriginRow],
+    positions_scratch: @mutable [|sc|::PositionMapRow],
+    published_out: @mutable [|sc|::StaticReachParamRow]
+) -> |sc|::StaticReachContextsOutcome {
+    |sc|::static_reach_contexts(reach_params, roster, source_calls, call_sites, origins_scratch, positions_scratch, published_out)
+}
+
+public machine insert_retained_binding(
+    entries: @mutable [|sc|::RetainedBindingEntry],
+    count: u64,
+    arena_index: u64,
+    generation: u64,
+    binding_id: u64
+) -> |sc|::BindingInsertOutcome
+    requires count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    |sc|::insert_retained_binding(entries, count, arena_index, generation, binding_id)
+}
+
+public machine dedup_keep_last_targets(
+    rows: @mutable [|sc|::CallSiteTargetRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    |sc|::dedup_keep_last_targets(rows, count)
+}
+
+// --- templates.omg ---
+
+public machine mathematical_template(
+    mathematical: bool,
+    meta: |tmpl|::MachineTemplateMeta,
+    tparams: @[|tmpl|::TypeParamRow]
+) -> bool {
+    |tmpl|::mathematical_template(mathematical, meta, tparams)
+}
+
+public machine type_template(
+    mathematical: bool,
+    meta: |tmpl|::MachineTemplateMeta,
+    tparams: @[|tmpl|::TypeParamRow]
+) -> bool {
+    |tmpl|::type_template(mathematical, meta, tparams)
+}
+
+public machine open_type_template(
+    mathematical: bool,
+    meta: |tmpl|::MachineTemplateMeta,
+    tparams: @[|tmpl|::TypeParamRow]
+) -> bool {
+    |tmpl|::open_type_template(mathematical, meta, tparams)
+}
+
+public machine callable_parameter(
+    mathematical: bool,
+    param_symbol: u64,
+    has_parent_machine: bool,
+    parent_machine_idx: u64,
+    machines: @[|tmpl|::MachineTemplateMeta],
+    tparams: @[|tmpl|::TypeParamRow]
+) -> |tmpl|::CallableParamLookup {
+    |tmpl|::callable_parameter(mathematical, param_symbol, has_parent_machine, parent_machine_idx, machines, tparams)
+}
+
+public machine template_body_requires_lowering(
+    machine_idx: u64,
+    machines: @[|tmpl|::MachineTemplateMeta]
+) -> bool
+    requires machine_idx < machines.length
+{
+    |tmpl|::template_body_requires_lowering(machine_idx, machines)
+}

@@ -1,5 +1,6 @@
 use named_laws.omg as nl;
 use theorems_and_integers.omg as ti;
+use typing_laws_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -515,4 +516,44 @@ public machine test_integer_vocabulary_and_proposition_lowering()
         |ti|::lower_integer_propositions(vocab, @bad_props[..], @scalars[..], @math_terms[..], @indices[..], true, 2u64, @payload[..], @mutable components[..]).status,
         |ti|::STATUS_VIOLATION
     );
+}
+
+public machine test_wired_all_typing_laws_entrypoints()
+    satisfies Stage05TypingLawsTests::run
+    crashes? Trap
+{
+    // named_laws.omg through facade
+    let nl_ok: |nl|::NamedLawInput = |nl|::NamedLawInput {
+        machine_id: 1u64,
+        has_entry_state: true,
+        has_separate_requirement: false,
+        type_param_count: 0u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_DIRECT,
+        script_formal: 0u64,
+        script_case_count: 0u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    };
+    let nl_bad: |nl|::NamedLawInput = |nl|::NamedLawInput {
+        machine_id: 1u64,
+        has_entry_state: false,
+        has_separate_requirement: false,
+        type_param_count: 0u64,
+        state_param_count: 1u64,
+        script_kind: |nl|::SCRIPT_DIRECT,
+        script_formal: 0u64,
+        script_case_count: 0u64,
+        script_mutual_count: 0u64,
+        script_citation_count: 0u64,
+        script_has_split: false
+    };
+    assert_eq_u64(|ep|::plan_named_law_header(nl_ok).status, |nl|::STATUS_OK);
+    assert_eq_u64(|ep|::plan_named_law_header(nl_bad).status, |nl|::STATUS_FOREIGN_IDENTITY);
+
+    // theorems_and_integers.omg through facade
+    assert_eq_u64(|ep|::check_quotient_theorem(|ti|::TheoremSignature { present: true, has_result: false }), |ti|::STATUS_OK);
+    assert_eq_u64(|ep|::check_quotient_theorem(|ti|::TheoremSignature { present: true, has_result: true }), |ti|::STATUS_VIOLATION);
+    assert_eq_u64(|ep|::check_quotient_theorem(|ti|::TheoremSignature { present: false, has_result: false }), |ti|::STATUS_FOREIGN_IDENTITY);
 }

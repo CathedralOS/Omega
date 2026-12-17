@@ -1,5 +1,6 @@
 use domains.omg as dom;
 use type_parameters.omg as tp;
+use typing_domains_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -297,4 +298,22 @@ public machine test_logical_parameter_fast_path_and_same_type_args()
     assert_true(|tp|::can_check_implementation_parameter(|tp|::KIND_TYPE, false, false, false));
     assert_true(|tp|::can_check_implementation_parameter(|tp|::KIND_CONST, true, false, true));
     assert_true(!|tp|::can_check_implementation_parameter(|tp|::KIND_CONST, false, true, true));
+}
+
+public machine test_wired_all_typing_domains_entrypoints()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    // domains.omg through facade
+    assert_eq_u64(|ep|::core_policy_of_vocab(|dom|::VOCAB_WRAPPING), |dom|::POLICY_WRAPPING);
+    assert_eq_u64(|ep|::core_policy_of_vocab(|dom|::VOCAB_OTHER), |dom|::POLICY_NONE);
+    let empty_set: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    let ins: |dom|::RefinementResult = |ep|::domain_set_insert(empty_set, 11u64);
+    assert_eq_u64(ins.status, |dom|::STATUS_OK);
+    assert_true(|ep|::domain_set_contains(ins.domains, 11u64));
+    assert_true(!|ep|::domain_set_contains(ins.domains, 99u64));
+
+    // type_parameters.omg through facade
+    assert_true(|ep|::can_check_implementation_parameter(|tp|::KIND_TYPE, false, false, false));
+    assert_true(!|ep|::can_check_implementation_parameter(|tp|::KIND_OTHER, false, false, false));
 }

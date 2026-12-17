@@ -1,0 +1,106 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/laws`.
+// Wires `named_laws.omg` and `theorems_and_integers.omg` behind a single package facade.
+
+use named_laws.omg as nl;
+use theorems_and_integers.omg as ti;
+
+// --- named_laws.omg ---
+
+public machine plan_named_law_header(
+    input: |nl|::NamedLawInput
+) -> |nl|::NamedLawHeaderPlan {
+    |nl|::plan_named_law_header(input)
+}
+
+public machine build_named_cases(
+    domain_count: u64,
+    has_data_definition: bool,
+    sum_first_decl: u64,
+    case_descs: @[|nl|::GenericCaseDesc],
+    field_kinds: @[u64],
+    script_count: u64,
+    out_cases: @mutable [|nl|::AppliedLawCasePlan],
+    out_hypotheses: @mutable [u64],
+    out_operands: @mutable [u64]
+) -> |nl|::NamedCasesResult {
+    |nl|::build_named_cases(domain_count, has_data_definition, sum_first_decl, case_descs, field_kinds, script_count, out_cases, out_hypotheses, out_operands)
+}
+
+// --- theorems_and_integers.omg ---
+
+public machine check_quotient_theorem(
+    sig: |ti|::TheoremSignature
+) -> u64 {
+    |ti|::check_quotient_theorem(sig)
+}
+
+public machine seal_law(
+    laws: @mutable [|ti|::LawRecord],
+    law_index: u64,
+    law_formals_pool: @[u64],
+    binders: @[u64],
+    premises: @[u64],
+    goal: u64,
+    pointwise_laws: @mutable [u64],
+    pointwise_count: u64,
+    declared_premises_pool: @mutable [u64],
+    declared_premise_cursor: u64
+) -> |ti|::SealOutcome
+    requires pointwise_count <= pointwise_laws.length
+    requires declared_premise_cursor <= declared_premises_pool.length
+    ensures result.pointwise_count <= pointwise_laws.length
+    ensures result.declared_premise_cursor <= declared_premises_pool.length
+{
+    |ti|::seal_law(laws, law_index, law_formals_pool, binders, premises, goal, pointwise_laws, pointwise_count, declared_premises_pool, declared_premise_cursor)
+}
+
+public machine plan_implication(
+    premises_len: u64,
+    goal: u64
+) -> |ti|::ImplicationPlan {
+    |ti|::plan_implication(premises_len, goal)
+}
+
+public machine declare_integer_vocabulary(
+    state: |ti|::IntegerVocabState
+) -> |ti|::IntegerVocabState {
+    |ti|::declare_integer_vocabulary(state)
+}
+
+public machine translate_integer_scalar(
+    vocab: |ti|::IntegerVocabState,
+    scalar: |ti|::ScalarTermRow,
+    indices: @[u64],
+    has_payload: bool,
+    own_case_id: u64,
+    payload: @[|ti|::PayloadFieldBinding]
+) -> |ti|::TermTranslationResult {
+    |ti|::translate_integer_scalar(vocab, scalar, indices, has_payload, own_case_id, payload)
+}
+
+public machine lower_math_arena(
+    vocab: |ti|::IntegerVocabState,
+    nodes: @[|ti|::MathNodeRow],
+    scalars: @[|ti|::ScalarTermRow],
+    indices: @[u64],
+    has_payload: bool,
+    own_case_id: u64,
+    payload: @[|ti|::PayloadFieldBinding],
+    out_terms: @mutable [u64]
+) -> u64 {
+    |ti|::lower_math_arena(vocab, nodes, scalars, indices, has_payload, own_case_id, payload, out_terms)
+}
+
+public machine lower_integer_propositions(
+    vocab: |ti|::IntegerVocabState,
+    props: @[|ti|::PropRow],
+    scalars: @[|ti|::ScalarTermRow],
+    math_terms: @[u64],
+    indices: @[u64],
+    has_payload: bool,
+    own_case_id: u64,
+    payload: @[|ti|::PayloadFieldBinding],
+    out_components: @mutable [u64]
+) -> |ti|::PropLoweringResult {
+    |ti|::lower_integer_propositions(vocab, props, scalars, math_terms, indices, has_payload, own_case_id, payload, out_components)
+}

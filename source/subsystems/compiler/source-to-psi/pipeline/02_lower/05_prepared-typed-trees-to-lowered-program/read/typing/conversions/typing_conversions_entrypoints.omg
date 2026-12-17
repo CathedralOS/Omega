@@ -1,0 +1,85 @@
+// Unified package entrypoints for `05_prepared-typed-trees-to-lowered-program/read/typing/conversions`.
+// Wires `casts.omg` and `constant_values.omg` behind a single package facade.
+
+use casts.omg as c;
+use constant_values.omg as cv;
+
+// --- casts.omg ---
+
+public machine plan_carrier_cast(
+    input: |c|::CarrierCastInput
+) -> |c|::CarrierCastPlan {
+    |c|::plan_carrier_cast(input)
+}
+
+public machine check_domain_issuance(
+    issuance_kind: u64,
+    machine_symbol: u64,
+    template_symbol: u64,
+    routes: @[|c|::IssuanceRoute]
+) -> |c|::IssuanceOutcome {
+    |c|::check_domain_issuance(issuance_kind, machine_symbol, template_symbol, routes)
+}
+
+public machine check_domain_removal(
+    input: |c|::DomainRemovalInput,
+    routes: @[|c|::IssuanceRoute]
+) -> u64 {
+    |c|::check_domain_removal(input, routes)
+}
+
+public machine plan_establish_domains(
+    result_carrier: u64,
+    added: @[|c|::DomainTheoryMeta]
+) -> |c|::EstablishOutcome {
+    |c|::plan_establish_domains(result_carrier, added)
+}
+
+// --- constant_values.omg ---
+
+public machine register_scalar_application(
+    rows: @mutable [|cv|::ScalarApplicationRow],
+    count: u64,
+    source: |cv|::ScalarApplicationRow
+) -> |cv|::RegisterAppResult
+    requires count <= rows.length
+    ensures result.new_count <= rows.length
+{
+    |cv|::register_scalar_application(rows, count, source)
+}
+
+public machine lookup_scalar_application_type(
+    rows: @[|cv|::ScalarApplicationRow],
+    count: u64,
+    app_id: u64
+) -> u64
+    requires count <= rows.length
+{
+    |cv|::lookup_scalar_application_type(rows, count, app_id)
+}
+
+public machine verify_constant_entry(
+    meta: |cv|::ConstantEntryMeta
+) -> u64 {
+    |cv|::verify_constant_entry(meta)
+}
+
+public machine check_subject_constant(
+    input: |cv|::SubjectConstantInput,
+    entry_meta: |cv|::ConstantEntryMeta
+) -> u64 {
+    |cv|::check_subject_constant(input, entry_meta)
+}
+
+public machine selects_callable_arena(
+    nodes: @[|cv|::ConstNodeRow],
+    out_flags: @mutable [bool]
+) -> bool {
+    |cv|::selects_callable_arena(nodes, out_flags)
+}
+
+public machine check_constant_leaf_agrees(
+    input: |cv|::LeafAgreementInput
+) -> u64 {
+    |cv|::check_constant_leaf_agrees(input)
+}

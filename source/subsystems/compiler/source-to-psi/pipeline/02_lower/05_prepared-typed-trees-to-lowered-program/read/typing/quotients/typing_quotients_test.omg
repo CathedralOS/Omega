@@ -1,5 +1,6 @@
 use quotients.omg as q;
 use scripts.omg as sc;
+use typing_quotients_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -371,4 +372,36 @@ public machine test_law_script_applied_head_admissibility()
     // Machine head is valid as a standalone law-citing statement; unknown head fails closed.
     assert_eq_u64(|sc|::check_law_script_applied_head(|sc|::APPLIED_HEAD_MACHINE, false, false), |sc|::STATUS_OK);
     assert_eq_u64(|sc|::check_law_script_applied_head(99u64, true, true), |sc|::STATUS_FOREIGN_IDENTITY);
+}
+
+public machine test_wired_all_typing_quotients_entrypoints()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    // quotients.omg through facade
+    let table: [|q|::QuotientEntry; 1] = [|q|::QuotientEntry { record_id: 7u64, carrier_id: 100u64, relation_symbol: 200u64 }];
+    assert_eq_u64(|ep|::lookup_executable_quotient(@table[..], true, false, false, 7u64), 0u64);
+    assert_eq_u64(|ep|::lookup_executable_quotient(@table[..], true, true, false, 7u64), |q|::NOT_FOUND);
+
+    // scripts.omg through facade
+    let disp_cases: |sc|::ScriptDispatchInput = |sc|::ScriptDispatchInput {
+        has_dispatch: true,
+        subject_is_slot: true,
+        resolved_slot: 0u64,
+        formal_count: 1u64,
+        has_default_arm: false,
+        has_fuel: false,
+        callable_param_count: 0u64
+    };
+    let disp_direct: |sc|::ScriptDispatchInput = |sc|::ScriptDispatchInput {
+        has_dispatch: false,
+        subject_is_slot: false,
+        resolved_slot: 0u64,
+        formal_count: 1u64,
+        has_default_arm: false,
+        has_fuel: false,
+        callable_param_count: 0u64
+    };
+    assert_eq_u64(|ep|::classify_law_script_dispatch(disp_cases).mode, |sc|::MODE_CASES);
+    assert_eq_u64(|ep|::classify_law_script_dispatch(disp_direct).mode, |sc|::MODE_DIRECT);
 }
