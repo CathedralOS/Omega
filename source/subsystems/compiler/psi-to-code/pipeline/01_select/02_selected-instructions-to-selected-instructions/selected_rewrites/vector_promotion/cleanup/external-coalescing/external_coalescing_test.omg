@@ -1148,3 +1148,258 @@ public machine test_external_coalescing_settlement_and_spill_guards()
     assert_eq_u64(pos.quad128_count, 1u64);
     assert_eq_u64(pos.instruction_count, 2u64);
 }
+
+// Mirrors Rust `#18932` (`coalesce_packed_dest_copies_refuses_aliases_escapes_cross_block_and_case_edges`):
+// transitive slot-pointer collection, earlier pointer escape, intervening dst_reg
+// redefinition, cross-block indirect reads, and successor structural/case bindings.
+public machine test_packed_dest_copy_alias_escape_and_cross_block_guards()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    let empty_inst: |ec|::PackedSlotInst = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_OTHER,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 0u8,
+        op0_vreg: 0u32,
+        op0_access: 0u8,
+        op1_vreg: 0u32,
+        op1_access: 0u8,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    mutable is_multi: [bool; 16];
+    mutable insts: [|ec|::PackedSlotInst; 6];
+    // [0] FrameAddress(Local(7)) -> v1
+    insts[0u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_FRAME_ADDRESS,
+        has_local_slot: true,
+        local_slot: 7u32,
+        op_count: 1u8,
+        op0_vreg: 1u32,
+        op0_access: |ec|::PACKED_OP_DEF,
+        op1_vreg: 0u32,
+        op1_access: 0u8,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    // [1] CopyI64 v1 -> v2 (alias of slot 7)
+    insts[1u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_COPY_OR_ADDR_OFFSET,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 2u8,
+        op0_vreg: 1u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 2u32,
+        op1_access: |ec|::PACKED_OP_DEF,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    // [2] PackedInterleave into v1 (packed_idx = 2)
+    insts[2u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 2u8,
+        op0_vreg: 9u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 1u32,
+        op1_access: |ec|::PACKED_OP_USE,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    // [3] MaterializeI64 -> v5 (intervening before CopyBytes)
+    insts[3u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_OTHER,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 1u8,
+        op0_vreg: 5u32,
+        op0_access: |ec|::PACKED_OP_DEF,
+        op1_vreg: 0u32,
+        op1_access: 0u8,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    // [4] CopyBytes(v1 -> v10, v5)
+    insts[4u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 3u8,
+        op0_vreg: 10u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 1u32,
+        op1_access: |ec|::PACKED_OP_USE,
+        op2_vreg: 5u32,
+        op2_access: |ec|::PACKED_OP_USE
+    };
+    // [5] Clean tail instruction using unrelated v11
+    insts[5u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_OTHER,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 1u8,
+        op0_vreg: 11u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 0u32,
+        op1_access: 0u8,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+
+    mutable ptrs: [u32; 8];
+    let col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    assert_eq_bool(col.ok, true);
+    assert_eq_u64(col.count, 2u64);
+    require_true(ptrs[0u64] == 1u32 && ptrs[1u64] == 2u32);
+
+    let dead_regs: [u32; 1] = [5u32];
+    let no_other: [|ec|::PackedSlotInst; 0] = [];
+    let no_succ: [|ec|::PackedSuccBinding; 0] = [];
+    // Positive twin: clean sequence with dst_reg = v10 is NOT live outside -> safe to elide.
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @no_other[..],
+            empty_inst,
+            @no_succ[..],
+            7u32,
+            @ptrs[..col.count],
+            10u32,
+            @dead_regs[..]
+        ),
+        false
+    );
+
+    // Negative 1: dst_reg aliases slot (v2) -> refused.
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @no_other[..],
+            empty_inst,
+            @no_succ[..],
+            7u32,
+            @ptrs[..col.count],
+            2u32,
+            @dead_regs[..]
+        ),
+        true
+    );
+
+    // Negative 2: earlier store escapes slot pointer (operand 1 of POINTER_ACCESS stores v2).
+    mutable esc_insts: [|ec|::PackedSlotInst; 6] = insts;
+    esc_insts[1u64] = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_POINTER_ACCESS,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 2u8,
+        op0_vreg: 12u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 1u32,
+        op1_access: |ec|::PACKED_OP_USE,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    assert_eq_bool(|ec|::inst_escapes_slot_ptr(esc_insts[1u64], @ptrs[..col.count]), true);
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @esc_insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @no_other[..],
+            empty_inst,
+            @no_succ[..],
+            7u32,
+            @ptrs[..col.count],
+            10u32,
+            @dead_regs[..]
+        ),
+        true
+    );
+    // Dereferencing v1 as operand 0 of POINTER_ACCESS does NOT escape.
+    let deref_only: |ec|::PackedSlotInst = |ec|::PackedSlotInst {
+        kind: |ec|::PACKED_INST_POINTER_ACCESS,
+        has_local_slot: false,
+        local_slot: 0u32,
+        op_count: 2u8,
+        op0_vreg: 1u32,
+        op0_access: |ec|::PACKED_OP_USE,
+        op1_vreg: 12u32,
+        op1_access: |ec|::PACKED_OP_DEF,
+        op2_vreg: 0u32,
+        op2_access: 0u8
+    };
+    assert_eq_bool(|ec|::inst_escapes_slot_ptr(deref_only, @ptrs[..col.count]), false);
+
+    // Negative 3: intervening instruction redefines dst_reg (v10).
+    mutable redef_insts: [|ec|::PackedSlotInst; 6] = insts;
+    redef_insts[3u64].op0_vreg = 10u32;
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @redef_insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @no_other[..],
+            empty_inst,
+            @no_succ[..],
+            7u32,
+            @ptrs[..col.count],
+            10u32,
+            @dead_regs[..]
+        ),
+        true
+    );
+
+    // Negative 4: cross-block instruction reads alias v2.
+    let other_reads_alias: [|ec|::PackedSlotInst; 1] = [|ec|::PackedSlotInst { kind: |ec|::PACKED_INST_POINTER_ACCESS, has_local_slot: false, local_slot: 0u32, op_count: 1u8, op0_vreg: 2u32, op0_access: |ec|::PACKED_OP_USE, op1_vreg: 0u32, op1_access: 0u8, op2_vreg: 0u32, op2_access: 0u8 }];
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @other_reads_alias[..],
+            empty_inst,
+            @no_succ[..],
+            7u32,
+            @ptrs[..col.count],
+            10u32,
+            @dead_regs[..]
+        ),
+        true
+    );
+
+    // Negative 5: successor structural/case binding references Local(7).
+    let succ_slot: [|ec|::PackedSuccBinding; 1] = [|ec|::PackedSuccBinding { has_local_slot: true, local_slot: 7u32, has_vreg: false, vreg: 0u32 }];
+    assert_eq_bool(
+        |ec|::packed_dest_slot_or_regs_live_outside(
+            @insts[..],
+            2u64,
+            4u64,
+            5u64,
+            @no_other[..],
+            empty_inst,
+            @succ_slot[..],
+            7u32,
+            @ptrs[..col.count],
+            10u32,
+            @dead_regs[..]
+        ),
+        true
+    );
+
+    // Negative 6: multi-def alias fails closed in collect_slot_ptrs_in_block_into.
+    is_multi[2u64] = true;
+    let bad_col: |ec|::CollectSlotPtrsResult = |ec|::collect_slot_ptrs_in_block_into(@insts[..], 7u32, @is_multi[..], @mutable ptrs[..]);
+    assert_eq_bool(bad_col.ok, false);
+}

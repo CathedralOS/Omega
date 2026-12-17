@@ -1073,3 +1073,36 @@ public machine simplify_guarded_return_select(
             }
     }
 }
+
+// Mirrors `if_convert.rs::direct_local_ranges_disjoint` (`#18932`):
+// widens `u32` offsets and widths to `u64` with checked addition so overlapping
+// writes near `u32::MAX` cannot saturate to false disjointness.
+public machine direct_local_ranges_disjoint(
+    sunk_slot: u32,
+    sunk_off: u32,
+    sunk_width: u8,
+    write_is_local: bool,
+    write_slot: u32,
+    write_off: u32,
+    write_width: u64
+) -> bool {
+    match write_is_local {
+        false -> false,
+        true ->
+            match write_slot != sunk_slot {
+                true -> true,
+                false -> {
+                    let sunk_start: u64 = sunk_off as u64;
+                    let sunk_end: u64 = sunk_start + (sunk_width as u64);
+                    let write_start: u64 = write_off as u64;
+                    match write_width <= 18446744073709551615u64 - write_start {
+                        false -> false,
+                        true -> {
+                            let write_end: u64 = write_start + write_width;
+                            write_end <= sunk_start || sunk_end <= write_start
+                        }
+                    }
+                }
+            }
+    }
+}

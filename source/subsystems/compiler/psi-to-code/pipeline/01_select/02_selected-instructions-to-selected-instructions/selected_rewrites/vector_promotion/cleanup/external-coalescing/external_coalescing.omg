@@ -1655,3 +1655,468 @@ public machine propagate_vector_ranges_csr_worklist(
         }
     }
 }
+
+// =========================================================================
+// #18932 Packed-destination copy alias, escape, and cross-block liveness
+// guards (`external_coalescing.rs::collect_slot_ptrs_in_block`,
+// `inst_escapes_slot_ptr`, `packed_dest_slot_or_regs_live_outside`).
+// =========================================================================
+
+public const PACKED_INST_OTHER: u8 = 0u8;
+public const PACKED_INST_FRAME_ADDRESS: u8 = 1u8;
+public const PACKED_INST_COPY_OR_ADDR_OFFSET: u8 = 2u8;
+public const PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES: u8 = 3u8;
+public const PACKED_INST_POINTER_ACCESS: u8 = 4u8;
+
+public const PACKED_OP_USE: u8 = 1u8;
+public const PACKED_OP_DEF: u8 = 2u8;
+public const PACKED_OP_USE_DEF: u8 = 3u8;
+
+public data PackedSlotInst [copy] {
+    kind: u8;
+    has_local_slot: bool;
+    local_slot: u32;
+    op_count: u8;
+    op0_vreg: u32;
+    op0_access: u8;
+    op1_vreg: u32;
+    op1_access: u8;
+    op2_vreg: u32;
+    op2_access: u8;
+}
+
+public data PackedSuccBinding [copy] {
+    has_local_slot: bool;
+    local_slot: u32;
+    has_vreg: bool;
+    vreg: u32;
+}
+
+public data CollectSlotPtrsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+data SlotPtrAliasStep [copy] {
+    ok: bool;
+    grew: bool;
+    count: u64;
+}
+
+machine u32_slice_contains(
+    items: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition idx < items.length {
+        false -> false,
+        true ->
+            match items[idx] == target {
+                true -> true,
+                false -> u32_slice_contains(items, target, idx + 1u64)
+            }
+    }
+}
+
+machine vreg_is_multi_def_fail_closed(
+    is_multi_def: @[bool],
+    vreg: u32
+) -> bool {
+    let idx: u64 = vreg as u64;
+    match idx < is_multi_def.length {
+        true -> is_multi_def[idx],
+        false -> true
+    }
+}
+
+// Mirrors `external_coalescing.rs::collect_slot_ptrs_in_block` (`#18932`):
+// collects all single-def virtual registers in the block that hold the address
+// of `slot` via `FrameAddress(Local(slot))` and transitive `CopyI64` /
+// `AddressOffset` aliases. Fails closed (`ok = false`) if any alias is
+// multi-def, malformed, or exceeds `out_ptrs` capacity.
+public machine collect_slot_ptrs_in_block_into(
+    insts: @[PackedSlotInst],
+    slot: u32,
+    is_multi_def: @[bool],
+    out_ptrs: @mutable [u32]
+) -> CollectSlotPtrsResult
+    ensures result.count <= out_ptrs.length
+{
+    let cap: u64 = out_ptrs.length;
+    let seeded: CollectSlotPtrsResult = seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, 0u64, 0u64);
+    match seeded.ok {
+        false -> seeded,
+        true -> fixpoint_aliases(insts, is_multi_def, out_ptrs, seeded.count, cap)
+    }
+
+    machine push_unique_ptr(
+        out_ptrs: @mutable [u32],
+        count: u64,
+        vreg: u32
+    ) -> SlotPtrAliasStep
+        requires count <= out_ptrs.length
+        ensures result.count <= out_ptrs.length
+    {
+        match u32_slice_contains(@out_ptrs[..count], vreg, 0u64) {
+            true -> SlotPtrAliasStep { ok: true, grew: false, count: count },
+            false ->
+                match count < out_ptrs.length {
+                    true -> {
+                        out_ptrs[count] = vreg;
+                        SlotPtrAliasStep { ok: true, grew: true, count: count + 1u64 }
+                    },
+                    false -> SlotPtrAliasStep { ok: false, grew: false, count: count }
+                }
+        }
+    }
+
+    machine seed_frame_addrs(
+        insts: @[PackedSlotInst],
+        slot: u32,
+        is_multi_def: @[bool],
+        out_ptrs: @mutable [u32],
+        pos: u64,
+        count: u64
+    ) -> CollectSlotPtrsResult
+        requires pos <= insts.length && count <= out_ptrs.length
+        ensures result.count <= out_ptrs.length
+        terminates by insts.length - pos
+    {
+        transition pos < insts.length {
+            false -> CollectSlotPtrsResult { ok: true, count: count },
+            true -> {
+                let ins: PackedSlotInst = insts[pos];
+                match ins.kind == PACKED_INST_FRAME_ADDRESS && ins.has_local_slot && ins.local_slot == slot {
+                    false -> seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, pos + 1u64, count),
+                    true ->
+                        match ins.op_count != 1u8 || vreg_is_multi_def_fail_closed(is_multi_def, ins.op0_vreg) {
+                            true -> CollectSlotPtrsResult { ok: false, count: count },
+                            false -> {
+                                let step: SlotPtrAliasStep = push_unique_ptr(out_ptrs, count, ins.op0_vreg);
+                                match step.ok {
+                                    false -> CollectSlotPtrsResult { ok: false, count: step.count },
+                                    true -> seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, pos + 1u64, step.count)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine any_op_in_ptrs(
+        ins: PackedSlotInst,
+        ptrs: @[u32]
+    ) -> bool {
+        (ins.op_count >= 1u8 && u32_slice_contains(ptrs, ins.op0_vreg, 0u64)) || (ins.op_count >= 2u8 && u32_slice_contains(ptrs, ins.op1_vreg, 0u64))
+            || (ins.op_count >= 3u8 && u32_slice_contains(ptrs, ins.op2_vreg, 0u64))
+    }
+
+    machine propagate_round(
+        insts: @[PackedSlotInst],
+        is_multi_def: @[bool],
+        out_ptrs: @mutable [u32],
+        pos: u64,
+        count: u64,
+        grew: bool
+    ) -> SlotPtrAliasStep
+        requires pos <= insts.length && count <= out_ptrs.length
+        ensures result.count <= out_ptrs.length
+        terminates by insts.length - pos
+    {
+        transition pos < insts.length {
+            false -> SlotPtrAliasStep { ok: true, grew: grew, count: count },
+            true -> {
+                let ins: PackedSlotInst = insts[pos];
+                match ins.kind == PACKED_INST_COPY_OR_ADDR_OFFSET {
+                    false -> propagate_round(insts, is_multi_def, out_ptrs, pos + 1u64, count, grew),
+                    true ->
+                        match ins.op_count == 2u8 {
+                            false ->
+                                match any_op_in_ptrs(ins, @out_ptrs[..count]) {
+                                    true -> SlotPtrAliasStep { ok: false, grew: grew, count: count },
+                                    false -> propagate_round(insts, is_multi_def, out_ptrs, pos + 1u64, count, grew)
+                                },
+                            true ->
+                                match u32_slice_contains(@out_ptrs[..count], ins.op0_vreg, 0u64) {
+                                    false -> propagate_round(insts, is_multi_def, out_ptrs, pos + 1u64, count, grew),
+                                    true ->
+                                        match vreg_is_multi_def_fail_closed(is_multi_def, ins.op1_vreg) {
+                                            true -> SlotPtrAliasStep { ok: false, grew: grew, count: count },
+                                            false -> {
+                                                let step: SlotPtrAliasStep = push_unique_ptr(out_ptrs, count, ins.op1_vreg);
+                                                match step.ok {
+                                                    false -> SlotPtrAliasStep { ok: false, grew: grew, count: step.count },
+                                                    true -> propagate_round(insts, is_multi_def, out_ptrs, pos + 1u64, step.count, grew || step.grew)
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine fixpoint_aliases(
+        insts: @[PackedSlotInst],
+        is_multi_def: @[bool],
+        out_ptrs: @mutable [u32],
+        count: u64,
+        budget: u64
+    ) -> CollectSlotPtrsResult
+        requires count <= out_ptrs.length
+        ensures result.count <= out_ptrs.length
+        terminates by budget
+    {
+        let step: SlotPtrAliasStep = propagate_round(insts, is_multi_def, out_ptrs, 0u64, count, false);
+        transition !step.ok {
+            true -> CollectSlotPtrsResult { ok: false, count: step.count },
+            false -> {
+                transition !step.grew {
+                    true -> CollectSlotPtrsResult { ok: true, count: step.count },
+                    false -> {
+                        transition budget == 0u64 {
+                            true -> CollectSlotPtrsResult { ok: false, count: step.count },
+                            false -> fixpoint_aliases(insts, is_multi_def, out_ptrs, step.count, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine op_reads_from_set(
+    active: bool,
+    vreg: u32,
+    access: u8,
+    set: @[u32]
+) -> bool {
+    active && access != PACKED_OP_DEF && u32_slice_contains(set, vreg, 0u64)
+}
+
+machine op_writes_vreg(
+    active: bool,
+    vreg: u32,
+    access: u8,
+    target: u32
+) -> bool {
+    active && access != PACKED_OP_USE && vreg == target
+}
+
+// Mirrors `external_coalescing.rs::inst_escapes_slot_ptr` (`#18932`):
+// returns `true` when an instruction uses a slot pointer in a way that can let
+// later memory accesses or calls observe the temporary slot.
+public machine inst_escapes_slot_ptr(
+    ins: PackedSlotInst,
+    slot_ptrs: @[u32]
+) -> bool {
+    let uses_ptr: bool = op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, slot_ptrs) || op_reads_from_set(
+        ins.op_count >= 2u8,
+        ins.op1_vreg,
+        ins.op1_access,
+        slot_ptrs
+    ) || op_reads_from_set(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, slot_ptrs);
+    match !uses_ptr {
+        true -> false,
+        false ->
+            match ins.kind == PACKED_INST_COPY_OR_ADDR_OFFSET || ins.kind == PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES {
+                true -> false,
+                false ->
+                    match ins.kind == PACKED_INST_POINTER_ACCESS {
+                        true ->
+                            op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, slot_ptrs) || op_reads_from_set(
+                                ins.op_count >= 3u8,
+                                ins.op2_vreg,
+                                ins.op2_access,
+                                slot_ptrs
+                            ),
+                        false -> true
+                    }
+            }
+    }
+}
+
+// Mirrors `external_coalescing.rs::packed_dest_slot_or_regs_live_outside` (`#18932`):
+// returns `true` (refuse elision) if `dst_reg` aliases `slot`, any earlier
+// instruction escapes a slot pointer, any intervening instruction touches
+// `slot` / `slot_ptrs` or redefines `dst_reg`, or the block tail, terminator,
+// successor bindings, or other blocks still observe `slot`, `slot_ptrs`, or
+// `dead_copy_regs`.
+public machine packed_dest_slot_or_regs_live_outside(
+    insts: @[PackedSlotInst],
+    packed_idx: u64,
+    copy_start: u64,
+    copy_end_exclusive: u64,
+    other_block_insts: @[PackedSlotInst],
+    term_inst: PackedSlotInst,
+    succ_bindings: @[PackedSuccBinding],
+    slot: u32,
+    slot_ptrs: @[u32],
+    dst_reg: u32,
+    dead_copy_regs: @[u32]
+) -> bool {
+    let bounds_ok: bool = packed_idx < copy_start && copy_start <= copy_end_exclusive && copy_end_exclusive <= insts.length;
+    match !bounds_ok || u32_slice_contains(slot_ptrs, dst_reg, 0u64) {
+        true -> true,
+        false ->
+            scan_earlier_escapes(insts, 0u64, packed_idx, slot_ptrs) || scan_intervening(insts, packed_idx + 1u64, copy_start, slot, slot_ptrs, dst_reg)
+                || scan_reads_or_slot(insts, copy_end_exclusive, insts.length, slot, slot_ptrs, dead_copy_regs) || term_mentions_forbidden(
+                term_inst,
+                slot,
+                slot_ptrs,
+                dead_copy_regs
+            ) || scan_succ_bindings(succ_bindings, 0u64, slot, slot_ptrs, dead_copy_regs) || scan_reads_or_slot(
+                other_block_insts,
+                0u64,
+                other_block_insts.length,
+                slot,
+                slot_ptrs,
+                dead_copy_regs
+            )
+    }
+
+    machine scan_earlier_escapes(
+        rows: @[PackedSlotInst],
+        pos: u64,
+        limit: u64,
+        ptrs: @[u32]
+    ) -> bool
+        requires pos <= limit && limit <= rows.length
+        terminates by limit - pos
+    {
+        transition pos < limit {
+            false -> false,
+            true ->
+                match inst_escapes_slot_ptr(rows[pos], ptrs) {
+                    true -> true,
+                    false -> scan_earlier_escapes(rows, pos + 1u64, limit, ptrs)
+                }
+        }
+    }
+
+    machine scan_intervening(
+        rows: @[PackedSlotInst],
+        pos: u64,
+        limit: u64,
+        slot_id: u32,
+        ptrs: @[u32],
+        dst: u32
+    ) -> bool
+        requires pos <= limit && limit <= rows.length
+        terminates by limit - pos
+    {
+        transition pos < limit {
+            false -> false,
+            true -> {
+                let ins: PackedSlotInst = rows[pos];
+                let bad: bool = (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs)
+                    || op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, ptrs) || op_reads_from_set(
+                    ins.op_count >= 3u8,
+                    ins.op2_vreg,
+                    ins.op2_access,
+                    ptrs
+                ) || op_writes_vreg(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, dst) || op_writes_vreg(
+                    ins.op_count >= 2u8,
+                    ins.op1_vreg,
+                    ins.op1_access,
+                    dst
+                ) || op_writes_vreg(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, dst);
+                match bad {
+                    true -> true,
+                    false -> scan_intervening(rows, pos + 1u64, limit, slot_id, ptrs, dst)
+                }
+            }
+        }
+    }
+
+    machine inst_reads_forbidden(
+        ins: PackedSlotInst,
+        slot_id: u32,
+        ptrs: @[u32],
+        dead_regs: @[u32]
+    ) -> bool {
+        (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs) || op_reads_from_set(
+            ins.op_count >= 2u8,
+            ins.op1_vreg,
+            ins.op1_access,
+            ptrs
+        ) || op_reads_from_set(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, ptrs) || op_reads_from_set(
+            ins.op_count >= 1u8,
+            ins.op0_vreg,
+            ins.op0_access,
+            dead_regs
+        ) || op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, dead_regs) || op_reads_from_set(
+            ins.op_count >= 3u8,
+            ins.op2_vreg,
+            ins.op2_access,
+            dead_regs
+        )
+    }
+
+    machine scan_reads_or_slot(
+        rows: @[PackedSlotInst],
+        pos: u64,
+        limit: u64,
+        slot_id: u32,
+        ptrs: @[u32],
+        dead_regs: @[u32]
+    ) -> bool
+        requires pos <= limit && limit <= rows.length
+        terminates by limit - pos
+    {
+        transition pos < limit {
+            false -> false,
+            true ->
+                match inst_reads_forbidden(rows[pos], slot_id, ptrs, dead_regs) {
+                    true -> true,
+                    false -> scan_reads_or_slot(rows, pos + 1u64, limit, slot_id, ptrs, dead_regs)
+                }
+        }
+    }
+
+    machine reg_in_either(
+        vreg: u32,
+        ptrs: @[u32],
+        dead_regs: @[u32]
+    ) -> bool {
+        u32_slice_contains(ptrs, vreg, 0u64) || u32_slice_contains(dead_regs, vreg, 0u64)
+    }
+
+    machine term_mentions_forbidden(
+        ins: PackedSlotInst,
+        slot_id: u32,
+        ptrs: @[u32],
+        dead_regs: @[u32]
+    ) -> bool {
+        (ins.has_local_slot && ins.local_slot == slot_id) || (ins.op_count >= 1u8 && reg_in_either(ins.op0_vreg, ptrs, dead_regs)) || (ins.op_count >= 2u8
+            && reg_in_either(ins.op1_vreg, ptrs, dead_regs)) || (ins.op_count >= 3u8 && reg_in_either(ins.op2_vreg, ptrs, dead_regs))
+    }
+
+    machine scan_succ_bindings(
+        bindings: @[PackedSuccBinding],
+        pos: u64,
+        slot_id: u32,
+        ptrs: @[u32],
+        dead_regs: @[u32]
+    ) -> bool
+        requires pos <= bindings.length
+        terminates by bindings.length - pos
+    {
+        transition pos < bindings.length {
+            false -> false,
+            true -> {
+                let b: PackedSuccBinding = bindings[pos];
+                let bad: bool = (b.has_local_slot && b.local_slot == slot_id) || (b.has_vreg && reg_in_either(b.vreg, ptrs, dead_regs));
+                match bad {
+                    true -> true,
+                    false -> scan_succ_bindings(bindings, pos + 1u64, slot_id, ptrs, dead_regs)
+                }
+            }
+        }
+    }
+}

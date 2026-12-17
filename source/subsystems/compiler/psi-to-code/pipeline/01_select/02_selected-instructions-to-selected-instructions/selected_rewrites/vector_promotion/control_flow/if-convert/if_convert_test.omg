@@ -529,3 +529,22 @@ public machine test_guarded_return_input_simplification()
     );
     require_true(common_res.has_common && common_res.common_source == 21u32);
 }
+
+// Mirrors Rust `#18932` (`direct_local_ranges_disjoint_refuses_u32_max_overflow_overlap`).
+public machine test_direct_local_ranges_disjoint_refuses_u32_max_overflow_overlap()
+    satisfies IfConvertTests::run
+    crashes? Trap
+{
+    let u32_max: u32 = 4294967295u32;
+    // Positive cases: distinct local slots or adjacent non-overlapping ranges.
+    require_true(|ic|::direct_local_ranges_disjoint(1u32, 8u32, 8u8, true, 2u32, 8u32, 8u64));
+    require_true(|ic|::direct_local_ranges_disjoint(1u32, 8u32, 8u8, true, 1u32, 0u32, 8u64));
+    require_true(|ic|::direct_local_ranges_disjoint(1u32, 0u32, 8u8, true, 1u32, 8u32, 8u64));
+    require_true(|ic|::direct_local_ranges_disjoint(1u32, u32_max - 8u32, 8u8, true, 1u32, u32_max, 8u64));
+
+    // Negative cases: non-local slot, overlapping at/near u32::MAX, and u64 overflow fail closed.
+    require_true(!|ic|::direct_local_ranges_disjoint(1u32, 0u32, 8u8, false, 2u32, 8u32, 8u64));
+    require_true(!|ic|::direct_local_ranges_disjoint(1u32, u32_max, 8u8, true, 1u32, u32_max, 8u64));
+    require_true(!|ic|::direct_local_ranges_disjoint(1u32, u32_max - 4u32, 8u8, true, 1u32, u32_max - 2u32, 4u64));
+    require_true(!|ic|::direct_local_ranges_disjoint(1u32, 0u32, 8u8, true, 1u32, 16u32, 18446744073709551615u64));
+}
