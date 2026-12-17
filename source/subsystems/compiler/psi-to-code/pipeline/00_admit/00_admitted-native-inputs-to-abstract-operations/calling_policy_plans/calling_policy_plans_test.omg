@@ -1,3 +1,4 @@
+use boundary_signatures.omg as bs;
 use build_time_decoding.omg as btd;
 use calling_policies.omg as cp;
 use calling_policy_entrypoints.omg as cpe;
@@ -476,4 +477,421 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
     require_ok(sp_ok.status == |btd|::DECODE_OK && sp_ok.exception_level == 1u8 && sp_ok.interrupted_mask == 5u16 && sp_ok.stack_class == 2u16
         && sp_ok.preemption_max_depth == 4u16);
     require_ok(sp_bad_el.status == |btd|::DECODE_ERR_RANGE_U8);
+}
+
+public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    // 1. Direct twin of Rust `dispatch_projection_preserves_public_ordinals_and_native_only_lanes`
+    //    (`boundary_signatures.rs:199-272`) — without and with a private callback lane.
+    let simple_shapes: [|bs|::BoundaryShapeNode; 2] = [
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_REFERENCE,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        }
+    ];
+    let empty_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+    let params_two: [u16; 2] = [0u16, 1u16];
+
+    // Without private callback: native ordinals [0 (formal 0), 1 (formal 1)], dispatch-only formal 0 -> wire ordinal 0 for formal 1.
+    let native_no_cb: [|bs|::NativeParamGeometryRow; 2] = [
+        |bs|::NativeParamGeometryRow {
+            identity: 1u64,
+            native_ordinal: 0u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 0u16
+        },
+        |bs|::NativeParamGeometryRow {
+            identity: 2u64,
+            native_ordinal: 1u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 1u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 1u16
+        }
+    ];
+    let place_one: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
+    let move_no_cb: |bs|::OpaqueMovementOutcome = |bs|::resolve_opaque_representation_movement(
+        @simple_shapes[..],
+        @empty_fields[..],
+        @params_two[..],
+        false,
+        0u16,
+        @native_no_cb[..],
+        1u16,
+        place_one,
+        true,
+        0u32
+    );
+    require_ok(move_no_cb.status == |bs|::OPAQUE_MOVE_OK && move_no_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_no_cb.formal_ordinal == 1u32
+        && move_no_cb.native_ordinal == 1u32 && move_no_cb.wire_ordinal == 0u64 && move_no_cb.path_len == 0u64);
+    let move_no_cb_disp: |bs|::OpaqueMovementOutcome = |bs|::resolve_opaque_representation_movement(
+        @simple_shapes[..],
+        @empty_fields[..],
+        @params_two[..],
+        false,
+        0u16,
+        @native_no_cb[..],
+        0u16,
+        place_one,
+        true,
+        0u32
+    );
+    require_ok(move_no_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+
+    // With intervening private callback: native ordinals [0 (formal 0), 1 (private callback), 2 (formal 1)] -> wire ordinal 1 for formal 1.
+    let native_with_cb: [|bs|::NativeParamGeometryRow; 3] = [
+        |bs|::NativeParamGeometryRow {
+            identity: 1u64,
+            native_ordinal: 0u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 0u16
+        },
+        |bs|::NativeParamGeometryRow {
+            identity: 2u64,
+            native_ordinal: 1u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_PRIVATE_CALLBACK,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_TARGET_FN_PTR,
+            semantic_root: 0u16
+        },
+        |bs|::NativeParamGeometryRow {
+            identity: 3u64,
+            native_ordinal: 2u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 1u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 1u16
+        }
+    ];
+    let place_two: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 2u64, has_result: false };
+    let move_with_cb: |bs|::OpaqueMovementOutcome = |bs|::resolve_opaque_representation_movement(
+        @simple_shapes[..],
+        @empty_fields[..],
+        @params_two[..],
+        false,
+        0u16,
+        @native_with_cb[..],
+        1u16,
+        place_two,
+        true,
+        0u32
+    );
+    require_ok(move_with_cb.status == |bs|::OPAQUE_MOVE_OK && move_with_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_with_cb.formal_ordinal == 1u32
+        && move_with_cb.native_ordinal == 2u32 && move_with_cb.wire_ordinal == 1u64 && move_with_cb.path_len == 0u64);
+    let move_with_cb_disp: |bs|::OpaqueMovementOutcome = |bs|::resolve_opaque_representation_movement(
+        @simple_shapes[..],
+        @empty_fields[..],
+        @params_two[..],
+        false,
+        0u16,
+        @native_with_cb[..],
+        0u16,
+        place_two,
+        true,
+        0u32
+    );
+    require_ok(move_with_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
+
+    // 2. Nested Record -> FixedArray -> Record forward path order + Result role + batch validation.
+    //    Shape graph (postorder):
+    //      0: Integer (opaque leaf)
+    //      1: Float (sibling leaf)
+    //      2: Record { fields[0..2] = (1, 0) }  -> field ordinal 1 holds shape 0
+    //      3: FixedArray { element: 2 }         -> FixedArrayElement -> RecordField(1)
+    //      4: Record { fields[2..4] = (1, 3) }  -> RecordField(1) -> FixedArrayElement -> RecordField(1)
+    let nested_shapes: [|bs|::BoundaryShapeNode; 5] = [
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 4u32,
+            alignment: 4u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_RECORD,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 2u16,
+            byte_size: 16u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+            element_shape: 2u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 32u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_RECORD,
+            element_shape: 0u16,
+            first_field: 2u16,
+            field_count: 2u16,
+            byte_size: 40u32,
+            alignment: 8u16
+        }
+    ];
+    let nested_fields: [|bs|::BoundaryFieldEdge; 4] = [
+        |bs|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
+        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
+        |bs|::BoundaryFieldEdge { shape: 1u16, byte_offset: 0u32 },
+        |bs|::BoundaryFieldEdge { shape: 3u16, byte_offset: 8u32 }
+    ];
+    let params_empty: [u16; 0] = [];
+    let native_empty: [|bs|::NativeParamGeometryRow; 0] = [];
+    let place_res: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 0u64, has_result: true };
+    let res_move: |bs|::OpaqueMovementOutcome = |bs|::resolve_opaque_representation_movement(
+        @nested_shapes[..],
+        @nested_fields[..],
+        @params_empty[..],
+        true,
+        4u16,
+        @native_empty[..],
+        0u16,
+        place_res,
+        false,
+        0u32
+    );
+    require_ok(res_move.status == |bs|::OPAQUE_MOVE_OK && res_move.role == |bs|::MOVEMENT_ROLE_RESULT && res_move.path_len == 3u64 && res_move.path[0u64].kind == |bs|::PATH_ELEM_RECORD_FIELD
+        && res_move.path[0u64].field_ordinal == 1u16 && res_move.path[1u64].kind == |bs|::PATH_ELEM_FIXED_ARRAY_ELEMENT && res_move.path[2u64].kind == |bs|::PATH_ELEM_RECORD_FIELD
+        && res_move.path[2u64].field_ordinal == 1u16);
+
+    let batch_roots: [u16; 1] = [0u16];
+    let empty_roots: [u16; 0] = [];
+    require_ok(|bs|::validate_opaque_movements(
+        @nested_shapes[..],
+        @nested_fields[..],
+        @params_empty[..],
+        true,
+        4u16,
+        @native_empty[..],
+        @batch_roots[..],
+        place_res,
+        false,
+        0u32
+    ) == |bs|::OPAQUE_MOVE_OK);
+    require_ok(|bs|::validate_opaque_movements(
+        @nested_shapes[..],
+        @nested_fields[..],
+        @params_empty[..],
+        false,
+        0u16,
+        @native_empty[..],
+        @empty_roots[..],
+        place_one,
+        false,
+        0u32
+    ) == |bs|::OPAQUE_MOVE_OK);
+}
+
+public machine test_boundary_signatures_fail_closed_invariants()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    let empty_fields: [|bs|::BoundaryFieldEdge; 0] = [];
+
+    // 1. Out-of-range shape node, unknown class, non-postorder array/record, out-of-range field span, duplicate record paths.
+    let bad_shapes: [|bs|::BoundaryShapeNode; 5] = [
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_FIXED_ARRAY,
+            element_shape: 1u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_RECORD,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 2u16,
+            byte_size: 16u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_RECORD,
+            element_shape: 0u16,
+            first_field: 2u16,
+            field_count: 1u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: 99u8,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        }
+    ];
+    let bad_fields: [|bs|::BoundaryFieldEdge; 3] = [
+        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 0u32 },
+        |bs|::BoundaryFieldEdge { shape: 0u16, byte_offset: 8u32 },
+        |bs|::BoundaryFieldEdge { shape: 3u16, byte_offset: 0u32 }
+    ];
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @bad_fields[..], 9u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE);
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @bad_fields[..], 1u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER);
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @bad_fields[..], 2u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS);
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @bad_fields[..], 3u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER);
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @bad_fields[..], 4u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS);
+    require_ok(|bs|::boundary_shape_path(@bad_shapes[..], @empty_fields[..], 2u16, 0u16).status == |bs|::OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE);
+
+    // 2. Occurrence count != 1 (0 occurrences and 2 occurrences), missing result placement, missing param placement.
+    let ok_shapes: [|bs|::BoundaryShapeNode; 2] = [
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_INTEGER,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        },
+        |bs|::BoundaryShapeNode {
+            class_tag: |bs|::SHAPE_CLASS_FLOAT,
+            element_shape: 0u16,
+            first_field: 0u16,
+            field_count: 0u16,
+            byte_size: 8u32,
+            alignment: 8u16
+        }
+    ];
+    let dup_params: [u16; 2] = [0u16, 0u16];
+    let one_param: [u16; 1] = [0u16];
+    let native_one: [|bs|::NativeParamGeometryRow; 1] = [|bs|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 0u32, shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
+    let no_place: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 0u64, has_result: false };
+    let one_place: |bs|::ValidatedCallPlacements = |bs|::ValidatedCallPlacements { parameter_count: 1u64, has_result: false };
+
+    // 0 occurrences (target 1 not in params=[0] and no result)
+    require_ok(|bs|::resolve_opaque_representation_movement(
+        @ok_shapes[..],
+        @empty_fields[..],
+        @one_param[..],
+        false,
+        0u16,
+        @native_one[..],
+        1u16,
+        one_place,
+        false,
+        0u32
+    ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
+    // 2 occurrences (params=[0, 0])
+    require_ok(|bs|::resolve_opaque_representation_movement(
+        @ok_shapes[..],
+        @empty_fields[..],
+        @dup_params[..],
+        false,
+        0u16,
+        @native_one[..],
+        0u16,
+        one_place,
+        false,
+        0u32
+    ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
+    // Missing parameter placement (parameter_count == 0)
+    require_ok(|bs|::resolve_opaque_representation_movement(
+        @ok_shapes[..],
+        @empty_fields[..],
+        @one_param[..],
+        false,
+        0u16,
+        @native_one[..],
+        0u16,
+        no_place,
+        false,
+        0u32
+    ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+    // Missing result placement (has_result == false)
+    require_ok(|bs|::resolve_opaque_representation_movement(
+        @ok_shapes[..],
+        @empty_fields[..],
+        @one_param[..],
+        true,
+        1u16,
+        @native_one[..],
+        1u16,
+        one_place,
+        false,
+        0u32
+    ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT);
+
+    // 3. NativeCallProjection fail-closed checks.
+    require_ok(|bs|::build_native_call_projection(@native_one[..], 1u64, true, 1u32).status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_FORMAL_OUT_OF_RANGE);
+    require_ok(|bs|::build_native_call_projection(@native_one[..], 2u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_MISSING_SEMANTIC);
+    let dup_id_native: [|bs|::NativeParamGeometryRow; 2] = [
+        |bs|::NativeParamGeometryRow {
+            identity: 7u64,
+            native_ordinal: 0u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 0u16
+        },
+        |bs|::NativeParamGeometryRow {
+            identity: 7u64,
+            native_ordinal: 1u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 1u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 1u16
+        }
+    ];
+    require_ok(|bs|::build_native_call_projection(@dup_id_native[..], 2u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_ROW_ORDER_OR_DUP_ID);
+    let dup_formal_native: [|bs|::NativeParamGeometryRow; 2] = [
+        |bs|::NativeParamGeometryRow {
+            identity: 1u64,
+            native_ordinal: 0u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 0u16
+        },
+        |bs|::NativeParamGeometryRow {
+            identity: 2u64,
+            native_ordinal: 1u32,
+            origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC,
+            semantic_root: 0u16
+        }
+    ];
+    require_ok(|bs|::build_native_call_projection(@dup_formal_native[..], 1u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC);
+    let oob_formal_native: [|bs|::NativeParamGeometryRow; 1] = [|bs|::NativeParamGeometryRow { identity: 1u64, native_ordinal: 0u32, origin_kind: |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL, formal_ordinal: 3u32, shape_kind: |bs|::NATIVE_SHAPE_SEMANTIC, semantic_root: 0u16 }];
+    require_ok(|bs|::build_native_call_projection(@oob_formal_native[..], 1u64, false, 0u32).status == |bs|::OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE);
 }

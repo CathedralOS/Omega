@@ -1,0 +1,1357 @@
+// 1:1 port of Stage 00 `calling_policy_plans/boundary_signatures.rs`,
+// `calling_policy_plans/opaque_representations.rs`, `CanonicalCallingSignature::validate_opaque_movements`
+// (`terminal_signature.rs`), and `calling_conventions::NativeCallProjection`
+// (`boundary_application.rs`):
+// 1. Acyclic-postorder boundary shape graph path lookup (`boundary_shape_path`).
+// 2. Native call projection validation and dispatch-only wire-ordinal mapping
+//    (`build_native_call_projection`, `projection_parameter_ordinal`).
+// 3. Exact physical movement resolution for canonical opaque occurrences
+//    (`resolve_opaque_representation_movement`, `validate_opaque_movements`).
+
+public const SHAPE_CLASS_INTEGER: u8 = 0u8;
+public const SHAPE_CLASS_FLOAT: u8 = 1u8;
+public const SHAPE_CLASS_REFERENCE: u8 = 2u8;
+public const SHAPE_CLASS_FIXED_ARRAY: u8 = 3u8;
+public const SHAPE_CLASS_RECORD: u8 = 4u8;
+
+public const NATIVE_ORIGIN_SEMANTIC_FORMAL: u8 = 0u8;
+public const NATIVE_ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
+
+public const NATIVE_SHAPE_SEMANTIC: u8 = 0u8;
+public const NATIVE_SHAPE_TARGET_FN_PTR: u8 = 1u8;
+
+public const PATH_ELEM_FIXED_ARRAY_ELEMENT: u8 = 0u8;
+public const PATH_ELEM_RECORD_FIELD: u8 = 1u8;
+
+public const MOVEMENT_ROLE_PARAMETER: u8 = 0u8;
+public const MOVEMENT_ROLE_RESULT: u8 = 1u8;
+
+public const MAX_OPAQUE_PATH_DEPTH: u64 = 16u64;
+public const MAX_PROJECTION_SEMANTIC_FORMALS: u64 = 64u64;
+
+public const OPAQUE_MOVE_OK: u32 = 0u32;
+public const OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE: u32 = 1u32;
+public const OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER: u32 = 2u32;
+public const OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OVERFLOW: u32 = 3u32;
+public const OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE: u32 = 4u32;
+public const OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER: u32 = 5u32;
+public const OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS: u32 = 6u32;
+public const OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED: u32 = 7u32;
+public const OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE: u32 = 8u32;
+public const OPAQUE_MOVE_ERR_NATIVE_PARAM_MATCH_NOT_ONE: u32 = 9u32;
+public const OPAQUE_MOVE_ERR_DISPATCH_FORMAL_OUT_OF_RANGE: u32 = 10u32;
+public const OPAQUE_MOVE_ERR_PROJECTION_ROW_ORDER_OR_DUP_ID: u32 = 11u32;
+public const OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE: u32 = 12u32;
+public const OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC: u32 = 13u32;
+public const OPAQUE_MOVE_ERR_PROJECTION_MISSING_SEMANTIC: u32 = 14u32;
+public const OPAQUE_MOVE_ERR_NATIVE_ORDINAL_OUT_OF_RANGE: u32 = 15u32;
+public const OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL: u32 = 16u32;
+public const OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT: u32 = 17u32;
+public const OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT: u32 = 18u32;
+public const OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS: u32 = 19u32;
+public const OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS: u32 = 20u32;
+
+public data BoundaryShapeNode [copy] {
+    class_tag: u8;
+    element_shape: u16;
+    first_field: u16;
+    field_count: u16;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data BoundaryFieldEdge [copy] {
+    shape: u16;
+    byte_offset: u32;
+}
+
+public data NativeParamGeometryRow [copy] {
+    identity: u64;
+    native_ordinal: u32;
+    origin_kind: u8;
+    formal_ordinal: u32;
+    shape_kind: u8;
+    semantic_root: u16;
+}
+
+public data ValidatedCallPlacements [copy] {
+    parameter_count: u64;
+    has_result: bool;
+}
+
+public data OpaquePathElement [copy] {
+    kind: u8;
+    field_ordinal: u16;
+}
+
+public data BoundaryShapePathOutcome [copy] {
+    status: u32;
+    found: bool;
+    path_len: u64;
+    path: [OpaquePathElement; 16];
+}
+
+public data NativeCallProjectionOutcome [copy] {
+    status: u32;
+    has_dispatch_only_native: bool;
+    dispatch_only_native_ordinal: u64;
+}
+
+public data WireOrdinalOutcome [copy] {
+    status: u32;
+    omitted: bool;
+    wire_ordinal: u64;
+}
+
+public data OpaqueMovementOutcome [copy] {
+    status: u32;
+    role: u8;
+    formal_ordinal: u32;
+    native_ordinal: u32;
+    wire_ordinal: u64;
+    path_len: u64;
+    path: [OpaquePathElement; 16];
+}
+
+public machine zero_path_element(
+) -> OpaquePathElement {
+    OpaquePathElement { kind: PATH_ELEM_FIXED_ARRAY_ELEMENT, field_ordinal: 0u16 }
+}
+
+public machine empty_opaque_path(
+) -> [OpaquePathElement; 16] {
+    let z: OpaquePathElement = zero_path_element();
+    [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+}
+
+machine path_error(
+    status: u32
+) -> BoundaryShapePathOutcome {
+    BoundaryShapePathOutcome {
+        status: status,
+        found: false,
+        path_len: 0u64,
+        path: empty_opaque_path()
+    }
+}
+
+machine path_not_found(
+) -> BoundaryShapePathOutcome {
+    BoundaryShapePathOutcome {
+        status: OPAQUE_MOVE_OK,
+        found: false,
+        path_len: 0u64,
+        path: empty_opaque_path()
+    }
+}
+
+machine path_found_empty(
+) -> BoundaryShapePathOutcome {
+    BoundaryShapePathOutcome {
+        status: OPAQUE_MOVE_OK,
+        found: true,
+        path_len: 0u64,
+        path: empty_opaque_path()
+    }
+}
+
+public const MAX_BOUNDARY_SHAPES: u64 = 256u64;
+const NODE_MISS: u8 = 1u8;
+const NODE_HIT: u8 = 2u8;
+
+data ShapeDfsFrame [copy] {
+    node: u64;
+    is_fixed_array: bool;
+    field_start: u64;
+    field_count: u64;
+    next_ordinal: u64;
+    subtree_hit: bool;
+}
+
+data ShapeDfsState [copy] {
+    stack: [ShapeDfsFrame; 16];
+    current_path: [OpaquePathElement; 16];
+    saved_path: [OpaquePathElement; 16];
+    node_state: [u8; 256];
+}
+
+machine zero_dfs_frame(
+) -> ShapeDfsFrame {
+    ShapeDfsFrame {
+        node: 0u64,
+        is_fixed_array: false,
+        field_start: 0u64,
+        field_count: 0u64,
+        next_ordinal: 0u64,
+        subtree_hit: false
+    }
+}
+
+machine empty_dfs_state(
+) -> ShapeDfsState {
+    let f: ShapeDfsFrame = zero_dfs_frame();
+    ShapeDfsState {
+        stack: [f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f],
+        current_path: empty_opaque_path(),
+        saved_path: empty_opaque_path(),
+        node_state: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    }
+}
+
+machine save_current_path_loop(
+    state: @mutable ShapeDfsState,
+    len: u64,
+    idx: u64
+)
+    requires len <= MAX_OPAQUE_PATH_DEPTH && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            state.saved_path[idx] = state.current_path[idx];
+            save_current_path_loop(state, len, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+data ResolvedEdge [copy] {
+    ok: bool;
+    child_node: u64;
+    postorder_err: u32;
+    edge_elem: OpaquePathElement;
+}
+
+machine resolve_frame_edge(
+    fields: @[BoundaryFieldEdge],
+    frame: ShapeDfsFrame,
+    ordinal: u64
+) -> ResolvedEdge {
+    transition frame.is_fixed_array {
+        true ->
+            ResolvedEdge {
+                ok: true,
+                child_node: frame.field_start,
+                postorder_err: OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER,
+                edge_elem: OpaquePathElement { kind: PATH_ELEM_FIXED_ARRAY_ELEMENT, field_ordinal: 0u16 }
+            },
+        false -> {
+            transition frame.field_start > 65535u64 || ordinal > 65535u64 {
+                true ->
+                    ResolvedEdge {
+                        ok: false,
+                        child_node: 0u64,
+                        postorder_err: OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE,
+                        edge_elem: zero_path_element()
+                    },
+                false -> {
+                    let field_pos: u64 = frame.field_start + ordinal;
+                    transition field_pos < fields.length {
+                        false ->
+                            ResolvedEdge {
+                                ok: false,
+                                child_node: 0u64,
+                                postorder_err: OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE,
+                                edge_elem: zero_path_element()
+                            },
+                        true ->
+                            ResolvedEdge {
+                                ok: true,
+                                child_node: fields[field_pos].shape as u64,
+                                postorder_err: OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER,
+                                edge_elem: OpaquePathElement { kind: PATH_ELEM_RECORD_FIELD, field_ordinal: ordinal as u16 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tail-recursive O(V + E) explicit-stack DFS mirroring `boundary_shape_path`
+// (`boundary_signatures.rs:111-185`). Builds the forward path directly in
+// `state.current_path[0..sp]`, validates postorder acyclicity (`child < parent`)
+// and field-span bounds, memoizes clean misses/hits in `state.node_state`, and
+// rejects any second reachability path (`OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS`).
+machine boundary_shape_path_dfs(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    target: u64,
+    state: @mutable ShapeDfsState,
+    sp: u64,
+    found_any: bool,
+    saved_path_len: u64,
+    rem_nodes: u64,
+    rem_work: u64
+) -> BoundaryShapePathOutcome
+    requires shapes.length <= MAX_BOUNDARY_SHAPES
+        && sp <= MAX_OPAQUE_PATH_DEPTH
+        && saved_path_len <= MAX_OPAQUE_PATH_DEPTH
+        && rem_nodes <= MAX_BOUNDARY_SHAPES
+        && rem_work <= 2000000u64
+    terminates by 65537u64 * rem_nodes + rem_work
+{
+    transition sp == 0u64 {
+        true -> BoundaryShapePathOutcome {
+                status: OPAQUE_MOVE_OK,
+                found: found_any,
+                path_len: saved_path_len,
+                path: state.saved_path
+            },
+        false -> {
+            transition rem_work == 0u64 {
+                true -> path_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED),
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let frame: ShapeDfsFrame = state.stack[top];
+                    transition frame.next_ordinal >= frame.field_count {
+                        true -> {
+                            match frame.node < MAX_BOUNDARY_SHAPES {
+                                true -> {
+                                    state.node_state[frame.node] = match frame.subtree_hit {
+                                        true -> NODE_HIT,
+                                        false -> NODE_MISS
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match top > 0u64 && frame.subtree_hit {
+                                true -> {
+                                    state.stack[top - 1u64].subtree_hit = true;
+                                },
+                                false -> {}
+                            };
+                            boundary_shape_path_dfs(shapes, fields, target, state, top, found_any, saved_path_len, rem_nodes, rem_work - 1u64)
+                        },
+                        false -> {
+                            let ordinal: u64 = frame.next_ordinal;
+                            let resolved: ResolvedEdge = resolve_frame_edge(fields, frame, ordinal);
+                            transition resolved.ok {
+                                false -> path_error(resolved.postorder_err),
+                                true -> {
+                                    let child_u64: u64 = resolved.child_node;
+                                    transition child_u64 < frame.node {
+                                        false -> path_error(resolved.postorder_err),
+                                        true -> {
+                                            transition child_u64 < shapes.length {
+                                                false -> path_error(OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE),
+                                                true -> {
+                                                    state.stack[top].next_ordinal = ordinal + 1u64;
+                                                    transition child_u64 == target {
+                                                        true -> {
+                                                            transition found_any {
+                                                                true -> path_error(OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS),
+                                                                false -> {
+                                                                    state.current_path[top] = resolved.edge_elem;
+                                                                    state.stack[top].subtree_hit = true;
+                                                                    save_current_path_loop(state, sp, 0u64);
+                                                                    boundary_shape_path_dfs(
+                                                                        shapes,
+                                                                        fields,
+                                                                        target,
+                                                                        state,
+                                                                        sp,
+                                                                        true,
+                                                                        sp,
+                                                                        rem_nodes,
+                                                                        rem_work - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let st: u8 = state.node_state[child_u64];
+                                                            transition {
+                                                                st == NODE_HIT -> path_error(OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS),
+                                                                st == NODE_MISS ->
+                                                                    boundary_shape_path_dfs(
+                                                                        shapes,
+                                                                        fields,
+                                                                        target,
+                                                                        state,
+                                                                        sp,
+                                                                        found_any,
+                                                                        saved_path_len,
+                                                                        rem_nodes,
+                                                                        rem_work - 1u64
+                                                                    ),
+                                                                _ -> {
+                                                                    let child_shape: BoundaryShapeNode = shapes[child_u64];
+                                                                    transition {
+                                                                        child_shape.class_tag == SHAPE_CLASS_INTEGER || child_shape.class_tag == SHAPE_CLASS_FLOAT || child_shape.class_tag == SHAPE_CLASS_REFERENCE -> {
+                                                                            state.node_state[child_u64] = NODE_MISS;
+                                                                            boundary_shape_path_dfs(
+                                                                                shapes,
+                                                                                fields,
+                                                                                target,
+                                                                                state,
+                                                                                sp,
+                                                                                found_any,
+                                                                                saved_path_len,
+                                                                                rem_nodes,
+                                                                                rem_work - 1u64
+                                                                            )
+                                                                        },
+                                                                        child_shape.class_tag == SHAPE_CLASS_FIXED_ARRAY -> {
+                                                                            transition sp >= MAX_OPAQUE_PATH_DEPTH || rem_nodes == 0u64 || rem_work + 1u64 > 2000000u64 {
+                                                                                true -> path_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED),
+                                                                                false -> {
+                                                                                    state.node_state[child_u64] = NODE_MISS;
+                                                                                    state.current_path[top] = resolved.edge_elem;
+                                                                                    state.stack[sp] = ShapeDfsFrame {
+                                                                                        node: child_u64,
+                                                                                        is_fixed_array: true,
+                                                                                        field_start: child_shape.element_shape as u64,
+                                                                                        field_count: 1u64,
+                                                                                        next_ordinal: 0u64,
+                                                                                        subtree_hit: false
+                                                                                    };
+                                                                                    boundary_shape_path_dfs(
+                                                                                        shapes,
+                                                                                        fields,
+                                                                                        target,
+                                                                                        state,
+                                                                                        sp + 1u64,
+                                                                                        found_any,
+                                                                                        saved_path_len,
+                                                                                        rem_nodes - 1u64,
+                                                                                        rem_work + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        child_shape.class_tag == SHAPE_CLASS_RECORD -> {
+                                                                            let rec_start: u64 = child_shape.first_field as u64;
+                                                                            let rec_count: u64 = child_shape.field_count as u64;
+                                                                            transition rec_start + rec_count > fields.length {
+                                                                                true -> path_error(OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE),
+                                                                                false -> {
+                                                                                    transition rec_count == 0u64 {
+                                                                                        true -> {
+                                                                                            state.node_state[child_u64] = NODE_MISS;
+                                                                                            boundary_shape_path_dfs(
+                                                                                                shapes,
+                                                                                                fields,
+                                                                                                target,
+                                                                                                state,
+                                                                                                sp,
+                                                                                                found_any,
+                                                                                                saved_path_len,
+                                                                                                rem_nodes,
+                                                                                                rem_work - 1u64
+                                                                                            )
+                                                                                        },
+                                                                                        false -> {
+                                                                                            transition sp >= MAX_OPAQUE_PATH_DEPTH || rem_nodes == 0u64
+                                                                                                    || rem_work + rec_count > 2000000u64 {
+                                                                                                true -> path_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED),
+                                                                                                false -> {
+                                                                                                    transition 65537u64 * (rem_nodes - 1u64) + (rem_work + rec_count) < 65537u64 * rem_nodes + rem_work {
+                                                                                                        false ->
+                                                                                                            path_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED),
+                                                                                                        true -> {
+                                                                                                            state.node_state[child_u64] = NODE_MISS;
+                                                                                                            state.current_path[top] = resolved.edge_elem;
+                                                                                                            state.stack[sp] = ShapeDfsFrame {
+                                                                                                                node: child_u64,
+                                                                                                                is_fixed_array: false,
+                                                                                                                field_start: rec_start,
+                                                                                                                field_count: rec_count,
+                                                                                                                next_ordinal: 0u64,
+                                                                                                                subtree_hit: false
+                                                                                                            };
+                                                                                                            boundary_shape_path_dfs(
+                                                                                                                shapes,
+                                                                                                                fields,
+                                                                                                                target,
+                                                                                                                state,
+                                                                                                                sp + 1u64,
+                                                                                                                found_any,
+                                                                                                                saved_path_len,
+                                                                                                                rem_nodes - 1u64,
+                                                                                                                rem_work + rec_count
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        _ -> path_error(OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_shape_path` (`boundary_signatures.rs:111-122`).
+public machine boundary_shape_path(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    root: u16,
+    target: u16
+) -> BoundaryShapePathOutcome {
+    let root_u64: u64 = root as u64;
+    let target_u64: u64 = target as u64;
+    transition {
+        shapes.length > MAX_BOUNDARY_SHAPES -> path_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED),
+        root_u64 >= shapes.length -> path_error(OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE),
+        root_u64 == target_u64 -> path_found_empty(),
+        _ -> {
+            let root_shape: BoundaryShapeNode = shapes[root_u64];
+            transition {
+                root_shape.class_tag == SHAPE_CLASS_INTEGER || root_shape.class_tag == SHAPE_CLASS_FLOAT || root_shape.class_tag == SHAPE_CLASS_REFERENCE ->
+                    path_not_found(),
+                root_shape.class_tag == SHAPE_CLASS_FIXED_ARRAY -> {
+                    mutable state: ShapeDfsState = empty_dfs_state();
+                    state.node_state[root_u64] = NODE_MISS;
+                    state.stack[0u64] = ShapeDfsFrame {
+                        node: root_u64,
+                        is_fixed_array: true,
+                        field_start: root_shape.element_shape as u64,
+                        field_count: 1u64,
+                        next_ordinal: 0u64,
+                        subtree_hit: false
+                    };
+                    boundary_shape_path_dfs(shapes, fields, target_u64, @mutable state, 1u64, false, 0u64, shapes.length - 1u64, 2u64)
+                },
+                root_shape.class_tag == SHAPE_CLASS_RECORD -> {
+                    let rec_start: u64 = root_shape.first_field as u64;
+                    let rec_count: u64 = root_shape.field_count as u64;
+                    transition rec_start + rec_count > fields.length {
+                        true -> path_error(OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE),
+                        false -> {
+                            transition rec_count == 0u64 {
+                                true -> path_not_found(),
+                                false -> {
+                                    mutable state: ShapeDfsState = empty_dfs_state();
+                                    state.node_state[root_u64] = NODE_MISS;
+                                    state.stack[0u64] = ShapeDfsFrame {
+                                        node: root_u64,
+                                        is_fixed_array: false,
+                                        field_start: rec_start,
+                                        field_count: rec_count,
+                                        next_ordinal: 0u64,
+                                        subtree_hit: false
+                                    };
+                                    boundary_shape_path_dfs(
+                                        shapes,
+                                        fields,
+                                        target_u64,
+                                        @mutable state,
+                                        1u64,
+                                        false,
+                                        0u64,
+                                        shapes.length - 1u64,
+                                        1u64 + rec_count
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> path_error(OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS)
+            }
+        }
+    }
+}
+
+// =========================================================================
+// NativeCallProjection (`calling-conventions/boundary_application.rs:122-222`)
+// =========================================================================
+
+machine has_prior_identity_loop(
+    params: @[NativeParamGeometryRow],
+    limit: u64,
+    scan: u64,
+    target_identity: u64
+) -> bool
+    requires limit <= params.length && scan <= limit
+    terminates by limit - scan
+{
+    transition scan < limit {
+        true -> {
+            transition params[scan].identity == target_identity {
+                true -> true,
+                false -> has_prior_identity_loop(params, limit, scan + 1u64, target_identity)
+            }
+        },
+        false -> false
+    }
+}
+
+machine full_semantic_mask(
+    count: u64
+) -> u64
+    requires count <= MAX_PROJECTION_SEMANTIC_FORMALS
+{
+    transition {
+        count == 0u64 -> 0u64,
+        count == 64u64 -> 18446744073709551615u64,
+        _ -> (1u64 << count) - 1u64
+    }
+}
+
+machine bit_for_formal(
+    formal_index: u64
+) -> u64
+    requires formal_index < 64u64
+{
+    1u64 << formal_index
+}
+
+machine build_projection_loop(
+    params: @[NativeParamGeometryRow],
+    semantic_parameter_count: u64,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32,
+    ordinal: u64,
+    seen_mask: u64,
+    has_dispatch_native: bool,
+    dispatch_native_ordinal: u64
+) -> NativeCallProjectionOutcome
+    requires semantic_parameter_count <= MAX_PROJECTION_SEMANTIC_FORMALS && ordinal <= params.length
+    terminates by params.length - ordinal
+{
+    transition ordinal < params.length {
+        false -> {
+            let expected: u64 = full_semantic_mask(semantic_parameter_count);
+            transition seen_mask != expected {
+                true ->
+                    NativeCallProjectionOutcome {
+                        status: OPAQUE_MOVE_ERR_PROJECTION_MISSING_SEMANTIC,
+                        has_dispatch_only_native: false,
+                        dispatch_only_native_ordinal: 0u64
+                    },
+                false ->
+                    NativeCallProjectionOutcome {
+                        status: OPAQUE_MOVE_OK,
+                        has_dispatch_only_native: has_dispatch_native,
+                        dispatch_only_native_ordinal: dispatch_native_ordinal
+                    }
+            }
+        },
+        true -> {
+            let row: NativeParamGeometryRow = params[ordinal];
+            let bad_order_or_dup: bool = (row.native_ordinal as u64) != ordinal || has_prior_identity_loop(params, ordinal, 0u64, row.identity);
+            transition bad_order_or_dup {
+                true ->
+                    NativeCallProjectionOutcome {
+                        status: OPAQUE_MOVE_ERR_PROJECTION_ROW_ORDER_OR_DUP_ID,
+                        has_dispatch_only_native: false,
+                        dispatch_only_native_ordinal: 0u64
+                    },
+                false -> {
+                    transition row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL {
+                        false ->
+                            build_projection_loop(
+                                params,
+                                semantic_parameter_count,
+                                has_dispatch_only_formal,
+                                dispatch_only_formal,
+                                ordinal + 1u64,
+                                seen_mask,
+                                has_dispatch_native,
+                                dispatch_native_ordinal
+                            ),
+                        true -> {
+                            let formal_u64: u64 = row.formal_ordinal as u64;
+                            transition formal_u64 < semantic_parameter_count {
+                                false ->
+                                    NativeCallProjectionOutcome {
+                                        status: OPAQUE_MOVE_ERR_PROJECTION_SEMANTIC_OUT_OF_RANGE,
+                                        has_dispatch_only_native: false,
+                                        dispatch_only_native_ordinal: 0u64
+                                    },
+                                true -> {
+                                    let bit: u64 = bit_for_formal(formal_u64);
+                                    transition (seen_mask & bit) != 0u64 {
+                                        true ->
+                                            NativeCallProjectionOutcome {
+                                                status: OPAQUE_MOVE_ERR_PROJECTION_DUPLICATE_SEMANTIC,
+                                                has_dispatch_only_native: false,
+                                                dispatch_only_native_ordinal: 0u64
+                                            },
+                                        false -> {
+                                            let is_dispatch: bool = has_dispatch_only_formal && row.formal_ordinal == dispatch_only_formal;
+                                            let next_has_dispatch: bool = match is_dispatch {
+                                                true -> true,
+                                                false -> has_dispatch_native
+                                            };
+                                            let next_dispatch_ord: u64 = match is_dispatch {
+                                                true -> ordinal,
+                                                false -> dispatch_native_ordinal
+                                            };
+                                            build_projection_loop(
+                                                params,
+                                                semantic_parameter_count,
+                                                has_dispatch_only_formal,
+                                                dispatch_only_formal,
+                                                ordinal + 1u64,
+                                                seen_mask | bit,
+                                                next_has_dispatch,
+                                                next_dispatch_ord
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_native_call_projection(
+    native_parameters: @[NativeParamGeometryRow],
+    semantic_parameter_count: u64,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32
+) -> NativeCallProjectionOutcome {
+    transition {
+        semantic_parameter_count > MAX_PROJECTION_SEMANTIC_FORMALS ->
+            NativeCallProjectionOutcome {
+                status: OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS,
+                has_dispatch_only_native: false,
+                dispatch_only_native_ordinal: 0u64
+            },
+        has_dispatch_only_formal && (dispatch_only_formal as u64) >= semantic_parameter_count ->
+            NativeCallProjectionOutcome {
+                status: OPAQUE_MOVE_ERR_DISPATCH_FORMAL_OUT_OF_RANGE,
+                has_dispatch_only_native: false,
+                dispatch_only_native_ordinal: 0u64
+            },
+        _ -> build_projection_loop(native_parameters, semantic_parameter_count, has_dispatch_only_formal, dispatch_only_formal, 0u64, 0u64, false, 0u64)
+    }
+}
+
+// Mirrors `NativeCallProjection::parameter_ordinal` (`boundary_application.rs:211-222`).
+public machine projection_parameter_ordinal(
+    native_parameter_count: u64,
+    projection: NativeCallProjectionOutcome,
+    public_ordinal: u32
+) -> WireOrdinalOutcome {
+    let ordinal: u64 = public_ordinal as u64;
+    transition {
+        projection.status != OPAQUE_MOVE_OK -> WireOrdinalOutcome {
+                status: projection.status,
+                omitted: false,
+                wire_ordinal: 0u64
+            },
+        ordinal >= native_parameter_count -> WireOrdinalOutcome {
+                status: OPAQUE_MOVE_ERR_NATIVE_ORDINAL_OUT_OF_RANGE,
+                omitted: false,
+                wire_ordinal: 0u64
+            },
+        projection.has_dispatch_only_native && ordinal == projection.dispatch_only_native_ordinal ->
+            WireOrdinalOutcome { status: OPAQUE_MOVE_OK, omitted: true, wire_ordinal: 0u64 },
+        projection.has_dispatch_only_native && ordinal > projection.dispatch_only_native_ordinal ->
+            WireOrdinalOutcome {
+                status: OPAQUE_MOVE_OK,
+                omitted: false,
+                wire_ordinal: ordinal - 1u64
+            },
+        _ -> WireOrdinalOutcome {
+                status: OPAQUE_MOVE_OK,
+                omitted: false,
+                wire_ordinal: ordinal
+            }
+    }
+}
+
+// =========================================================================
+// BoundaryOpaqueMovementGeometry::movement (`boundary_signatures.rs:20-109`)
+// =========================================================================
+
+data ParameterOccurrenceScan [copy] {
+    status: u32;
+    carrying_count: u64;
+    carrying_formal_ordinal: u32;
+    carrying_root: u16;
+    carrying_path_len: u64;
+    carrying_path: [OpaquePathElement; 16];
+}
+
+machine scan_parameters_for_opaque_loop(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    parameters: @[u16],
+    target_shape_root: u16,
+    idx: u64,
+    acc: ParameterOccurrenceScan
+) -> ParameterOccurrenceScan
+    requires idx <= parameters.length && acc.carrying_count <= 2u64
+    terminates by parameters.length - idx
+{
+    transition idx < parameters.length {
+        false -> acc,
+        true -> {
+            let root: u16 = parameters[idx];
+            let found: BoundaryShapePathOutcome = boundary_shape_path(shapes, fields, root, target_shape_root);
+            transition {
+                found.status != OPAQUE_MOVE_OK ->
+                    ParameterOccurrenceScan {
+                        status: found.status,
+                        carrying_count: 0u64,
+                        carrying_formal_ordinal: 0u32,
+                        carrying_root: 0u16,
+                        carrying_path_len: 0u64,
+                        carrying_path: empty_opaque_path()
+                    },
+                !found.found -> scan_parameters_for_opaque_loop(shapes, fields, parameters, target_shape_root, idx + 1u64, acc),
+                acc.carrying_count == 0u64 -> {
+                    transition idx > 4294967295u64 {
+                        true ->
+                            ParameterOccurrenceScan {
+                                status: OPAQUE_MOVE_ERR_TOO_MANY_SEMANTIC_FORMALS,
+                                carrying_count: 0u64,
+                                carrying_formal_ordinal: 0u32,
+                                carrying_root: 0u16,
+                                carrying_path_len: 0u64,
+                                carrying_path: empty_opaque_path()
+                            },
+                        false -> {
+                            let next_acc: ParameterOccurrenceScan = ParameterOccurrenceScan {
+                                status: OPAQUE_MOVE_OK,
+                                carrying_count: 1u64,
+                                carrying_formal_ordinal: idx as u32,
+                                carrying_root: root,
+                                carrying_path_len: found.path_len,
+                                carrying_path: found.path
+                            };
+                            scan_parameters_for_opaque_loop(shapes, fields, parameters, target_shape_root, idx + 1u64, next_acc)
+                        }
+                    }
+                },
+                _ -> {
+                    let next_acc: ParameterOccurrenceScan = ParameterOccurrenceScan {
+                        status: OPAQUE_MOVE_OK,
+                        carrying_count: 2u64,
+                        carrying_formal_ordinal: acc.carrying_formal_ordinal,
+                        carrying_root: acc.carrying_root,
+                        carrying_path_len: acc.carrying_path_len,
+                        carrying_path: acc.carrying_path
+                    };
+                    scan_parameters_for_opaque_loop(shapes, fields, parameters, target_shape_root, idx + 1u64, next_acc)
+                }
+            }
+        }
+    }
+}
+
+data NativeParamMatchScan [copy] {
+    matching_count: u64;
+    matched_native_ordinal: u32;
+}
+
+machine find_matching_native_param_loop(
+    native_parameters: @[NativeParamGeometryRow],
+    formal_ordinal: u32,
+    semantic_root: u16,
+    idx: u64,
+    acc: NativeParamMatchScan
+) -> NativeParamMatchScan
+    requires idx <= native_parameters.length && acc.matching_count <= 2u64
+    terminates by native_parameters.length - idx
+{
+    transition idx < native_parameters.length {
+        false -> acc,
+        true -> {
+            let row: NativeParamGeometryRow = native_parameters[idx];
+            let matches_row: bool = row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL && row.formal_ordinal == formal_ordinal && row.shape_kind == NATIVE_SHAPE_SEMANTIC
+                && row.semantic_root == semantic_root;
+            transition matches_row {
+                false -> find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, idx + 1u64, acc),
+                true -> {
+                    let next_acc: NativeParamMatchScan = match acc.matching_count == 0u64 {
+                        true -> NativeParamMatchScan {
+                                matching_count: 1u64,
+                                matched_native_ordinal: row.native_ordinal
+                            },
+                        false -> NativeParamMatchScan {
+                                matching_count: 2u64,
+                                matched_native_ordinal: acc.matched_native_ordinal
+                            }
+                    };
+                    find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, idx + 1u64, next_acc)
+                }
+            }
+        }
+    }
+}
+
+machine movement_error(
+    status: u32
+) -> OpaqueMovementOutcome {
+    OpaqueMovementOutcome {
+        status: status,
+        role: MOVEMENT_ROLE_PARAMETER,
+        formal_ordinal: 0u32,
+        native_ordinal: 0u32,
+        wire_ordinal: 0u64,
+        path_len: 0u64,
+        path: empty_opaque_path()
+    }
+}
+
+public machine resolve_opaque_representation_movement(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result_root: bool,
+    result_root: u16,
+    native_parameters: @[NativeParamGeometryRow],
+    shape_root: u16,
+    placements: ValidatedCallPlacements,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32
+) -> OpaqueMovementOutcome {
+    let init_scan: ParameterOccurrenceScan = ParameterOccurrenceScan {
+        status: OPAQUE_MOVE_OK,
+        carrying_count: 0u64,
+        carrying_formal_ordinal: 0u32,
+        carrying_root: 0u16,
+        carrying_path_len: 0u64,
+        carrying_path: empty_opaque_path()
+    };
+    let param_scan: ParameterOccurrenceScan = scan_parameters_for_opaque_loop(shapes, fields, parameters, shape_root, 0u64, init_scan);
+    transition param_scan.status != OPAQUE_MOVE_OK {
+        true -> movement_error(param_scan.status),
+        false -> {
+            let result_scan: BoundaryShapePathOutcome = match has_result_root {
+                true -> boundary_shape_path(shapes, fields, result_root, shape_root),
+                false -> path_not_found()
+            };
+            transition result_scan.status != OPAQUE_MOVE_OK {
+                true -> movement_error(result_scan.status),
+                false -> {
+                    let exactly_one_param: bool = param_scan.carrying_count == 1u64 && !result_scan.found;
+                    let exactly_one_result: bool = param_scan.carrying_count == 0u64 && result_scan.found;
+                    transition !(exactly_one_param || exactly_one_result) {
+                        true -> movement_error(OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE),
+                        false -> {
+                            transition exactly_one_param {
+                                true -> {
+                                    let match_scan: NativeParamMatchScan = find_matching_native_param_loop(
+                                        native_parameters,
+                                        param_scan.carrying_formal_ordinal,
+                                        param_scan.carrying_root,
+                                        0u64,
+                                        NativeParamMatchScan { matching_count: 0u64, matched_native_ordinal: 0u32 }
+                                    );
+                                    transition match_scan.matching_count != 1u64 {
+                                        true -> movement_error(OPAQUE_MOVE_ERR_NATIVE_PARAM_MATCH_NOT_ONE),
+                                        false -> {
+                                            let proj: NativeCallProjectionOutcome = build_native_call_projection(
+                                                native_parameters,
+                                                parameters.length,
+                                                has_dispatch_only_formal,
+                                                dispatch_only_formal
+                                            );
+                                            transition proj.status != OPAQUE_MOVE_OK {
+                                                true -> movement_error(proj.status),
+                                                false -> {
+                                                    let wire: WireOrdinalOutcome = projection_parameter_ordinal(
+                                                        native_parameters.length,
+                                                        proj,
+                                                        match_scan.matched_native_ordinal
+                                                    );
+                                                    transition {
+                                                        wire.status != OPAQUE_MOVE_OK -> movement_error(wire.status),
+                                                        wire.omitted -> movement_error(OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL),
+                                                        wire.wire_ordinal >= placements.parameter_count ->
+                                                            movement_error(OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT),
+                                                        _ ->
+                                                            OpaqueMovementOutcome {
+                                                                status: OPAQUE_MOVE_OK,
+                                                                role: MOVEMENT_ROLE_PARAMETER,
+                                                                formal_ordinal: param_scan.carrying_formal_ordinal,
+                                                                native_ordinal: match_scan.matched_native_ordinal,
+                                                                wire_ordinal: wire.wire_ordinal,
+                                                                path_len: param_scan.carrying_path_len,
+                                                                path: param_scan.carrying_path
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition !placements.has_result {
+                                        true -> movement_error(OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT),
+                                        false ->
+                                            OpaqueMovementOutcome {
+                                                status: OPAQUE_MOVE_OK,
+                                                role: MOVEMENT_ROLE_RESULT,
+                                                formal_ordinal: 0u32,
+                                                native_ordinal: 0u32,
+                                                wire_ordinal: 0u64,
+                                                path_len: result_scan.path_len,
+                                                path: result_scan.path
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CanonicalCallingSignature::validate_opaque_movements` (`terminal_signature.rs:38-59`).
+machine validate_opaque_movements_loop(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result_root: bool,
+    result_root: u16,
+    native_parameters: @[NativeParamGeometryRow],
+    opaque_shape_roots: @[u16],
+    placements: ValidatedCallPlacements,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32,
+    idx: u64
+) -> u32
+    requires idx <= opaque_shape_roots.length
+    terminates by opaque_shape_roots.length - idx
+{
+    transition idx < opaque_shape_roots.length {
+        false -> OPAQUE_MOVE_OK,
+        true -> {
+            let outcome: OpaqueMovementOutcome = resolve_opaque_representation_movement(
+                shapes,
+                fields,
+                parameters,
+                has_result_root,
+                result_root,
+                native_parameters,
+                opaque_shape_roots[idx],
+                placements,
+                has_dispatch_only_formal,
+                dispatch_only_formal
+            );
+            transition outcome.status != OPAQUE_MOVE_OK {
+                true -> outcome.status,
+                false ->
+                    validate_opaque_movements_loop(
+                        shapes,
+                        fields,
+                        parameters,
+                        has_result_root,
+                        result_root,
+                        native_parameters,
+                        opaque_shape_roots,
+                        placements,
+                        has_dispatch_only_formal,
+                        dispatch_only_formal,
+                        idx + 1u64
+                    )
+            }
+        }
+    }
+}
+
+public machine validate_opaque_movements(
+    shapes: @[BoundaryShapeNode],
+    fields: @[BoundaryFieldEdge],
+    parameters: @[u16],
+    has_result_root: bool,
+    result_root: u16,
+    native_parameters: @[NativeParamGeometryRow],
+    opaque_shape_roots: @[u16],
+    placements: ValidatedCallPlacements,
+    has_dispatch_only_formal: bool,
+    dispatch_only_formal: u32
+) -> u32 {
+    validate_opaque_movements_loop(
+        shapes,
+        fields,
+        parameters,
+        has_result_root,
+        result_root,
+        native_parameters,
+        opaque_shape_roots,
+        placements,
+        has_dispatch_only_formal,
+        dispatch_only_formal,
+        0u64
+    )
+}
