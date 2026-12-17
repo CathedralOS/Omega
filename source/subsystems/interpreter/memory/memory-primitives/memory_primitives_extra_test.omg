@@ -331,9 +331,6 @@ machine test_overlay_bit_storage_groups_and_subtree()
 
     let backing_slot: u64 = |ovl|::overlay_store_find_backing(@store, bind_outcome.backing_id);
     match backing_slot < |ovl|::MAX_OVERLAY_BACKINGS {
-        false -> {
-            crash Trap;
-        },
         true -> {
             mutable backing: |ovl|::OverlayBitBacking = store.backings[backing_slot];
             expect_true(|ovl|::overlay_scalar_read(@backing, @word_field).raw_bits == 13330u64);
@@ -347,6 +344,9 @@ machine test_overlay_bit_storage_groups_and_subtree()
 
             // Out-of-range write rejected.
             expect_true(|ovl|::overlay_scalar_write(@mutable backing, @low_field, 256u64) == |ovl|::OVERLAY_SCALAR_RANGE_INVALID);
+        },
+        false -> {
+            crash Trap;
         }
     };
 
