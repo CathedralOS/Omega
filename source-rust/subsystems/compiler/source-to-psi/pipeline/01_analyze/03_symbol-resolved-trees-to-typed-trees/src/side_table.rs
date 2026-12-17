@@ -7657,7 +7657,17 @@ impl<'input> SideTableTyper<'input> {
                     0,
                 ));
             }
-            if let Some(data_sym) = self.lookup_data_symbol_by_name_in(text, span.source_id) {
+            // A qualified argument can name a different type with the same leaf
+            // as a local declaration. Use only the declaration selected in Stage 02.
+            let data_symbol =
+                if argument.path.len() == 1 && extract_file_alias_prefix(text).is_some() {
+                    self.resolved
+                        .static_data_argument(ident.source_span())
+                        .map(SymbolId::raw)
+                } else {
+                    self.lookup_data_symbol_by_name_in(text, span.source_id)
+                };
+            if let Some(data_sym) = data_symbol {
                 if let Some(app) = &argument.application
                     && !app.arguments.is_empty()
                 {

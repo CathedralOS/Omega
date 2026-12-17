@@ -964,6 +964,49 @@ fn parse_resolve_and_type_with_bundled_core(
 }
 
 #[test]
+fn qualified_constructor_argument_keeps_the_imported_type_over_a_local_namesake() {
+    let source = "
+        use {omega}/language/core/concurrency/fence_ordering.omg as order;
+        data FenceOrdering [copy] { case Local; }
+        data Setting<T> { case Empty; case Set(feature: T); }
+        machine fill(table: @mutable [Setting<|order|::FenceOrdering>; 1]) {
+            table[0] = Setting::<|order|::FenceOrdering>::Set {
+                feature: |order|::FenceOrdering::Receive
+            };
+        }
+    ";
+    let check = |source: &str| {
+        parse_resolve_and_type_with_bundled_core(source, &["concurrency/fence_ordering.omg"])
+    };
+    let typed = check(source);
+    assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
+    assert!(typed.is_ok(), "{:?}", typed.refusals());
+
+    for wrong in [
+        source.replace("|order|::FenceOrdering::Receive", "FenceOrdering::Local"),
+        source.replace(
+            "Setting::<|order|::FenceOrdering>",
+            "Setting::<FenceOrdering>",
+        ),
+    ] {
+        let rejected = check(&wrong);
+        assert!(
+            rejected.resolved.is_ok(),
+            "{:?}",
+            rejected.resolved.refusals()
+        );
+        assert!(
+            rejected
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+            "{wrong} must reject the local type: {:?}",
+            rejected.refusals()
+        );
+    }
+}
+
+#[test]
 fn types_bundled_core_byte_observation_and_indexing() {
     let source = "
         use {omega}/language/core/collections/byte_observation.omg;

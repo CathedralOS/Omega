@@ -1991,7 +1991,27 @@ fn resolve_static_machine_argument(
             segments,
             namespace_mask | NS_CONFORMANCE,
         ) {
-            QualifiedNameLookup::Resolved { symbol, .. } => Some(symbol),
+            QualifiedNameLookup::Resolved { symbol, .. } => {
+                if let [name] = argument.path.as_ref()
+                    && name.as_str(ast).starts_with('|')
+                    && symbols
+                        .record(symbol)
+                        .is_some_and(|row| row.kind == SideTableSymbolKind::Data)
+                    && !sink
+                        .side_table
+                        .bind_static_data_argument(name.source_span(), symbol)
+                {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::InvalidHandle,
+                        name.source_span(),
+                        Some(symbol),
+                        None,
+                    );
+                    return None;
+                }
+                Some(symbol)
+            }
             QualifiedNameLookup::UnknownMember { parent } => {
                 let span = argument
                     .path

@@ -194,6 +194,11 @@ fn hash_file_alias_key(key: (usize, u32)) -> usize {
     mix_u64(mix_u64(key.0 as u64) ^ u64::from(key.1)) as usize
 }
 
+#[inline]
+fn hash_argument_span(span: SourceSpan) -> usize {
+    mix_u64(mix_u64(span.source_id.0 as u64) ^ span.span.start as u64) as usize
+}
+
 impl SparseKeyIndex {
     fn rebuild<T, K: Copy + Eq>(
         &mut self,
@@ -313,6 +318,8 @@ pub struct ResolvedSideTable {
     pub local_syms: DenseSentinelTable,
     pub call_routes: Vec<CallRouteEntry>,
     constraint_domains: Vec<ConstraintDomain>,
+    /// File-qualified static data arguments lack the type handle used by ordinary type names.
+    static_data_arguments: Vec<(SourceSpan, SymbolId)>,
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     /// Boundary members in the installed Build prelude, in declaration order.
@@ -322,6 +329,8 @@ pub struct ResolvedSideTable {
     call_route_index: SparseKeyIndex,
     #[record(skip)]
     constraint_domain_index: SparseKeyIndex,
+    #[record(skip)]
+    static_data_argument_index: SparseKeyIndex,
     #[record(skip)]
     file_alias_index: SparseKeyIndex,
     #[record(skip)]
@@ -336,6 +345,7 @@ impl PartialEq for ResolvedSideTable {
             && self.local_syms == other.local_syms
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
+            && self.static_data_arguments == other.static_data_arguments
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
             && self.build_prelude_members == other.build_prelude_members
@@ -355,12 +365,14 @@ impl ResolvedSideTable {
             local_syms: DenseSentinelTable::new(counts.statement_count),
             call_routes: Vec::new(),
             constraint_domains: Vec::new(),
+            static_data_arguments: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
             build_prelude_members: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
+            static_data_argument_index: SparseKeyIndex::default(),
             file_alias_index: SparseKeyIndex::default(),
             machine_overload_index: SparseKeyIndex::default(),
         }
@@ -424,6 +436,34 @@ impl ResolvedSideTable {
         self.type_syms
             .get_raw(&dense_index.type_references, type_reference)
             .and_then(SymbolId::new)
+    }
+
+    /// Retain the result of qualified lookup at this exact path occurrence.
+    /// A copied occurrence must keep its original binding.
+    pub fn bind_static_data_argument(&mut self, span: SourceSpan, symbol: SymbolId) -> bool {
+        if span.span.is_empty() {
+            return false;
+        }
+        if let Some(existing) = self.static_data_argument(span) {
+            return existing == symbol;
+        }
+        self.static_data_argument_index.upsert(
+            &mut self.static_data_arguments,
+            (span, symbol),
+            |row| row.0,
+            hash_argument_span,
+        );
+        true
+    }
+
+    pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
+        let position = self.static_data_argument_index.find(
+            &self.static_data_arguments,
+            span,
+            |row| row.0,
+            hash_argument_span,
+        )?;
+        Some(self.static_data_arguments[position].1)
     }
 
     /// Record a resolved domain by its zero-based position in the frozen constraint list.
