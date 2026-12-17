@@ -2,7 +2,6 @@
 //! an acyclic, priced demand graph. See the reduction proof in ../README.md.
 use super::super::EmitRows;
 use super::super::byte_oracle::{Graph, verify};
-use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum Kind {
@@ -156,28 +155,95 @@ impl Cover {
         assert_eq!(i64::try_from(bytes).unwrap(), bound);
         bytes
     }
+}
 
-    fn orient(&mut self) -> Option<Vec<bool>> {
-        let mut side = vec![None; self.weight.len()];
-        let mut adjacent = vec![Vec::new(); side.len()];
-        for &(left, right) in &self.edges {
-            adjacent[left].push(right);
-            adjacent[right].push(left);
+const NONE_U32: u32 = u32::MAX;
+
+struct UndirectedCsr {
+    offsets: Vec<u32>,
+    neighbors: Vec<u32>,
+}
+
+impl UndirectedCsr {
+    fn from_edges(vertex_count: usize, edges: &[(usize, usize)], dedup: bool) -> Self {
+        let mut counts = vec![0u32; vertex_count];
+        for &(left, right) in edges {
+            counts[left] += 1;
+            counts[right] += 1;
         }
-        for root in 0..side.len() {
-            if side[root].is_some() || adjacent[root].is_empty() {
+        let mut offsets = Vec::with_capacity(vertex_count + 1);
+        let mut total = 0u32;
+        for &deg in &counts {
+            offsets.push(total);
+            total += deg;
+        }
+        offsets.push(total);
+        let mut cursor = offsets[..vertex_count].to_vec();
+        let mut neighbors = vec![0u32; total as usize];
+        for &(left, right) in edges {
+            neighbors[cursor[left] as usize] = right as u32;
+            cursor[left] += 1;
+            neighbors[cursor[right] as usize] = left as u32;
+            cursor[right] += 1;
+        }
+        if !dedup {
+            return Self { offsets, neighbors };
+        }
+        let mut write = 0usize;
+        let mut new_offsets = Vec::with_capacity(vertex_count + 1);
+        for vertex in 0..vertex_count {
+            let start = offsets[vertex] as usize;
+            let end = offsets[vertex + 1] as usize;
+            neighbors[start..end].sort_unstable();
+            new_offsets.push(write as u32);
+            let mut prev = NONE_U32;
+            for idx in start..end {
+                let nb = neighbors[idx];
+                if nb != prev {
+                    neighbors[write] = nb;
+                    write += 1;
+                    prev = nb;
+                }
+            }
+        }
+        new_offsets.push(write as u32);
+        neighbors.truncate(write);
+        Self {
+            offsets: new_offsets,
+            neighbors,
+        }
+    }
+
+    fn row(&self, vertex: usize) -> &[u32] {
+        let start = self.offsets[vertex] as usize;
+        let end = self.offsets[vertex + 1] as usize;
+        &self.neighbors[start..end]
+    }
+}
+
+impl Cover {
+    fn orient(&mut self) -> Option<Vec<bool>> {
+        let vertex_count = self.weight.len();
+        let mut side = vec![None; vertex_count];
+        let adj = UndirectedCsr::from_edges(vertex_count, &self.edges, false);
+        let mut pending: Vec<u32> = Vec::new();
+        for root in 0..vertex_count {
+            if side[root].is_some() || adj.row(root).is_empty() {
                 continue;
             }
             side[root] = Some(true);
-            let mut pending = vec![root];
-            while let Some(vertex) = pending.pop() {
-                for &other in &adjacent[vertex] {
-                    if side[other] == side[vertex] {
+            pending.push(root as u32);
+            while let Some(vertex_u32) = pending.pop() {
+                let vertex = vertex_u32 as usize;
+                let vertex_side = side[vertex];
+                for &other_u32 in adj.row(vertex) {
+                    let other = other_u32 as usize;
+                    if side[other] == vertex_side {
                         return None;
                     }
                     if side[other].is_none() {
-                        side[other] = Some(!side[vertex].unwrap());
-                        pending.push(other);
+                        side[other] = Some(!vertex_side.unwrap());
+                        pending.push(other_u32);
                     }
                 }
             }
@@ -198,7 +264,7 @@ impl Cover {
         let source = selected.len();
         let sink = source + 1;
         let size = sink + 1;
-        let mut capacity = vec![vec![0i64; size]; size];
+        let mut capacity = vec![0i64; size * size];
         let infinite = 1 + self
             .weight
             .iter()
@@ -207,46 +273,53 @@ impl Cover {
             .sum::<i64>();
         for (vertex, &weight) in self.weight.iter().enumerate() {
             if left_side[vertex] {
-                capacity[source][vertex] = weight.max(0);
+                capacity[source * size + vertex] = weight.max(0);
             } else {
-                capacity[vertex][sink] = weight.max(0);
+                capacity[vertex * size + sink] = weight.max(0);
             }
         }
         for &(left, right) in &self.edges {
-            capacity[left][right] = infinite;
+            capacity[left * size + right] = infinite;
         }
-        // Edmonds–Karp. The final failed BFS identifies the source side.
+        // Edmonds–Karp over flat residual matrix with reusable BFS scratch.
         let mut residual = capacity.clone();
+        let mut parent = vec![NONE_U32; size];
+        let mut queue: Vec<u32> = Vec::with_capacity(size);
         loop {
-            let mut parent = vec![None; size];
-            parent[source] = Some(source);
-            let mut queue = VecDeque::from([source]);
-            while let Some(vertex) = queue.pop_front() {
-                for (other, &remaining) in residual[vertex].iter().enumerate() {
-                    if remaining > 0 && parent[other].is_none() {
-                        parent[other] = Some(vertex);
-                        queue.push_back(other);
+            parent.fill(NONE_U32);
+            parent[source] = source as u32;
+            queue.clear();
+            queue.push(source as u32);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let vertex = queue[head] as usize;
+                head += 1;
+                let row = &residual[vertex * size..(vertex + 1) * size];
+                for (other, &remaining) in row.iter().enumerate() {
+                    if remaining > 0 && parent[other] == NONE_U32 {
+                        parent[other] = vertex as u32;
+                        queue.push(other as u32);
                     }
                 }
             }
-            if parent[sink].is_none() {
+            if parent[sink] == NONE_U32 {
                 for (vertex, chosen) in selected.iter_mut().enumerate() {
-                    *chosen |= left_side[vertex] != parent[vertex].is_some();
+                    *chosen |= left_side[vertex] != (parent[vertex] != NONE_U32);
                 }
                 break;
             }
             let mut amount = infinite;
             let mut vertex = sink;
             while vertex != source {
-                let previous = parent[vertex].unwrap();
-                amount = amount.min(residual[previous][vertex]);
+                let previous = parent[vertex] as usize;
+                amount = amount.min(residual[previous * size + vertex]);
                 vertex = previous;
             }
             vertex = sink;
             while vertex != source {
-                let previous = parent[vertex].unwrap();
-                residual[previous][vertex] -= amount;
-                residual[vertex][previous] += amount;
+                let previous = parent[vertex] as usize;
+                residual[previous * size + vertex] -= amount;
+                residual[vertex * size + previous] += amount;
                 vertex = previous;
             }
         }
@@ -255,9 +328,10 @@ impl Cover {
         let mut loads = vec![0; source];
         let mut packed = 0;
         for left in 0..source {
+            let left_row = left * size;
             for right in 0..source {
-                if capacity[left][right] == infinite {
-                    let flow = residual[right][left];
+                if capacity[left_row + right] == infinite {
+                    let flow = residual[right * size + left];
                     assert!(flow >= 0);
                     loads[left] += flow;
                     loads[right] += flow;
@@ -281,88 +355,97 @@ impl Cover {
     // some maximum matching by exchanging at most one matched edge.
     fn matching(&self, left_side: &[bool]) -> (Vec<bool>, bool) {
         let size = self.weight.len();
-        let mut adjacent = vec![Vec::new(); size];
         for &(left, right) in &self.edges {
             assert_eq!((self.weight[left], self.weight[right]), (4, 4));
-            adjacent[left].push(right);
-            adjacent[right].push(left);
         }
-        for neighbors in &mut adjacent {
-            neighbors.sort_unstable();
-            neighbors.dedup();
-        }
-        let mut mate = vec![None; size];
+        let adj = UndirectedCsr::from_edges(size, &self.edges, true);
+        let mut mate = vec![NONE_U32; size];
         loop {
             let leaf = (0..size).find_map(|vertex| {
-                if mate[vertex].is_some() {
+                if mate[vertex] != NONE_U32 {
                     return None;
                 }
-                let mut free = adjacent[vertex]
+                let mut free = adj
+                    .row(vertex)
                     .iter()
                     .copied()
-                    .filter(|&other| mate[other].is_none());
+                    .filter(|&other| mate[other as usize] == NONE_U32);
                 let neighbor = free.next()?;
-                free.next().is_none().then_some((vertex, neighbor))
+                free.next().is_none().then_some((vertex, neighbor as usize))
             });
             let Some((vertex, neighbor)) = leaf else {
                 break;
             };
-            mate[vertex] = Some(neighbor);
-            mate[neighbor] = Some(vertex);
+            mate[vertex] = neighbor as u32;
+            mate[neighbor] = vertex as u32;
         }
         let core = self
             .edges
             .iter()
-            .any(|&(left, right)| mate[left].is_none() && mate[right].is_none());
+            .any(|&(left, right)| mate[left] == NONE_U32 && mate[right] == NONE_U32);
         // Augment from unmatched left vertices. On failure, the same
         // alternating forest recovers the minimum cover on the full graph.
+        let mut reached = vec![false; size];
+        let mut via = vec![NONE_U32; size];
+        let mut queue: Vec<u32> = Vec::with_capacity(size);
         loop {
-            let mut reached = vec![false; size];
-            let mut via = vec![None; size];
-            let mut queue = VecDeque::new();
+            reached.fill(false);
+            via.fill(NONE_U32);
+            queue.clear();
             for vertex in 0..size {
-                if left_side[vertex] && mate[vertex].is_none() {
+                if left_side[vertex] && mate[vertex] == NONE_U32 {
                     reached[vertex] = true;
-                    queue.push_back(vertex);
+                    queue.push(vertex as u32);
                 }
             }
-            let mut end = None;
-            'search: while let Some(left) = queue.pop_front() {
-                for &right in &adjacent[left] {
-                    if reached[right] || mate[left] == Some(right) {
+            let mut end = NONE_U32;
+            let mut head = 0usize;
+            'search: while head < queue.len() {
+                let left_u32 = queue[head];
+                let left = left_u32 as usize;
+                head += 1;
+                for &right_u32 in adj.row(left) {
+                    let right = right_u32 as usize;
+                    if reached[right] || mate[left] == right_u32 {
                         continue;
                     }
                     reached[right] = true;
-                    via[right] = Some(left);
-                    if let Some(next) = mate[right] {
-                        reached[next] = true;
-                        queue.push_back(next);
+                    via[right] = left_u32;
+                    let next = mate[right];
+                    if next != NONE_U32 {
+                        reached[next as usize] = true;
+                        queue.push(next);
                     } else {
-                        end = Some(right);
+                        end = right_u32;
                         break 'search;
                     }
                 }
             }
-            if end.is_none() {
+            if end == NONE_U32 {
                 let selected: Vec<_> = (0..size)
                     .map(|vertex| left_side[vertex] != reached[vertex])
                     .collect();
-                for (vertex, &other) in mate.iter().enumerate() {
-                    if let Some(neighbor) = other {
-                        assert_eq!(mate[neighbor], Some(vertex));
-                        assert!(adjacent[vertex].contains(&neighbor));
+                for (vertex, &other_u32) in mate.iter().enumerate() {
+                    if other_u32 != NONE_U32 {
+                        let neighbor = other_u32 as usize;
+                        assert_eq!(mate[neighbor], vertex as u32);
+                        assert!(adj.row(vertex).contains(&other_u32));
                     }
                 }
                 assert_eq!(
                     selected.iter().filter(|&&chosen| chosen).count() * 2,
-                    mate.iter().flatten().count()
+                    mate.iter().filter(|&&other| other != NONE_U32).count()
                 );
                 return (selected, core);
             }
-            while let Some(right) = end {
-                let left = via[right].unwrap();
-                end = mate[left].replace(right);
-                mate[right] = Some(left);
+            while end != NONE_U32 {
+                let right = end as usize;
+                let left_u32 = via[right];
+                let left = left_u32 as usize;
+                let prev = mate[left];
+                mate[left] = end;
+                mate[right] = left_u32;
+                end = prev;
             }
         }
     }
@@ -373,43 +456,47 @@ impl Cover {
 // required classes are charged separately. Count repeated operands once.
 fn forest(graph: &Graph) -> Option<u64> {
     let required = mandatory(graph)?;
-    let mut owner = vec![None; required.len()];
-    let mut incoming = vec![0usize; required.len()];
+    let class_count = required.len();
+    let mut owner = vec![NONE_U32; class_count];
+    let mut incoming = vec![0u32; class_count];
     for (parent, choices) in graph.classes.iter().enumerate() {
+        let parent_u32 = parent as u32;
         for &child in choices.iter().flat_map(|choice| &choice.children) {
             incoming[child] += 1;
-            if !required[child]
-                && owner[child]
-                    .replace(parent)
-                    .is_some_and(|prior| prior != parent)
-            {
-                return None;
+            if !required[child] {
+                let prior = owner[child];
+                owner[child] = parent_u32;
+                if prior != NONE_U32 && prior != parent_u32 {
+                    return None;
+                }
             }
         }
     }
-    let mut order: Vec<_> = (0..incoming.len())
+    let mut order: Vec<u32> = (0..class_count)
         .filter(|&class| incoming[class] == 0)
+        .map(|class| class as u32)
         .collect();
     let mut cursor = 0;
     while cursor < order.len() {
-        for &child in graph.classes[order[cursor]]
+        for &child in graph.classes[order[cursor] as usize]
             .iter()
             .flat_map(|tile| &tile.children)
         {
             incoming[child] -= 1;
             if incoming[child] == 0 {
-                order.push(child);
+                order.push(child as u32);
             }
         }
         cursor += 1;
     }
-    if order.len() != required.len() {
+    if order.len() != class_count {
         return None;
     }
-    let mut costs = vec![0u64; order.len()];
-    let mut best = vec![0; order.len()];
+    let mut costs = vec![0u64; class_count];
+    let mut best = vec![0u32; class_count];
     let mut minimum = 0;
-    for &class in order.iter().rev() {
+    for &class_u32 in order.iter().rev() {
+        let class = class_u32 as usize;
         let (bytes, index) = graph.classes[class]
             .iter()
             .enumerate()
@@ -423,17 +510,24 @@ fn forest(graph: &Graph) -> Option<u64> {
                 (cost, index)
             })
             .min()?;
-        best[class] = index;
+        best[class] = index as u32;
         costs[class] = bytes;
         if required[class] {
             minimum += bytes;
         }
     }
-    let mut plan = vec![None; best.len()];
-    let mut pending = graph.roots.clone();
-    while let Some(class) = pending.pop() {
-        if plan[class].replace(best[class]).is_none() {
-            pending.extend_from_slice(&graph.classes[class][best[class]].children);
+    let mut plan = vec![None; class_count];
+    let mut pending: Vec<u32> = graph.roots.iter().map(|&root| root as u32).collect();
+    while let Some(class_u32) = pending.pop() {
+        let class = class_u32 as usize;
+        let chosen = best[class] as usize;
+        if plan[class].replace(chosen).is_none() {
+            pending.extend(
+                graph.classes[class][chosen]
+                    .children
+                    .iter()
+                    .map(|&child| child as u32),
+            );
         }
     }
     assert_eq!(verify(graph, &plan), Ok(minimum));
@@ -678,4 +772,40 @@ fn connected_core_needs_a_mixed_cover() {
     }
     cover.edges.push((0, 1));
     assert!(cover.orient().is_none());
+}
+
+#[test]
+fn connected_core_50_vertices_csr_matching_and_cut() {
+    // 5 disjoint copies of the K(2,3)+K(3,2) core gadget -> 50 vertices, 65 edges.
+    let mut edges = Vec::new();
+    for copy in 0..5 {
+        let base = copy * 10;
+        for left in 0..5 {
+            for right in 5..10 {
+                if (left < 2) == (right < 8) || (left, right) == (0, 8) {
+                    edges.push((base + left, base + right));
+                }
+            }
+        }
+    }
+    assert_eq!(edges.len(), 65);
+    let mut cover = Cover {
+        offset: 0,
+        weight: vec![4; 50],
+        edges,
+        kind: Kind::Bipartite,
+        required: vec![false; 50],
+    };
+    let side = cover.orient().unwrap();
+    let (chosen, core) = cover.matching(&side);
+    assert!(core);
+    for selection in [chosen, cover.cut(&side)] {
+        assert_eq!(selection.iter().filter(|&&picked| picked).count(), 20);
+        assert!(
+            cover
+                .edges
+                .iter()
+                .all(|&(left, right)| selection[left] || selection[right])
+        );
+    }
 }

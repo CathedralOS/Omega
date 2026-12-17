@@ -4286,3 +4286,996 @@ public machine noltis_run_intrusive_u32(
         }
     }
 }
+
+// =========================================================================
+// Unbounded flat-u32 CSR bipartite orientation & Koenig unit-weight matching
+// Mirrors `cover.rs::{UndirectedCsr, Cover::orient, Cover::matching}` 1:1.
+// =========================================================================
+
+public const COVER_NONE_U32: u32 = 4294967295u32;
+
+public data CoverEdgeU32 [copy] {
+    left: u32;
+    right: u32;
+}
+
+data FreeNeighborU32 [copy] {
+    count: u64;
+    neighbor: u32;
+}
+
+data LeafPairU32 [copy] {
+    found: bool;
+    vertex: u32;
+    neighbor: u32;
+}
+
+machine csr_count_degrees_u32_loop(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    degrees: @mutable [u32],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && vertex_count <= degrees.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            let r: u64 = e.right as u64;
+            match l < vertex_count && r < vertex_count && degrees[l] < COVER_NONE_U32 && degrees[r] < COVER_NONE_U32 {
+                false -> false,
+                true -> {
+                    degrees[l] = degrees[l] + 1u32;
+                    match degrees[r] < COVER_NONE_U32 {
+                        false -> false,
+                        true -> {
+                            degrees[r] = degrees[r] + 1u32;
+                            csr_count_degrees_u32_loop(vertex_count, edges, edge_count, degrees, edge_idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_prefix_offsets_u32_loop(
+    vertex_count: u64,
+    degrees: @mutable [u32],
+    offsets: @mutable [u32],
+    running: u64,
+    vertex: u64
+) -> bool
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count <= degrees.length && vertex_count < offsets.length
+    requires vertex <= vertex_count
+    terminates by vertex_count - vertex
+{
+    transition vertex < vertex_count {
+        false ->
+            match running <= 4294967294u64 {
+                false -> false,
+                true -> {
+                    offsets[vertex_count] = running as u32;
+                    true
+                }
+            },
+        true -> {
+            let deg: u64 = degrees[vertex] as u64;
+            match running <= 4294967294u64 && deg <= 4294967294u64 - running {
+                false -> false,
+                true -> {
+                    offsets[vertex] = running as u32;
+                    degrees[vertex] = running as u32;
+                    csr_prefix_offsets_u32_loop(vertex_count, degrees, offsets, running + deg, vertex + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine csr_fill_neighbors_u32_loop(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    cursor: @mutable [u32],
+    neighbors: @mutable [u32],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && vertex_count <= cursor.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            let r: u64 = e.right as u64;
+            match l < vertex_count && r < vertex_count {
+                false -> false,
+                true -> {
+                    let pos_l: u64 = cursor[l] as u64;
+                    match pos_l < neighbors.length && cursor[l] < COVER_NONE_U32 {
+                        false -> false,
+                        true -> {
+                            neighbors[pos_l] = e.right;
+                            cursor[l] = cursor[l] + 1u32;
+                            let pos_r: u64 = cursor[r] as u64;
+                            match pos_r < neighbors.length && cursor[r] < COVER_NONE_U32 {
+                                false -> false,
+                                true -> {
+                                    neighbors[pos_r] = e.left;
+                                    cursor[r] = cursor[r] + 1u32;
+                                    csr_fill_neighbors_u32_loop(vertex_count, edges, edge_count, cursor, neighbors, edge_idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_undirected_csr_u32(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    adj_offsets: @mutable [u32],
+    adj_cursor: @mutable [u32],
+    adj_neighbors: @mutable [u32]
+) -> bool
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && edge_count <= edges.length
+    requires vertex_count < adj_offsets.length && vertex_count <= adj_cursor.length
+{
+    init_u32_slice_loop(adj_cursor, vertex_count, 0u32, 0u64);
+    match !csr_count_degrees_u32_loop(vertex_count, edges, edge_count, adj_cursor, 0u64) {
+        true -> false,
+        false ->
+            match !csr_prefix_offsets_u32_loop(vertex_count, adj_cursor, adj_offsets, 0u64, 0u64) {
+                true -> false,
+                false ->
+                    match (adj_offsets[vertex_count] as u64) > adj_neighbors.length {
+                        true -> false,
+                        false -> csr_fill_neighbors_u32_loop(vertex_count, edges, edge_count, adj_cursor, adj_neighbors, 0u64)
+                    }
+            }
+    }
+}
+
+machine init_u8_slice_loop(
+    buf: @mutable [u8],
+    limit: u64,
+    value: u8,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            init_u8_slice_loop(buf, limit, value, idx + 1u64)
+        }
+    }
+}
+
+machine orient_csr_scan_row_loop(
+    vertex_count: u64,
+    vertex_side: u8,
+    adj_neighbors: @[u32],
+    row_pos: u64,
+    row_end: u64,
+    side_state: @mutable [u8],
+    pending: @mutable [u32],
+    pending_len: @mutable u64
+) -> bool
+    requires (vertex_side == 1u8 || vertex_side == 2u8) && vertex_count <= side_state.length
+    requires row_pos <= row_end && row_end <= adj_neighbors.length
+    terminates by row_end - row_pos
+{
+    transition row_pos < row_end {
+        false -> true,
+        true -> {
+            let other_u32: u32 = adj_neighbors[row_pos];
+            let other: u64 = other_u32 as u64;
+            match other >= vertex_count {
+                true -> false,
+                false -> {
+                    let other_side: u8 = side_state[other];
+                    match other_side == vertex_side {
+                        true -> false,
+                        false ->
+                            match other_side == 0u8 {
+                                false ->
+                                    orient_csr_scan_row_loop(
+                                        vertex_count,
+                                        vertex_side,
+                                        adj_neighbors,
+                                        row_pos + 1u64,
+                                        row_end,
+                                        side_state,
+                                        pending,
+                                        pending_len
+                                    ),
+                                true ->
+                                    match $pending_len >= pending.length {
+                                        true -> false,
+                                        false -> {
+                                            side_state[other] = match vertex_side == 1u8 {
+                                                true -> 2u8,
+                                                false -> 1u8
+                                            };
+                                            pending[$pending_len] = other_u32;
+                                            $pending_len = $pending_len + 1u64;
+                                            orient_csr_scan_row_loop(
+                                                vertex_count,
+                                                vertex_side,
+                                                adj_neighbors,
+                                                row_pos + 1u64,
+                                                row_end,
+                                                side_state,
+                                                pending,
+                                                pending_len
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orient_csr_dfs_loop(
+    vertex_count: u64,
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    side_state: @mutable [u8],
+    pending: @mutable [u32],
+    pending_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires vertex_count < adj_offsets.length && vertex_count <= side_state.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
+        false -> $pending_len == 0u64,
+        true -> {
+            let pop_pos: u64 = $pending_len - 1u64;
+            $pending_len = pop_pos;
+            let vertex: u64 = pending[pop_pos] as u64;
+            match vertex >= vertex_count {
+                true -> false,
+                false -> {
+                    let vside: u8 = side_state[vertex];
+                    let row_start: u64 = adj_offsets[vertex] as u64;
+                    let row_end: u64 = adj_offsets[vertex + 1u64] as u64;
+                    match (vside == 1u8 || vside == 2u8) && row_start <= row_end && row_end <= adj_neighbors.length {
+                        false -> false,
+                        true ->
+                            match !orient_csr_scan_row_loop(vertex_count, vside, adj_neighbors, row_start, row_end, side_state, pending, pending_len) {
+                                true -> false,
+                                false -> orient_csr_dfs_loop(vertex_count, adj_offsets, adj_neighbors, side_state, pending, pending_len, steps_left - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orient_csr_components_loop(
+    vertex_count: u64,
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    side_state: @mutable [u8],
+    pending: @mutable [u32],
+    root: u64
+) -> bool
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count < adj_offsets.length
+    requires vertex_count <= side_state.length && vertex_count <= pending.length && root <= vertex_count
+    terminates by vertex_count - root
+{
+    transition root < vertex_count {
+        false -> true,
+        true -> {
+            let row_start: u64 = adj_offsets[root] as u64;
+            let row_end: u64 = adj_offsets[root + 1u64] as u64;
+            match side_state[root] != 0u8 || row_start >= row_end {
+                true -> orient_csr_components_loop(vertex_count, adj_offsets, adj_neighbors, side_state, pending, root + 1u64),
+                false -> {
+                    side_state[root] = 1u8;
+                    pending[0u64] = root as u32;
+                    mutable pending_len: u64 = 1u64;
+                    let dfs_steps: u64 = sat_add_u64(vertex_count, 1u64);
+                    match !orient_csr_dfs_loop(vertex_count, adj_offsets, adj_neighbors, side_state, pending, @mutable pending_len, dfs_steps) {
+                        true -> false,
+                        false -> orient_csr_components_loop(vertex_count, adj_offsets, adj_neighbors, side_state, pending, root + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orient_edges_u32_swap_loop(
+    vertex_count: u64,
+    edges: @mutable [CoverEdgeU32],
+    edge_count: u64,
+    side_state: @[u8],
+    edge_idx: u64
+)
+    requires edge_count <= edges.length && vertex_count <= side_state.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> {},
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            match l < vertex_count && side_state[l] == 2u8 {
+                true -> {
+                    edges[edge_idx] = CoverEdgeU32 { left: e.right, right: e.left };
+                },
+                false -> {}
+            };
+            orient_edges_u32_swap_loop(vertex_count, edges, edge_count, side_state, edge_idx + 1u64)
+        }
+    }
+}
+
+machine materialize_left_side_loop(
+    vertex_count: u64,
+    side_state: @[u8],
+    left_side: @mutable [bool],
+    vertex: u64
+)
+    requires vertex_count <= side_state.length && vertex_count <= left_side.length && vertex <= vertex_count
+    terminates by vertex_count - vertex
+{
+    transition vertex < vertex_count {
+        false -> {},
+        true -> {
+            left_side[vertex] = side_state[vertex] == 1u8;
+            materialize_left_side_loop(vertex_count, side_state, left_side, vertex + 1u64)
+        }
+    }
+}
+
+// Unbounded flat-u32 CSR bipartite 2-coloring and edge orientation (`cover.rs::Cover::orient` 1:1).
+public machine cover_orient_csr_u32(
+    vertex_count: u64,
+    edges: @mutable [CoverEdgeU32],
+    edge_count: u64,
+    adj_offsets: @mutable [u32],
+    adj_cursor: @mutable [u32],
+    adj_neighbors: @mutable [u32],
+    side_state: @mutable [u8],
+    pending: @mutable [u32],
+    left_side: @mutable [bool]
+) -> bool {
+    let dims_ok: bool = vertex_count <= NOLTIS_MAX_U32_CLASSES && edge_count <= edges.length && vertex_count < adj_offsets.length && vertex_count <= adj_cursor.length
+        && vertex_count <= side_state.length && vertex_count <= pending.length && vertex_count <= left_side.length;
+    match dims_ok {
+        false -> false,
+        true ->
+            match !build_undirected_csr_u32(vertex_count, @edges[..], edge_count, adj_offsets, adj_cursor, adj_neighbors) {
+                true -> false,
+                false -> {
+                    init_u8_slice_loop(side_state, vertex_count, 0u8, 0u64);
+                    match !orient_csr_components_loop(vertex_count, @adj_offsets[..], @adj_neighbors[..], side_state, pending, 0u64) {
+                        true -> false,
+                        false -> {
+                            orient_edges_u32_swap_loop(vertex_count, edges, edge_count, @side_state[..], 0u64);
+                            materialize_left_side_loop(vertex_count, @side_state[..], left_side, 0u64);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_unit_bipartite_edges_loop(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    unit_weight: i64,
+    weight: @[i64],
+    left_side: @[bool],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && vertex_count <= weight.length && vertex_count <= left_side.length
+    requires edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            let r: u64 = e.right as u64;
+            match l < vertex_count && r < vertex_count && weight[l] == unit_weight && weight[r] == unit_weight && left_side[l] && !left_side[r] {
+                false -> false,
+                true -> validate_unit_bipartite_edges_loop(vertex_count, edges, edge_count, unit_weight, weight, left_side, edge_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine csr_row_contains_u32_loop(
+    adj_neighbors: @[u32],
+    row_pos: u64,
+    row_end: u64,
+    target: u32
+) -> bool
+    requires row_pos <= row_end && row_end <= adj_neighbors.length
+    terminates by row_end - row_pos
+{
+    transition row_pos < row_end {
+        false -> false,
+        true ->
+            match adj_neighbors[row_pos] == target {
+                true -> true,
+                false -> csr_row_contains_u32_loop(adj_neighbors, row_pos + 1u64, row_end, target)
+            }
+    }
+}
+
+machine scan_free_neighbors_csr_u32_loop(
+    vertex_count: u64,
+    adj_neighbors: @[u32],
+    row_pos: u64,
+    row_end: u64,
+    mate: @[u32],
+    acc: FreeNeighborU32
+) -> FreeNeighborU32
+    requires vertex_count <= mate.length && row_pos <= row_end && row_end <= adj_neighbors.length
+    terminates by row_end - row_pos
+{
+    transition row_pos < row_end && acc.count < 2u64 {
+        false -> acc,
+        true -> {
+            let other_u32: u32 = adj_neighbors[row_pos];
+            let other: u64 = other_u32 as u64;
+            let next_acc: FreeNeighborU32 = match other < vertex_count && mate[other] == COVER_NONE_U32 {
+                false -> acc,
+                true ->
+                    match acc.count == 0u64 {
+                        true -> FreeNeighborU32 { count: 1u64, neighbor: other_u32 },
+                        false ->
+                            match acc.neighbor == other_u32 {
+                                true -> acc,
+                                false -> FreeNeighborU32 { count: 2u64, neighbor: acc.neighbor }
+                            }
+                    }
+            };
+            scan_free_neighbors_csr_u32_loop(vertex_count, adj_neighbors, row_pos + 1u64, row_end, mate, next_acc)
+        }
+    }
+}
+
+machine find_leaf_pair_csr_u32_loop(
+    vertex_count: u64,
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    mate: @[u32],
+    vertex: u64
+) -> LeafPairU32
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count < adj_offsets.length && vertex_count <= mate.length
+    requires vertex <= vertex_count
+    terminates by vertex_count - vertex
+{
+    transition vertex < vertex_count {
+        false -> LeafPairU32 { found: false, vertex: 0u32, neighbor: 0u32 },
+        true ->
+            match mate[vertex] != COVER_NONE_U32 {
+                true -> find_leaf_pair_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, mate, vertex + 1u64),
+                false -> {
+                    let row_start: u64 = adj_offsets[vertex] as u64;
+                    let row_end: u64 = adj_offsets[vertex + 1u64] as u64;
+                    match row_start <= row_end && row_end <= adj_neighbors.length {
+                        false -> find_leaf_pair_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, mate, vertex + 1u64),
+                        true -> {
+                            let pick: FreeNeighborU32 = scan_free_neighbors_csr_u32_loop(
+                                vertex_count,
+                                adj_neighbors,
+                                row_start,
+                                row_end,
+                                mate,
+                                FreeNeighborU32 { count: 0u64, neighbor: COVER_NONE_U32 }
+                            );
+                            match pick.count == 1u64 {
+                                true -> LeafPairU32 { found: true, vertex: vertex as u32, neighbor: pick.neighbor },
+                                false -> find_leaf_pair_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, mate, vertex + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine peel_matching_leaves_csr_u32_loop(
+    vertex_count: u64,
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    mate: @mutable [u32],
+    steps_left: u64
+)
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count < adj_offsets.length && vertex_count <= mate.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 {
+        false -> {},
+        true -> {
+            let lp: LeafPairU32 = find_leaf_pair_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, @mate[..], 0u64);
+            let v: u64 = lp.vertex as u64;
+            let nb: u64 = lp.neighbor as u64;
+            match lp.found && v < vertex_count && nb < vertex_count {
+                false -> {},
+                true -> {
+                    mate[v] = lp.neighbor;
+                    mate[nb] = lp.vertex;
+                    peel_matching_leaves_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, mate, steps_left - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine any_unmatched_edge_u32_loop(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    mate: @[u32],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && vertex_count <= mate.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> false,
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            let r: u64 = e.right as u64;
+            match l < vertex_count && r < vertex_count && mate[l] == COVER_NONE_U32 && mate[r] == COVER_NONE_U32 {
+                true -> true,
+                false -> any_unmatched_edge_u32_loop(vertex_count, edges, edge_count, mate, edge_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine seed_unmatched_left_u32_loop(
+    vertex_count: u64,
+    left_side: @[bool],
+    mate: @[u32],
+    reached: @mutable [bool],
+    queue: @mutable [u32],
+    q_tail: @mutable u64,
+    vertex: u64
+)
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count <= left_side.length && vertex_count <= mate.length
+    requires vertex_count <= reached.length && vertex_count <= queue.length && vertex <= vertex_count
+    terminates by vertex_count - vertex
+{
+    transition vertex < vertex_count {
+        false -> {},
+        true -> {
+            match left_side[vertex] && mate[vertex] == COVER_NONE_U32 && $q_tail < queue.length {
+                true -> {
+                    reached[vertex] = true;
+                    queue[$q_tail] = vertex as u32;
+                    $q_tail = $q_tail + 1u64;
+                },
+                false -> {}
+            };
+            seed_unmatched_left_u32_loop(vertex_count, left_side, mate, reached, queue, q_tail, vertex + 1u64)
+        }
+    }
+}
+
+machine relax_matching_csr_u32_loop(
+    left_u32: u32,
+    left: u64,
+    vertex_count: u64,
+    adj_neighbors: @[u32],
+    row_pos: u64,
+    row_end: u64,
+    mate: @[u32],
+    reached: @mutable [bool],
+    via: @mutable [u32],
+    queue: @mutable [u32],
+    q_tail: @mutable u64,
+    found_end: @mutable bool,
+    end_vertex: @mutable u32
+)
+    requires left < vertex_count && vertex_count <= mate.length && vertex_count <= reached.length
+    requires vertex_count <= via.length && row_pos <= row_end && row_end <= adj_neighbors.length
+    terminates by row_end - row_pos
+{
+    transition row_pos < row_end && !$found_end {
+        false -> {},
+        true -> {
+            let right_u32: u32 = adj_neighbors[row_pos];
+            let right: u64 = right_u32 as u64;
+            match right < vertex_count && !reached[right] && mate[left] != right_u32 {
+                true -> {
+                    reached[right] = true;
+                    via[right] = left_u32;
+                    let next_u32: u32 = mate[right];
+                    let next_left: u64 = next_u32 as u64;
+                    match next_u32 != COVER_NONE_U32 && next_left < vertex_count {
+                        true -> {
+                            reached[next_left] = true;
+                            match $q_tail < queue.length {
+                                true -> {
+                                    queue[$q_tail] = next_u32;
+                                    $q_tail = $q_tail + 1u64;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            $found_end = true;
+                            $end_vertex = right_u32;
+                        }
+                    };
+                },
+                false -> {}
+            };
+            relax_matching_csr_u32_loop(
+                left_u32,
+                left,
+                vertex_count,
+                adj_neighbors,
+                row_pos + 1u64,
+                row_end,
+                mate,
+                reached,
+                via,
+                queue,
+                q_tail,
+                found_end,
+                end_vertex
+            )
+        }
+    }
+}
+
+machine matching_bfs_csr_u32_loop(
+    vertex_count: u64,
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    mate: @[u32],
+    reached: @mutable [bool],
+    via: @mutable [u32],
+    queue: @mutable [u32],
+    q_head: u64,
+    q_tail: @mutable u64,
+    found_end: @mutable bool,
+    end_vertex: @mutable u32,
+    steps_left: u64
+)
+    requires vertex_count < adj_offsets.length && vertex_count <= mate.length
+    requires vertex_count <= reached.length && vertex_count <= via.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && !$found_end && q_head < $q_tail && q_head < queue.length {
+        false -> {},
+        true -> {
+            let left_u32: u32 = queue[q_head];
+            let left: u64 = left_u32 as u64;
+            match left < vertex_count {
+                true -> {
+                    let row_start: u64 = adj_offsets[left] as u64;
+                    let row_end: u64 = adj_offsets[left + 1u64] as u64;
+                    match row_start <= row_end && row_end <= adj_neighbors.length {
+                        true -> {
+                            relax_matching_csr_u32_loop(
+                                left_u32,
+                                left,
+                                vertex_count,
+                                adj_neighbors,
+                                row_start,
+                                row_end,
+                                mate,
+                                reached,
+                                via,
+                                queue,
+                                q_tail,
+                                found_end,
+                                end_vertex
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            matching_bfs_csr_u32_loop(
+                vertex_count,
+                adj_offsets,
+                adj_neighbors,
+                mate,
+                reached,
+                via,
+                queue,
+                q_head + 1u64,
+                q_tail,
+                found_end,
+                end_vertex,
+                steps_left - 1u64
+            )
+        }
+    }
+}
+
+machine augment_matching_path_u32_loop(
+    cur_right_u32: u32,
+    vertex_count: u64,
+    via: @[u32],
+    mate: @mutable [u32],
+    steps_left: u64
+)
+    requires vertex_count <= via.length && vertex_count <= mate.length
+    terminates by steps_left
+{
+    let cur_right: u64 = cur_right_u32 as u64;
+    transition steps_left > 0u64 && cur_right_u32 != COVER_NONE_U32 && cur_right < vertex_count {
+        false -> {},
+        true -> {
+            let left_u32: u32 = via[cur_right];
+            let left: u64 = left_u32 as u64;
+            match left_u32 != COVER_NONE_U32 && left < vertex_count {
+                false -> {},
+                true -> {
+                    let prev_right: u32 = mate[left];
+                    mate[left] = cur_right_u32;
+                    mate[cur_right] = left_u32;
+                    augment_matching_path_u32_loop(prev_right, vertex_count, via, mate, steps_left - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine koenig_augment_csr_u32_loop(
+    vertex_count: u64,
+    left_side: @[bool],
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    mate: @mutable [u32],
+    reached: @mutable [bool],
+    via: @mutable [u32],
+    queue: @mutable [u32],
+    steps_left: u64
+) -> bool
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count < adj_offsets.length && vertex_count <= left_side.length
+    requires vertex_count <= mate.length && vertex_count <= reached.length && vertex_count <= via.length && vertex_count <= queue.length
+    terminates by steps_left
+{
+    transition steps_left > 0u64 {
+        false -> false,
+        true -> {
+            init_bool_slice_loop(reached, vertex_count, false, 0u64);
+            init_u32_slice_loop(via, vertex_count, COVER_NONE_U32, 0u64);
+            mutable q_tail: u64 = 0u64;
+            seed_unmatched_left_u32_loop(vertex_count, left_side, @mate[..], reached, queue, @mutable q_tail, 0u64);
+            mutable found_end: bool = false;
+            mutable end_vertex: u32 = COVER_NONE_U32;
+            let bfs_steps: u64 = sat_add_u64(vertex_count, 1u64);
+            matching_bfs_csr_u32_loop(
+                vertex_count,
+                adj_offsets,
+                adj_neighbors,
+                @mate[..],
+                reached,
+                via,
+                queue,
+                0u64,
+                @mutable q_tail,
+                @mutable found_end,
+                @mutable end_vertex,
+                bfs_steps
+            );
+            match !found_end {
+                true -> true,
+                false -> {
+                    augment_matching_path_u32_loop(end_vertex, vertex_count, @via[..], mate, bfs_steps);
+                    koenig_augment_csr_u32_loop(vertex_count, left_side, adj_offsets, adj_neighbors, mate, reached, via, queue, steps_left - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine extract_and_verify_koenig_csr_u32_loop(
+    vertex_count: u64,
+    left_side: @[bool],
+    adj_offsets: @[u32],
+    adj_neighbors: @[u32],
+    mate: @[u32],
+    reached: @[bool],
+    selected: @mutable [bool],
+    selected_count: @mutable u64,
+    matched_vertices: @mutable u64,
+    vertex: u64
+) -> bool
+    requires vertex_count <= NOLTIS_MAX_U32_CLASSES && vertex_count < adj_offsets.length && vertex_count <= left_side.length
+    requires vertex_count <= mate.length && vertex_count <= reached.length && vertex_count <= selected.length
+    requires vertex <= vertex_count
+    terminates by vertex_count - vertex
+{
+    transition vertex < vertex_count {
+        false -> true,
+        true -> {
+            let pick: bool = left_side[vertex] != reached[vertex];
+            selected[vertex] = pick;
+            match pick {
+                true -> {
+                    $selected_count = sat_add_u64($selected_count, 1u64);
+                },
+                false -> {}
+            };
+            let other_u32: u32 = mate[vertex];
+            let mate_ok: bool = match other_u32 == COVER_NONE_U32 {
+                true -> true,
+                false -> {
+                    let other: u64 = other_u32 as u64;
+                    let row_start: u64 = adj_offsets[vertex] as u64;
+                    let row_end: u64 = adj_offsets[vertex + 1u64] as u64;
+                    match other < vertex_count && mate[other] == (vertex as u32) && row_start <= row_end && row_end <= adj_neighbors.length && csr_row_contains_u32_loop(
+                            adj_neighbors,
+                            row_start,
+                            row_end,
+                            other_u32
+                        ) {
+                        true -> {
+                            $matched_vertices = sat_add_u64($matched_vertices, 1u64);
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            match !mate_ok {
+                true -> false,
+                false ->
+                    extract_and_verify_koenig_csr_u32_loop(
+                        vertex_count,
+                        left_side,
+                        adj_offsets,
+                        adj_neighbors,
+                        mate,
+                        reached,
+                        selected,
+                        selected_count,
+                        matched_vertices,
+                        vertex + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine all_edges_u32_covered_loop(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    selected: @[bool],
+    edge_idx: u64
+) -> bool
+    requires edge_count <= edges.length && vertex_count <= selected.length && edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+{
+    transition edge_idx < edge_count {
+        false -> true,
+        true -> {
+            let e: CoverEdgeU32 = edges[edge_idx];
+            let l: u64 = e.left as u64;
+            let r: u64 = e.right as u64;
+            match l < vertex_count && r < vertex_count && (selected[l] || selected[r]) {
+                true -> all_edges_u32_covered_loop(vertex_count, edges, edge_count, selected, edge_idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Unbounded flat-u32 CSR unit-weight Koenig matching and min vertex cover (`cover.rs::Cover::matching` 1:1).
+public machine cover_matching_unit_csr_u32(
+    vertex_count: u64,
+    edges: @[CoverEdgeU32],
+    edge_count: u64,
+    unit_weight: i64,
+    weight: @[i64],
+    left_side: @[bool],
+    adj_offsets: @mutable [u32],
+    adj_cursor: @mutable [u32],
+    adj_neighbors: @mutable [u32],
+    mate: @mutable [u32],
+    reached: @mutable [bool],
+    via: @mutable [u32],
+    queue: @mutable [u32],
+    selected: @mutable [bool]
+) -> MatchingResult {
+    let invalid: MatchingResult = MatchingResult {
+        valid: false,
+        has_core: false,
+        cover_size: 0u64,
+        matching_edges: 0u64
+    };
+    let dims_ok: bool = vertex_count <= NOLTIS_MAX_U32_CLASSES && edge_count <= edges.length && unit_weight > 0i64 && vertex_count <= weight.length
+        && vertex_count <= left_side.length && vertex_count < adj_offsets.length && vertex_count <= adj_cursor.length && vertex_count <= mate.length
+        && vertex_count <= reached.length && vertex_count <= via.length && vertex_count <= queue.length && vertex_count <= selected.length;
+    match dims_ok {
+        false -> invalid,
+        true ->
+            match !validate_unit_bipartite_edges_loop(vertex_count, edges, edge_count, unit_weight, weight, left_side, 0u64) {
+                true -> invalid,
+                false ->
+                    match !build_undirected_csr_u32(vertex_count, edges, edge_count, adj_offsets, adj_cursor, adj_neighbors) {
+                        true -> invalid,
+                        false -> {
+                            init_u32_slice_loop(mate, vertex_count, COVER_NONE_U32, 0u64);
+                            peel_matching_leaves_csr_u32_loop(vertex_count, @adj_offsets[..], @adj_neighbors[..], mate, vertex_count);
+                            let has_core: bool = any_unmatched_edge_u32_loop(vertex_count, edges, edge_count, @mate[..], 0u64);
+                            let aug_steps: u64 = sat_add_u64(vertex_count, 1u64);
+                            match !koenig_augment_csr_u32_loop(
+                                    vertex_count,
+                                    left_side,
+                                    @adj_offsets[..],
+                                    @adj_neighbors[..],
+                                    mate,
+                                    reached,
+                                    via,
+                                    queue,
+                                    aug_steps
+                                ) {
+                                true -> invalid,
+                                false -> {
+                                    mutable selected_count: u64 = 0u64;
+                                    mutable matched_vertices: u64 = 0u64;
+                                    let ok: bool = extract_and_verify_koenig_csr_u32_loop(
+                                        vertex_count,
+                                        left_side,
+                                        @adj_offsets[..],
+                                        @adj_neighbors[..],
+                                        @mate[..],
+                                        @reached[..],
+                                        selected,
+                                        @mutable selected_count,
+                                        @mutable matched_vertices,
+                                        0u64
+                                    );
+                                    match ok && selected_count <= vertex_count && selected_count * 2u64 == matched_vertices && all_edges_u32_covered_loop(
+                                            vertex_count,
+                                            edges,
+                                            edge_count,
+                                            @selected[..],
+                                            0u64
+                                        ) {
+                                        true -> MatchingResult {
+                                                valid: true,
+                                                has_core: has_core,
+                                                cover_size: selected_count,
+                                                matching_edges: selected_count
+                                            },
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}

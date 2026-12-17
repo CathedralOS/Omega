@@ -4035,3 +4035,183 @@ public machine test_byte_oracle_u32_unbounded_300_classes_and_fail_closed(
     );
     require_true(ver_cycle.status == |bo|::ORACLE_ERR_CYCLE);
 }
+
+machine build_five_k23_k32_gadgets_loop(
+    copy: u64,
+    edges: @mutable [|nc|::CoverEdgeU32],
+    weight: @mutable [i64]
+)
+    requires copy <= 5u64 && 66u64 <= edges.length && 50u64 <= weight.length
+    terminates by 5u64 - copy
+{
+    transition copy < 5u64 {
+        false -> {},
+        true -> {
+            let vb: u64 = copy * 10u64;
+            let eb: u64 = copy * 13u64;
+            weight[vb + 0u64] = 4i64;
+            weight[vb + 1u64] = 4i64;
+            weight[vb + 2u64] = 4i64;
+            weight[vb + 3u64] = 4i64;
+            weight[vb + 4u64] = 4i64;
+            weight[vb + 5u64] = 4i64;
+            weight[vb + 6u64] = 4i64;
+            weight[vb + 7u64] = 4i64;
+            weight[vb + 8u64] = 4i64;
+            weight[vb + 9u64] = 4i64;
+
+            let v0: u32 = vb as u32;
+            let v1: u32 = (vb + 1u64) as u32;
+            let v2: u32 = (vb + 2u64) as u32;
+            let v3: u32 = (vb + 3u64) as u32;
+            let v4: u32 = (vb + 4u64) as u32;
+            let v5: u32 = (vb + 5u64) as u32;
+            let v6: u32 = (vb + 6u64) as u32;
+            let v7: u32 = (vb + 7u64) as u32;
+            let v8: u32 = (vb + 8u64) as u32;
+            let v9: u32 = (vb + 9u64) as u32;
+
+            // Intentionally mix edge orientations so cover_orient_csr_u32 swaps them into canonical left->right form.
+            edges[eb + 0u64] = |nc|::CoverEdgeU32 { left: v5, right: v0 };
+            edges[eb + 1u64] = |nc|::CoverEdgeU32 { left: v0, right: v6 };
+            edges[eb + 2u64] = |nc|::CoverEdgeU32 { left: v7, right: v0 };
+            edges[eb + 3u64] = |nc|::CoverEdgeU32 { left: v0, right: v8 };
+            edges[eb + 4u64] = |nc|::CoverEdgeU32 { left: v1, right: v5 };
+            edges[eb + 5u64] = |nc|::CoverEdgeU32 { left: v6, right: v1 };
+            edges[eb + 6u64] = |nc|::CoverEdgeU32 { left: v1, right: v7 };
+            edges[eb + 7u64] = |nc|::CoverEdgeU32 { left: v8, right: v2 };
+            edges[eb + 8u64] = |nc|::CoverEdgeU32 { left: v2, right: v9 };
+            edges[eb + 9u64] = |nc|::CoverEdgeU32 { left: v3, right: v8 };
+            edges[eb + 10u64] = |nc|::CoverEdgeU32 { left: v9, right: v3 };
+            edges[eb + 11u64] = |nc|::CoverEdgeU32 { left: v4, right: v8 };
+            edges[eb + 12u64] = |nc|::CoverEdgeU32 { left: v9, right: v4 };
+
+            build_five_k23_k32_gadgets_loop(copy + 1u64, edges, weight)
+        }
+    }
+}
+
+public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 5 copies of K(2,3)+K(3,2) core gadget => 50 vertices (> 32), 65 edges (> 64).
+    mutable edges: [|nc|::CoverEdgeU32; 66];
+    mutable weight: [i64; 50];
+    build_five_k23_k32_gadgets_loop(0u64, @mutable edges[..], @mutable weight[..]);
+
+    mutable adj_offsets: [u32; 51];
+    mutable adj_cursor: [u32; 50];
+    mutable adj_neighbors: [u32; 132];
+    mutable side_state: [u8; 50];
+    mutable pending: [u32; 50];
+    mutable left_side: [bool; 50];
+    mutable mate: [u32; 50];
+    mutable reached: [bool; 50];
+    mutable via: [u32; 50];
+    mutable queue: [u32; 50];
+    mutable selected: [bool; 50];
+
+    // 1. Positive twin: orient 50-vertex 65-edge bipartite graph and solve Koenig matching.
+    let oriented: bool = |nc|::cover_orient_csr_u32(
+        50u64,
+        @mutable edges[..],
+        65u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable side_state[..],
+        @mutable pending[..],
+        @mutable left_side[..]
+    );
+    require_true(oriented);
+
+    let matched: |nc|::MatchingResult = |nc|::cover_matching_unit_csr_u32(
+        50u64,
+        @edges[..],
+        65u64,
+        4i64,
+        @weight[..],
+        @left_side[..],
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable mate[..],
+        @mutable reached[..],
+        @mutable via[..],
+        @mutable queue[..],
+        @mutable selected[..]
+    );
+    require_true(matched.valid && matched.has_core && matched.cover_size == 20u64 && matched.matching_edges == 20u64);
+
+    // 2. Negative twin: undersized adj_neighbors fails closed in both orient and matching.
+    mutable tiny_neighbors: [u32; 16];
+    let bad_orient_buf: bool = |nc|::cover_orient_csr_u32(
+        50u64,
+        @mutable edges[..],
+        65u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable tiny_neighbors[..],
+        @mutable side_state[..],
+        @mutable pending[..],
+        @mutable left_side[..]
+    );
+    require_true(!bad_orient_buf);
+
+    let bad_match_buf: |nc|::MatchingResult = |nc|::cover_matching_unit_csr_u32(
+        50u64,
+        @edges[..],
+        65u64,
+        4i64,
+        @weight[..],
+        @left_side[..],
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable tiny_neighbors[..],
+        @mutable mate[..],
+        @mutable reached[..],
+        @mutable via[..],
+        @mutable queue[..],
+        @mutable selected[..]
+    );
+    require_true(!bad_match_buf.valid);
+
+    // 3. Negative twin: non-unit vertex weight fails closed in matching.
+    weight[0u64] = 5i64;
+    let bad_weight: |nc|::MatchingResult = |nc|::cover_matching_unit_csr_u32(
+        50u64,
+        @edges[..],
+        65u64,
+        4i64,
+        @weight[..],
+        @left_side[..],
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable mate[..],
+        @mutable reached[..],
+        @mutable via[..],
+        @mutable queue[..],
+        @mutable selected[..]
+    );
+    require_true(!bad_weight.valid);
+    weight[0u64] = 4i64;
+
+    // 4. Negative twin: odd cycle edge (0, 1) fails closed in orientation.
+    edges[65u64] = |nc|::CoverEdgeU32 { left: 0u32, right: 1u32 };
+    let bad_odd_cycle: bool = |nc|::cover_orient_csr_u32(
+        50u64,
+        @mutable edges[..],
+        66u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable side_state[..],
+        @mutable pending[..],
+        @mutable left_side[..]
+    );
+    require_true(!bad_odd_cycle);
+}
