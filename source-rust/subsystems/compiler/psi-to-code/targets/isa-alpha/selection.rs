@@ -1557,6 +1557,60 @@ pub(crate) fn select_with_descriptors(
                     &mut byte_locals,
                 )?;
             }
+            Operation::EstablishActivationClaim {
+                result,
+                bound,
+                layout,
+                ..
+            } => {
+                let bound_bytes = u32::try_from(*bound)
+                    .map_err(|_| "Alpha activation claim bound exceeds frame geometry")?;
+                let backing_offset = layout
+                    .shape
+                    .byte_size
+                    .checked_add(7)
+                    .map(|size| size & !7)
+                    .ok_or("Alpha activation claim backing offset overflow")?;
+                let total = backing_offset
+                    .checked_add(8)
+                    .and_then(|offset| offset.checked_add(bound_bytes))
+                    .ok_or("Alpha activation claim total size overflow")?;
+                let byte_size = usize::try_from(total)
+                    .map_err(|_| "Alpha activation claim exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
+            Operation::SplitActivationClaim { result, layout, .. }
+            | Operation::MergeActivationClaim { result, layout, .. } => {
+                let byte_size = usize::try_from(layout.shape.byte_size)
+                    .map_err(|_| "Alpha activation claim division exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                place_types.push((result.place, result.structural_type));
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
             Operation::Call(call) => {
                 if let Some(result) = &call.structural_result {
                     let (resolver, _) = structural_geometry
@@ -2585,7 +2639,42 @@ impl<'a> Selector<'a> {
                     *source_count_offset,
                 )?;
             }
-            Operation::ReleaseReference { .. } => {}
+            Operation::EstablishActivationClaim {
+                result,
+                bound,
+                committed,
+                established_case,
+                rejected_case,
+                layout,
+                ..
+            } => {
+                self.establish_activation_claim(
+                    result.place,
+                    result.structural_type,
+                    *bound,
+                    *committed,
+                    *established_case,
+                    *rejected_case,
+                    layout,
+                )?;
+            }
+            Operation::SplitActivationClaim {
+                result,
+                source,
+                layout,
+                ..
+            } => {
+                self.divide_activation_claim(result.place, source.place, layout, true)?;
+            }
+            Operation::MergeActivationClaim {
+                result,
+                lower,
+                layout,
+                ..
+            } => {
+                self.divide_activation_claim(result.place, lower.place, layout, false)?;
+            }
+            Operation::ReleaseActivationClaim { .. } | Operation::ReleaseReference { .. } => {}
             Operation::PrimitiveLocalStore { destination, value } => {
                 if self
                     .readonly_param_places
@@ -6594,6 +6683,155 @@ impl<'a> Selector<'a> {
         self.load_place_u64(source, source_count_offset, TEMP2)?;
         self.store_place_u64(destination, 0, TEMP1)?;
         self.store_place_u64(destination, WORD_BYTES as u32, TEMP2)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn establish_activation_claim(
+        &mut self,
+        destination: PlaceId,
+        result_type: StructuralTypeId,
+        bound: u64,
+        committed: ValueId,
+        established_case: StructuralCaseId,
+        rejected_case: StructuralCaseId,
+        layout: &ConventionalSumLayout,
+    ) -> Result<(), String> {
+        if let Some(resolver) = self.resolver.as_ref() {
+            let declaration = resolver
+                .declaration(result_type)
+                .map_err(|err| format!("unknown Alpha activation claim type: {err:?}"))?;
+            let StructuralTypeShape::Sum { cases } = &declaration.shape else {
+                return Err("Alpha activation claim result is not a sum type".into());
+            };
+            if terminal_psi::structural_case_position(cases, established_case) != Some(0)
+                || terminal_psi::structural_case_position(cases, rejected_case) != Some(1)
+                || cases.len() != 2
+                || cases[0].fields.len() != 1
+                || !cases[1].fields.is_empty()
+            {
+                return Err("Alpha activation claim sum shape does not match fixed ABI".into());
+            }
+        }
+        if layout.tag_shape.byte_size != 4
+            || !layout.has_ordinal_case_tags()
+            || layout.cases.len() != 2
+            || layout.cases[0].fields.len() != 1
+        {
+            return Err("Alpha activation claim layout does not match fixed two-case ABI".into());
+        }
+        if let Ok(idx) = self
+            .value_types
+            .binary_search_by_key(&committed, |&(id, _)| id)
+        {
+            let committed_type = self.value_types[idx].1;
+            if !matches!(
+                committed_type,
+                ClosedScalarType::Integer(integer)
+                    if integer.bits() == 64
+                        && integer.sign() == IntegerSign::Unsigned
+                        && integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+            ) {
+                return Err("Alpha activation claim committed length must be fixed u64".into());
+            }
+        }
+        let bound_bytes = u32::try_from(bound)
+            .map_err(|_| "Alpha activation claim bound exceeds frame geometry")?;
+        let backing_offset = layout
+            .shape
+            .byte_size
+            .checked_add(7)
+            .map(|size| size & !7)
+            .ok_or("Alpha activation claim backing offset overflow")?;
+        let payload_offset = backing_offset
+            .checked_add(8)
+            .ok_or("Alpha activation claim payload offset overflow")?;
+        let total = payload_offset
+            .checked_add(bound_bytes)
+            .ok_or("Alpha activation claim total size overflow")?;
+        let descriptor_offset = layout.cases[0].fields[0].byte_offset;
+        let descriptor_len_offset = descriptor_offset
+            .checked_add(8)
+            .ok_or("Alpha activation claim descriptor offset overflow")?;
+
+        self.zero_local_words(destination, total)?;
+
+        // Tag = u64::from(bound < committed) (unsigned): 0 = Established, 1 = Rejected.
+        let rejected = self.label();
+        let tag_done = self.label();
+        self.code.extend([
+            Instruction::Imm(TEMP5, 0),
+            Instruction::Imm(AUXILIARY, 1u64 << 63),
+            Instruction::Imm(TEMP1, bound ^ (1u64 << 63)),
+            Instruction::Mov(TEMP2, Value(committed)),
+            Instruction::Add(TEMP2, AUXILIARY),
+            Instruction::JumpLess(TEMP1, TEMP2, rejected),
+            Instruction::Jump(tag_done),
+            Instruction::Label(rejected),
+            Instruction::Imm(TEMP5, 1),
+            Instruction::Label(tag_done),
+        ]);
+        self.local_address(destination)?;
+        if layout.tag_byte_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.tag_byte_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.store_le_bytes(TEMP5, 4)?;
+
+        // Write backing data pointer (`&destination + payload_offset`) and committed length.
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Imm(RIGHT_SCRATCH, u64::from(payload_offset)),
+            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Mov(TEMP6, SCRATCH),
+        ]);
+        self.store_place_u64(destination, descriptor_offset, TEMP6)?;
+        self.store_place_u64(destination, descriptor_len_offset, Value(committed))?;
+        self.store_place_u64(destination, backing_offset, Value(committed))?;
+        Ok(())
+    }
+
+    fn divide_activation_claim(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        layout: &ConventionalSumLayout,
+        is_split: bool,
+    ) -> Result<(), String> {
+        if layout.tag_shape.byte_size != 4
+            || !layout.has_ordinal_case_tags()
+            || layout.cases.len() != 2
+            || layout.cases[0].fields.is_empty()
+        {
+            return Err("Alpha activation claim division layout does not match fixed ABI".into());
+        }
+        self.zero_local_words(destination, layout.shape.byte_size)?;
+        self.code.push(Instruction::Imm(TEMP5, 0));
+        self.local_address(destination)?;
+        if layout.tag_byte_offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(layout.tag_byte_offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        self.store_le_bytes(TEMP5, 4)?;
+        self.load_place_u64(source, 0, TEMP5)?;
+        self.load_place_u64(source, WORD_BYTES as u32, TEMP6)?;
+        let fields = if is_split {
+            layout.cases[0].fields.as_slice()
+        } else {
+            &layout.cases[0].fields[..1]
+        };
+        for field in fields {
+            let len_offset = field
+                .byte_offset
+                .checked_add(8)
+                .ok_or("Alpha activation claim division field offset overflow")?;
+            self.store_place_u64(destination, field.byte_offset, TEMP5)?;
+            self.store_place_u64(destination, len_offset, TEMP6)?;
+        }
         Ok(())
     }
 

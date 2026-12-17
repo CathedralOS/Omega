@@ -4639,3 +4639,337 @@ fn byte_runs_and_raw_borrows_execute_on_alpha_vm() {
         0xCAFE_1234
     );
 }
+
+#[test]
+fn activation_claims_execute_on_alpha_vm() {
+    use calling_conventions::{ConventionalSumCaseLayout, PackedFieldLayout, ValueShape};
+    use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let c = |n| StructuralCaseId::new(n).unwrap();
+    let f = |n| StructuralFieldId::new(n).unwrap();
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+    let u32_closed = ClosedScalarType::try_from(u32_scalar).unwrap();
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+    let i64_closed = ClosedScalarType::try_from(i64_scalar).unwrap();
+
+    let claim_ty = StructuralTypeId::new(1).unwrap();
+    let result_ty = StructuralTypeId::new(2).unwrap();
+    let established_case = c(10);
+    let rejected_case = c(11);
+
+    let decl =
+        |id: StructuralTypeId, raw: u32, shape: StructuralTypeShape| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(raw),
+            quotient_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(raw),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: vec![],
+        };
+    let rows = vec![
+        decl(
+            claim_ty,
+            1,
+            StructuralTypeShape::PrimitiveScalar(u64_scalar),
+        ),
+        decl(
+            result_ty,
+            2,
+            StructuralTypeShape::Sum {
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex(10),
+                        id: established_case,
+                        identity: TerminalIdentityIndex(10),
+                        fields: vec![StructuralFieldDeclaration {
+                            declaration_identity: TerminalIdentityIndex(20),
+                            inline_carrier: None,
+                            id: f(20),
+                            identity: TerminalIdentityIndex(20),
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Structural(claim_ty),
+                            storage: None,
+                        }],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: TerminalIdentityIndex(11),
+                        id: rejected_case,
+                        identity: TerminalIdentityIndex(11),
+                        fields: vec![],
+                    },
+                ],
+            },
+        ),
+    ];
+
+    let establish_layout = ConventionalSumLayout {
+        shape: ValueShape::integer(24, 8),
+        tag_byte_offset: 0,
+        tag_shape: ValueShape::integer(4, 4),
+        case_tag_values: None,
+        common_fields: vec![],
+        payload_byte_offset: 8,
+        cases: vec![
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: ValueShape::integer(16, 8),
+                    byte_offset: 8,
+                }],
+            },
+            ConventionalSumCaseLayout { fields: vec![] },
+        ],
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+
+    // 1. EstablishActivationClaim: established (16 <= 32), boundary (32 <= 32),
+    // rejected (40 > 32), and unsigned high-bit rejected ((1 << 63) + 16 > 32).
+    for (committed_val, expected_tag) in [
+        (16u64, 0u64),
+        (32u64, 0u64),
+        (40u64, 1u64),
+        ((1u64 << 63) + 16, 1u64),
+    ] {
+        let mut sel = selector();
+        sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+        // total = 24 (sum) + 8 (backing len) + 32 (payload) = 64 bytes = 8 words.
+        sel.locals = vec![(p(1), 0)];
+        sel.value_types = vec![(v(1), u64_closed), (v(2), u32_closed)];
+
+        // Pre-poison backing length and payload words to verify zero_local_words clears them.
+        sel.code
+            .push(Instruction::Imm(TEMP1, 0xDEAD_BEEF_CAFE_BABEu64));
+        sel.store_place_u64(p(1), 24, TEMP1).unwrap();
+        sel.store_place_u64(p(1), 32, TEMP1).unwrap();
+        sel.store_place_u64(p(1), 40, TEMP1).unwrap();
+
+        sel.establish_activation_claim(
+            p(1),
+            result_ty,
+            32,
+            v(1),
+            established_case,
+            rejected_case,
+            &establish_layout,
+        )
+        .unwrap();
+
+        sel.local_address(p(1)).unwrap();
+        sel.code.push(Instruction::Mov(Value(v(3)), SCRATCH)); // &p(1)
+        sel.load_le_bytes(v(2), 4, u32_closed).unwrap(); // tag
+        sel.load_place_u64(p(1), 8, Value(v(4))).unwrap(); // data_ptr
+        sel.load_place_u64(p(1), 16, Value(v(5))).unwrap(); // descriptor len
+        sel.load_place_u64(p(1), 24, Value(v(6))).unwrap(); // backing len
+        sel.load_place_u64(p(1), 32, Value(v(7))).unwrap(); // payload word 0
+        sel.load_place_u64(p(1), 40, Value(v(8))).unwrap(); // payload word 1
+
+        let inputs = [
+            (v(1), committed_val),
+            (v(2), 99),
+            (v(3), 0),
+            (v(4), 0),
+            (v(5), 0),
+            (v(6), 0),
+            (v(7), 99),
+            (v(8), 99),
+        ];
+        let base_addr = eval_selected_with_locals(&sel.code, &inputs, v(3), 8).unwrap();
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(2), 8).unwrap(),
+            expected_tag,
+            "unexpected tag for committed={committed_val}"
+        );
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(4), 8).unwrap(),
+            base_addr + 32
+        );
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(5), 8).unwrap(),
+            committed_val
+        );
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(6), 8).unwrap(),
+            committed_val
+        );
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(7), 8).unwrap(),
+            0
+        );
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(8), 8).unwrap(),
+            0
+        );
+    }
+
+    // 2. Fail-closed validation for EstablishActivationClaim.
+    let mut bad_sel = selector();
+    bad_sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+    bad_sel.locals = vec![(p(1), 0)];
+    bad_sel.value_types = vec![(v(1), i64_closed), (v(2), u64_closed)];
+    // Non-u64 committed value must be rejected.
+    assert!(
+        bad_sel
+            .establish_activation_claim(
+                p(1),
+                result_ty,
+                32,
+                v(1),
+                established_case,
+                rejected_case,
+                &establish_layout,
+            )
+            .is_err()
+    );
+    // Swapped cases must be rejected.
+    assert!(
+        bad_sel
+            .establish_activation_claim(
+                p(1),
+                result_ty,
+                32,
+                v(2),
+                rejected_case,
+                established_case,
+                &establish_layout,
+            )
+            .is_err()
+    );
+    // Non-4-byte tag layout must be rejected.
+    let mut bad_tag_layout = establish_layout.clone();
+    bad_tag_layout.tag_shape = ValueShape::integer(8, 8);
+    assert!(
+        bad_sel
+            .establish_activation_claim(
+                p(1),
+                result_ty,
+                32,
+                v(2),
+                established_case,
+                rejected_case,
+                &bad_tag_layout,
+            )
+            .is_err()
+    );
+
+    // 3. SplitActivationClaim and MergeActivationClaim copy (ptr, len) and set tag 0.
+    let split_layout = ConventionalSumLayout {
+        shape: ValueShape::integer(40, 8),
+        tag_byte_offset: 0,
+        tag_shape: ValueShape::integer(4, 4),
+        case_tag_values: None,
+        common_fields: vec![],
+        payload_byte_offset: 8,
+        cases: vec![
+            ConventionalSumCaseLayout {
+                fields: vec![
+                    PackedFieldLayout {
+                        shape: ValueShape::integer(16, 8),
+                        byte_offset: 8,
+                    },
+                    PackedFieldLayout {
+                        shape: ValueShape::integer(16, 8),
+                        byte_offset: 24,
+                    },
+                ],
+            },
+            ConventionalSumCaseLayout { fields: vec![] },
+        ],
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+
+    let mut dsel = selector();
+    dsel.locals = vec![
+        (p(1), 0), // source descriptor (2 words)
+        (p(2), 2), // split result (5 words = 40 bytes)
+        (p(3), 7), // merge result (3 words = 24 bytes)
+    ];
+    dsel.store_place_u64(p(1), 0, Value(v(1))).unwrap();
+    dsel.store_place_u64(p(1), 8, Value(v(2))).unwrap();
+    dsel.divide_activation_claim(p(2), p(1), &split_layout, true)
+        .unwrap();
+    dsel.divide_activation_claim(p(3), p(1), &establish_layout, false)
+        .unwrap();
+
+    dsel.local_address(p(2)).unwrap();
+    dsel.load_le_bytes(v(3), 4, u32_closed).unwrap(); // split tag
+    dsel.load_place_u64(p(2), 8, Value(v(4))).unwrap(); // split left ptr
+    dsel.load_place_u64(p(2), 16, Value(v(5))).unwrap(); // split left len
+    dsel.load_place_u64(p(2), 24, Value(v(6))).unwrap(); // split right ptr
+    dsel.load_place_u64(p(2), 32, Value(v(7))).unwrap(); // split right len
+    dsel.local_address(p(3)).unwrap();
+    dsel.load_le_bytes(v(8), 4, u32_closed).unwrap(); // merge tag
+    dsel.load_place_u64(p(3), 8, Value(v(9))).unwrap(); // merge ptr
+    dsel.load_place_u64(p(3), 16, Value(v(10))).unwrap(); // merge len
+
+    let div_inputs = [
+        (v(1), 0x1000_2000u64),
+        (v(2), 64u64),
+        (v(3), 9),
+        (v(4), 0),
+        (v(5), 0),
+        (v(6), 0),
+        (v(7), 0),
+        (v(8), 9),
+        (v(9), 0),
+        (v(10), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(3), 10).unwrap(),
+        0
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(4), 10).unwrap(),
+        0x1000_2000
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(5), 10).unwrap(),
+        64
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(6), 10).unwrap(),
+        0x1000_2000
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(7), 10).unwrap(),
+        64
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(8), 10).unwrap(),
+        0
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(9), 10).unwrap(),
+        0x1000_2000
+    );
+    assert_eq!(
+        eval_selected_with_locals(&dsel.code, &div_inputs, v(10), 10).unwrap(),
+        64
+    );
+
+    // Fail-closed validation for divide_activation_claim.
+    assert!(
+        dsel.divide_activation_claim(p(2), p(1), &bad_tag_layout, true)
+            .is_err()
+    );
+    let mut empty_fields_layout = establish_layout;
+    empty_fields_layout.cases[0].fields.clear();
+    assert!(
+        dsel.divide_activation_claim(p(3), p(1), &empty_fields_layout, false)
+            .is_err()
+    );
+}
