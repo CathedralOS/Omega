@@ -1,0 +1,87 @@
+// Focused wiring tests exercising all 14 newly wired Stage 06 subsystems
+// (`calls`, `discharge`, `obligations`, `proofs/{equality,floats,known,laws,
+// ordering,reuse_and_oracle,search}`, `publication`, `reports`, `storage`,
+// `verdict`) through `stage06_entrypoints.omg`.
+
+use stage06_entrypoints.omg as s6_entrypoints;
+
+public data Trap {}
+
+public trait Stage06WiringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wired_stage06_subsystems()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+{
+    // 1. calls
+    require_ok(|s6_entrypoints|::stage06_calls_block_exists(3u64, 2u64));
+    require_ok(!|s6_entrypoints|::stage06_calls_block_exists(3u64, 4u64));
+
+    // 2. discharge
+    require_ok(|s6_entrypoints|::stage06_discharge_interval_dominates(1u64, 10u64, 3u64, 7u64));
+    require_ok(!|s6_entrypoints|::stage06_discharge_interval_dominates(1u64, 5u64, 6u64, 9u64));
+
+    // 3. obligations
+    require_ok(|s6_entrypoints|::stage06_obligations_depth_ok(256u64));
+    require_ok(!|s6_entrypoints|::stage06_obligations_depth_ok(257u64));
+
+    // 4. proofs/equality
+    require_ok(|s6_entrypoints|::stage06_proof_equality_summands_within(true, 4u64, 8u64));
+    require_ok(!|s6_entrypoints|::stage06_proof_equality_summands_within(true, 9u64, 8u64));
+    require_ok(!|s6_entrypoints|::stage06_proof_equality_summands_within(false, 2u64, 8u64));
+
+    // 5. proofs/floats (quiet NaN vs +0.0)
+    require_ok(|s6_entrypoints|::stage06_proof_floats_is_nan(9221120237041090560u64));
+    require_ok(!|s6_entrypoints|::stage06_proof_floats_is_nan(0u64));
+
+    // 6. proofs/known
+    require_ok(|s6_entrypoints|::stage06_proof_known_parent_slot(1u64, 4u64, 1u64, 4u64, 2u64) != 18446744073709551615u64);
+    require_ok(|s6_entrypoints|::stage06_proof_known_parent_slot(1u64, 4u64, 1u64, 4u64, 4u64) == 18446744073709551615u64);
+
+    // 7. proofs/laws
+    require_ok(|s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(0u8) || |s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(1u8)
+        || |s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(2u8));
+    require_ok(!|s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(99u8));
+
+    // 8. proofs/ordering
+    require_ok(|s6_entrypoints|::stage06_proof_ordering_checked_add_present(10i64, 20i64));
+    require_ok(!|s6_entrypoints|::stage06_proof_ordering_checked_add_present(9223372036854775807i64, 1i64));
+
+    // 9. proofs/reuse_and_oracle
+    require_ok(|s6_entrypoints|::stage06_proof_reuse_hash_address(1u64) != |s6_entrypoints|::stage06_proof_reuse_hash_address(2u64));
+
+    // 10. proofs/search
+    require_ok(|s6_entrypoints|::stage06_proof_search_leaf_hashable(0u64));
+    require_ok(!|s6_entrypoints|::stage06_proof_search_leaf_hashable(99u64));
+
+    // 11. publication
+    require_ok(|s6_entrypoints|::stage06_publication_uniform_arg_state(0u8, 0u64, true, 5u64) == 1u8);
+    require_ok(|s6_entrypoints|::stage06_publication_uniform_arg_state(1u8, 5u64, true, 6u64) == 2u8);
+
+    // 12. reports
+    require_ok(|s6_entrypoints|::stage06_reports_threshold_enabled(true, 100u64, 0u64));
+    require_ok(!|s6_entrypoints|::stage06_reports_threshold_enabled(true, 0u64, 1u64));
+
+    // 13. storage
+    require_ok(|s6_entrypoints|::stage06_storage_views_covers(2u64, 1u64));
+    require_ok(!|s6_entrypoints|::stage06_storage_views_covers(1u64, 2u64));
+
+    // 14. verdict
+    require_ok(|s6_entrypoints|::stage06_verdict_reference_end_reason(0u8) != |s6_entrypoints|::stage06_verdict_reference_end_reason(9u8));
+}

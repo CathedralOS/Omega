@@ -1,0 +1,9 @@
+// Parent facade wiring `stage06_verdict_checks` into `stage06_verdict`.
+
+use {stage06_verdict_checks}/verdict.omg as vc_verdict;
+
+public machine verdict_checks_reference_end_reason(
+    error_kind: u8
+) -> u8 {
+    |vc_verdict|::reference_end_refusal_reason(error_kind)
+}
