@@ -2373,10 +2373,23 @@ fn lowers_generic_data_instance_and_tuple() {
     let boxed_t = typed
         .type_pool
         .intern_generic_instance(box_sym.raw(), &[t_type.raw()]);
+    // Materialize the outer instance first. A warmed inner type cache
+    // used to hide the declaration-only recursion check.
+    let nested = typed
+        .type_pool
+        .intern_generic_instance(box_sym.raw(), &[boxed_u64.raw()]);
+    let mut cold =
+        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    cold.bind_symbol_item(box_sym.raw(), box_item);
+    let machine = super::MachineId::new(1).unwrap();
+    let outer = cold.lower_type(machine, nested, &[]).unwrap().unwrap();
+    let inner = cold.lower_type(machine, boxed_u64, &[]).unwrap().unwrap();
+    assert_ne!(outer, inner);
+    assert_eq!(cold.lower_type(machine, nested, &[]).unwrap(), Some(outer));
+
     let mut context =
         super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
     context.bind_symbol_item(box_sym.raw(), box_item);
-    let machine = super::MachineId::new(1).unwrap();
     let substituted = context
         .lower_type(machine, boxed_t, &[TypeId::U64.raw()])
         .unwrap();
@@ -2400,6 +2413,22 @@ fn lowers_generic_data_instance_and_tuple() {
     .expect("generic data instance lowering should succeed");
 
     assert_eq!(elaboration.module.machines.len(), 1);
+
+    // Replacing the field T by Box<T> or Box<Box<T>> makes the
+    // declaration genuinely recursive. Neither has a finite layout.
+    let growing = typed
+        .type_pool
+        .intern_generic_instance(box_sym.raw(), &[boxed_t.raw()]);
+    for field in [boxed_t, growing] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(generic_param_ty).unwrap(),
+            field,
+        );
+        let mut cyclic =
+            super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+        cyclic.bind_symbol_item(box_sym.raw(), box_item);
+        assert!(cyclic.lower_type(machine, boxed_u64, &[]).is_err());
+    }
 }
 
 #[test]

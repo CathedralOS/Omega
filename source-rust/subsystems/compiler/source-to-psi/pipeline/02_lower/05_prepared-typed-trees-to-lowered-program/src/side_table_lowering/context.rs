@@ -229,6 +229,20 @@ enum CanonicalGenericArg {
     },
 }
 
+impl CanonicalGenericArg {
+    // Re-entering an owner is finite when the next instance is already
+    // nested inside an argument of the active one, as in Box<Box<u64>>.
+    fn contains_instance(&self, owner: u32, arguments: &[Self]) -> bool {
+        let Self::GenericInstance { owner_symbol, args } = self else {
+            return false;
+        };
+        (*owner_symbol == owner && args == arguments)
+            || args
+                .iter()
+                .any(|arg| arg.contains_instance(owner, arguments))
+    }
+}
+
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
@@ -313,8 +327,9 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
-    /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
-    materializing_data_symbols: Vec<u32>,
+    /// Active data applications use the same keys as completed layouts.
+    active_layouts: Vec<(u32, Vec<CanonicalGenericArg>)>,
+    expanding_aliases: Vec<u32>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
     /// Monotonic field ID counter for synthesized records/tuples/generic instances.
@@ -423,7 +438,8 @@ impl<'a> SideTableContext<'a> {
             sources: None,
             views: Vec::new(),
             const_items: Vec::new(),
-            materializing_data_symbols: Vec::new(),
+            active_layouts: Vec::new(),
+            expanding_aliases: Vec::new(),
             type_to_callable_signature: Vec::new(),
             next_field_id: 1,
             next_case_id: 1,
@@ -3550,26 +3566,15 @@ impl<'a> SideTableContext<'a> {
                     && let Some(item_handle) = self.item_for_symbol(owner_symbol)
                     && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
                 {
-                    if self.materializing_data_symbols.contains(&owner_symbol) {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type(
-                                "recursive generic data declaration cannot be lowered to RecordType",
-                            ),
-                        ));
-                    }
-                    self.materializing_data_symbols.push(owner_symbol);
-                    let result = self.materialize_data_record(
+                    let record_id = self.materialize_data_record(
                         machine_id,
                         owner_symbol,
                         &definition,
                         &instance_args,
                         spec_type_args,
                         None,
-                    );
-                    self.materializing_data_symbols.pop();
-                    return Ok(Some(ValueType::record(result?)));
+                    )?;
+                    return Ok(Some(ValueType::record(record_id)));
                 }
             }
         }
@@ -4077,26 +4082,14 @@ impl<'a> SideTableContext<'a> {
                         if definition.type_parameters.is_empty()
                             || self.data_all_type_params_existential(&definition) =>
                     {
-                        if self.materializing_data_symbols.contains(&row.data_first) {
-                            return Err(refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type(
-                                    "recursive data declaration cannot be lowered to RecordType",
-                                ),
-                            ));
-                        }
-                        self.materializing_data_symbols.push(row.data_first);
-                        let result = self.materialize_data_record(
+                        let record_id = self.materialize_data_record(
                             machine_id,
                             row.data_first,
                             &definition,
                             &[],
                             &[],
                             Some(type_id),
-                        );
-                        self.materializing_data_symbols.pop();
-                        let record_id = result?;
+                        )?;
                         self.bind_symbol_record(row.data_first, record_id);
                         Ok(Some(ValueType::Record(
                             record_id,
@@ -4105,7 +4098,7 @@ impl<'a> SideTableContext<'a> {
                         )))
                     }
                     Item::TypeAlias(alias) if alias.type_parameters.is_empty() => {
-                        if self.materializing_data_symbols.contains(&row.data_first) {
+                        if self.expanding_aliases.contains(&row.data_first) {
                             return Err(refuse(
                                 machine_id,
                                 Construct::Machine,
@@ -4126,10 +4119,10 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("type alias expansion missing TypeId"),
                             )
                         })?;
-                        self.materializing_data_symbols.push(row.data_first);
+                        self.expanding_aliases.push(row.data_first);
                         let result =
                             self.lower_type_for_reference(machine_id, target_ref, target_ty, &[]);
-                        self.materializing_data_symbols.pop();
+                        self.expanding_aliases.pop();
                         result
                     }
                     Item::Trait(trait_def)
@@ -4263,31 +4256,19 @@ impl<'a> SideTableContext<'a> {
                 };
                 match self.syntax.items.item(item_handle).clone() {
                     Item::Data(definition) => {
-                        if self.materializing_data_symbols.contains(&owner_symbol) {
-                            return Err(refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type(
-                                    "recursive generic data declaration cannot be lowered to RecordType",
-                                ),
-                            ));
-                        }
                         let cache_key = (!substituted_any).then_some(type_id);
-                        self.materializing_data_symbols.push(owner_symbol);
-                        let result = self.materialize_data_record(
+                        let record_id = self.materialize_data_record(
                             machine_id,
                             owner_symbol,
                             &definition,
                             &instance_args,
                             spec_type_args,
                             cache_key,
-                        );
-                        self.materializing_data_symbols.pop();
-                        let record_id = result?;
+                        )?;
                         Ok(Some(ValueType::record(record_id)))
                     }
                     Item::TypeAlias(alias) => {
-                        if self.materializing_data_symbols.contains(&owner_symbol) {
+                        if self.expanding_aliases.contains(&owner_symbol) {
                             return Err(refuse(
                                 machine_id,
                                 Construct::Machine,
@@ -4331,14 +4312,14 @@ impl<'a> SideTableContext<'a> {
                             &mut self.active_alias_const_params,
                             alias_const_params,
                         );
-                        self.materializing_data_symbols.push(owner_symbol);
+                        self.expanding_aliases.push(owner_symbol);
                         let result = self.lower_type_for_reference(
                             machine_id,
                             target_ref,
                             target_ty,
                             &instance_args,
                         );
-                        self.materializing_data_symbols.pop();
+                        self.expanding_aliases.pop();
                         self.active_alias_const_params = saved_alias_const_params;
                         result
                     }
@@ -5045,17 +5026,43 @@ impl<'a> SideTableContext<'a> {
             }
             return Ok(id);
         }
-        let record_id =
-            self.declare_data_record(machine_id, owner_symbol, definition, type_args)?;
-        if let Some(type_id) = cache_type_id {
-            self.bind_type_record(type_id, record_id);
+        if let Some((_, outer)) = self
+            .active_layouts
+            .iter()
+            .rev()
+            .find(|(owner, _)| *owner == owner_symbol)
+            && !outer
+                .iter()
+                .any(|arg| arg.contains_instance(owner_symbol, &canonical_args))
+        {
+            let reason = if canonical_args.is_empty() {
+                "recursive data declaration cannot be lowered to RecordType"
+            } else {
+                "recursive generic data declaration cannot be lowered to RecordType"
+            };
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type(reason),
+            ));
         }
-        let data_requires = super::contracts::lower_data_requires(
-            self, machine_id, record_id, definition, type_args,
-        )?;
-        if let Some(record_row) = self.records.get_mut(record_id) {
-            record_row.requires = data_requires;
-        }
+        self.active_layouts.push((owner_symbol, canonical_args));
+        let result: Checked<_> = (|| {
+            let record_id =
+                self.declare_data_record(machine_id, owner_symbol, definition, type_args)?;
+            if let Some(type_id) = cache_type_id {
+                self.bind_type_record(type_id, record_id);
+            }
+            let data_requires = super::contracts::lower_data_requires(
+                self, machine_id, record_id, definition, type_args,
+            )?;
+            if let Some(record_row) = self.records.get_mut(record_id) {
+                record_row.requires = data_requires;
+            }
+            Ok(record_id)
+        })();
+        let (_, canonical_args) = self.active_layouts.pop().expect("active data layout");
+        let record_id = result?;
         if !canonical_args.is_empty() {
             self.data_instances
                 .push((owner_symbol, canonical_args, record_id));
