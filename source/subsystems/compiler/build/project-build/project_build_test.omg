@@ -263,11 +263,56 @@ public machine test_settled_dependency_graph_custody_and_opening()
     // Handoff-only open preserves handoff_only=true and rejects foreign graph.
     let handoff_ok: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff(live_settled, own_inputs, true);
     require_true(handoff_ok.failure.status == |project_build|::BUILD_STATUS_OK);
-    require_true(handoff_ok.pending.handoff_only);
+    require_true(handoff_ok.pending.handoff_only && !handoff_ok.pending.isolated_catalogue);
     require_true(handoff_ok.pending.planning_source_id == 42u64);
 
     let handoff_foreign: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff(live_settled, foreign_inputs, true);
     require_true(handoff_foreign.failure.status == |project_build|::BUILD_ERR_WRONG_SOURCE_GRAPH);
+
+    // Isolated handoff open (#19965) marks isolated_catalogue=true and enforces
+    // graph custody, live-source custody, fork admission, and open-pending parity.
+    let isolated_ok: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff_isolated(
+        live_settled,
+        own_inputs,
+        true,
+        true
+    );
+    require_true(isolated_ok.failure.status == |project_build|::BUILD_STATUS_OK);
+    require_true(isolated_ok.pending.handoff_only && isolated_ok.pending.isolated_catalogue);
+    require_true(isolated_ok.pending.planning_source_id == 42u64);
+    require_true(!isolated_ok.pending.recheck_owed);
+
+    let isolated_foreign: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff_isolated(
+        restored,
+        foreign_inputs,
+        false,
+        false
+    );
+    require_true(isolated_foreign.failure.status == |project_build|::BUILD_ERR_WRONG_SOURCE_GRAPH);
+
+    let isolated_restored: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff_isolated(
+        restored,
+        own_inputs,
+        true,
+        true
+    );
+    require_true(isolated_restored.failure.status == |project_build|::BUILD_ERR_RESTORED_BUNDLED_NO_LIVE_SOURCE);
+
+    let isolated_fork_fail: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff_isolated(
+        live_settled,
+        own_inputs,
+        false,
+        true
+    );
+    require_true(isolated_fork_fail.failure.status == |project_build|::BUILD_ERR_FORK_CATALOGUE_FAILED);
+
+    let isolated_open_fail: |project_build|::OpenPendingOutcome = |project_build|::settled_dependency_open_pending_for_handoff_isolated(
+        live_settled,
+        own_inputs,
+        true,
+        false
+    );
+    require_true(isolated_open_fail.failure.status == |project_build|::BUILD_ERR_OPEN_PENDING_FAILED);
 
     // open_product runs DemandedClosure + settle; propagates settle failure cleanly.
     let product_ok: |project_build|::OpenProductOutcome = |project_build|::settled_dependency_open_product(live_settled, own_inputs, true, true);

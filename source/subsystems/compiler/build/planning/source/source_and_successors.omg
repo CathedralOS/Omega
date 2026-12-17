@@ -632,3 +632,241 @@ public machine plan_successor_provider_selections(
         }
     }
 }
+
+// =========================================================================
+// Split project-stage assembly (#19902) and isolated handoff open (#19965)
+// Mirrors `source.rs::{AssembledPlanningStage, assemble_in_project,
+// finish_assembled_in_project, prepare_in_project, open_pending_for_handoff_isolated}`
+// =========================================================================
+
+public const PREPARE_STAGE_OK: u8 = 0u8;
+public const PREPARE_STAGE_ERR_ASSEMBLY_FAILED: u8 = 1u8;
+public const PREPARE_STAGE_ERR_FINISH_FAILED: u8 = 2u8;
+public const PREPARE_STAGE_ERR_INVALID_STAGE: u8 = 3u8;
+public const PREPARE_STAGE_ERR_FORK_CATALOGUE_FAILED: u8 = 4u8;
+
+public data AssembledPlanningStageSummary [copy] {
+    root_path_hash: u64;
+    catalogue_base_count: u64;
+    admitted_source_count: u64;
+    artifact_only: bool;
+    has_build_source: bool;
+    is_default_build_source: bool;
+    has_interpreter_providers: bool;
+    side_table_admission_allowed: bool;
+    has_original_inputs: bool;
+    original_inputs_digest: u64;
+}
+
+public data AssembleStageOutcome [copy] {
+    status: u8;
+    stage: AssembledPlanningStageSummary;
+}
+
+public data FinishedStageOutcome [copy] {
+    status: u8;
+    used_side_table_fast_path: bool;
+    catalogue_base_count: u64;
+    admitted_source_count: u64;
+    artifact_only: bool;
+    original_inputs_digest: u64;
+}
+
+public data IsolatedHandoffOpenOutcome [copy] {
+    status: u8;
+    handoff_only: bool;
+    isolated_catalogue: bool;
+    forked_base_count: u64;
+}
+
+machine empty_assembled_planning_stage(
+) -> AssembledPlanningStageSummary
+    reaches none
+{
+    AssembledPlanningStageSummary {
+        root_path_hash: 0u64,
+        catalogue_base_count: 0u64,
+        admitted_source_count: 0u64,
+        artifact_only: false,
+        has_build_source: false,
+        is_default_build_source: false,
+        has_interpreter_providers: false,
+        side_table_admission_allowed: false,
+        has_original_inputs: false,
+        original_inputs_digest: 0u64
+    }
+}
+
+// Mirrors `assemble_in_project` (`source.rs:475-607`, #19902): assigns
+// deterministic source coordinates against the shared project catalogue before
+// handing off resolution/lowering/checking to worker threads.
+public machine assemble_planning_stage_in_project(
+    root_path_hash: u64,
+    shared_catalogue_count: u64,
+    newly_admitted_sources: u64,
+    assembly_ok: bool,
+    artifact_only: bool,
+    has_build_source: bool,
+    is_default_build_source: bool,
+    has_interpreter_providers: bool,
+    side_table_admission_allowed: bool,
+    has_original_inputs: bool,
+    original_inputs_digest: u64
+) -> AssembleStageOutcome
+    reaches none
+{
+    match !assembly_ok || newly_admitted_sources > 18446744073709551615u64 - shared_catalogue_count {
+        true -> AssembleStageOutcome {
+                status: PREPARE_STAGE_ERR_ASSEMBLY_FAILED,
+                stage: empty_assembled_planning_stage()
+            },
+        false ->
+            AssembleStageOutcome {
+                status: PREPARE_STAGE_OK,
+                stage: AssembledPlanningStageSummary {
+                    root_path_hash: root_path_hash,
+                    catalogue_base_count: shared_catalogue_count,
+                    admitted_source_count: shared_catalogue_count + newly_admitted_sources,
+                    artifact_only: artifact_only,
+                    has_build_source: has_build_source,
+                    is_default_build_source: is_default_build_source,
+                    has_interpreter_providers: has_interpreter_providers,
+                    side_table_admission_allowed: side_table_admission_allowed,
+                    has_original_inputs: has_original_inputs,
+                    original_inputs_digest: match has_original_inputs {
+                        true -> original_inputs_digest,
+                        false -> 0u64
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `finish_assembled_in_project` (`source.rs:611-857`, #19902): completes
+// checking and preparation for an already assembled Build stage, taking the
+// side-table fast path only when a build source is present with no interpreter
+// providers and side-table admission is authorized.
+public machine finish_assembled_planning_stage(
+    stage: AssembledPlanningStageSummary,
+    finish_ok: bool
+) -> FinishedStageOutcome
+    reaches none
+{
+    match stage.admitted_source_count < stage.catalogue_base_count {
+        true ->
+            FinishedStageOutcome {
+                status: PREPARE_STAGE_ERR_INVALID_STAGE,
+                used_side_table_fast_path: false,
+                catalogue_base_count: 0u64,
+                admitted_source_count: 0u64,
+                artifact_only: false,
+                original_inputs_digest: 0u64
+            },
+        false ->
+            match !finish_ok {
+                true ->
+                    FinishedStageOutcome {
+                        status: PREPARE_STAGE_ERR_FINISH_FAILED,
+                        used_side_table_fast_path: false,
+                        catalogue_base_count: 0u64,
+                        admitted_source_count: 0u64,
+                        artifact_only: false,
+                        original_inputs_digest: 0u64
+                    },
+                false -> {
+                    let use_side_table: bool = stage.has_build_source && !stage.has_interpreter_providers && stage.side_table_admission_allowed;
+                    FinishedStageOutcome {
+                        status: PREPARE_STAGE_OK,
+                        used_side_table_fast_path: use_side_table,
+                        catalogue_base_count: stage.catalogue_base_count,
+                        admitted_source_count: stage.admitted_source_count,
+                        artifact_only: stage.artifact_only,
+                        original_inputs_digest: stage.original_inputs_digest
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `prepare_in_project` (`source.rs:462-470`, #19902): runs assembly
+// followed by stage completion in sequence.
+public machine prepare_planning_stage_in_project(
+    root_path_hash: u64,
+    shared_catalogue_count: u64,
+    newly_admitted_sources: u64,
+    assembly_ok: bool,
+    finish_ok: bool,
+    artifact_only: bool,
+    has_build_source: bool,
+    is_default_build_source: bool,
+    has_interpreter_providers: bool,
+    side_table_admission_allowed: bool,
+    has_original_inputs: bool,
+    original_inputs_digest: u64
+) -> FinishedStageOutcome
+    reaches none
+{
+    let assembled: AssembleStageOutcome = assemble_planning_stage_in_project(
+        root_path_hash,
+        shared_catalogue_count,
+        newly_admitted_sources,
+        assembly_ok,
+        artifact_only,
+        has_build_source,
+        is_default_build_source,
+        has_interpreter_providers,
+        side_table_admission_allowed,
+        has_original_inputs,
+        original_inputs_digest
+    );
+    match assembled.status != PREPARE_STAGE_OK {
+        true ->
+            FinishedStageOutcome {
+                status: assembled.status,
+                used_side_table_fast_path: false,
+                catalogue_base_count: 0u64,
+                admitted_source_count: 0u64,
+                artifact_only: false,
+                original_inputs_digest: 0u64
+            },
+        false -> finish_assembled_planning_stage(assembled.stage, finish_ok)
+    }
+}
+
+// Mirrors `PlanningSource::open_pending_for_handoff_isolated` (`source.rs:1267-1274`, #19965):
+// forks the admitted source coordinate prefix before opening a handoff-only
+// pending product so sibling dependency handoffs open concurrently.
+public machine open_pending_for_handoff_isolated_stage(
+    shared_catalogue_count: u64,
+    fork_catalogue_ok: bool,
+    open_scoped_ok: bool
+) -> IsolatedHandoffOpenOutcome
+    reaches none
+{
+    match !fork_catalogue_ok {
+        true ->
+            IsolatedHandoffOpenOutcome {
+                status: PREPARE_STAGE_ERR_FORK_CATALOGUE_FAILED,
+                handoff_only: false,
+                isolated_catalogue: false,
+                forked_base_count: 0u64
+            },
+        false ->
+            match !open_scoped_ok {
+                true ->
+                    IsolatedHandoffOpenOutcome {
+                        status: PREPARE_STAGE_ERR_FINISH_FAILED,
+                        handoff_only: false,
+                        isolated_catalogue: false,
+                        forked_base_count: 0u64
+                    },
+                false ->
+                    IsolatedHandoffOpenOutcome {
+                        status: PREPARE_STAGE_OK,
+                        handoff_only: true,
+                        isolated_catalogue: true,
+                        forked_base_count: shared_catalogue_count
+                    }
+            }
+    }
+}

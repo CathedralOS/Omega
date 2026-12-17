@@ -377,3 +377,92 @@ public machine test_source_orchestration_and_successor_providers()
     require_true(cap_err.status == |source_and_successors|::SUCCESSOR_ERR_CAPACITY_EXHAUSTED && cap_err.entry_file_count == 0u64);
     require_true(tiny_entries[0u64] == 999u64 && tiny_entries[1u64] == 888u64);
 }
+
+public machine test_split_project_stage_assembly_and_isolated_handoff_open()
+    satisfies BuildPlanningSourceTests::run
+    crashes? Trap
+{
+    // Two-phase assemble_in_project + finish_assembled_in_project matches
+    // prepare_in_project identically on the side-table fast path (#19902).
+    let assembled: |source_and_successors|::AssembleStageOutcome = |source_and_successors|::assemble_planning_stage_in_project(
+        101u64,
+        10u64,
+        4u64,
+        true,
+        false,
+        true,
+        false,
+        false,
+        true,
+        true,
+        777u64
+    );
+    require_true(assembled.status == |source_and_successors|::PREPARE_STAGE_OK);
+    require_true(assembled.stage.catalogue_base_count == 10u64 && assembled.stage.admitted_source_count == 14u64);
+
+    let finished_split: |source_and_successors|::FinishedStageOutcome = |source_and_successors|::finish_assembled_planning_stage(assembled.stage, true);
+    let finished_combined: |source_and_successors|::FinishedStageOutcome = |source_and_successors|::prepare_planning_stage_in_project(
+        101u64,
+        10u64,
+        4u64,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        true,
+        true,
+        777u64
+    );
+    require_true(finished_split.status == |source_and_successors|::PREPARE_STAGE_OK && finished_combined.status == |source_and_successors|::PREPARE_STAGE_OK);
+    require_true(finished_split.used_side_table_fast_path && finished_combined.used_side_table_fast_path);
+    require_true(finished_split.admitted_source_count == 14u64 && finished_combined.admitted_source_count == 14u64);
+    require_true(finished_split.original_inputs_digest == 777u64 && finished_combined.original_inputs_digest == 777u64);
+
+    // Interpreter providers or refused side-table admission disable the fast path.
+    let with_providers: |source_and_successors|::FinishedStageOutcome = |source_and_successors|::prepare_planning_stage_in_project(
+        101u64,
+        10u64,
+        4u64,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        999u64
+    );
+    require_true(with_providers.status == |source_and_successors|::PREPARE_STAGE_OK);
+    require_true(!with_providers.used_side_table_fast_path && with_providers.artifact_only && with_providers.original_inputs_digest == 0u64);
+
+    // Negative twins: assembly failure, catalogue overflow, invalid stage, finish failure.
+    require_true(|source_and_successors|::prepare_planning_stage_in_project(101u64, 10u64, 4u64, false, true, false, true, false, false, true, false, 0u64).status == |source_and_successors|::PREPARE_STAGE_ERR_ASSEMBLY_FAILED);
+    require_true(|source_and_successors|::assemble_planning_stage_in_project(
+        101u64,
+        18446744073709551610u64,
+        10u64,
+        true,
+        false,
+        true,
+        false,
+        false,
+        true,
+        false,
+        0u64
+    ).status == |source_and_successors|::PREPARE_STAGE_ERR_ASSEMBLY_FAILED);
+    mutable invalid_stage: |source_and_successors|::AssembledPlanningStageSummary = assembled.stage;
+    invalid_stage.admitted_source_count = 5u64;
+    require_true(|source_and_successors|::finish_assembled_planning_stage(invalid_stage, true).status == |source_and_successors|::PREPARE_STAGE_ERR_INVALID_STAGE);
+    require_true(|source_and_successors|::finish_assembled_planning_stage(assembled.stage, false).status == |source_and_successors|::PREPARE_STAGE_ERR_FINISH_FAILED);
+
+    // Isolated handoff open (#19965) positive and negative twins.
+    let isolated_ok: |source_and_successors|::IsolatedHandoffOpenOutcome = |source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, true, true);
+    require_true(isolated_ok.status == |source_and_successors|::PREPARE_STAGE_OK);
+    require_true(isolated_ok.handoff_only && isolated_ok.isolated_catalogue && isolated_ok.forked_base_count == 14u64);
+
+    require_true(|source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, false, true).status == |source_and_successors|::PREPARE_STAGE_ERR_FORK_CATALOGUE_FAILED);
+    require_true(|source_and_successors|::open_pending_for_handoff_isolated_stage(14u64, true, false).status == |source_and_successors|::PREPARE_STAGE_ERR_FINISH_FAILED);
+}
