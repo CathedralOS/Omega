@@ -40,6 +40,7 @@ use {linux_arguments}/linux_arguments.omg as interp_sub_38;
 use {native_sponsor}/native_sponsor.omg as interp_sub_39;
 use {retained_image}/retained_image.omg as interp_sub_40;
 use {storage_allocation}/allocation_admission.omg as interp_sub_41;
+use {native_worker}/host_filesystem.omg as interp_sub_42;
 
 public const INTERP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -119,7 +120,23 @@ public machine validate_interpreter_envelope(
             _ = touch_u8(|interp_sub_39|::INSTALL_COMMAND_TAG);
             _ = touch_u8(|interp_sub_40|::TARGET_INVALID);
             _ = touch_u8(|interp_sub_41|::ALLOC_OP_NONE);
-            InterpreterEnvelopeResult { status: INTERP_SUB_ENVELOPE_OK, checked_subpackages: 42u64 }
+            _ = touch_i32(|interp_sub_42|::DARWIN_OK);
+            InterpreterEnvelopeResult { status: INTERP_SUB_ENVELOPE_OK, checked_subpackages: 43u64 }
         }
     }
+}
+
+public machine interpreter_translate_linux_kernel_status(
+    raw_status: i64,
+    has_errno: bool,
+    raw_errno: i32
+) -> |interp_sub_42|::KernelStatusResult {
+    |interp_sub_42|::translate_linux_kernel_status(raw_status, has_errno, raw_errno)
+}
+
+public machine interpreter_validate_darwin_open_request(
+    flags: u32,
+    mount_writable: bool
+) -> i32 {
+    |interp_sub_42|::validate_darwin_open_request(flags, mount_writable)
 }
