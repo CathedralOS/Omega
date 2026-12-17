@@ -1,0 +1,31 @@
+// Canonical package entrypoint facade for runtime-publication.
+// Wires publication and runtime_provisions through one package boundary.
+
+use publication.omg;
+use runtime_provisions.omg;
+
+public machine runtime_publication_digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |publication|::digest32_eq(a, b)
+}
+
+public machine runtime_publication_is_power_of_two_u32(
+    v: u32
+) -> bool {
+    |publication|::is_power_of_two_u32(v)
+}
+
+public machine runtime_publication_should_retain_host_provision(
+    execution_kind: u8
+) -> bool {
+    |runtime_provisions|::should_retain_host_provision(execution_kind)
+}
+
+public machine runtime_publication_lookup_unique_boundary_sorted(
+    sorted_boundary_ids: @[u64],
+    boundary_id: u64
+) -> u8 {
+    |runtime_provisions|::lookup_unique_boundary_sorted(sorted_boundary_ids, boundary_id)
+}

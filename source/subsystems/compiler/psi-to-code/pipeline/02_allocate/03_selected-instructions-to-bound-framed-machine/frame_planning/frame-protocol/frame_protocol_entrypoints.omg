@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for frame-protocol.
+// Wires frame_protocol and physical_stack_demand through one package boundary.
+
+use frame_protocol.omg;
+use physical_stack_demand.omg;
+
+public machine frame_protocol_argument_register_count(
+    abi: u8
+) -> u64 {
+    |frame_protocol|::argument_register_count(abi)
+}
+
+public machine frame_protocol_codec_for_abi(
+    abi: u8
+) -> u8 {
+    |frame_protocol|::frame_protocol_codec(abi)
+}
+
+public machine frame_protocol_continuation_admits_custody(
+    codec: u8,
+    custody: u8
+) -> bool {
+    |frame_protocol|::continuation_admits_custody(codec, custody)
+}
+
+public machine frame_protocol_architecture_linkage_bytes(
+    arch: u8
+) -> u32 {
+    |physical_stack_demand|::architecture_linkage_bytes(arch)
+}

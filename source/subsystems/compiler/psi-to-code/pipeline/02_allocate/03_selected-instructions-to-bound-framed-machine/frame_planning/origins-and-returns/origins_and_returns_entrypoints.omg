@@ -1,0 +1,35 @@
+// Canonical package entrypoint facade for origins-and-returns.
+// Wires assembly_returns and origins through one package boundary.
+
+use assembly_returns.omg;
+use origins.omg;
+
+public machine origins_and_returns_find_protocol_by_machine(
+    rows: @[|assembly_returns|::FunctionProtocolMeta],
+    count: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+{
+    |assembly_returns|::find_protocol_by_machine(rows, count, machine_id)
+}
+
+public machine origins_and_returns_find_layout_by_machine(
+    rows: @[|assembly_returns|::FunctionLayoutMeta],
+    count: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+{
+    |assembly_returns|::find_layout_by_machine(rows, count, machine_id)
+}
+
+public machine origins_and_returns_empty_roster_row(
+) -> |origins|::RosterRow {
+    |origins|::empty_roster_row()
+}
+
+public machine origins_and_returns_absent_roster_lookup(
+) -> |origins|::RosterLookup {
+    |origins|::absent_roster_lookup()
+}

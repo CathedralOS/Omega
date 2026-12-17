@@ -1,0 +1,27 @@
+// Canonical package entrypoint facade for frame-layout.
+// Wires callee_save_storage and frame_layout through one package boundary.
+
+use callee_save_storage.omg;
+use frame_layout.omg;
+
+public machine frame_layout_align_up_storage(
+    value: u64,
+    alignment: u64
+) -> |callee_save_storage|::AlignResult {
+    |callee_save_storage|::align_up_storage(value, alignment)
+}
+
+public machine frame_layout_align_up_frame(
+    value: u64,
+    alignment: u64
+) -> |frame_layout|::CheckedU64 {
+    |frame_layout|::align_up_frame(value, alignment)
+}
+
+public machine frame_layout_align_to_residue(
+    value: u64,
+    alignment: u64,
+    residue: u64
+) -> |frame_layout|::CheckedU64 {
+    |frame_layout|::align_to_residue(value, alignment, residue)
+}

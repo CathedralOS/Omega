@@ -1,0 +1,29 @@
+// Canonical package entrypoint facade for pgo-layout.
+// Wires branch_flip and pgo_layout through one package boundary.
+
+use branch_flip.omg;
+use pgo_layout.omg;
+
+public machine pgo_layout_invert_predicate(
+    predicate: u8
+) -> u8 {
+    |branch_flip|::invert_predicate(predicate)
+}
+
+public machine pgo_layout_family_for_predicate(
+    predicate: u8
+) -> u8 {
+    |branch_flip|::family_for_predicate(predicate)
+}
+
+public machine pgo_layout_is_cold_control(
+    control_kind: u8
+) -> bool {
+    |pgo_layout|::is_cold_control(control_kind)
+}
+
+public machine pgo_layout_is_exiting_control(
+    control_kind: u8
+) -> bool {
+    |pgo_layout|::is_exiting_control(control_kind)
+}

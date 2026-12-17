@@ -1,5 +1,6 @@
 use callee_save_storage.omg as cs;
 use frame_layout.omg as fl;
+use frame_layout_entrypoints.omg as entrypoints;
 
 public trait FrameLayoutTests {
     machine run()
@@ -1148,4 +1149,18 @@ public machine test_x86_top_aligned_preservation_offset()
     assert_eq_u8(r_xmm.status, |fl|::LAYOUT_OK);
     assert_eq_u64(r_xmm.frame_size_bytes, 56u64);
     assert_eq_u64(cs_xmm[0u64].frame_offset_bytes, 32u64);
+}
+
+public machine test_wired_all_frame_layout_entrypoints()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+{
+    let s_ok: |cs|::AlignResult = |entrypoints|::frame_layout_align_up_storage(13u64, 16u64);
+    assert_eq_u64(s_ok.value, 16u64);
+
+    let f_ok: |fl|::CheckedU64 = |entrypoints|::frame_layout_align_up_frame(24u64, 16u64);
+    assert_eq_u64(f_ok.value, 32u64);
+
+    let r_ok: |fl|::CheckedU64 = |entrypoints|::frame_layout_align_to_residue(17u64, 16u64, 8u64);
+    assert_eq_u64(r_ok.value, 24u64);
 }

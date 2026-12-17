@@ -1,0 +1,36 @@
+// Canonical package entrypoint facade for entry-dispatch.
+// Wires hosted_program and retained_call through one package boundary.
+
+use hosted_program.omg;
+use retained_call.omg;
+
+public machine entry_dispatch_check_loader_stack_supply(
+    known_stack_bytes: u64,
+    adapter_bytes: u64,
+    has_supply: bool,
+    supply_bytes: u64,
+    headroom_bytes: u64
+) -> bool {
+    |hosted_program|::check_loader_stack_supply(known_stack_bytes, adapter_bytes, has_supply, supply_bytes, headroom_bytes)
+}
+
+public machine entry_dispatch_plan_hosted_storage(
+    has_finite_stack: bool,
+    finite_stack_bytes: u64,
+    call_overhead: u64,
+    recipes: @[|hosted_program|::PrivateRamExtent]
+) -> |hosted_program|::HostedStorageResult {
+    |hosted_program|::plan_hosted_storage(has_finite_stack, finite_stack_bytes, call_overhead, recipes)
+}
+
+public machine entry_dispatch_empty_returning_homes(
+) -> |retained_call|::ReturningJobHomes {
+    |retained_call|::empty_returning_homes()
+}
+
+public machine entry_dispatch_pack_returning_job_homes(
+    argument: |retained_call|::ReturningValueSpec,
+    result: |retained_call|::ReturningValueSpec
+) -> |retained_call|::PackReturningHomesResult {
+    |retained_call|::pack_returning_job_homes(argument, result)
+}

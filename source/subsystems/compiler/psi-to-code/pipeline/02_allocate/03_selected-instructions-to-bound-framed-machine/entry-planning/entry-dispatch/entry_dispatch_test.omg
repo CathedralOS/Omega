@@ -1,5 +1,6 @@
 use retained_call.omg as rc;
 use hosted_program.omg as hp;
+use entry_dispatch_entrypoints.omg as entrypoints;
 
 public trait EntryDispatchTests {
     machine run()
@@ -296,4 +297,20 @@ public machine test_hosted_program_custody_and_override_guards()
     };
     let conflict_res: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(conflict_req, @empty_recipes[..]);
     assert_eq_u64(conflict_res.status, |hp|::HOST_STATUS_CUSTODY_MISMATCH);
+}
+
+public machine test_wired_all_entry_dispatch_entrypoints()
+    satisfies EntryDispatchTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::entry_dispatch_check_loader_stack_supply(64u64, 16u64, true, 128u64, 16u64));
+    assert_true(!|entrypoints|::entry_dispatch_check_loader_stack_supply(128u64, 16u64, true, 128u64, 16u64));
+
+    let empty_homes: |rc|::ReturningJobHomes = |entrypoints|::entry_dispatch_empty_returning_homes();
+    assert_true(empty_homes.bytes == 0u32);
+
+    let absent: |rc|::ReturningValueSpec = |rc|::absent_value_spec();
+    let packed: |rc|::PackReturningHomesResult = |entrypoints|::entry_dispatch_pack_returning_job_homes(absent, absent);
+    assert_eq_u64(packed.status, |rc|::RC_STATUS_OK);
+    assert_true(packed.homes.bytes == 8u32);
 }

@@ -3,6 +3,7 @@
 
 use origins.omg as orig;
 use assembly_returns.omg as aret;
+use origins_and_returns_entrypoints.omg as entrypoints;
 
 public trait OriginsAndReturnsTests {
     machine run()
@@ -865,4 +866,21 @@ public machine test_origins_and_returns_fail_closed_guards()
         }
     ];
     assert_true(|aret|::validate_hardware_entry(|aret|::ARCH_X86_64, 1u64, @layouts[..], 1u64, @ok_protocols[..], 1u64, @bad_ctrl_insts[..], 2u64) == |aret|::ASM_ERR_BAD_RETURN_TERMINAL);
+}
+
+public machine test_wired_all_origins_and_returns_entrypoints()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+{
+    let empty_protos: [|aret|::FunctionProtocolMeta; 0] = [];
+    let empty_layouts: [|aret|::FunctionLayoutMeta; 0] = [];
+    let p_idx: u64 = |entrypoints|::origins_and_returns_find_protocol_by_machine(@empty_protos[..], 0u64, 1u64);
+    let l_idx: u64 = |entrypoints|::origins_and_returns_find_layout_by_machine(@empty_layouts[..], 0u64, 1u64);
+    assert_true(p_idx == l_idx);
+
+    let row: |orig|::RosterRow = |entrypoints|::origins_and_returns_empty_roster_row();
+    assert_true(row.instruction_id == 0u64);
+
+    let lookup: |orig|::RosterLookup = |entrypoints|::origins_and_returns_absent_roster_lookup();
+    assert_true(!lookup.found);
 }
