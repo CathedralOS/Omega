@@ -1,6 +1,7 @@
 use call_and_field_queries.omg;
 use projection_spine_and_fields.omg;
 use result_types.omg;
+use typing_queries_entrypoints.omg as entry;
 
 public trait Stage03TypingQueriesTests {
     machine run()
@@ -562,4 +563,22 @@ public machine test_domain_subject_owner_and_call_target_probe_dispatch()
         |call_and_field_queries|::classify_declared_call_target_probe(true, |call_and_field_queries|::CALL_TARGET_KIND_OTHER),
         |call_and_field_queries|::CALL_PROBE_FALLBACK_OPERATOR_OR_TRAIT
     );
+}
+
+public machine test_wired_all_typing_queries_entrypoints()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        match |entry|::typing_queries_is_static_namespace_symbol_kind(0u32) {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+    assert_equal_u32(|entry|::typing_queries_classify_contract_owner_role(0u32, false), |projection_spine_and_fields|::OWNER_ROLE_UNAVAILABLE);
+    mutable flags: |result_types|::ExprResultFlags;
+    flags.expr_kind = |result_types|::EXPR_KIND_SAVED_SUBJECT;
+    flags.saved_is_fields_component = true;
+    assert_equal_u32(|entry|::typing_queries_classify_expression_result_route(flags), |result_types|::ROUTE_UNWRAP_SAVED_SUBJECT);
 }

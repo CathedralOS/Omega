@@ -1,0 +1,29 @@
+// Canonical facade entrypoints for the stage03_items_and_atomics package.
+// Wires all 3 sibling modules (atomic_calls, items, machine_and_data_lowering).
+
+use atomic_calls.omg as ac;
+use items.omg as it;
+use machine_and_data_lowering.omg as mdl;
+
+public machine items_and_atomics_ordering_valid_for_load(
+    order: u8
+) -> bool {
+    |ac|::ordering_valid_for_load(order)
+}
+
+public machine items_and_atomics_validate_progress_profile_domain(
+    domain: |it|::DomainHeaderRow
+) -> u8 {
+    |it|::validate_progress_profile_domain(domain)
+}
+
+public machine items_and_atomics_proof_output_call_requires_execution(
+    is_direct_call: bool,
+    target_found: bool,
+    return_type_is_none: bool,
+    is_checked_body: bool,
+    state_count: u32,
+    statement_count: u32
+) -> bool {
+    |mdl|::proof_output_call_requires_execution(is_direct_call, target_found, return_type_is_none, is_checked_body, state_count, statement_count)
+}

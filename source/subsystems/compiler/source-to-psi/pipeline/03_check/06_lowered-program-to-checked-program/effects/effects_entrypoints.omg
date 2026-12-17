@@ -1,0 +1,76 @@
+// Canonical facade entrypoints for the stage06_effects package.
+// Wires all 3 sibling modules (ceilings, crashes, static_reach).
+
+use ceilings.omg as ceil;
+use crashes.omg as crsh;
+use static_reach.omg as sreach;
+
+public machine stage06_effects_find_service_decl(
+    services: @[|ceil|::ServiceDeclRow],
+    service_count: u64,
+    target_id: u64
+) -> u64
+    requires service_count <= services.length
+{
+    |ceil|::find_service_decl(services, service_count, target_id)
+}
+
+public machine stage06_effects_compose_crash_goal(
+    guard_kind: u64,
+    guard_prop_kind: u64,
+    guard_prop_id: u64,
+    path_parts: u64,
+    coverage_kind: u64,
+    coverage_id: u64
+) -> |crsh|::ComposedGoal {
+    |crsh|::compose_crash_goal(guard_kind, guard_prop_kind, guard_prop_id, path_parts, coverage_kind, coverage_id)
+}
+
+public machine stage06_effects_validate_static_reach_module(
+    machines: @[|sreach|::MachineMetaRow],
+    machine_count: u64,
+    sorted_requirements: @[u64],
+    req_count: u64,
+    sorted_undeclared: @[u64],
+    undecl_count: u64,
+    has_generic_binders: bool,
+    params: @[|sreach|::StaticReachParamRow],
+    param_count: u64,
+    app_roots: @[u64],
+    app_root_count: u64,
+    app_args: @[|sreach|::StaticAppArgRow],
+    app_arg_count: u64,
+    conformances: @[|sreach|::StaticConformanceRow],
+    conformance_count: u64,
+    generic_decls: @[|sreach|::GenericCallableDeclRow],
+    generic_decl_count: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires req_count <= sorted_requirements.length
+    requires undecl_count <= sorted_undeclared.length
+    requires param_count <= params.length
+    requires app_root_count <= app_roots.length
+    requires app_arg_count <= app_args.length
+    requires conformance_count <= conformances.length
+    requires generic_decl_count <= generic_decls.length
+{
+    |sreach|::validate_static_reach_module(
+        machines,
+        machine_count,
+        sorted_requirements,
+        req_count,
+        sorted_undeclared,
+        undecl_count,
+        has_generic_binders,
+        params,
+        param_count,
+        app_roots,
+        app_root_count,
+        app_args,
+        app_arg_count,
+        conformances,
+        conformance_count,
+        generic_decls,
+        generic_decl_count
+    )
+}

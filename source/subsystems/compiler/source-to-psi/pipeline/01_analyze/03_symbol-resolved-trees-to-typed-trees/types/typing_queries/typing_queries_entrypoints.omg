@@ -1,0 +1,25 @@
+// Canonical facade entrypoints for the stage03_typing_queries package.
+// Wires all 3 sibling modules (call_and_field_queries, projection_spine_and_fields, result_types).
+
+use call_and_field_queries.omg as cfq;
+use projection_spine_and_fields.omg as psf;
+use result_types.omg as rt;
+
+public machine typing_queries_is_static_namespace_symbol_kind(
+    symbol_kind: u32
+) -> bool {
+    |cfq|::is_static_namespace_symbol_kind(symbol_kind)
+}
+
+public machine typing_queries_classify_contract_owner_role(
+    owner_kind: u32,
+    has_resolved_entry: bool
+) -> u32 {
+    |psf|::classify_contract_owner_role(owner_kind, has_resolved_entry)
+}
+
+public machine typing_queries_classify_expression_result_route(
+    flags: |rt|::ExprResultFlags
+) -> u32 {
+    |rt|::classify_expression_result_route(flags)
+}

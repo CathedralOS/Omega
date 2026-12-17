@@ -1,0 +1,24 @@
+// Canonical facade entrypoints for the stage06_arrivals_and_captured_contracts package.
+// Wires all 3 sibling modules (arrivals, callable_arrivals, captured).
+
+use arrivals.omg as arr;
+use callable_arrivals.omg as carr;
+use captured.omg as cap;
+
+public machine arrivals_contracts_block_exists(
+    spec: @|arr|::InvariantSpec,
+    id: u64
+) -> bool {
+    |arr|::block_exists(spec, id)
+}
+
+public machine arrivals_contracts_empty_witness(
+) -> |carr|::ArrivalWitnessSpec {
+    |carr|::empty_witness()
+}
+
+public machine arrivals_contracts_checking_header(
+    spec: @|cap|::CapturedHeaderSpec
+) -> |cap|::CheckingHeaderResult {
+    |cap|::checking_header(spec)
+}

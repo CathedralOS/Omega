@@ -1,6 +1,7 @@
 use domain_aliases.omg as da;
 use domain_constraints_and_qualifications.omg as dcq;
 use carrier_qualifications.omg as cq;
+use domain_constraints_and_aliases_entrypoints.omg as entry;
 
 public trait DomainConstraintsAndAliasesTests {
     machine run()
@@ -490,4 +491,19 @@ public machine test_undeclared_domain_owner_diagnosis_and_deferral()
     // Capacity overflow fails closed.
     mutable tiny: [|dcq|::DeferredUndeclaredRefusal; 1];
     require_true(!|dcq|::collect_deferred_undeclared_type_refusals(@syms[..], @refs[..], @mutable tiny[..]).ok);
+}
+
+public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+{
+    require_true(|entry|::domain_constraints_plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
+
+    mutable members: [|da|::ExpandedMemberKey; 1];
+    mutable keep: [bool; 1] = [true];
+    mutable idx_keys: [|da|::IndexedMemberKey; 1];
+    require_true(|entry|::domain_constraints_deduplicate_expanded_members_ordered(@mutable members[..], 1u64, @mutable keep[..], @mutable idx_keys[..]) == 1u64);
+
+    let no_entries: [|dcq|::ConstraintEntry; 0] = [];
+    require_true(!|entry|::domain_constraints_span_has_domain_constraint(@no_entries[..]));
 }

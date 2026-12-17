@@ -1,6 +1,7 @@
 use matrix_search.omg as ms;
 use arm_dispatch.omg as ad;
 use subjects_and_stability.omg as ss;
+use exhaustiveness_entrypoints.omg as entry;
 
 public trait ExhaustivenessTests {
     machine run()
@@ -470,4 +471,24 @@ public machine test_indexed_data_positions_and_binding_pass_convergence()
 
     let pending: |ss|::CoveragePassPlan = |ss|::plan_coverage_binding_passes(3u64);
     require_true(pending.needs_extra_passes && pending.max_extra_passes == 3u64);
+}
+
+public machine test_wired_all_exhaustiveness_entrypoints()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    let no_arms: [|ad|::GuardArm; 0] = [];
+    mutable no_cmp: [|ad|::CompareRecord; 0] = [];
+    let dv: |ad|::DispatchVerdict = |entry|::exhaustiveness_check_single_subject_dispatch(@no_arms[..], 0u64, @mutable no_cmp[..]);
+    require_true(dv.status == 0u8);
+
+    let no_axes: [|ms|::FiniteAxis; 0] = [];
+    let no_ranges: [|ms|::ArmRange; 0] = [];
+    let no_cons: [|ms|::ArmConstraint; 0] = [];
+    mutable assign: [u64; 1];
+    let mr: |ms|::MatrixResult = |entry|::exhaustiveness_first_uncovered_assignment(@no_axes[..], @no_ranges[..], @no_cons[..], @mutable assign[..], 16u64);
+    require_true(mr.status <= 2u8);
+
+    let no_types: [|ss|::SubjectTypeNode; 0] = [];
+    require_true(!|entry|::exhaustiveness_classify_shared_read_type(@no_types[..], 0u32, true));
 }
