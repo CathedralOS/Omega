@@ -694,3 +694,303 @@ public machine select_data_only_anchor_machine(
         }
     }
 }
+
+// ============================================================================
+// Side-table provider demand and provider review (`#19436` `published_application.rs`).
+// ============================================================================
+
+public const SIDE_TABLE_DEMAND_OK: u64 = 0u64;
+public const SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER: u64 = 1u64;
+public const SIDE_TABLE_DEMAND_ERR_CAPACITY: u64 = 2u64;
+public const SIDE_TABLE_DEMAND_ERR_REACH_FAILED: u64 = 3u64;
+
+public const SIDE_TABLE_REVIEW_OK: u64 = 0u64;
+public const SIDE_TABLE_REVIEW_ERR_DEMAND: u64 = 1u64;
+public const SIDE_TABLE_REVIEW_ERR_BINDING: u64 = 2u64;
+public const SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION: u64 = 3u64;
+
+public data SideTableProviderChoiceRow [copy] {
+    is_independent_composition: bool;
+    has_provider_package: bool;
+    provider_package_id: u64;
+}
+
+public data SideTableEntryRootSummary [copy] {
+    has_root: bool;
+    entry_machine_id: u64;
+}
+
+public data SideTableDemandResult [copy] {
+    ok: bool;
+    status: u64;
+    entry_root: SideTableEntryRootSummary;
+    has_bound_applications: bool;
+    independent_package_count: u64;
+    independent_packages: [u64; 16];
+}
+
+public data SideTableProviderReviewSpec [copy] {
+    reach_succeeded: bool;
+    has_target_entry_contract: bool;
+    target_entry_machine_id: u64;
+    has_module_entry_machine: bool;
+    module_entry_machine_id: u64;
+    has_bound_applications: bool;
+    binding_succeeded: bool;
+    provider_export_count: u64;
+    has_package_candidate: bool;
+    portable_description_succeeded: bool;
+}
+
+public data SideTableProviderReviewResult [copy] {
+    ok: bool;
+    status: u64;
+    detail_code: u64;
+    entry_root: SideTableEntryRootSummary;
+    portable_description_mode: u64;
+    emits_portable_description: bool;
+    independent_package_count: u64;
+    independent_packages: [u64; 16];
+}
+
+// 1:1 port of entry-root selection in `published_application.rs::side_table_demand`:
+// prefers the target `program_entry_contract` entry machine, else falls back
+// to the module's callable machine entry, else yields no root.
+public machine select_side_table_entry_root(
+    has_target_entry_contract: bool,
+    target_entry_machine_id: u64,
+    has_module_entry_machine: bool,
+    module_entry_machine_id: u64
+) -> SideTableEntryRootSummary
+    reaches none
+{
+    match has_target_entry_contract {
+        true -> SideTableEntryRootSummary { has_root: true, entry_machine_id: target_entry_machine_id },
+        false ->
+            match has_module_entry_machine {
+                true -> SideTableEntryRootSummary { has_root: true, entry_machine_id: module_entry_machine_id },
+                false -> SideTableEntryRootSummary { has_root: false, entry_machine_id: 0u64 }
+            }
+    }
+}
+
+// 1:1 port of `published_application.rs::side_table_demand`:
+// selects the entry root, filters independent-composition providers, fails
+// closed when an independent supplier lacks a package owner, and returns the
+// sorted, deduplicated supplier package roster.
+public machine evaluate_side_table_provider_demand(
+    reach_succeeded: bool,
+    has_target_entry_contract: bool,
+    target_entry_machine_id: u64,
+    has_module_entry_machine: bool,
+    module_entry_machine_id: u64,
+    has_bound_applications: bool,
+    closed_providers: @[SideTableProviderChoiceRow],
+    output: @mutable SideTableDemandResult
+)
+    reaches none
+{
+    output.ok = false;
+    output.status = SIDE_TABLE_DEMAND_OK;
+    output.entry_root = select_side_table_entry_root(has_target_entry_contract, target_entry_machine_id, has_module_entry_machine, module_entry_machine_id);
+    output.has_bound_applications = has_bound_applications;
+    output.independent_package_count = 0u64;
+
+    match reach_succeeded {
+        false -> {
+            output.status = SIDE_TABLE_DEMAND_ERR_REACH_FAILED;
+        },
+        true -> {
+            let collect_status: u64 = collect_independent_packages(closed_providers, 0u64, output);
+            match collect_status != SIDE_TABLE_DEMAND_OK {
+                true -> {
+                    output.status = collect_status;
+                    output.independent_package_count = 0u64;
+                },
+                false -> {
+                    let package_count: u64 = output.independent_package_count;
+                    match package_count > 1u64 && package_count <= MAX_SUPPLIERS {
+                        true -> {
+                            sort_packages_ascending(output, 1u64, package_count);
+                            dedup_sorted_packages(output, 1u64, 1u64, package_count);
+                        },
+                        false -> {}
+                    };
+                    output.ok = true;
+                    output.status = SIDE_TABLE_DEMAND_OK;
+                }
+            }
+        }
+    }
+
+    machine collect_independent_packages(
+        provider_rows: @[SideTableProviderChoiceRow],
+        provider_index: u64,
+        destination: @mutable SideTableDemandResult
+    ) -> u64
+        reaches none
+        requires provider_index <= provider_rows.length
+        terminates by provider_rows.length - provider_index
+    {
+        match provider_index < provider_rows.length {
+            false -> SIDE_TABLE_DEMAND_OK,
+            true -> {
+                let row: SideTableProviderChoiceRow = provider_rows[provider_index];
+                match row.is_independent_composition {
+                    false -> collect_independent_packages(provider_rows, provider_index + 1u64, destination),
+                    true ->
+                        match row.has_provider_package {
+                            false -> SIDE_TABLE_DEMAND_ERR_MISSING_PACKAGE_OWNER,
+                            true -> {
+                                let write_slot: u64 = destination.independent_package_count;
+                                match write_slot < MAX_SUPPLIERS {
+                                    false -> SIDE_TABLE_DEMAND_ERR_CAPACITY,
+                                    true -> {
+                                        destination.independent_packages[write_slot] = row.provider_package_id;
+                                        destination.independent_package_count = write_slot + 1u64;
+                                        collect_independent_packages(provider_rows, provider_index + 1u64, destination)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_packages_ascending(
+        destination: @mutable SideTableDemandResult,
+        sorted_count: u64,
+        total_count: u64
+    )
+        reaches none
+        requires sorted_count <= total_count && total_count <= MAX_SUPPLIERS
+        terminates by total_count - sorted_count
+    {
+        match sorted_count < total_count {
+            false -> {},
+            true -> {
+                sift_package_ascending(destination, sorted_count);
+                sort_packages_ascending(destination, sorted_count + 1u64, total_count)
+            }
+        }
+    }
+
+    machine sift_package_ascending(
+        destination: @mutable SideTableDemandResult,
+        cursor: u64
+    )
+        reaches none
+        requires cursor < MAX_SUPPLIERS
+        terminates by cursor
+    {
+        match cursor > 0u64 {
+            false -> {},
+            true -> {
+                let previous_index: u64 = cursor - 1u64;
+                let previous_id: u64 = destination.independent_packages[previous_index];
+                let current_id: u64 = destination.independent_packages[cursor];
+                match previous_id > current_id {
+                    false -> {},
+                    true -> {
+                        destination.independent_packages[previous_index] = current_id;
+                        destination.independent_packages[cursor] = previous_id;
+                        sift_package_ascending(destination, previous_index)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_sorted_packages(
+        destination: @mutable SideTableDemandResult,
+        read_index: u64,
+        write_index: u64,
+        total_count: u64
+    )
+        reaches none
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_SUPPLIERS
+        terminates by total_count - read_index
+    {
+        match read_index < total_count {
+            false -> {
+                destination.independent_package_count = write_index;
+            },
+            true -> {
+                let previous_written: u64 = destination.independent_packages[write_index - 1u64];
+                let candidate_id: u64 = destination.independent_packages[read_index];
+                match previous_written == candidate_id {
+                    true -> dedup_sorted_packages(destination, read_index + 1u64, write_index, total_count),
+                    false -> {
+                        destination.independent_packages[write_index] = candidate_id;
+                        dedup_sorted_packages(destination, read_index + 1u64, write_index + 1u64, total_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `published_application.rs::review_side_table_providers`.
+public machine review_side_table_providers_plan(
+    spec: SideTableProviderReviewSpec,
+    closed_providers: @[SideTableProviderChoiceRow],
+    output: @mutable SideTableProviderReviewResult
+)
+    reaches none
+{
+    output.ok = false;
+    output.status = SIDE_TABLE_REVIEW_OK;
+    output.detail_code = 0u64;
+    output.entry_root = SideTableEntryRootSummary { has_root: false, entry_machine_id: 0u64 };
+    output.portable_description_mode = DESCRIPTION_MODE_NONE;
+    output.emits_portable_description = false;
+    output.independent_package_count = 0u64;
+
+    mutable demand: SideTableDemandResult;
+    evaluate_side_table_provider_demand(
+        spec.reach_succeeded,
+        spec.has_target_entry_contract,
+        spec.target_entry_machine_id,
+        spec.has_module_entry_machine,
+        spec.module_entry_machine_id,
+        spec.has_bound_applications,
+        closed_providers,
+        @mutable demand
+    );
+    output.entry_root = demand.entry_root;
+
+    match !demand.ok {
+        true -> {
+            output.status = SIDE_TABLE_REVIEW_ERR_DEMAND;
+            output.detail_code = demand.status;
+        },
+        false ->
+            match !spec.binding_succeeded {
+                true -> {
+                    output.status = SIDE_TABLE_REVIEW_ERR_BINDING;
+                    output.detail_code = 1u64;
+                },
+                false -> {
+                    let description_mode: u64 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate);
+                    let needs_description: bool = description_mode == DESCRIPTION_MODE_REQUIRED;
+                    match needs_description && !spec.portable_description_succeeded {
+                        true -> {
+                            output.status = SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION;
+                            output.detail_code = description_mode;
+                            output.portable_description_mode = description_mode;
+                        },
+                        false -> {
+                            output.ok = true;
+                            output.status = SIDE_TABLE_REVIEW_OK;
+                            output.detail_code = 0u64;
+                            output.portable_description_mode = description_mode;
+                            output.emits_portable_description = needs_description;
+                            output.independent_package_count = demand.independent_package_count;
+                            output.independent_packages = demand.independent_packages;
+                        }
+                    }
+                }
+            }
+    }
+}
