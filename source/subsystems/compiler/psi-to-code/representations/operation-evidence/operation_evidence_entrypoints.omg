@@ -1,0 +1,25 @@
+// Parent facade wiring `boundary-applications` (`boundary_applications`) into
+// `operation_evidence`.
+
+use {boundary_applications}/realization.omg as real;
+
+public machine terminal_psi_identities_match(
+    left: @|real|::TerminalPsiIdentity,
+    right: @|real|::TerminalPsiIdentity
+) -> bool {
+    |real|::psi_identity_eq(left, right)
+}
+
+public machine realization_digest_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |real|::digest32_is_nonzero(digest)
+}
+
+public machine build_nongeneric_realization(
+    machine_decl: u32,
+    state_decl: u32,
+    commitment: [u8; 32]
+) -> |real|::BoundaryApplicationRealization {
+    |real|::realization_nongeneric(machine_decl, state_decl, commitment)
+}

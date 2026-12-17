@@ -1,9 +1,11 @@
 use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_body_facts}/body_facts.omg as bf;
 use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use operands.omg as op;
 use instructions.omg as inst;
 use adapters.omg as ad;
+use post_allocation_machine_entrypoints.omg as pame;
 use program.omg as prog;
 
 public data PamTestBufs {
@@ -486,4 +488,45 @@ machine test_replay_correspondence_and_function_lookup(
         @bufs.phys_blocks[0u64..1u64],
         @bufs.phys_insts[0u64..3u64]
     ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
+}
+
+machine test_wired_body_facts_entrypoints(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap
+{
+    let _roots: @mutable |prog|::ProgramRoots = @mutable bufs.roots;
+    mutable sem: |bf|::SemanticEmissionFacts = |bf|::empty_semantic_facts();
+    sem.retains_stage_inputs = true;
+    sem.program_psi = 555u64;
+    sem.program_entry = 1u32;
+    let insts: |bf|::PlannedInstallationResources = |bf|::PlannedInstallationResources {
+        resources_digest: 77u64,
+        has_installed_entry_execution: true,
+        fatal_entries_count: 1u64
+    };
+    let stored: [|bf|::MachineFunctionIdentity; 2] = [
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 1u64 }
+    ];
+    let matching_actual: [|bf|::MachineFunctionIdentity; 2] = [
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 1u64 }
+    ];
+    let drifted_actual: [|bf|::MachineFunctionIdentity; 2] = [
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
+        |bf|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 9u64 }
+    ];
+    let ok_out: |bf|::FramedBodyFactsOutcome = |pame|::retain_and_frame_body_facts(sem, 0u64, 2u64, insts, @stored[..], @matching_actual[..]);
+    require_true(ok_out.status == |bf|::BODY_FACTS_OK && ok_out.semantic.program_psi == 555u64);
+    let drift_out: |bf|::FramedBodyFactsOutcome = |pame|::retain_and_frame_body_facts(sem, 0u64, 2u64, insts, @stored[..], @drifted_actual[..]);
+    require_true(drift_out.status == |bf|::BODY_FACTS_ERR_PRIVATE_REFS_CHANGED);
+
+    mutable contracts: |bf|::BoundBodyContracts;
+    contracts.installations.has_installed_entry_execution = true;
+    contracts.installations.fatal_entries_count = 1u64;
+    require_true(|pame|::body_contracts_require_branch_checks(contracts));
+    contracts.installations.fatal_entries_count = 0u64;
+    require_true(!|pame|::body_contracts_require_branch_checks(contracts));
 }

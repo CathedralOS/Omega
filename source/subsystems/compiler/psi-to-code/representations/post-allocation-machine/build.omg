@@ -8,5 +8,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/register-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body-facts" }));
     _ = builder.tests.group::<|pamt|::PostAllocationMachineTests::run, |pamt|::with_pam_bufs>();
 }
