@@ -57,7 +57,7 @@ machine round_trip(
     }
 }
 
-machine test_immediate_port_write()
+public machine test_immediate_port_write()
     satisfies X86EncodingTests::run
     crashes? Trap
 {
@@ -80,7 +80,7 @@ machine test_immediate_port_write()
     assert_true(d_max.some && d_max.port == 65535u16 && d_max.value == 255u8);
 }
 
-machine test_sse_and_special_round_trips()
+public machine test_sse_and_special_round_trips()
     satisfies X86EncodingTests::run
     crashes? Trap
 {
@@ -147,7 +147,7 @@ machine test_sse_and_special_round_trips()
     assert_true(!|pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_ADD_WORDS, 16u8, 0u8)).ok);
 }
 
-machine test_vex128_and_vex256_round_trips()
+public machine test_vex128_and_vex256_round_trips()
     satisfies X86EncodingTests::run
     crashes? Trap
 {
@@ -278,7 +278,7 @@ machine check_crypto_exact_5(
     round_trip(insn);
 }
 
-machine test_crypto_and_gather_encodings()
+public machine test_crypto_and_gather_encodings()
     satisfies X86EncodingTests::run
     crashes? Trap
 {
@@ -316,7 +316,7 @@ machine test_crypto_and_gather_encodings()
     assert_true(!|pi|::encode_instruction(|pt|::insn_gather(|pt|::OP_VGATHERDPS_YMM, 1u8, 7u8, 3u8, 3u8)).ok);
 }
 
-machine test_avx2_f16c_vnni_and_nontemporal_round_trips()
+public machine test_avx2_f16c_vnni_and_nontemporal_round_trips()
     satisfies X86EncodingTests::run
     crashes? Trap
 {
@@ -420,8 +420,7 @@ machine check_evex_exact(
                 assert_true(actual_bytes[byte_index] == expected_slice[byte_index]);
                 verify_encoded_bytes(actual_bytes, expected_slice, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -438,8 +437,7 @@ machine check_evex_exact(
                 destination[byte_index] = source[byte_index];
                 copy_into_trailing(destination, source, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -456,8 +454,7 @@ machine check_evex_exact(
                 assert_true(!|pi|::decode_instruction(@source[0u64..prefix_length]).ok);
                 verify_truncated_prefixes(source, prefix_length + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -482,7 +479,7 @@ machine check_evex_bit_mutation_rejected(
     assert_true(!|pi|::decode_instruction(@mutated_bytes[..]).ok);
 }
 
-machine test_evex_ymm_and_zmm_encodings()
+public machine test_evex_ymm_and_zmm_encodings()
     satisfies X86EncodingTests::run
     crashes? Trap
 {

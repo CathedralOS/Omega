@@ -50,7 +50,7 @@ machine require_true(
     }
 }
 
-machine test_vocabulary_and_physical_model_validation(
+public machine test_vocabulary_and_physical_model_validation(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -248,7 +248,7 @@ machine test_vocabulary_and_physical_model_validation(
     require_true(bad_dup_name.error == |rm|::REG_MODEL_ERR_DUPLICATE_NAME);
 }
 
-machine test_reservation_profiles(
+public machine test_reservation_profiles(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -355,7 +355,7 @@ machine test_reservation_profiles(
     require_true(bad_ord.error == |rp|::RES_PROF_ERR_NON_CANONICAL_OVERLAY_NAMES);
 }
 
-machine test_constraint_catalog_validation(
+public machine test_constraint_catalog_validation(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -607,7 +607,7 @@ machine test_constraint_catalog_validation(
     require_true(unalloc.error == |cc|::CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS);
 }
 
-machine test_preservation_storage_catalog(
+public machine test_preservation_storage_catalog(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -714,7 +714,7 @@ machine test_preservation_storage_catalog(
     require_true(r_align.error == |ps|::PRES_STOR_ERR_INVALID_STORAGE_ALIGNMENT);
 }
 
-machine test_derived_rows_canonical_mismatch(
+public machine test_derived_rows_canonical_mismatch(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -825,7 +825,7 @@ machine test_derived_rows_canonical_mismatch(
     require_true(|cc|::constraint_key_eq(unexpected.key, key_extra));
 }
 
-machine test_derived_rows_syscall_and_float_builders(
+public machine test_derived_rows_syscall_and_float_builders(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
@@ -1057,7 +1057,7 @@ machine test_derived_rows_syscall_and_float_builders(
     }
 }
 
-machine test_register_model_fail_closed(
+public machine test_register_model_fail_closed(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run

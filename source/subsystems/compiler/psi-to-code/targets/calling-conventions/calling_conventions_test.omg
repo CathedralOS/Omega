@@ -75,7 +75,7 @@ machine assert_true(
     }
 }
 
-machine test_vocabulary_shapes_clobbers_and_state_plan(
+public machine test_vocabulary_shapes_clobbers_and_state_plan(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -219,7 +219,7 @@ machine test_vocabulary_shapes_clobbers_and_state_plan(
     assert_true(enc_buf[0u64] == 1u8);
 }
 
-machine test_aggregate_sum_layouts_and_unwind(
+public machine test_aggregate_sum_layouts_and_unwind(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -322,7 +322,7 @@ machine test_aggregate_sum_layouts_and_unwind(
     assert_true(|fu|::unwind_sequence_byte_count(@push_steps[0u64..1u64]) == 1u32);
 }
 
-machine test_host_operations_idt_gate_and_process_entry(
+public machine test_host_operations_idt_gate_and_process_entry(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -440,7 +440,7 @@ machine test_host_operations_idt_gate_and_process_entry(
     assert_true(dig1[0u64] != dig2[0u64] || dig1[1u64] != dig2[1u64]);
 }
 
-machine test_call_plan_evaluation_all_policies(
+public machine test_call_plan_evaluation_all_policies(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -658,7 +658,7 @@ machine test_call_plan_evaluation_all_policies(
     assert_true(bad_bref_res.error == |cpe|::PLAN_ERR_BORROWED_RESULT);
 }
 
-machine test_boundary_plans_and_generated_entry_evidence(
+public machine test_boundary_plans_and_generated_entry_evidence(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -794,7 +794,7 @@ machine test_boundary_plans_and_generated_entry_evidence(
     assert_true(gbad_br.error == |pl|::GEN_ERR_BRANCH_OUT_OF_BOUNDS);
 }
 
-machine test_callback_materializations_and_ids(
+public machine test_callback_materializations_and_ids(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -924,7 +924,7 @@ machine test_callback_materializations_and_ids(
     assert_true(dig_cb[0u64] != dig_base[0u64] || dig_cb[1u64] != dig_base[1u64]);
 }
 
-machine test_boundary_values_classification_and_validation(
+public machine test_boundary_values_classification_and_validation(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1050,7 +1050,7 @@ machine test_boundary_values_classification_and_validation(
     assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
-machine test_direct_only_system_v_and_aapcs64_plans(
+public machine test_direct_only_system_v_and_aapcs64_plans(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1164,7 +1164,7 @@ machine test_direct_only_system_v_and_aapcs64_plans(
     assert_true(|cpe|::plan_uses_direct_only_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
 }
 
-machine test_terminal_layout_and_borrowed_storage(
+public machine test_terminal_layout_and_borrowed_storage(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1397,7 +1397,7 @@ machine test_terminal_layout_and_borrowed_storage(
     assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
-machine test_boundary_application_telescopes_projection_and_callbacks(
+public machine test_boundary_application_telescopes_projection_and_callbacks(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1602,7 +1602,7 @@ machine test_boundary_application_telescopes_projection_and_callbacks(
     assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
-machine test_structural_shapes_leaf_classifier(
+public machine test_structural_shapes_leaf_classifier(
     _bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1659,7 +1659,7 @@ machine test_structural_shapes_leaf_classifier(
     assert_true(!r_nonhom.ok && r_nonhom.error_code == |ss|::SYSV_ERR_ONE_EIGHTBYTE_NON_HOMOGENEOUS_SSE);
 }
 
-machine test_calling_conventions_fail_closed(
+public machine test_calling_conventions_fail_closed(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
@@ -1801,7 +1801,7 @@ machine test_calling_conventions_fail_closed(
     assert_true(|cm|::validate_native_place(|cm|::place_parameter(0u64), 4u64) == |cm|::CB_OK);
 }
 
-machine test_alpha_call_registers_and_preservation(
+public machine test_alpha_call_registers_and_preservation(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run

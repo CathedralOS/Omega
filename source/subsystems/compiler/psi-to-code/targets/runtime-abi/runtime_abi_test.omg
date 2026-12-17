@@ -1219,7 +1219,7 @@ public machine test_scalar_reference_codec_fail_closed(
     require_true(|sr|::scalar_storage_codec_byte_size(|sr|::codec_callable(0u64)) == 0u8);
 }
 
-machine test_host_numeric_leaves_and_domain_guards(
+public machine test_host_numeric_leaves_and_domain_guards(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
@@ -1279,7 +1279,7 @@ machine test_host_numeric_leaves_and_domain_guards(
     require_true(no_dig_res.valid && no_dig_res.value == 0i64 && no_dig_res.end_offset == 0u64);
 }
 
-machine test_host_cpu_features_observation_boundaries(
+public machine test_host_cpu_features_observation_boundaries(
     bufs: @mutable RuntimeAbiTestBufs
 )
     satisfies RuntimeAbiTests::run
