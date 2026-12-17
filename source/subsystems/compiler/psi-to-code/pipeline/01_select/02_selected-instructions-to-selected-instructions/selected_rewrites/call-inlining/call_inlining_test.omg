@@ -2,6 +2,7 @@ use inlining_policy.omg as ip;
 use baseline_simd_and_provenance.omg as bsp;
 use cfg_cleanup.omg as cfg;
 use call_inlining_eligibility.omg as elig;
+use copied_calls_audit.omg as cca;
 
 public trait CallInliningTests {
     machine run()
@@ -1320,4 +1321,247 @@ public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
         @mutable pending[..],
         @mutable live_in[..]
     ));
+}
+
+public machine test_copied_calls_inventory_chains_and_demotion()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Call inventory & tail exit provenance.
+    let inv_ok: |cca|::CallInventoryCheck = |cca|::CallInventoryCheck {
+        outer_is_operation: true,
+        outer_target_machine: 20u64,
+        enclosing_instr_callee: 20u64,
+        callee_machine: 20u64,
+        prior_caller_contracts: 3u64,
+        callee_contracts: 2u64,
+        after_caller_contracts: 4u64,
+        caller_still_has_enclosing: false
+    };
+    require_true(|cca|::check_call_inventory(inv_ok) == |cca|::AUDIT_OK);
+    mutable inv_bad: |cca|::CallInventoryCheck = inv_ok;
+    inv_bad.caller_still_has_enclosing = true;
+    require_true(|cca|::check_call_inventory(inv_bad) == |cca|::AUDIT_ERR_CALL_INVENTORY);
+
+    let tail_ok: |cca|::TailExitProvCheck = |cca|::TailExitProvCheck {
+        source_is_return: true,
+        copy_is_return: true,
+        expected_edge: 77u64,
+        actual_edge: 77u64,
+        enclosing_op: 11u64,
+        actual_op_count: 1u64,
+        actual_op0: 11u64,
+        actual_edge_count: 1u64,
+        actual_edge0: 77u64,
+        actual_obligation_count: 0u64,
+        work_matches_filtered: true
+    };
+    require_true(|cca|::check_tail_exit_provenance(tail_ok) == |cca|::AUDIT_OK);
+    mutable tail_bad: |cca|::TailExitProvCheck = tail_ok;
+    tail_bad.actual_obligation_count = 1u64;
+    require_true(|cca|::check_tail_exit_provenance(tail_bad) == |cca|::AUDIT_ERR_TAIL_EXIT_PROV);
+
+    // 2. Inline-chain concatenation: outer ++ [(callee, op)] ++ before == after.
+    let outer_c: [|cca|::InlineChainEntry; 1] = [|cca|::InlineChainEntry { machine_id: 1u64, operation_id: 10u64 }];
+    let before_c: [|cca|::InlineChainEntry; 1] = [|cca|::InlineChainEntry { machine_id: 3u64, operation_id: 30u64 }];
+    let after_ok: [|cca|::InlineChainEntry; 3] = [
+        |cca|::InlineChainEntry { machine_id: 1u64, operation_id: 10u64 },
+        |cca|::InlineChainEntry { machine_id: 2u64, operation_id: 20u64 },
+        |cca|::InlineChainEntry { machine_id: 3u64, operation_id: 30u64 }
+    ];
+    let after_bad: [|cca|::InlineChainEntry; 3] = [
+        |cca|::InlineChainEntry { machine_id: 1u64, operation_id: 10u64 },
+        |cca|::InlineChainEntry { machine_id: 2u64, operation_id: 99u64 },
+        |cca|::InlineChainEntry { machine_id: 3u64, operation_id: 30u64 }
+    ];
+    require_true(|cca|::check_inline_chain_concat(@outer_c[..], 2u64, 20u64, @before_c[..], @after_ok[..]) == |cca|::AUDIT_OK);
+    require_true(|cca|::check_inline_chain_concat(@outer_c[..], 2u64, 20u64, @before_c[..], @after_bad[..]) == |cca|::AUDIT_ERR_INLINE_CHAIN);
+
+    // 3. Tail-call demotion (CallScalar + CallUnit) and continuation check.
+    let demote_scalar: |cca|::DemotionAuditInput = |cca|::DemotionAuditInput {
+        enclosing_kind: |cca|::CALL_KIND_SCALAR,
+        copied_kind: |cca|::CALL_KIND_SCALAR,
+        enclosing_def_count: 1u64,
+        original_operand_count: 2u64,
+        copied_operand_count: 3u64,
+        constraint_matches_kind: true,
+        constraint_row_found: true,
+        result_operand_matches: true,
+        result_reg_unchanged: true,
+        row_operands_match: true,
+        effects_match: true,
+        copy_term_is_jump: true,
+        copied_is_last_instr: true,
+        succ_block_matches_cont: true,
+        succ_source_matches: true,
+        succ_role_matches_op: true,
+        succ_extra_fields_empty: true
+    };
+    require_true(|cca|::check_tail_demotion(demote_scalar) == |cca|::AUDIT_OK);
+    mutable demote_bad_cont: |cca|::DemotionAuditInput = demote_scalar;
+    demote_bad_cont.succ_extra_fields_empty = false;
+    require_true(|cca|::check_tail_demotion(demote_bad_cont) == |cca|::AUDIT_ERR_CONTINUATION);
+
+    // 4. Copied call occurrence uniqueness & count check.
+    let pairs_ok: [|cca|::CopiedCallPairRow; 2] = [
+        |cca|::CopiedCallPairRow {
+            original_id: 1u64,
+            copied_id: 101u64,
+            before_owner_is_op: true,
+            before_owner_op: 5u64,
+            after_owner_matches_outer: true,
+            contract_unchanged: true,
+            target_matches_machine: true,
+            copied_prov_op_matches: true,
+            is_tail: false,
+            operands_and_regs_match: true
+        },
+        |cca|::CopiedCallPairRow {
+            original_id: 2u64,
+            copied_id: 102u64,
+            before_owner_is_op: true,
+            before_owner_op: 6u64,
+            after_owner_matches_outer: true,
+            contract_unchanged: true,
+            target_matches_machine: true,
+            copied_prov_op_matches: true,
+            is_tail: true,
+            operands_and_regs_match: true
+        }
+    ];
+    require_true(|cca|::audit_copied_call_occurrences(@pairs_ok[..], 2u64) == |cca|::AUDIT_OK);
+    require_true(|cca|::audit_copied_call_occurrences(@pairs_ok[..], 3u64) == |cca|::AUDIT_ERR_CALL_INVENTORY);
+    let pairs_dup: [|cca|::CopiedCallPairRow; 2] = [pairs_ok[0u64], pairs_ok[0u64]];
+    require_true(|cca|::audit_copied_call_occurrences(@pairs_dup[..], 2u64) == |cca|::AUDIT_ERR_REUSED_CALL);
+}
+
+public machine test_copied_calls_parameters_and_private_stack_audit()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Parameter transfer plan: 1 direct copy + 1 two-step binary64 float bit transfer = 3 transfers.
+    let formals: [|cca|::FormalParamAuditRow; 2] = [
+        |cca|::FormalParamAuditRow {
+            callee_reg_index: 0u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 1u32,
+            origin_kind: |cca|::ORIGIN_ENTRY_PARAM,
+            reg_class: 0u8,
+            float_format: |cca|::FLOAT_FMT_NONE,
+            source_or_home_id: 42u64,
+            byte_offset: 0u32,
+            scalar_type_id: 1u32,
+            def_site_id: 10u64
+        },
+        |cca|::FormalParamAuditRow {
+            callee_reg_index: 1u64,
+            has_entry_fixed_view: true,
+            entry_fixed_view: 2u32,
+            origin_kind: |cca|::ORIGIN_ABI_TRANSPORT,
+            reg_class: 1u8,
+            float_format: |cca|::FLOAT_FMT_BINARY64,
+            source_or_home_id: 99u64,
+            byte_offset: 8u32,
+            scalar_type_id: 2u32,
+            def_site_id: 11u64
+        }
+    ];
+    let actual_uses: [|cca|::ActualUseOperandRow; 2] = [
+        |cca|::ActualUseOperandRow {
+            is_use: true,
+            has_fixed_view: true,
+            fixed_view: 1u32,
+            reg_class: 0u8,
+            virtual_reg: 5u32
+        },
+        |cca|::ActualUseOperandRow {
+            is_use: true,
+            has_fixed_view: true,
+            fixed_view: 2u32,
+            reg_class: 1u8,
+            virtual_reg: 6u32
+        }
+    ];
+    let direct_flags: [bool; 2] = [true, false];
+    require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, true, 3u64) == |cca|::AUDIT_OK);
+    require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, true, 2u64) == |cca|::AUDIT_ERR_PARAM_TRANSFER);
+    require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, false, 3u64) == |cca|::AUDIT_ERR_PARAM_VIEW);
+
+    // Receiver origin mapping: EntryParameter -> InstructionResult; unknown origin rejected.
+    let recv_ok: |cca|::ReceiverRegAuditRow = |cca|::ReceiverRegAuditRow {
+        reg_id: 100u32,
+        origin_kind: |cca|::ORIGIN_INSTR_RESULT,
+        origin_instr_id: 500u64,
+        origin_source_or_home: 42u64,
+        origin_byte_offset: 0u32,
+        origin_operand: 0u16,
+        reg_class: 0u8,
+        scalar_type_id: 1u32,
+        def_site_id: 10u64,
+        has_entry_fixed_view: false
+    };
+    require_true(|cca|::check_receiver_origin_mapping(formals[0u64], 500u64, 100u32, recv_ok) == |cca|::AUDIT_OK);
+    mutable bad_formal: |cca|::FormalParamAuditRow = formals[0u64];
+    bad_formal.origin_kind = |cca|::ORIGIN_OTHER_REJECTED;
+    require_true(|cca|::check_receiver_origin_mapping(bad_formal, 500u64, 100u32, recv_ok) == |cca|::AUDIT_ERR_PARAM_ORIGIN);
+
+    // 2. Private stack slots prefix + geometry + uniqueness.
+    let prior_locals: [|cca|::StackSlotRow; 1] = [|cca|::StackSlotRow { slot_id: 1u64, is_inlined_kind: false, byte_size: 16u32, alignment: 8u32 }];
+    let callee_locals: [|cca|::StackSlotRow; 1] = [|cca|::StackSlotRow { slot_id: 10u64, is_inlined_kind: false, byte_size: 32u32, alignment: 16u32 }];
+    let outgoing: [|cca|::OutgoingArgSlotRow; 1] = [|cca|::OutgoingArgSlotRow { slot_id: 20u64, role: |cca|::OUTGOING_ROLE_ARGUMENT, argument_index: 0u32, abi_stack_byte_offset: 0u32, byte_size: 16u32, alignment: 8u32 }];
+    let after_locals: [|cca|::StackSlotRow; 3] = [
+        prior_locals[0u64],
+        |cca|::StackSlotRow {
+            slot_id: 101u64,
+            is_inlined_kind: true,
+            byte_size: 32u32,
+            alignment: 16u32
+        },
+        |cca|::StackSlotRow {
+            slot_id: 102u64,
+            is_inlined_kind: true,
+            byte_size: 16u32,
+            alignment: 8u32
+        }
+    ];
+    require_true(|cca|::audit_private_stack_slots(@prior_locals[..], @after_locals[..], @callee_locals[..], @outgoing[..]) == |cca|::AUDIT_OK);
+    let aliased_locals: [|cca|::StackSlotRow; 3] = [
+        prior_locals[0u64],
+        |cca|::StackSlotRow {
+            slot_id: 101u64,
+            is_inlined_kind: true,
+            byte_size: 32u32,
+            alignment: 16u32
+        },
+        |cca|::StackSlotRow {
+            slot_id: 101u64,
+            is_inlined_kind: true,
+            byte_size: 16u32,
+            alignment: 8u32
+        }
+    ];
+    require_true(|cca|::audit_private_stack_slots(@prior_locals[..], @aliased_locals[..], @callee_locals[..], @outgoing[..]) == |cca|::AUDIT_ERR_STACK_SLOTS);
+
+    // 3. Incoming stack argument load/store exactness + accounting.
+    let stores: [|cca|::OutgoingStoreRow; 1] = [|cca|::OutgoingStoreRow { slot_id: 20u64, is_write: true, byte_offset: 8u32, has_direct_width: true, direct_byte_width: 8u8 }];
+    let acc_ok: |cca|::IncomingAccessRow = |cca|::IncomingAccessRow {
+        is_write: false,
+        parameter_index: 0u32,
+        abi_stack_byte_offset: 8u32,
+        access_byte_offset: 0u32,
+        has_direct_width: true,
+        direct_byte_width: 8u8
+    };
+    let res_ok: |cca|::IncomingAccessOutcome = |cca|::audit_incoming_stack_access(acc_ok, @outgoing[..], @stores[..]);
+    require_true(res_ok.status == |cca|::AUDIT_OK && res_ok.matched_arg_index == 0u64 && res_ok.resolved_byte_offset == 8u32);
+    // Partial-width read of 8-byte store rejected.
+    mutable acc_partial: |cca|::IncomingAccessRow = acc_ok;
+    acc_partial.direct_byte_width = 4u8;
+    require_true(|cca|::audit_incoming_stack_access(acc_partial, @outgoing[..], @stores[..]).status == |cca|::AUDIT_ERR_INCOMING_STACK);
+    // Write to incoming argument rejected.
+    mutable acc_write: |cca|::IncomingAccessRow = acc_ok;
+    acc_write.is_write = true;
+    require_true(|cca|::audit_incoming_stack_access(acc_write, @outgoing[..], @stores[..]).status == |cca|::AUDIT_ERR_INCOMING_STACK);
+    require_true(|cca|::audit_private_stack_accounting(5u64, 2u64, 3u64) == |cca|::AUDIT_OK);
+    require_true(|cca|::audit_private_stack_accounting(6u64, 2u64, 3u64) == |cca|::AUDIT_ERR_STACK_ACCOUNTING);
 }

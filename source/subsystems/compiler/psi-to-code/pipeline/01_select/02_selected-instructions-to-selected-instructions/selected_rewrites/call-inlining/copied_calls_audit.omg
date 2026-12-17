@@ -1,0 +1,884 @@
+// 1:1 Omega port of post-inlining call, parameter-prefix, and private-stack audits from:
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/copied_calls.rs`
+// - `.../call_inlining/copied_calls/parameters.rs`
+// - `.../call_inlining/copied_calls/stack.rs`
+//
+// Audits the newly appended callee blocks independently of the inliner's internal
+// maps, checking call inventories, inline chains, tail-call demotion, parameter
+// copy prefixes (including 2-step float bit-transfers), and private stack slots.
+
+public const AUDIT_OK: u8 = 0u8;
+public const AUDIT_ERR_ENCLOSING_CALL: u8 = 1u8;
+public const AUDIT_ERR_CALL_INVENTORY: u8 = 2u8;
+public const AUDIT_ERR_TAIL_EXIT_PROV: u8 = 3u8;
+public const AUDIT_ERR_REUSED_CALL: u8 = 4u8;
+public const AUDIT_ERR_INLINE_CHAIN: u8 = 5u8;
+public const AUDIT_ERR_CONTRACT_CHANGED: u8 = 6u8;
+public const AUDIT_ERR_CALL_TARGET_OR_OP: u8 = 7u8;
+public const AUDIT_ERR_DEMOTION: u8 = 8u8;
+public const AUDIT_ERR_CONTINUATION: u8 = 9u8;
+public const AUDIT_ERR_OPERAND_OR_REG: u8 = 10u8;
+public const AUDIT_ERR_PARAM_VIEW: u8 = 11u8;
+public const AUDIT_ERR_PARAM_TRANSFER: u8 = 12u8;
+public const AUDIT_ERR_PARAM_ORIGIN: u8 = 13u8;
+public const AUDIT_ERR_STACK_SLOTS: u8 = 14u8;
+public const AUDIT_ERR_STACK_EXTENT: u8 = 15u8;
+public const AUDIT_ERR_INCOMING_STACK: u8 = 16u8;
+public const AUDIT_ERR_STACK_ACCOUNTING: u8 = 17u8;
+
+public const CALL_KIND_UNIT: u8 = 0u8;
+public const CALL_KIND_SCALAR: u8 = 1u8;
+public const CALL_KIND_TAIL: u8 = 2u8;
+
+public const ORIGIN_ENTRY_PARAM: u8 = 0u8;
+public const ORIGIN_STRUCT_PARAM: u8 = 1u8;
+public const ORIGIN_ABI_TRANSPORT: u8 = 2u8;
+public const ORIGIN_SCRATCH_ZERO: u8 = 3u8;
+public const ORIGIN_INSTR_RESULT: u8 = 4u8;
+public const ORIGIN_SCRATCH_NONZERO: u8 = 5u8;
+public const ORIGIN_OTHER_REJECTED: u8 = 6u8;
+
+public const TRANSFER_MODE_NONE: u8 = 0u8;
+public const TRANSFER_MODE_DIRECT_COPY: u8 = 1u8;
+public const TRANSFER_MODE_FLOAT32_BITS: u8 = 2u8;
+public const TRANSFER_MODE_FLOAT64_BITS: u8 = 3u8;
+
+public const FLOAT_FMT_NONE: u8 = 0u8;
+public const FLOAT_FMT_BINARY32: u8 = 1u8;
+public const FLOAT_FMT_BINARY64: u8 = 2u8;
+
+public const OUTGOING_ROLE_ARGUMENT: u8 = 0u8;
+public const OUTGOING_ROLE_OTHER: u8 = 1u8;
+
+public const NO_U64: u64 = 18446744073709551615u64;
+public const NO_U32: u32 = 4294967295u32;
+
+public data InlineChainEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data CallInventoryCheck [copy] {
+    outer_is_operation: bool;
+    outer_target_machine: u64;
+    enclosing_instr_callee: u64;
+    callee_machine: u64;
+    prior_caller_contracts: u64;
+    callee_contracts: u64;
+    after_caller_contracts: u64;
+    caller_still_has_enclosing: bool;
+}
+
+public data TailExitProvCheck [copy] {
+    source_is_return: bool;
+    copy_is_return: bool;
+    expected_edge: u64;
+    actual_edge: u64;
+    enclosing_op: u64;
+    actual_op_count: u64;
+    actual_op0: u64;
+    actual_edge_count: u64;
+    actual_edge0: u64;
+    actual_obligation_count: u64;
+    work_matches_filtered: bool;
+}
+
+public data DemotionAuditInput [copy] {
+    enclosing_kind: u8;
+    copied_kind: u8;
+    enclosing_def_count: u64;
+    original_operand_count: u64;
+    copied_operand_count: u64;
+    constraint_matches_kind: bool;
+    constraint_row_found: bool;
+    result_operand_matches: bool;
+    result_reg_unchanged: bool;
+    row_operands_match: bool;
+    effects_match: bool;
+    copy_term_is_jump: bool;
+    copied_is_last_instr: bool;
+    succ_block_matches_cont: bool;
+    succ_source_matches: bool;
+    succ_role_matches_op: bool;
+    succ_extra_fields_empty: bool;
+}
+
+public data CopiedCallPairRow [copy] {
+    original_id: u64;
+    copied_id: u64;
+    before_owner_is_op: bool;
+    before_owner_op: u64;
+    after_owner_matches_outer: bool;
+    contract_unchanged: bool;
+    target_matches_machine: bool;
+    copied_prov_op_matches: bool;
+    is_tail: bool;
+    operands_and_regs_match: bool;
+}
+
+public data FormalParamAuditRow [copy] {
+    callee_reg_index: u64;
+    has_entry_fixed_view: bool;
+    entry_fixed_view: u32;
+    origin_kind: u8;
+    reg_class: u8;
+    float_format: u8;
+    source_or_home_id: u64;
+    byte_offset: u32;
+    scalar_type_id: u32;
+    def_site_id: u64;
+}
+
+public data ActualUseOperandRow [copy] {
+    is_use: bool;
+    has_fixed_view: bool;
+    fixed_view: u32;
+    reg_class: u8;
+    virtual_reg: u32;
+}
+
+public data ReceiverRegAuditRow [copy] {
+    reg_id: u32;
+    origin_kind: u8;
+    origin_instr_id: u64;
+    origin_source_or_home: u64;
+    origin_byte_offset: u32;
+    origin_operand: u16;
+    reg_class: u8;
+    scalar_type_id: u32;
+    def_site_id: u64;
+    has_entry_fixed_view: bool;
+}
+
+public data StackSlotRow [copy] {
+    slot_id: u64;
+    is_inlined_kind: bool;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data OutgoingArgSlotRow [copy] {
+    slot_id: u64;
+    role: u8;
+    argument_index: u32;
+    abi_stack_byte_offset: u32;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data OutgoingStoreRow [copy] {
+    slot_id: u64;
+    is_write: bool;
+    byte_offset: u32;
+    has_direct_width: bool;
+    direct_byte_width: u8;
+}
+
+public data IncomingAccessRow [copy] {
+    is_write: bool;
+    parameter_index: u32;
+    abi_stack_byte_offset: u32;
+    access_byte_offset: u32;
+    has_direct_width: bool;
+    direct_byte_width: u8;
+}
+
+public data IncomingAccessOutcome [copy] {
+    status: u8;
+    matched_arg_index: u64;
+    resolved_byte_offset: u32;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Copied call inventory, tail exit provenance, inline chains & demotion
+// ---------------------------------------------------------------------------
+
+public machine check_call_inventory(
+    inv: CallInventoryCheck
+) -> u8 {
+    match !inv.outer_is_operation || inv.outer_target_machine != inv.callee_machine || inv.enclosing_instr_callee != inv.callee_machine {
+        true -> AUDIT_ERR_ENCLOSING_CALL,
+        false ->
+            match inv.prior_caller_contracts == 0u64 || inv.caller_still_has_enclosing {
+                true -> AUDIT_ERR_CALL_INVENTORY,
+                false -> {
+                    let expected: u64 = (inv.prior_caller_contracts - 1u64) +% inv.callee_contracts;
+                    match inv.after_caller_contracts == expected && expected >= inv.callee_contracts {
+                        true -> AUDIT_OK,
+                        false -> AUDIT_ERR_CALL_INVENTORY
+                    }
+                }
+            }
+    }
+}
+
+public machine check_tail_exit_provenance(
+    chk: TailExitProvCheck
+) -> u8 {
+    let ok: bool = chk.source_is_return == chk.copy_is_return && chk.actual_edge == chk.expected_edge && chk.actual_op_count == 1u64 && chk.actual_op0 == chk.enclosing_op
+        && chk.actual_edge_count == 1u64 && chk.actual_edge0 == chk.expected_edge && chk.actual_obligation_count == 0u64 && chk.work_matches_filtered;
+    match ok {
+        true -> AUDIT_OK,
+        false -> AUDIT_ERR_TAIL_EXIT_PROV
+    }
+}
+
+machine chain_entries_eq(
+    a: InlineChainEntry,
+    b: InlineChainEntry
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+machine chain_slice_eq(
+    a: @[InlineChainEntry],
+    a_start: u64,
+    b: @[InlineChainEntry],
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= a.length
+    requires len <= a.length - a_start
+    requires b_start <= b.length
+    requires len <= b.length - b_start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match chain_entries_eq(a[a_start + idx], b[b_start + idx]) {
+                false -> false,
+                true -> chain_slice_eq(a, a_start, b, b_start, len, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `outer.inline_path ++ [(callee_machine, inner_op)] ++ before.inline_path == after.inline_path`.
+public machine check_inline_chain_concat(
+    outer_chain: @[InlineChainEntry],
+    callee_machine: u64,
+    inner_op: u64,
+    before_chain: @[InlineChainEntry],
+    after_chain: @[InlineChainEntry]
+) -> u8 {
+    match outer_chain.length < after_chain.length && before_chain.length == after_chain.length - outer_chain.length - 1u64 {
+        false -> AUDIT_ERR_INLINE_CHAIN,
+        true -> {
+            let mid_entry: InlineChainEntry = InlineChainEntry { machine_id: callee_machine, operation_id: inner_op };
+            let prefix_ok: bool = chain_slice_eq(outer_chain, 0u64, after_chain, 0u64, outer_chain.length, 0u64);
+            let mid_ok: bool = chain_entries_eq(after_chain[outer_chain.length], mid_entry);
+            let suffix_ok: bool = chain_slice_eq(before_chain, 0u64, after_chain, outer_chain.length + 1u64, before_chain.length, 0u64);
+            match prefix_ok && mid_ok && suffix_ok {
+                true -> AUDIT_OK,
+                false -> AUDIT_ERR_INLINE_CHAIN
+            }
+        }
+    }
+}
+
+public machine check_tail_demotion(
+    d: DemotionAuditInput
+) -> u8 {
+    let shape_ok: bool = match {
+        d.enclosing_kind == CALL_KIND_SCALAR ->
+            d.copied_kind == CALL_KIND_SCALAR && d.enclosing_def_count == 1u64 && d.constraint_matches_kind && d.copied_operand_count == d.original_operand_count +% 1u64
+                && d.copied_operand_count > d.original_operand_count && d.result_operand_matches && d.result_reg_unchanged,
+        d.enclosing_kind == CALL_KIND_UNIT ->
+            d.copied_kind == CALL_KIND_UNIT && d.enclosing_def_count == 0u64 && d.constraint_matches_kind && d.copied_operand_count == d.original_operand_count,
+        _ -> false
+    };
+    let row_ok: bool = d.constraint_row_found && d.row_operands_match && d.effects_match;
+    let cont_ok: bool = d.copy_term_is_jump && d.copied_is_last_instr && d.succ_block_matches_cont && d.succ_source_matches && d.succ_role_matches_op
+        && d.succ_extra_fields_empty;
+    match {
+        !shape_ok || !row_ok -> AUDIT_ERR_DEMOTION,
+        !cont_ok -> AUDIT_ERR_CONTINUATION,
+        _ -> AUDIT_OK
+    }
+}
+
+machine call_pair_reused_before(
+    pairs: @[CopiedCallPairRow],
+    limit: u64,
+    idx: u64,
+    orig_id: u64,
+    copy_id: u64
+) -> bool
+    requires limit <= pairs.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> false,
+        true ->
+            match pairs[idx].original_id == orig_id || pairs[idx].copied_id == copy_id {
+                true -> true,
+                false -> call_pair_reused_before(pairs, limit, idx + 1u64, orig_id, copy_id)
+            }
+    }
+}
+
+machine audit_call_pairs_step(
+    pairs: @[CopiedCallPairRow],
+    idx: u64
+) -> u8
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> AUDIT_OK,
+        true -> {
+            let p: CopiedCallPairRow = pairs[idx];
+            match {
+                call_pair_reused_before(pairs, idx, 0u64, p.original_id, p.copied_id) -> AUDIT_ERR_REUSED_CALL,
+                !p.before_owner_is_op || !p.after_owner_matches_outer -> AUDIT_ERR_INLINE_CHAIN,
+                !p.contract_unchanged -> AUDIT_ERR_CONTRACT_CHANGED,
+                !p.target_matches_machine || !p.copied_prov_op_matches -> AUDIT_ERR_CALL_TARGET_OR_OP,
+                !p.operands_and_regs_match -> AUDIT_ERR_OPERAND_OR_REG,
+                _ -> audit_call_pairs_step(pairs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine audit_copied_call_occurrences(
+    pairs: @[CopiedCallPairRow],
+    expected_callee_call_count: u64
+) -> u8 {
+    let status: u8 = audit_call_pairs_step(pairs, 0u64);
+    match status != AUDIT_OK {
+        true -> status,
+        false ->
+            match pairs.length == expected_callee_call_count {
+                true -> AUDIT_OK,
+                false -> AUDIT_ERR_CALL_INVENTORY
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Parameter-prefix transfer & receiver origin audit (parameters.rs)
+// ---------------------------------------------------------------------------
+
+public machine derive_formal_transfer_mode(
+    has_direct_copy_constraint: bool,
+    float_format: u8,
+    has_f32_bit_constraints: bool,
+    has_f64_bit_constraints: bool
+) -> u8 {
+    match has_direct_copy_constraint {
+        true -> TRANSFER_MODE_DIRECT_COPY,
+        false ->
+            match {
+                float_format == FLOAT_FMT_BINARY32 && has_f32_bit_constraints -> TRANSFER_MODE_FLOAT32_BITS,
+                float_format == FLOAT_FMT_BINARY64 && has_f64_bit_constraints -> TRANSFER_MODE_FLOAT64_BITS,
+                _ -> TRANSFER_MODE_NONE
+            }
+    }
+}
+
+// Maps callee formal VirtualRegisterOrigin to expected caller receiver origin (parameters.rs:201-232).
+public machine check_receiver_origin_mapping(
+    formal: FormalParamAuditRow,
+    transfer_instr_id: u64,
+    expected_reg_id: u32,
+    recv: ReceiverRegAuditRow
+) -> u8 {
+    let base_ok: bool = recv.reg_id == expected_reg_id && recv.reg_class == formal.reg_class && recv.def_site_id == formal.def_site_id && recv.scalar_type_id == formal.scalar_type_id
+        && !recv.has_entry_fixed_view && recv.origin_instr_id == transfer_instr_id;
+    match !base_ok {
+        true -> AUDIT_ERR_PARAM_ORIGIN,
+        false -> {
+            let origin_ok: bool = match {
+                formal.origin_kind == ORIGIN_ENTRY_PARAM -> recv.origin_kind == ORIGIN_INSTR_RESULT && recv.origin_source_or_home == formal.source_or_home_id,
+                formal.origin_kind == ORIGIN_STRUCT_PARAM ->
+                    recv.origin_kind == ORIGIN_ABI_TRANSPORT && recv.origin_source_or_home == formal.source_or_home_id && recv.origin_byte_offset == 0u32,
+                formal.origin_kind == ORIGIN_ABI_TRANSPORT ->
+                    recv.origin_kind == ORIGIN_ABI_TRANSPORT && recv.origin_source_or_home == formal.source_or_home_id && recv.origin_byte_offset == formal.byte_offset,
+                formal.origin_kind == ORIGIN_SCRATCH_ZERO -> recv.origin_kind == ORIGIN_SCRATCH_NONZERO && recv.origin_operand == 1u16,
+                _ -> false
+            };
+            match origin_ok {
+                true -> AUDIT_OK,
+                false -> AUDIT_ERR_PARAM_ORIGIN
+            }
+        }
+    }
+}
+
+machine formal_view_repeated_before(
+    formals: @[FormalParamAuditRow],
+    limit: u64,
+    idx: u64,
+    view: u32
+) -> bool
+    requires limit <= formals.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> false,
+        true ->
+            match formals[idx].has_entry_fixed_view && formals[idx].entry_fixed_view == view {
+                true -> true,
+                false -> formal_view_repeated_before(formals, limit, idx + 1u64, view)
+            }
+    }
+}
+
+data ActualUseHit [copy] {
+    count: u64;
+    reg_class: u8;
+    virtual_reg: u32;
+}
+
+machine find_unique_actual_use(
+    uses: @[ActualUseOperandRow],
+    idx: u64,
+    view: u32,
+    count: u64,
+    found_class: u8,
+    found_vreg: u32
+) -> ActualUseHit
+    requires idx <= uses.length
+    terminates by uses.length - idx
+{
+    match idx < uses.length {
+        false -> ActualUseHit {
+                count: count,
+                reg_class: found_class,
+                virtual_reg: found_vreg
+            },
+        true -> {
+            let u: ActualUseOperandRow = uses[idx];
+            match u.is_use && u.has_fixed_view && u.fixed_view == view {
+                true ->
+                    match count == 0u64 {
+                        true -> find_unique_actual_use(uses, idx + 1u64, view, 1u64, u.reg_class, u.virtual_reg),
+                        false -> ActualUseHit { count: 2u64, reg_class: 0u8, virtual_reg: 0u32 }
+                    },
+                false -> find_unique_actual_use(uses, idx + 1u64, view, count, found_class, found_vreg)
+            }
+        }
+    }
+}
+
+machine audit_formals_step(
+    formals: @[FormalParamAuditRow],
+    idx: u64,
+    actual_uses: @[ActualUseOperandRow],
+    has_direct_copy_for_formal: @[bool],
+    has_f32_bits: bool,
+    has_f64_bits: bool,
+    expected_transfer_count: u64
+) -> u64
+    requires idx <= formals.length
+    requires formals.length <= has_direct_copy_for_formal.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> expected_transfer_count,
+        true -> {
+            let f: FormalParamAuditRow = formals[idx];
+            match !f.has_entry_fixed_view {
+                true ->
+                    match f.origin_kind == ORIGIN_ENTRY_PARAM || f.origin_kind == ORIGIN_STRUCT_PARAM {
+                        true -> NO_U64,
+                        false ->
+                            audit_formals_step(
+                                formals,
+                                idx + 1u64,
+                                actual_uses,
+                                has_direct_copy_for_formal,
+                                has_f32_bits,
+                                has_f64_bits,
+                                expected_transfer_count
+                            )
+                    },
+                false ->
+                    match formal_view_repeated_before(formals, idx, 0u64, f.entry_fixed_view) {
+                        true -> NO_U64,
+                        false -> {
+                            let hit: ActualUseHit = find_unique_actual_use(actual_uses, 0u64, f.entry_fixed_view, 0u64, 0u8, 0u32);
+                            match hit.count != 1u64 || hit.reg_class != f.reg_class {
+                                true -> NO_U64,
+                                false -> {
+                                    let mode: u8 = derive_formal_transfer_mode(has_direct_copy_for_formal[idx], f.float_format, has_f32_bits, has_f64_bits);
+                                    let step_count: u64 = match {
+                                        mode == TRANSFER_MODE_DIRECT_COPY -> 1u64,
+                                        mode == TRANSFER_MODE_FLOAT32_BITS || mode == TRANSFER_MODE_FLOAT64_BITS -> 2u64,
+                                        _ -> 0u64
+                                    };
+                                    match step_count == 0u64 {
+                                        true -> NO_U64,
+                                        false ->
+                                            audit_formals_step(
+                                                formals,
+                                                idx + 1u64,
+                                                actual_uses,
+                                                has_direct_copy_for_formal,
+                                                has_f32_bits,
+                                                has_f64_bits,
+                                                expected_transfer_count +% step_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine audit_parameter_prefix_plan(
+    formals: @[FormalParamAuditRow],
+    actual_uses: @[ActualUseOperandRow],
+    has_direct_copy_for_formal: @[bool],
+    has_f32_bits: bool,
+    has_f64_bits: bool,
+    actual_transfer_instr_count: u64
+) -> u8 {
+    match formals.length > has_direct_copy_for_formal.length {
+        true -> AUDIT_ERR_PARAM_TRANSFER,
+        false -> {
+            let needed: u64 = audit_formals_step(formals, 0u64, actual_uses, has_direct_copy_for_formal, has_f32_bits, has_f64_bits, 0u64);
+            match {
+                needed == NO_U64 -> AUDIT_ERR_PARAM_VIEW,
+                needed != actual_transfer_instr_count -> AUDIT_ERR_PARAM_TRANSFER,
+                _ -> AUDIT_OK
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Private stack slot & frame-access audit (stack.rs)
+// ---------------------------------------------------------------------------
+
+public machine check_stack_extent(
+    slot_byte_size: u32,
+    offset: u32,
+    has_direct_width: bool,
+    direct_byte_width: u8
+) -> u8 {
+    let w: u32 = match has_direct_width {
+        true -> direct_byte_width as u32,
+        false -> 0u32
+    };
+    let max_offset: u32 = NO_U32 - w;
+    match offset <= max_offset && offset + w <= slot_byte_size {
+        true -> AUDIT_OK,
+        false -> AUDIT_ERR_STACK_EXTENT
+    }
+}
+
+machine slot_prefix_matches(
+    prior: @[StackSlotRow],
+    after: @[StackSlotRow],
+    idx: u64
+) -> bool
+    requires prior.length <= after.length
+    requires idx <= prior.length
+    terminates by prior.length - idx
+{
+    match idx < prior.length {
+        false -> true,
+        true -> {
+            let p: StackSlotRow = prior[idx];
+            let a: StackSlotRow = after[idx];
+            match p.slot_id == a.slot_id && p.is_inlined_kind == a.is_inlined_kind && p.byte_size == a.byte_size && p.alignment == a.alignment {
+                false -> false,
+                true -> slot_prefix_matches(prior, after, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_slot_id_in(
+    slots: @[StackSlotRow],
+    idx: u64,
+    slot_id: u64,
+    acc: u64
+) -> u64
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx < slots.length {
+        false -> acc,
+        true ->
+            match slots[idx].slot_id == slot_id {
+                true -> count_slot_id_in(slots, idx + 1u64, slot_id, acc +% 1u64),
+                false -> count_slot_id_in(slots, idx + 1u64, slot_id, acc)
+            }
+    }
+}
+
+machine verify_callee_local_slots(
+    after: @[StackSlotRow],
+    base_idx: u64,
+    callee_locals: @[StackSlotRow],
+    idx: u64
+) -> bool
+    requires base_idx <= after.length
+    requires callee_locals.length <= after.length - base_idx
+    requires idx <= callee_locals.length
+    terminates by callee_locals.length - idx
+{
+    match idx < callee_locals.length {
+        false -> true,
+        true -> {
+            let s: StackSlotRow = after[base_idx + idx];
+            let c: StackSlotRow = callee_locals[idx];
+            match s.is_inlined_kind && s.byte_size == c.byte_size && s.alignment == c.alignment && count_slot_id_in(after, 0u64, s.slot_id, 0u64) == 1u64 {
+                false -> false,
+                true -> verify_callee_local_slots(after, base_idx, callee_locals, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_outgoing_arg_slots(
+    after: @[StackSlotRow],
+    base_idx: u64,
+    outgoing: @[OutgoingArgSlotRow],
+    idx: u64
+) -> bool
+    requires base_idx <= after.length
+    requires outgoing.length <= after.length - base_idx
+    requires idx <= outgoing.length
+    terminates by outgoing.length - idx
+{
+    match idx < outgoing.length {
+        false -> true,
+        true -> {
+            let s: StackSlotRow = after[base_idx + idx];
+            let o: OutgoingArgSlotRow = outgoing[idx];
+            match s.is_inlined_kind && s.byte_size == o.byte_size && s.alignment == o.alignment && count_slot_id_in(after, 0u64, s.slot_id, 0u64) == 1u64 {
+                false -> false,
+                true -> verify_outgoing_arg_slots(after, base_idx, outgoing, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine audit_private_stack_slots(
+    prior_caller_locals: @[StackSlotRow],
+    after_caller_locals: @[StackSlotRow],
+    callee_locals: @[StackSlotRow],
+    outgoing_args: @[OutgoingArgSlotRow]
+) -> u8 {
+    match prior_caller_locals.length <= after_caller_locals.length {
+        false -> AUDIT_ERR_STACK_SLOTS,
+        true -> {
+            let added_avail: u64 = after_caller_locals.length - prior_caller_locals.length;
+            match callee_locals.length <= added_avail {
+                false -> AUDIT_ERR_STACK_SLOTS,
+                true -> {
+                    let arg_base: u64 = prior_caller_locals.length + callee_locals.length;
+                    match arg_base <= after_caller_locals.length && outgoing_args.length <= after_caller_locals.length - arg_base {
+                        false -> AUDIT_ERR_STACK_SLOTS,
+                        true ->
+                            match slot_prefix_matches(prior_caller_locals, after_caller_locals, 0u64) && verify_callee_local_slots(
+                                    after_caller_locals,
+                                    prior_caller_locals.length,
+                                    callee_locals,
+                                    0u64
+                                ) && verify_outgoing_arg_slots(after_caller_locals, arg_base, outgoing_args, 0u64) {
+                                true -> AUDIT_OK,
+                                false -> AUDIT_ERR_STACK_SLOTS
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data OutgoingMatchHit [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_matching_outgoing_arg(
+    outgoing: @[OutgoingArgSlotRow],
+    idx: u64,
+    param_index: u32,
+    abi_offset: u32,
+    found_count: u64,
+    found_idx: u64
+) -> OutgoingMatchHit
+    requires idx <= outgoing.length
+    requires found_count == 0u64 || found_idx < outgoing.length
+    ensures result.count != 1u64 || result.index < outgoing.length
+    terminates by outgoing.length - idx
+{
+    match idx < outgoing.length {
+        false -> OutgoingMatchHit { count: found_count, index: found_idx },
+        true -> {
+            let s: OutgoingArgSlotRow = outgoing[idx];
+            let matches_arg: bool = s.role == OUTGOING_ROLE_ARGUMENT && s.argument_index == param_index && abi_offset >= s.abi_stack_byte_offset
+                && abi_offset - s.abi_stack_byte_offset < s.byte_size;
+            match matches_arg {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_matching_outgoing_arg(outgoing, idx + 1u64, param_index, abi_offset, 1u64, idx),
+                        false -> OutgoingMatchHit { count: 2u64, index: 0u64 }
+                    },
+                false -> find_matching_outgoing_arg(outgoing, idx + 1u64, param_index, abi_offset, found_count, found_idx)
+            }
+        }
+    }
+}
+
+data StoreMatchHit [copy] {
+    count: u64;
+    exact_match: bool;
+}
+
+machine find_intersecting_outgoing_store(
+    stores: @[OutgoingStoreRow],
+    idx: u64,
+    slot_id: u64,
+    load_offset: u32,
+    load_width: u8,
+    found_count: u64,
+    exact_ok: bool
+) -> StoreMatchHit
+    requires idx <= stores.length
+    terminates by stores.length - idx
+{
+    match idx < stores.length {
+        false -> StoreMatchHit { count: found_count, exact_match: exact_ok },
+        true -> {
+            let st: OutgoingStoreRow = stores[idx];
+            let lw: u32 = load_width as u32;
+            let sw: u32 = match st.has_direct_width {
+                true -> st.direct_byte_width as u32,
+                false -> 0u32
+            };
+            let load_end: u64 = (load_offset as u64) + (lw as u64);
+            let store_end: u64 = (st.byte_offset as u64) + (sw as u64);
+            let intersects: bool = st.slot_id == slot_id && st.is_write && st.has_direct_width && (st.byte_offset as u64) < load_end && store_end >(load_offset as u64);
+            match intersects {
+                true ->
+                    match found_count == 0u64 {
+                        true ->
+                            find_intersecting_outgoing_store(
+                                stores,
+                                idx + 1u64,
+                                slot_id,
+                                load_offset,
+                                load_width,
+                                1u64,
+                                st.byte_offset == load_offset && st.direct_byte_width == load_width
+                            ),
+                        false -> StoreMatchHit { count: 2u64, exact_match: false }
+                    },
+                false -> find_intersecting_outgoing_store(stores, idx + 1u64, slot_id, load_offset, load_width, found_count, exact_ok)
+            }
+        }
+    }
+}
+
+// Mirrors `stack.rs:125-174` incoming argument frame access audit.
+public machine audit_incoming_stack_access(
+    access: IncomingAccessRow,
+    outgoing: @[OutgoingArgSlotRow],
+    prefix_stores: @[OutgoingStoreRow]
+) -> IncomingAccessOutcome {
+    match access.is_write {
+        true -> IncomingAccessOutcome {
+                status: AUDIT_ERR_INCOMING_STACK,
+                matched_arg_index: 0u64,
+                resolved_byte_offset: 0u32
+            },
+        false -> {
+            let hit: OutgoingMatchHit = find_matching_outgoing_arg(outgoing, 0u64, access.parameter_index, access.abi_stack_byte_offset, 0u64, 0u64);
+            match hit.count != 1u64 {
+                true -> IncomingAccessOutcome {
+                        status: AUDIT_ERR_INCOMING_STACK,
+                        matched_arg_index: 0u64,
+                        resolved_byte_offset: 0u32
+                    },
+                false -> {
+                    let slot: OutgoingArgSlotRow = outgoing[hit.index];
+                    match access.abi_stack_byte_offset < slot.abi_stack_byte_offset {
+                        true -> IncomingAccessOutcome {
+                                status: AUDIT_ERR_INCOMING_STACK,
+                                matched_arg_index: 0u64,
+                                resolved_byte_offset: 0u32
+                            },
+                        false -> {
+                            let rel: u32 = access.abi_stack_byte_offset - slot.abi_stack_byte_offset;
+                            match rel > NO_U32 - access.access_byte_offset {
+                                true -> IncomingAccessOutcome {
+                                        status: AUDIT_ERR_STACK_EXTENT,
+                                        matched_arg_index: 0u64,
+                                        resolved_byte_offset: 0u32
+                                    },
+                                false -> {
+                                    let resolved: u32 = rel + access.access_byte_offset;
+                                    match check_stack_extent(slot.byte_size, resolved, access.has_direct_width, access.direct_byte_width) != AUDIT_OK {
+                                        true -> IncomingAccessOutcome {
+                                                status: AUDIT_ERR_STACK_EXTENT,
+                                                matched_arg_index: 0u64,
+                                                resolved_byte_offset: 0u32
+                                            },
+                                        false ->
+                                            match !access.has_direct_width {
+                                                true -> IncomingAccessOutcome {
+                                                        status: AUDIT_OK,
+                                                        matched_arg_index: hit.index,
+                                                        resolved_byte_offset: resolved
+                                                    },
+                                                false -> {
+                                                    let st: StoreMatchHit = find_intersecting_outgoing_store(
+                                                        prefix_stores,
+                                                        0u64,
+                                                        slot.slot_id,
+                                                        resolved,
+                                                        access.direct_byte_width,
+                                                        0u64,
+                                                        false
+                                                    );
+                                                    match st.count == 1u64 && st.exact_match {
+                                                        true ->
+                                                            IncomingAccessOutcome {
+                                                                status: AUDIT_OK,
+                                                                matched_arg_index: hit.index,
+                                                                resolved_byte_offset: resolved
+                                                            },
+                                                        false ->
+                                                            IncomingAccessOutcome {
+                                                                status: AUDIT_ERR_INCOMING_STACK,
+                                                                matched_arg_index: 0u64,
+                                                                resolved_byte_offset: 0u32
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine audit_private_stack_accounting(
+    observed_private_local_accesses: u64,
+    checked_outgoing_prefix_accesses: u64,
+    checked_callee_stack_accesses: u64
+) -> u8 {
+    let total_checked: u64 = checked_outgoing_prefix_accesses +% checked_callee_stack_accesses;
+    match total_checked >= checked_outgoing_prefix_accesses && observed_private_local_accesses == total_checked {
+        true -> AUDIT_OK,
+        false -> AUDIT_ERR_STACK_ACCOUNTING
+    }
+}
