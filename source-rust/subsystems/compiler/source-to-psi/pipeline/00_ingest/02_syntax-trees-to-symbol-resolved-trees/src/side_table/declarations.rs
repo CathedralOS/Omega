@@ -11,6 +11,7 @@ use crate::source_inputs::SourceMap;
 use crate::source_symbols::{
     SourceScopedTopLevelBinding, SymbolLookup, SymbolTableBuilder, is_builtin_type_spelling,
 };
+use language_core::bundled_files::BundledFile;
 use source_text::{SourceId, SourceSpan, Span};
 use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
@@ -76,6 +77,15 @@ pub(crate) fn index_file_aliases(
                 continue;
             }
             symbols.mark_toolchain_source(file.source_id);
+            if let Ok(relative) = file.path.strip_prefix(&file.package_root)
+                && let Some(hardware @ (BundledFile::CoreX86_64 | BundledFile::CoreAarch64)) =
+                    BundledFile::from_core_relative_path(relative)
+                && source_map.source_is_selected(file.source_id)
+                && crate::source_symbols::recognize_bundled_core_file(file) == Some(hardware)
+            {
+                let module = symbols.ensure_source_module(file.source_id);
+                symbols.cpu_feature_modules.push((module, hardware));
+            }
             if file.dependency_scope == source_provenance::DependencyScope::Build
                 && source_map.source_is_selected(file.source_id)
                 && crate::source_symbols::recognize_bundled_core_file(file)

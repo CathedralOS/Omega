@@ -8,6 +8,11 @@ use terminal_psi::TerminalPsiIdentity;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalStackExtent {
     Finite(u64),
+    /// The encoded instruction's local frame is known, but it calls a host
+    /// routine whose frames require a loader stack.
+    HostedInstruction {
+        known_bytes: u64,
+    },
     Conflicting,
     Unaccounted,
 }

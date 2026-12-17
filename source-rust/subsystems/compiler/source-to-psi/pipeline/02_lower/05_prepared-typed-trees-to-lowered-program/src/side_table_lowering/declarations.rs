@@ -2445,13 +2445,18 @@ fn collect_machine_refs_in_expr(
     if !expr_handle.is_valid() {
         return;
     }
-    // A designated description names a Product declaration. It calls the
-    // host boundary, never the core declaration stub or its operand.
-    if context
-        .resolved
-        .build_operation_for_expression(context.dense_index, expr_handle)
-        .is_some()
-    {
+    // These routes consume a declaration or feature case directly. There
+    // is no executable call to the core signature or to its operand.
+    if matches!(
+        context
+            .resolved
+            .call_route_for_expression(context.dense_index, expr_handle)
+            .map(|route| route.kind),
+        Some(
+            symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(_)
+                | symbol_resolved_trees::side_table::CallRouteKind::CpuSupports(_)
+        )
+    ) {
         return;
     }
     if let Some(slot) = context.dense_index.expression_slot(expr_handle)

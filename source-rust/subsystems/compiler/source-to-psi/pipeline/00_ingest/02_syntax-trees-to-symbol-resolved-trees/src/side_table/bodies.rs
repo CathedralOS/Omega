@@ -2971,6 +2971,75 @@ fn product_description_operation(
     Some(operation)
 }
 
+/// Only a case of the resolved machine's own hardware module establishes
+/// a feature fact. Aliases can vary independently at the two use sites.
+fn cpu_feature_for_call(
+    ast: &SyntaxTrees,
+    sink: &ResolveSink<'_>,
+    symbols: &SideTableSymbolIndex,
+    call: &TableCallExpression,
+    target: SymbolId,
+    operand: ExpressionHandle,
+) -> Option<language_core::cpu_features::CpuFeature> {
+    use language_core::cpu_features::CpuFeature;
+    use language_core::sealed_intrinsics::{
+        CompilerPrimitive, SealedIntrinsic, SealedIntrinsicCatalog,
+    };
+
+    if !call.target_is_static
+        || call.receiver.is_valid()
+        || !call.callee.is_valid()
+        || !call.machine_arguments.is_empty()
+        || !call.lifetime_arguments.is_empty()
+        || !call.evidence_arguments.is_empty()
+        || !operand.is_valid()
+    {
+        return None;
+    }
+    let callee = symbols.record(target)?;
+    let module = callee.parent?;
+    let &(_, hardware) = symbols
+        .cpu_feature_modules
+        .iter()
+        .find(|(registered, _)| *registered == module)?;
+    if callee.kind != SideTableSymbolKind::Machine
+        || !callee.is_public
+        || symbols.is_overloaded_machine(target)
+        || sink.expression_symbol(call.callee) != Some(target)
+    {
+        return None;
+    }
+    let Item::Machine(machine) = ast.root_item(callee.item_handle?) else {
+        return None;
+    };
+    if !machine.bodyless {
+        return None;
+    }
+    let SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(architecture)) =
+        SealedIntrinsicCatalog::classify_bundled(hardware, machine.name.as_str(ast))?
+    else {
+        return None;
+    };
+    let ExpressionNode::Name {
+        application: None, ..
+    } = ast.expressions.expression(operand)
+    else {
+        return None;
+    };
+    let variant = symbols.record(sink.expression_symbol(operand)?)?;
+    let owner = symbols.record(variant.parent?)?;
+    if variant.kind != SideTableSymbolKind::Variant
+        || owner.kind != SideTableSymbolKind::Data
+        || owner.parent != Some(module)
+        || owner.name_id != symbols.names.lookup("Feature")?
+        || owner.source_id != callee.source_id
+        || variant.source_id != callee.source_id
+    {
+        return None;
+    }
+    CpuFeature::from_source_case(architecture, symbols.names.spelling(variant.name_id)?)
+}
+
 fn resolve_call_expression(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -3248,6 +3317,13 @@ fn resolve_call_expression(
         } else {
             resolve_expression(ast, sink, symbols, scope, source_id, operand, false);
         }
+    }
+    if !symbols.cpu_feature_modules.is_empty()
+        && let [operand] = arg_handles
+        && let Some(target) = resolved_callee
+        && let Some(feature) = cpu_feature_for_call(ast, sink, symbols, call, target, *operand)
+    {
+        route.kind = CallRouteKind::CpuSupports(feature);
     }
     sink.record_call_route(handle, route);
     if let Some(callee_symbol) = resolved_callee {
