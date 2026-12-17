@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use selections_test.omg as sel_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage02_selections" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "authored_selection_ledger" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "call_selection_and_inference" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "conformance_blocks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_and_token_selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "service_reaches_and_requirements" }));
     _ = builder.tests.group::<|sel_test|::Stage02SelectionsTests::run, |sel_test|::with_stage02_selections_bufs>();
 }
