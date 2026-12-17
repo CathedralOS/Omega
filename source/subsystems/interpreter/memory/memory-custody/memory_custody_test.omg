@@ -1095,3 +1095,251 @@ public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
     );
     assert_true(clear_desc.status == |af|::FRONTIER_OK && clear_desc.consumed && clear_desc.table.count == 1u64);
 }
+
+machine seed_unbounded_transfer_fixture_loop(
+    caller_claims: @mutable [|cu|::LiveClaimRow],
+    caller_args: @mutable [|cu|::StructuralArgSpec],
+    callee_params: @mutable [|cu|::StructuralParamSpec],
+    callee_entries: @mutable [|cu|::EntryClaimSpec],
+    transfers: @mutable [|cu|::ClaimTransferSpec],
+    idx: u64
+)
+    requires caller_claims.length >= 24u64 && caller_args.length >= 20u64 && callee_params.length >= 20u64
+    requires callee_entries.length >= 24u64 && transfers.length >= 24u64 && idx <= 20u64
+    terminates by 20u64 - idx
+{
+    transition idx >= 20u64 {
+        true -> {},
+        false -> {
+            let p_empty: |af|::PathKey = |af|::empty_path();
+            caller_args[idx] = |cu|::StructuralArgSpec {
+                place: 100u64 + idx,
+                path: p_empty,
+                access: |af|::ACCESS_OWNED
+            };
+            callee_params[idx] = |cu|::StructuralParamSpec {
+                place: 200u64 + idx,
+                multiplicity: |af|::MULT_LINEAR,
+                has_value: true
+            };
+            caller_claims[idx] = |cu|::live_claim_at(1000u64 + idx, 100u64 + idx, p_empty, |af|::MULT_LINEAR);
+            callee_entries[idx] = |cu|::EntryClaimSpec {
+                claim_id: 2000u64 + idx,
+                input_place: 200u64 + idx,
+                path: p_empty,
+                is_active: true
+            };
+            transfers[idx] = |cu|::ClaimTransferSpec {
+                claim_id: 1000u64 + idx,
+                argument_index: idx,
+                path: p_empty,
+                is_active: true
+            };
+            seed_unbounded_transfer_fixture_loop(caller_claims, caller_args, callee_params, callee_entries, transfers, idx + 1u64)
+        }
+    }
+}
+
+public machine test_intrusive_unbounded_claim_transfer_matching()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap
+{
+    // 20 arguments and 24 claims (exceeding MAX_CLAIMS = 16):
+    // args 0..19 each carry a root claim; args 0..3 also carry a projected field claim [seg0 = 1].
+    mutable caller_claims: [|cu|::LiveClaimRow; 24];
+    mutable caller_args: [|cu|::StructuralArgSpec; 20];
+    mutable callee_params: [|cu|::StructuralParamSpec; 20];
+    mutable callee_entries: [|cu|::EntryClaimSpec; 24];
+    mutable transfers: [|cu|::ClaimTransferSpec; 24];
+    seed_unbounded_transfer_fixture_loop(
+        @mutable caller_claims[..],
+        @mutable caller_args[..],
+        @mutable callee_params[..],
+        @mutable callee_entries[..],
+        @mutable transfers[..],
+        0u64
+    );
+
+    let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    caller_claims[20u64] = |cu|::live_claim_at(1020u64, 100u64, p_f1, |af|::MULT_LINEAR);
+    caller_claims[21u64] = |cu|::live_claim_at(1021u64, 101u64, p_f1, |af|::MULT_LINEAR);
+    caller_claims[22u64] = |cu|::live_claim_at(1022u64, 102u64, p_f1, |af|::MULT_LINEAR);
+    // Entry 23 is inactive (sum branch not taken) so caller must NOT hold claim 1023.
+    caller_claims[23u64] = |cu|::live_claim_at(1099u64, 103u64, p_f1, |af|::MULT_LINEAR);
+
+    callee_entries[20u64] = |cu|::EntryClaimSpec {
+        claim_id: 2020u64,
+        input_place: 200u64,
+        path: p_f1,
+        is_active: true
+    };
+    callee_entries[21u64] = |cu|::EntryClaimSpec {
+        claim_id: 2021u64,
+        input_place: 201u64,
+        path: p_f1,
+        is_active: true
+    };
+    callee_entries[22u64] = |cu|::EntryClaimSpec {
+        claim_id: 2022u64,
+        input_place: 202u64,
+        path: p_f1,
+        is_active: true
+    };
+    callee_entries[23u64] = |cu|::EntryClaimSpec {
+        claim_id: 2023u64,
+        input_place: 203u64,
+        path: p_f1,
+        is_active: false
+    };
+
+    transfers[20u64] = |cu|::ClaimTransferSpec {
+        claim_id: 1020u64,
+        argument_index: 0u64,
+        path: p_f1,
+        is_active: true
+    };
+    transfers[21u64] = |cu|::ClaimTransferSpec {
+        claim_id: 1021u64,
+        argument_index: 1u64,
+        path: p_f1,
+        is_active: true
+    };
+    transfers[22u64] = |cu|::ClaimTransferSpec {
+        claim_id: 1022u64,
+        argument_index: 2u64,
+        path: p_f1,
+        is_active: true
+    };
+    transfers[23u64] = |cu|::ClaimTransferSpec {
+        claim_id: 1023u64,
+        argument_index: 3u64,
+        path: p_f1,
+        is_active: false
+    };
+
+    mutable expected_counts: [u32; 20];
+    mutable actual_counts: [u32; 20];
+    mutable expected_head: [u32; 20];
+    mutable expected_tail: [u32; 20];
+    mutable expected_nodes: [|cu|::ExpectedEntryNode; 24];
+    mutable expected_matched: [bool; 24];
+    mutable out_callee: [|cu|::LiveClaimRow; 24];
+
+    // 1. Positive: 23 active claims across 20 arguments + 1 inactive transfer match cleanly.
+    let ok_res: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
+        @caller_claims[..],
+        23u64,
+        @caller_args[..],
+        20u64,
+        @transfers[..],
+        24u64,
+        @callee_params[..],
+        20u64,
+        @callee_entries[..],
+        24u64,
+        @mutable expected_counts[..],
+        @mutable actual_counts[..],
+        @mutable expected_head[..],
+        @mutable expected_tail[..],
+        @mutable expected_nodes[..],
+        @mutable expected_matched[..],
+        @mutable out_callee[..]
+    );
+    assert_true(ok_res.status == |cu|::CUSTODY_OK && ok_res.matched_count == 23u64);
+    assert_true(expected_counts[0u64] == 2u32 && actual_counts[0u64] == 2u32);
+    assert_true(expected_counts[3u64] == 1u32 && actual_counts[3u64] == 1u32);
+    assert_true(out_callee[0u64].claim_id == 2000u64 && out_callee[0u64].place == 200u64);
+    assert_true(out_callee[20u64].claim_id == 2020u64 && out_callee[20u64].place == 200u64 && |af|::path_eq(out_callee[20u64].path, p_f1));
+    assert_true(out_callee[22u64].claim_id == 2022u64 && out_callee[22u64].place == 202u64);
+
+    // 2. Negative twin: inactive transfer whose claim is STILL held by caller fails closed.
+    caller_claims[23u64] = |cu|::live_claim_at(1023u64, 103u64, p_f1, |af|::MULT_LINEAR);
+    let bad_inactive: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
+        @caller_claims[..],
+        24u64,
+        @caller_args[..],
+        20u64,
+        @transfers[..],
+        24u64,
+        @callee_params[..],
+        20u64,
+        @callee_entries[..],
+        24u64,
+        @mutable expected_counts[..],
+        @mutable actual_counts[..],
+        @mutable expected_head[..],
+        @mutable expected_tail[..],
+        @mutable expected_nodes[..],
+        @mutable expected_matched[..],
+        @mutable out_callee[..]
+    );
+    assert_true(bad_inactive.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 3. Negative twin: per-argument count mismatch (dropping one transfer) fails closed.
+    let bad_count: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
+        @caller_claims[..],
+        23u64,
+        @caller_args[..],
+        20u64,
+        @transfers[..],
+        22u64,
+        @callee_params[..],
+        20u64,
+        @callee_entries[..],
+        24u64,
+        @mutable expected_counts[..],
+        @mutable actual_counts[..],
+        @mutable expected_head[..],
+        @mutable expected_tail[..],
+        @mutable expected_nodes[..],
+        @mutable expected_matched[..],
+        @mutable out_callee[..]
+    );
+    assert_true(bad_count.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+
+    // 4. Negative twin: duplicate transfer claim_id fails closed.
+    transfers[22u64].claim_id = 1020u64;
+    let bad_dup: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
+        @caller_claims[..],
+        23u64,
+        @caller_args[..],
+        20u64,
+        @transfers[..],
+        24u64,
+        @callee_params[..],
+        20u64,
+        @callee_entries[..],
+        24u64,
+        @mutable expected_counts[..],
+        @mutable actual_counts[..],
+        @mutable expected_head[..],
+        @mutable expected_tail[..],
+        @mutable expected_nodes[..],
+        @mutable expected_matched[..],
+        @mutable out_callee[..]
+    );
+    assert_true(bad_dup.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+    transfers[22u64].claim_id = 1022u64;
+
+    // 5. Negative twin: undersized expected_nodes scratch fails closed.
+    let bad_cap: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
+        @caller_claims[..],
+        23u64,
+        @caller_args[..],
+        20u64,
+        @transfers[..],
+        24u64,
+        @callee_params[..],
+        20u64,
+        @callee_entries[..],
+        24u64,
+        @mutable expected_counts[..],
+        @mutable actual_counts[..],
+        @mutable expected_head[..],
+        @mutable expected_tail[..],
+        @mutable expected_nodes[0u64..10u64],
+        @mutable expected_matched[..],
+        @mutable out_callee[..]
+    );
+    assert_true(bad_cap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+}
