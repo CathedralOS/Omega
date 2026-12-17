@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::{
@@ -211,6 +210,92 @@ impl NormalizedImportIndex {
     }
 }
 
+struct SymbolNameIndex {
+    slots: Option<Vec<Option<ObjectSymbolHandle>>>,
+    occupied_count: usize,
+}
+
+impl SymbolNameIndex {
+    fn new() -> Self {
+        Self {
+            slots: None,
+            occupied_count: 0,
+        }
+    }
+
+    fn rebuild(&mut self, symbols: &arena::Arena<SymbolPlan>) {
+        let slot_count = (symbols.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(64);
+        let mask = slot_count - 1;
+        let mut slots: Vec<Option<ObjectSymbolHandle>> = vec![None; slot_count];
+        let mut occupied_count = 0usize;
+        for (handle, symbol) in symbols.iter() {
+            let mut slot_index = hash_bytes(symbol.name.as_bytes()) & mask;
+            loop {
+                match slots[slot_index] {
+                    None => {
+                        slots[slot_index] = Some(handle);
+                        occupied_count += 1;
+                        break;
+                    }
+                    Some(existing) if symbols.get(existing).name == symbol.name => break,
+                    Some(_) => slot_index = (slot_index + 1) & mask,
+                }
+            }
+        }
+        self.slots = Some(slots);
+        self.occupied_count = occupied_count;
+    }
+
+    fn contains(&mut self, symbols: &arena::Arena<SymbolPlan>, name: &str) -> bool {
+        if symbols.len() <= INLINE_COMPOSITION_INDEX_LIMIT && self.slots.is_none() {
+            return symbols.iter().any(|(_, symbol)| symbol.name == name);
+        }
+        if self.slots.is_none() {
+            self.rebuild(symbols);
+        }
+        let slots = self.slots.as_deref().expect("symbol name slots");
+        let mask = slots.len() - 1;
+        let mut slot_index = hash_bytes(name.as_bytes()) & mask;
+        loop {
+            match slots[slot_index] {
+                None => return false,
+                Some(handle) if symbols.get(handle).name == name => return true,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+
+    fn record_inserted(&mut self, symbols: &arena::Arena<SymbolPlan>, handle: ObjectSymbolHandle) {
+        if symbols.len() <= INLINE_COMPOSITION_INDEX_LIMIT && self.slots.is_none() {
+            return;
+        }
+        let Some(slots) = self.slots.as_mut() else {
+            self.rebuild(symbols);
+            return;
+        };
+        if (self.occupied_count + 1) * 10 >= slots.len() * 7 {
+            self.rebuild(symbols);
+            return;
+        }
+        let name = symbols.get(handle).name.as_str();
+        let mask = slots.len() - 1;
+        let mut slot_index = hash_bytes(name.as_bytes()) & mask;
+        loop {
+            match slots[slot_index] {
+                None => {
+                    slots[slot_index] = Some(handle);
+                    self.occupied_count += 1;
+                    return;
+                }
+                Some(existing) if symbols.get(existing).name == name => return,
+                Some(_) => slot_index = (slot_index + 1) & mask,
+            }
+        }
+    }
+}
+
 pub fn compose_private_function_objects(
     source: ObjectArtifact,
     private_objects: &[PrivateFunctionObject],
@@ -270,13 +355,7 @@ pub fn compose_private_function_objects_with_retention(
         }
         next_demand += 1;
     }
-    let mut symbol_names: HashSet<String> = linked
-        .object
-        .layout
-        .symbols
-        .iter()
-        .map(|(_, symbol)| symbol.name.clone())
-        .collect();
+    let mut symbol_names = SymbolNameIndex::new();
     let mut seen_identities = SmallIdentityMap::new();
     for private in private_objects {
         if !seen_identities.insert_if_absent(private.identity, ())
@@ -346,7 +425,7 @@ pub fn compose_private_function_objects_with_retention(
 
 fn private_symbol(
     object: &mut ObjectPlan,
-    symbol_names: &mut HashSet<String>,
+    symbol_names: &mut SymbolNameIndex,
     function_symbols: &mut SmallIdentityMap<ObjectSymbolHandle>,
     identity: MachineFunctionIdentity,
 ) -> Result<ObjectSymbolHandle, Error> {
@@ -355,15 +434,15 @@ fn private_symbol(
     }
     let name = native_object::private_function_symbol_name(identity)
         .ok_or(Error::Mismatch("invalid private function identity"))?;
-    if symbol_names.contains(&name) {
+    if symbol_names.contains(&object.layout.symbols, &name) {
         return Err(Error::Mismatch("private function symbol collision"));
     }
-    symbol_names.insert(name.clone());
     let symbol = object.layout.symbols.insert(SymbolPlan {
         name,
         kind: SymbolKind::Function,
         ..SymbolPlan::default()
     });
+    symbol_names.record_inserted(&object.layout.symbols, symbol);
     object
         .layout
         .function_symbols
@@ -374,7 +453,7 @@ fn private_symbol(
 
 fn append_body(
     linked: &mut ObjectArtifact,
-    symbol_names: &mut HashSet<String>,
+    symbol_names: &mut SymbolNameIndex,
     function_symbols: &mut SmallIdentityMap<ObjectSymbolHandle>,
     normalized_import_index: &mut NormalizedImportIndex,
     private: &PrivateFunctionObject,
@@ -472,15 +551,8 @@ fn append_body(
             if !linked.retained_entry_storage.is_valid() {
                 linked.retained_entry_storage =
                     published_object::declare_image_residence_symbol(&mut linked.object)?;
-                symbol_names.insert(
-                    linked
-                        .object
-                        .layout
-                        .symbols
-                        .get(linked.retained_entry_storage)
-                        .name
-                        .clone(),
-                );
+                symbol_names
+                    .record_inserted(&linked.object.layout.symbols, linked.retained_entry_storage);
             }
             linked.retained_entry_storage
         } else if let Some(identity) = private_reference {
@@ -506,14 +578,14 @@ fn append_body(
                 symbol
             } else {
                 let name = native_object::normalized_import_symbol_name(locator.locator.as_ref());
-                if symbol_names.contains(&name) {
+                if symbol_names.contains(&linked.object.layout.symbols, &name) {
                     return Err(Error::Mismatch("private import symbol name collision"));
                 }
-                symbol_names.insert(name.clone());
                 let symbol = linked
                     .object
                     .layout
                     .insert_normalized_import(name, locator.locator.as_ref());
+                symbol_names.record_inserted(&linked.object.layout.symbols, symbol);
                 normalized_import_index.record_inserted(&linked.object.layout.normalized_imports);
                 symbol
             }
@@ -524,11 +596,12 @@ fn append_body(
                 .offset
                 .checked_add(section_offset(symbol.section, text_offset, data_offset)?)
                 .ok_or(Error::Overflow)?;
-            if symbol_names.contains(&relocated.name) {
+            if symbol_names.contains(&linked.object.layout.symbols, &relocated.name) {
                 return Err(Error::Mismatch("private body symbol collision"));
             }
-            symbol_names.insert(relocated.name.clone());
-            linked.object.layout.symbols.insert(relocated)
+            let handle = linked.object.layout.symbols.insert(relocated);
+            symbol_names.record_inserted(&linked.object.layout.symbols, handle);
+            handle
         };
         bindings.insert(PrivateObjectSymbolBinding {
             local,
@@ -678,7 +751,7 @@ fn append_body(
 
 fn align_section(
     linked: &mut ObjectArtifact,
-    symbol_names: &mut HashSet<String>,
+    symbol_names: &mut SymbolNameIndex,
     section: SectionKind,
     prefix: &str,
 ) -> Result<usize, Error> {
@@ -690,14 +763,14 @@ fn align_section(
     let padding = (16 - bytes.len() % 16) % 16;
     if padding != 0 {
         let name = format!("{prefix}_{section:?}_alignment");
-        symbol_names.insert(name.clone());
-        linked.object.layout.symbols.insert(SymbolPlan {
+        let handle = linked.object.layout.symbols.insert(SymbolPlan {
             name,
             section: SymbolSection::Section(section),
             offset: bytes.len(),
             size: padding,
             kind: SymbolKind::Object,
         });
+        symbol_names.record_inserted(&linked.object.layout.symbols, handle);
         bytes.resize(bytes.len().checked_add(padding).ok_or(Error::Overflow)?, 0);
     }
     Ok(bytes.len())
@@ -858,5 +931,49 @@ mod tests {
         let missing = MachineFunctionIdentity::callback_thunk(psi, 9999).unwrap();
         assert!(!map.contains(missing));
         assert_eq!(map.get(missing), None);
+    }
+
+    #[test]
+    fn symbol_name_index_tracks_names_across_inline_spill_growth_and_duplicates() {
+        let mut symbols: arena::Arena<SymbolPlan> = arena::Arena::new();
+        let mut index = SymbolNameIndex::new();
+
+        for entry in 0usize..INLINE_COMPOSITION_INDEX_LIMIT {
+            let name = format!("private_sym_{entry}");
+            assert!(!index.contains(&symbols, &name));
+            let handle = symbols.insert(SymbolPlan {
+                name: name.clone(),
+                ..SymbolPlan::default()
+            });
+            index.record_inserted(&symbols, handle);
+            assert!(index.slots.is_none());
+            assert!(index.contains(&symbols, &name));
+        }
+
+        for entry in INLINE_COMPOSITION_INDEX_LIMIT..96usize {
+            let name = format!("private_sym_{entry}");
+            assert!(!index.contains(&symbols, &name));
+            let handle = symbols.insert(SymbolPlan {
+                name: name.clone(),
+                ..SymbolPlan::default()
+            });
+            index.record_inserted(&symbols, handle);
+            assert!(index.slots.is_some());
+            assert!(index.contains(&symbols, &name));
+        }
+
+        let occupied_before_duplicate = index.occupied_count;
+        let duplicate = symbols.insert(SymbolPlan {
+            name: "private_sym_5".to_string(),
+            ..SymbolPlan::default()
+        });
+        index.record_inserted(&symbols, duplicate);
+        assert_eq!(index.occupied_count, occupied_before_duplicate);
+
+        for entry in 0usize..96 {
+            let name = format!("private_sym_{entry}");
+            assert!(index.contains(&symbols, &name));
+        }
+        assert!(!index.contains(&symbols, "private_sym_missing"));
     }
 }
