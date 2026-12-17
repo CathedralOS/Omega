@@ -1,5 +1,6 @@
 use branches.omg as br;
 use placed.omg as pl;
+use placed_entrypoints.omg as ep;
 
 public trait PlacedBodyTests {
     machine run()
@@ -407,4 +408,32 @@ public machine test_fail_closed_unsorted_tables_and_padding_span_boundary()
     };
     let bad_ev: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @unsorted_entries[..], @ok_rows[..], @pool[..], 5u64, @code[..]);
     require_true(bad_ev.status == |pl|::CHECK_BRANCHES_ERR_INVALID_SPAN);
+}
+
+public machine test_wired_placed_entrypoints()
+    satisfies PlacedBodyTests::run
+    crashes? Trap
+{
+    let rows: [|br|::CheckedBranchSpan; 2] = [
+        |br|::CheckedBranchSpan {
+            instruction: 10u64,
+            offset: 0u64,
+            checked_start: 0u64,
+            checked_end: 4u64
+        },
+        |br|::CheckedBranchSpan {
+            instruction: 20u64,
+            offset: 4u64,
+            checked_start: 4u64,
+            checked_end: 8u64
+        }
+    ];
+    require_true(|ep|::placed_checked_branches_contains(@rows[..], 20u64));
+    require_true(!|ep|::placed_checked_branches_contains(@rows[..], 15u64));
+
+    mutable ev_yes: |pl|::PlacedBodyEvidenceSummary;
+    ev_yes.has_installed_branch_checks = true;
+    mutable ev_no: |pl|::PlacedBodyEvidenceSummary;
+    require_true(|ep|::placed_body_has_branch_checks(ev_yes));
+    require_true(!|ep|::placed_body_has_branch_checks(ev_no));
 }

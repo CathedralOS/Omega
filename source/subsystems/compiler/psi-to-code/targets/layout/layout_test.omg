@@ -6,6 +6,7 @@ use {backend_target}/target_profile.omg as tp;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use layout.omg as lay;
 use boundary_values.omg as bv;
+use layout_entrypoints.omg as ep;
 
 public data LayoutTestBufs {
     state_a: |bv|::BoundaryValueLayoutState;
@@ -273,4 +274,20 @@ public machine test_records_hfa_arrays_and_opaque_remapping(
             crash Trap;
         }
     }
+}
+
+public machine test_wired_targets_layout_entrypoints(
+    bufs: @mutable LayoutTestBufs
+)
+    satisfies TargetLayoutTests::run
+    crashes? Trap
+{
+    let int_recipe: |bv|::BoundaryValueRecipe = |ep|::targets_layout_recipe_integer(8u16);
+    assert_true(int_recipe.byte_size == 8u16);
+
+    let tl: |lay|::TypeLayout = |ep|::targets_layout_type_layout(16u64, 8u64);
+    assert_true(tl.size == 16u64 && tl.alignment == 8u64);
+    assert_true(|ep|::targets_layout_profile_has_layout_facts(|tp|::PROFILE_MACOS_ARM64));
+    assert_true(!|ep|::targets_layout_profile_has_layout_facts(255u8));
+    let _bufs_used: u64 = bufs.shapes_copy.length;
 }

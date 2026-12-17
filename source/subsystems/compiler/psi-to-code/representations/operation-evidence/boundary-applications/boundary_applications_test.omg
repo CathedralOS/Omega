@@ -6,6 +6,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use coverage.omg as cov;
 use opaque_applications.omg as oa;
 use realization.omg as real;
+use boundary_applications_entrypoints.omg as ep;
 
 public data BoundaryAppTestBufs {
     opaque: |oa|::BoundaryOpaqueRepresentationApplications;
@@ -305,4 +306,27 @@ public machine test_coverage_identities_intrinsics_and_replay(
 
     let other_term: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: fill32(7u8) };
     require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, other_term) == |cov|::COV_ERR_TERMINAL_MISMATCH);
+}
+
+public machine test_wired_boundary_applications_entrypoints(
+    bufs: @mutable BoundaryAppTestBufs
+)
+    satisfies BoundaryApplicationsTests::run
+    crashes? Trap
+{
+    mutable zero_d: [u8; 32];
+    mutable nz_d: [u8; 32];
+    nz_d[0u64] = 1u8;
+    require_true(!|ep|::boundary_applications_digest32_is_nonzero(@zero_d));
+    require_true(|ep|::boundary_applications_digest32_is_nonzero(@nz_d));
+
+    |ep|::boundary_applications_opaque_apps_init(@mutable bufs.opaque);
+    let term: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: nz_d };
+    let other: |real|::TerminalPsiIdentity = |real|::TerminalPsiIdentity { vocabulary_marker: 2u16, program_fingerprint: nz_d };
+    |cov|::demands_init(@mutable bufs.cov_a.demands, term);
+    mutable empty_comp: [|real|::BoundaryApplicationRealizationCompanion; 1];
+    require_true(|real|::realizations_new(term, @bufs.cov_a.demands.ops[0u64..0u64], @empty_comp[0u64..0u64], @mutable bufs.cov_a.realizations) == |real|::REAL_OK);
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_a, @mutable bufs.enc) == |cov|::COV_OK);
+    require_true(|ep|::boundary_applications_coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_OK);
+    require_true(|ep|::boundary_applications_coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, other) == |cov|::COV_ERR_TERMINAL_MISMATCH);
 }

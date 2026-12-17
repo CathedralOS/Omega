@@ -1,6 +1,7 @@
 use analysis_records.omg as ar;
 use history.omg as hi;
 use facts.omg as sf;
+use facts_entrypoints.omg as ep;
 
 public data SelectedAnalysisFactsBufs {
     recorded: [u32; 8];
@@ -30,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -131,4 +131,25 @@ public machine test_receipts_and_history_followed_by(
     let issued: |sf|::SelectedFacts = |sf|::selected_facts_new(|sf|::SELECTED_OPTIMIZATION_ISSUER, parts);
     let back: |sf|::SelectedFactsParts = |sf|::selected_facts_parts(issued);
     require_true(back.instruction_count == 42u64 && back.has_legality)
+}
+
+public machine test_wired_selected_facts_entrypoints(
+    bufs: @mutable SelectedAnalysisFactsBufs
+)
+    satisfies SelectedAnalysisFactsTests::run
+    crashes? Trap
+{
+    mutable liveness: |ar|::LivenessValidationReceipt;
+    liveness.optimization_unit = 17u64;
+    require_true(|ep|::facts_liveness_receipt_optimization_unit(liveness) == 17u64);
+
+    let empty_rec: |hi|::SelectedOptimizationRecord = |hi|::empty_optimization_record();
+    require_true(!|ep|::facts_is_rewritten(empty_rec));
+
+    mutable parts: |sf|::SelectedFactsParts;
+    parts.instruction_count = 12u64;
+    let issued: |sf|::SelectedFacts = |ep|::facts_selected_facts_new(|sf|::SELECTED_OPTIMIZATION_ISSUER, parts);
+    let back: |sf|::SelectedFactsParts = |ep|::facts_selected_facts_parts(issued);
+    require_true(back.instruction_count == 12u64);
+    let _bufs_used: u64 = bufs.recorded.length;
 }

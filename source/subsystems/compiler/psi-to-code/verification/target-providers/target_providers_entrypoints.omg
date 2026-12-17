@@ -1,0 +1,29 @@
+use composition.omg as comp;
+use selections.omg as sel;
+use synchronous_invocations.omg as si;
+use target_providers.omg as tp;
+
+public machine target_providers_comp_ok(
+) -> |comp|::CompositionResult {
+    |comp|::comp_ok()
+}
+
+public machine target_providers_selected_plan_target_ok(
+    plan: |si|::ProviderPlanSpec
+) -> bool {
+    |sel|::selected_plan_target_ok(plan)
+}
+
+public machine target_providers_digest_eq(
+    a: |si|::Digest32,
+    b: |si|::Digest32
+) -> bool {
+    |si|::digest_eq(a, b)
+}
+
+public machine target_providers_tp_ok(
+    admitted_installations: u64,
+    folded_dependency_count: u64
+) -> |tp|::TargetProviderAdmitResult {
+    |tp|::tp_ok(admitted_installations, folded_dependency_count)
+}

@@ -2,6 +2,7 @@ use synchronous_invocations.omg as si;
 use selections.omg as sel;
 use composition.omg as comp;
 use target_providers.omg as tp;
+use target_providers_entrypoints.omg as ep;
 
 // Shared identity constants for fixture scenarios (matching Rust `tests.rs` 1:1).
 const TGT_MACOS_ARM64: u64 = 10u64;
@@ -2194,4 +2195,29 @@ machine fill_u64_val(
         },
         _ -> {}
     }
+}
+
+public machine test_wired_target_providers_entrypoints(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    let cok: |comp|::CompositionResult = |ep|::target_providers_comp_ok();
+    require_true(cok.status == |comp|::COMP_OK);
+
+    mutable good_plan: |si|::ProviderPlanSpec;
+    good_plan.target_id = 1u64;
+    mutable bad_plan: |si|::ProviderPlanSpec;
+    require_true(|ep|::target_providers_selected_plan_target_ok(good_plan));
+    require_true(!|ep|::target_providers_selected_plan_target_ok(bad_plan));
+
+    let d1: |si|::Digest32 = |si|::digest_from_u64(1u64);
+    let d2: |si|::Digest32 = |si|::digest_from_u64(2u64);
+    require_true(|ep|::target_providers_digest_eq(d1, d1));
+    require_true(!|ep|::target_providers_digest_eq(d1, d2));
+
+    let tpok: |tp|::TargetProviderAdmitResult = |ep|::target_providers_tp_ok(2u64, 1u64);
+    require_true(tpok.status == |tp|::TP_OK && tpok.admitted_installations == 2u64);
+    let _bufs_used: u64 = bufs.inv_rows.length;
 }

@@ -1,0 +1,31 @@
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
+use authority.omg as auth_orch;
+use mechanisms.omg as mech;
+use permission_policy_and_handle_release.omg as pphr;
+use receipt.omg as rcpt;
+
+public machine authority_admit_linux_direct_syscall_mechanism(
+    is_arm64: bool,
+    syscall_number: u32,
+    policy: |tap|::TerminalAuthorityPolicy,
+    mech_identity: |tap|::MechanismIdentity
+) -> |auth_orch|::ExternalMechanismAdmission {
+    |auth_orch|::admit_linux_direct_syscall_mechanism(is_arm64, syscall_number, policy, mech_identity)
+}
+
+public machine authority_digest32_is_zero(
+    d: @[u8; 32]
+) -> bool {
+    |mech|::digest32_is_zero(d)
+}
+
+public machine authority_validate_package_permission_custody(
+    rows: @[|pphr|::PermissionRow]
+) -> u8 {
+    |pphr|::validate_package_permission_custody(rows)
+}
+
+public machine authority_origin_selected_boundary(
+) -> |rcpt|::TerminalAuthorityClosureLeafOrigin {
+    |rcpt|::origin_selected_boundary()
+}

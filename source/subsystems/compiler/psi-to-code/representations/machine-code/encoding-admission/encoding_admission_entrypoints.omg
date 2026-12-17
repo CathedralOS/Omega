@@ -1,0 +1,76 @@
+use {encoding_admission_jump_threading}/jump_threading.omg as jt;
+use {encoding_admission_layout_relaxation}/layout_relaxation.omg as lr;
+use {encoding_admission_layout_validation}/layout_validation.omg as lv;
+use frame_address.omg as fa;
+use layout_geometry.omg as lg;
+use validate_encoding.omg as ve;
+
+public machine encoding_admission_reserved_size_bytes(
+    size_bytes: u32,
+    alignment_bytes: u16,
+    abi_stack_alignment_bytes: u16
+) -> u64 {
+    |fa|::reserved_size_bytes(size_bytes, alignment_bytes, abi_stack_alignment_bytes)
+}
+
+public machine encoding_admission_aarch64_cond_branch_in_range(
+    displacement: i64
+) -> bool {
+    |lg|::aarch64_cond_branch_in_range(displacement)
+}
+
+public machine encoding_admission_admit_resolved_layout_optimization(
+    nodes: @[|lv|::BlockGraphNode],
+    entry_block_id: u64,
+    order_policy: u64,
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    in_degree: @mutable [u64],
+    jump_target: @mutable [u64],
+    chain_head: @mutable [u64],
+    chain_tail: @mutable [u64],
+    visited: @mutable [u8],
+    out_order: @mutable [u64],
+    opt_plan: |lr|::OptimizationPlanCheck,
+    tramp_blocks: @[|jt|::BlockTrampolineRow],
+    tramp_exits: @[|jt|::TrampolineExit],
+    jt_before_rows: @[|jt|::BranchRow],
+    jt_after_rows: @[|jt|::BranchRow],
+    before_hdr: |lr|::LayoutHeader,
+    after_hdr: |lr|::LayoutHeader,
+    before_blocks: @[|lr|::BlockLayout],
+    after_blocks: @[|lr|::BlockLayout],
+    before_rows: @[|lr|::FormRow],
+    after_rows: @[|lr|::FormRow],
+    offsets: @[|lr|::BlockOffsetEntry],
+    control_forms: @[|lr|::FormAlternative],
+    elide_fallthrough: bool
+) -> |ve|::ResolvedLayoutAdmissionResult {
+    |ve|::admit_resolved_layout_optimization(
+        nodes,
+        entry_block_id,
+        order_policy,
+        following,
+        preceding,
+        in_degree,
+        jump_target,
+        chain_head,
+        chain_tail,
+        visited,
+        out_order,
+        opt_plan,
+        tramp_blocks,
+        tramp_exits,
+        jt_before_rows,
+        jt_after_rows,
+        before_hdr,
+        after_hdr,
+        before_blocks,
+        after_blocks,
+        before_rows,
+        after_rows,
+        offsets,
+        control_forms,
+        elide_fallthrough
+    )
+}
