@@ -425,3 +425,31 @@ public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     );
     assert_true(!bad_arch_float.ok && bad_arch_float.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
 }
+
+public machine test_wired_isa_x86_64_driver_facade(
+    workspace: @mutable |driver|::TargetAbiDriverWorkspace
+)
+    satisfies TargetAbiDriverTests::run
+    crashes? Trap
+{
+    // Positive twins across wired isa_x86_64 facade entrypoints.
+    let iret: [u8; 2] = |driver|::driver_x86_interrupt_return_bytes();
+    assert_true(iret[0u64] == 72u8 && iret[1u64] == 207u8);
+
+    let ret_rax: [u8; 1] = [0u8];
+    let ret_rcx: [u8; 1] = [1u8];
+    assert_true(|driver|::driver_x86_validate_return_home(false, 1u8, @ret_rax[..]));
+    // Negative twin: scalar return home in non-RAX register fails closed.
+    assert_true(!|driver|::driver_x86_validate_return_home(false, 1u8, @ret_rcx[..]));
+
+    assert_true(|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    // Negative twin: out-of-range YMM register 16 fails closed.
+    assert_true(!|driver|::driver_x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+
+    assert_true(|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+    // Negative twin: out-of-range XMM register 16 fails closed.
+    assert_true(!|driver|::driver_x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+
+    // Negative twin: RSP destination (4) for CPU feature probe fails closed.
+    assert_true(!|driver|::driver_x86_encode_cpu_feature_probe(0u8, 4u8, @mutable workspace.isa_scratch.prologue_bytes[..]));
+}

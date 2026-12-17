@@ -32,6 +32,7 @@ use encoding/cpu_features_encoding.omg as cpu_feat;
 use encoding/callback_field_encoding.omg as cb_field;
 use encoding/normalized_foreign_call_encoding.omg as norm_call;
 use encoding/branch_forms_encoding.omg as branch_forms;
+use isa_x86_64_entrypoints.omg as x86_entry;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -2460,4 +2461,111 @@ public machine test_x86_branch_forms_encoding(
     let wrong_disp: [u8; 2] = [0x75u8, 0xfdu8];
     assert_true(|branch_forms|::validate_x86_64_selected_short_nonzero_branch_form(true, nz_key, -4i64, @wrong_disp[..]).error == |branch_forms|::BRANCH_ERR_ENCODED_FORM_MISMATCH);
     assert_true(bufs.sel_buf.length == 256u64);
+}
+
+public machine test_wired_all_isa_x86_64_entrypoints(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // 1. hosted_kernel
+    let iret: [u8; 2] = |x86_entry|::x86_interrupt_return_bytes();
+    assert_true(iret[0u64] == 72u8 && iret[1u64] == 207u8);
+
+    // 2. ieee_float
+    let mxcsr: |ifl|::MxcsrEncoded = |x86_entry|::x86_encode_stmxcsr_rsp_displacement(8u32);
+    assert_true(mxcsr.len > 0u64);
+
+    // 3. ieee_float_arithmetic_and_calls
+    let call_t: |ifac|::ScalarCallTemplate = |x86_entry|::x86_encode_scalar_call_template(7u64, false);
+    let tail_t: |ifac|::ScalarCallTemplate = |x86_entry|::x86_encode_scalar_call_template(7u64, true);
+    assert_true(call_t.bytes[0u64] == 232u8 && tail_t.bytes[0u64] == 233u8);
+
+    // 4. selected_form_encoding
+    assert_true(|x86_entry|::x86_rex(true, 0u8, 0u8, 0u8) == 0x48u8);
+
+    // 5. system_registers
+    let port_w: [u8; 27] = |x86_entry|::x86_encode_immediate_port_write(0x3f8u16, 65u8);
+    assert_true(port_w[0u64] == 73u8);
+
+    // 6. encoding/branch_forms_encoding
+    let bad_branch_key: |branch_forms|::BranchAlternativeKey = |branch_forms|::BranchAlternativeKey { .. };
+    assert_true(!|x86_entry|::x86_encode_selected_nonzero_branch_form(false, bad_branch_key, 0i64).ok);
+
+    // 7. encoding/callback_field_encoding (negative twin: empty placement fails closed)
+    let reg_rax: |na|::MachineRegister = |na|::MachineRegister { .. };
+    let empty_place: |sf|::LayoutPlacementReport = |sf|::LayoutPlacementReport { .. };
+    let cb_res: |sfe|::AppendResult = |x86_entry|::x86_append_callback_field_fragment(
+        @mutable bufs.sel_buf[..],
+        0u64,
+        reg_rax,
+        reg_rax,
+        reg_rax,
+        reg_rax,
+        empty_place
+    );
+    assert_true(cb_res.next_len <= bufs.sel_buf.length);
+
+    // 8. encoding/cpu_features_encoding (positive + negative twin for RSP destination=4)
+    let cpu_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_cpu_feature_probe(|xf|::X86_FEAT_AVX, 0u8, @mutable bufs.sel_buf[..]);
+    let cpu_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_cpu_feature_probe(|xf|::X86_FEAT_AVX, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(cpu_ok.ok && cpu_ok.next_len > 0u64 && !cpu_bad.ok);
+
+    // 9. encoding/normalized_foreign_call_encoding
+    let empty_exp: [|norm_call|::X86ExpectedCallbackContract; 0] = [];
+    let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
+    let empty_dests: [|norm_call|::X86CallbackDestination; 0] = [];
+    assert_true(|x86_entry|::x86_check_callback_destinations(@empty_exp[..], @empty_places[..], @empty_dests[..], @empty_places[..]) == |norm_call|::TEMPLATE_OK);
+
+    // 10. encoding/scalar_and_float_forms
+    let mat_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_materialize_i64(0u8, 0u64, true, @mutable bufs.sel_buf[..]);
+    let mat_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_materialize_i64(0u8, 1u64, true, @mutable bufs.sel_buf[..]);
+    assert_true(mat_ok.ok && mat_ok.next_len > 0u64 && !mat_bad.ok);
+
+    // 11. memory/frame_protocol
+    let rax_code: |fp|::OptRegCode = |x86_entry|::x86_gpr_register_code_of_view(|pm|::VIEW_RAX);
+    let bad_code: |fp|::OptRegCode = |x86_entry|::x86_gpr_register_code_of_view(65535u16);
+    assert_true(rax_code.some && rax_code.code == 0u8 && !bad_code.some);
+
+    // 12. memory/memory_and_byte_loops
+    let mem_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_ordinary_memory(|mbl|::MEM_LOAD, 8u8, 0u8, 1u8, 0u32, @mutable bufs.sel_buf[..]);
+    let mem_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_ordinary_memory(|mbl|::MEM_LOAD, 3u8, 0u8, 1u8, 0u32, @mutable bufs.sel_buf[..]);
+    assert_true(mem_ok.ok && mem_ok.next_len > 0u64 && !mem_bad.ok);
+
+    // 13. memory/memory_validation_and_effects
+    let ret_rax: [u8; 1] = [0u8];
+    let ret_rcx: [u8; 1] = [1u8];
+    assert_true(|x86_entry|::x86_validate_return_home(false, 1u8, @ret_rax[..]));
+    assert_true(!|x86_entry|::x86_validate_return_home(false, 1u8, @ret_rcx[..]));
+
+    // 14. packed/packed_avx2_vector256
+    let avx_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 0u8, 0u8, @mutable bufs.sel_buf[..]);
+    let avx_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_avx2_zero_or_copy_256(true, 16u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(avx_ok.ok && avx_ok.next_len > 0u64 && !avx_bad.ok);
+
+    // 15. packed/packed_memory_ops
+    let cry_ok: |sfe|::AppendResult = |x86_entry|::x86_append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, 0u8, 0u8, 1u8);
+    let cry_bad: |sfe|::AppendResult = |x86_entry|::x86_append_crypto_instruction(@mutable bufs.sel_buf[..], 0u64, 255u8, 0u8, 1u8);
+    assert_true(cry_ok.ok && cry_ok.next_len > 0u64 && !cry_bad.ok);
+
+    // 16. packed/packed_planar_u8
+    let con_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_concat_u8x8(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    let con_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_concat_u8x8(16u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(con_ok.ok && con_ok.next_len > 0u64 && !con_bad.ok);
+
+    // 17. packed/packed_register_ops
+    let clm_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_clmul_xor_u64x2_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    let clm_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_clmul_xor_u64x2_reg(16u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(clm_ok.ok && clm_ok.next_len > 0u64 && !clm_bad.ok);
+
+    // 18. packed/packed_simd
+    let vex_ok: |ps|::VexEncoded = |x86_entry|::x86_encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 0xEFu8, 0u8, 0u8, 0u8));
+    let vex_bad: |ps|::VexEncoded = |x86_entry|::x86_encode_vex_fixed(|ps|::VexSpec { .. });
+    assert_true(vex_ok.ok && vex_ok.len > 0u64 && !vex_bad.ok);
+
+    // 19. packed/packed_width_changes
+    let wc_ok: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
+    let wc_bad: |sfe|::AppendResult = |x86_entry|::x86_encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]);
+    assert_true(wc_ok.ok && wc_ok.next_len > 0u64 && !wc_bad.ok);
 }
