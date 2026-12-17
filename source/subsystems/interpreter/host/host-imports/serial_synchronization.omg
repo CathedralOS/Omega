@@ -1,0 +1,741 @@
+// Host-side Psi synchronization projection admission, resolution rules, row
+// allowlist, and closed-set reachability checks over flat sorted tables.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/serial.rs` 1:1.
+
+public const SYNC_OK: u8 = 0u8;
+public const SYNC_ERR_INVALID_PROVISION: u8 = 1u8;
+public const SYNC_ERR_UNSUPPORTED_SYNC: u8 = 2u8;
+
+public const INDEX_ABSENT: u64 = 18446744073709551615u64;
+
+public data SerialSyncRow [copy] {
+    tag: u8;
+    fact: u8;
+}
+
+public data SerialBodySlice [copy] {
+    id: u64;
+    calls_start: u64;
+    calls_len: u64;
+    rows_start: u64;
+    rows_len: u64;
+}
+
+public data SerialBinding [copy] {
+    boundary_id: u64;
+    is_exit: bool;
+    fact: u8;
+    target: u64;
+}
+
+public data SerialOffer [copy] {
+    boundary_id: u64;
+    candidate_machine_id: u64;
+}
+
+public data IdSlot [copy] {
+    id: u64;
+    slot: u64;
+}
+
+public data SerialProjectionOutcome [copy] {
+    status: u8;
+    offending_machine: u64;
+    offending_tag: u8;
+    offending_fact: u8;
+    live_body_count: u64;
+}
+
+machine outcome_ok(
+    live_count: u64
+) -> SerialProjectionOutcome
+    reaches none
+{
+    SerialProjectionOutcome {
+        status: SYNC_OK,
+        offending_machine: 0u64,
+        offending_tag: 0u8,
+        offending_fact: 0u8,
+        live_body_count: live_count
+    }
+}
+
+machine outcome_invalid(
+) -> SerialProjectionOutcome
+    reaches none
+{
+    SerialProjectionOutcome {
+        status: SYNC_ERR_INVALID_PROVISION,
+        offending_machine: 0u64,
+        offending_tag: 0u8,
+        offending_fact: 0u8,
+        live_body_count: 0u64
+    }
+}
+
+machine outcome_unsupported(
+    machine_id: u64,
+    tag: u8,
+    fact: u8
+) -> SerialProjectionOutcome
+    reaches none
+{
+    SerialProjectionOutcome {
+        status: SYNC_ERR_UNSUPPORTED_SYNC,
+        offending_machine: machine_id,
+        offending_tag: tag,
+        offending_fact: fact,
+        live_body_count: 0u64
+    }
+}
+
+// Mirrors `serial.rs::resolution`: finite decision reviewed by the Lean checker.
+public machine resolution_valid(
+    is_exit: bool,
+    fact: u8,
+    target: u64
+) -> bool
+    reaches none
+{
+    match is_exit {
+        false ->
+            match fact {
+                2u8 -> target != 0u64,
+                4u8 -> target == 0u64,
+                6u8 -> target == 0u64,
+                8u8 -> target == 0u64,
+                11u8 -> target == 0u64,
+                12u8 -> target == 0u64,
+                13u8 -> target == 0u64,
+                253u8 -> target == 0u64,
+                _ -> false
+            },
+        true ->
+            match fact {
+                3u8 -> target != 0u64,
+                5u8 -> target == 0u64,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `serial.rs::allowed`: only an uninstalled import (38, 253) may be dormant.
+public machine row_allowed(
+    tag: u8,
+    fact: u8,
+    live: bool
+) -> bool
+    reaches none
+{
+    match tag {
+        0u8 -> fact == 0u8,
+        121u8 -> fact == 1u8,
+        71u8 -> fact == 9u8,
+        72u8 -> fact == 9u8,
+        73u8 -> fact == 9u8,
+        74u8 -> fact == 9u8,
+        75u8 -> fact == 9u8,
+        111u8 -> fact == 10u8,
+        127u8 -> fact == 14u8,
+        38u8 ->
+            match fact {
+                2u8 -> true,
+                3u8 -> true,
+                4u8 -> true,
+                5u8 -> true,
+                6u8 -> true,
+                8u8 -> true,
+                11u8 -> true,
+                12u8 -> true,
+                13u8 -> true,
+                253u8 -> !live,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine binding_key_lt(
+    a_id: u64,
+    a_exit: bool,
+    b_id: u64,
+    b_exit: bool
+) -> bool
+    reaches none
+{
+    (a_id < b_id) || (a_id == b_id && !a_exit && b_exit)
+}
+
+// O(log B) lookup in a sorted flat `SerialBinding` table (zero BTreeMap).
+public machine binding_lookup_sorted(
+    sorted_bindings: @[SerialBinding],
+    boundary_id: u64,
+    is_exit: bool
+) -> u64
+    reaches none
+{
+    search_binding(sorted_bindings, boundary_id, is_exit, 0u64, sorted_bindings.length, 64u64)
+
+    machine search_binding(
+        rows: @[SerialBinding],
+        target_id: u64,
+        target_exit: bool,
+        lo: u64,
+        hi: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= rows.length
+        terminates by remaining_steps
+    {
+        match lo == hi || remaining_steps == 0u64 {
+            true -> INDEX_ABSENT,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let entry: SerialBinding = rows[mid];
+                match entry.boundary_id == target_id && entry.is_exit == target_exit {
+                    true -> mid,
+                    false ->
+                        match binding_key_lt(entry.boundary_id, entry.is_exit, target_id, target_exit) {
+                            true -> search_binding(rows, target_id, target_exit, mid + 1u64, hi, remaining_steps - 1u64),
+                            false -> search_binding(rows, target_id, target_exit, lo, mid, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine offer_key_lt(
+    a_boundary: u64,
+    a_candidate: u64,
+    b_boundary: u64,
+    b_candidate: u64
+) -> bool
+    reaches none
+{
+    (a_boundary < b_boundary) || (a_boundary == b_boundary && a_candidate < b_candidate)
+}
+
+// O(log O) membership check in a sorted flat `SerialOffer` table (zero BTreeSet).
+public machine offer_exists_sorted(
+    sorted_offers: @[SerialOffer],
+    boundary_id: u64,
+    candidate_machine_id: u64
+) -> bool
+    reaches none
+{
+    search_offer(sorted_offers, boundary_id, candidate_machine_id, 0u64, sorted_offers.length, 64u64)
+
+    machine search_offer(
+        rows: @[SerialOffer],
+        target_boundary: u64,
+        target_candidate: u64,
+        lo: u64,
+        hi: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires lo <= hi
+        requires hi <= rows.length
+        terminates by remaining_steps
+    {
+        match lo == hi || remaining_steps == 0u64 {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let entry: SerialOffer = rows[mid];
+                match entry.boundary_id == target_boundary && entry.candidate_machine_id == target_candidate {
+                    true -> true,
+                    false ->
+                        match offer_key_lt(entry.boundary_id, entry.candidate_machine_id, target_boundary, target_candidate) {
+                            true -> search_offer(rows, target_boundary, target_candidate, mid + 1u64, hi, remaining_steps - 1u64),
+                            false -> search_offer(rows, target_boundary, target_candidate, lo, mid, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_id_slot(
+    sorted_ids: @[IdSlot],
+    count: u64,
+    target_id: u64
+) -> u64
+    requires count <= sorted_ids.length
+    reaches none
+{
+    search_id(sorted_ids, target_id, 0u64, count, 64u64)
+
+    machine search_id(
+        ids: @[IdSlot],
+        target: u64,
+        lo: u64,
+        hi: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= ids.length
+        terminates by remaining_steps
+    {
+        match lo == hi || remaining_steps == 0u64 {
+            true -> INDEX_ABSENT,
+            false -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let entry: IdSlot = ids[mid];
+                match entry.id == target {
+                    true -> entry.slot,
+                    false ->
+                        match entry.id < target {
+                            true -> search_id(ids, target, mid + 1u64, hi, remaining_steps - 1u64),
+                            false -> search_id(ids, target, lo, mid, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine insert_id_slot(
+    ids: @mutable [IdSlot],
+    current_len: u64,
+    entry: IdSlot
+) -> bool
+    requires current_len < ids.length
+    reaches none
+{
+    ids[current_len] = entry;
+    sift_down(ids, current_len)
+
+    machine sift_down(
+        table: @mutable [IdSlot],
+        pos: u64
+    ) -> bool
+        requires pos < table.length
+        terminates by pos
+    {
+        match pos == 0u64 {
+            true -> true,
+            false -> {
+                let prev_idx: u64 = pos - 1u64;
+                let prev: IdSlot = table[prev_idx];
+                let curr: IdSlot = table[pos];
+                match prev.id == curr.id {
+                    true -> false,
+                    false ->
+                        match prev.id > curr.id {
+                            false -> true,
+                            true -> {
+                                table[prev_idx] = curr;
+                                table[pos] = prev;
+                                sift_down(table, prev_idx)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine build_sorted_id_index(
+    bodies: @[SerialBodySlice],
+    calls_pool_len: u64,
+    rows_pool_len: u64,
+    id_slots: @mutable [IdSlot],
+    live_flags: @mutable [bool],
+    idx: u64
+) -> bool
+    requires bodies.length <= id_slots.length
+    requires bodies.length <= live_flags.length
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+    reaches none
+{
+    match idx == bodies.length {
+        true -> true,
+        false -> {
+            let body: SerialBodySlice = bodies[idx];
+            let bounds_ok: bool = body.id != 0u64 && body.calls_start <= calls_pool_len && body.calls_len <= calls_pool_len - body.calls_start
+                && body.rows_start <= rows_pool_len && body.rows_len <= rows_pool_len - body.rows_start;
+            match !bounds_ok {
+                true -> false,
+                false -> {
+                    live_flags[idx] = false;
+                    match insert_id_slot(id_slots, idx, IdSlot { id: body.id, slot: idx }) {
+                        false -> false,
+                        true -> build_sorted_id_index(bodies, calls_pool_len, rows_pool_len, id_slots, live_flags, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine body_has_catalog_call(
+    rows_pool: @[SerialSyncRow],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= rows_pool.length
+    requires len <= rows_pool.length - start
+    requires offset <= len
+    terminates by len - offset
+    reaches none
+{
+    match offset == len {
+        true -> false,
+        false -> {
+            let row: SerialSyncRow = rows_pool[start + offset];
+            match row.tag == 111u8 && row.fact == 10u8 {
+                true -> true,
+                false -> body_has_catalog_call(rows_pool, start, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine push_targets(
+    targets: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    sorted_ids: @[IdSlot],
+    body_count: u64,
+    live_flags: @mutable [bool],
+    worklist: @mutable [u64],
+    sp: u64
+) -> u64
+    requires start <= targets.length
+    requires len <= targets.length - start
+    requires offset <= len
+    requires body_count <= sorted_ids.length
+    requires body_count <= live_flags.length
+    requires sp <= worklist.length
+    ensures result <= worklist.length
+    terminates by len - offset
+    reaches none
+{
+    match offset == len {
+        true -> sp,
+        false -> {
+            let target_id: u64 = targets[start + offset];
+            let slot: u64 = lookup_id_slot(sorted_ids, body_count, target_id);
+            let next_sp: u64 = match slot < body_count {
+                false -> sp,
+                true ->
+                    match live_flags[slot] || sp == worklist.length {
+                        true -> sp,
+                        false -> {
+                            live_flags[slot] = true;
+                            worklist[sp] = slot;
+                            sp + 1u64
+                        }
+                    }
+            };
+            push_targets(targets, start, len, offset + 1u64, sorted_ids, body_count, live_flags, worklist, next_sp)
+        }
+    }
+}
+
+machine traverse_live(
+    bodies: @[SerialBodySlice],
+    calls_pool: @[u64],
+    rows_pool: @[SerialSyncRow],
+    catalog: @[u64],
+    sorted_ids: @[IdSlot],
+    live_flags: @mutable [bool],
+    worklist: @mutable [u64],
+    sp: u64,
+    expanded_catalog: bool,
+    visited_count: u64
+) -> u64
+    requires bodies.length <= sorted_ids.length
+    requires bodies.length <= live_flags.length
+    requires sp <= worklist.length
+    requires visited_count <= bodies.length
+    terminates by bodies.length - visited_count
+    reaches none
+{
+    match sp == 0u64 || visited_count == bodies.length {
+        true -> visited_count,
+        false -> {
+            let pop_idx: u64 = sp - 1u64;
+            let slot: u64 = worklist[pop_idx];
+            match slot >= bodies.length {
+                true -> visited_count,
+                false -> {
+                    let body: SerialBodySlice = bodies[slot];
+                    match body.calls_start <= calls_pool.length && body.rows_start <= rows_pool.length {
+                        false -> visited_count,
+                        true ->
+                            match body.calls_len <= calls_pool.length - body.calls_start && body.rows_len <= rows_pool.length - body.rows_start {
+                                false -> visited_count,
+                                true -> {
+                                    let should_expand: bool = !expanded_catalog && body_has_catalog_call(rows_pool, body.rows_start, body.rows_len, 0u64);
+                                    let after_catalog_sp: u64 = match should_expand {
+                                        true -> push_targets(catalog, 0u64, catalog.length, 0u64, sorted_ids, bodies.length, live_flags, worklist, pop_idx),
+                                        false -> pop_idx
+                                    };
+                                    let after_calls_sp: u64 = push_targets(
+                                        calls_pool,
+                                        body.calls_start,
+                                        body.calls_len,
+                                        0u64,
+                                        sorted_ids,
+                                        bodies.length,
+                                        live_flags,
+                                        worklist,
+                                        after_catalog_sp
+                                    );
+                                    traverse_live(
+                                        bodies,
+                                        calls_pool,
+                                        rows_pool,
+                                        catalog,
+                                        sorted_ids,
+                                        live_flags,
+                                        worklist,
+                                        after_calls_sp,
+                                        expanded_catalog || should_expand,
+                                        visited_count + 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_body_calls_closed(
+    calls_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    sorted_ids: @[IdSlot],
+    body_count: u64,
+    live_flags: @[bool],
+    caller_live: bool
+) -> bool
+    requires start <= calls_pool.length
+    requires len <= calls_pool.length - start
+    requires offset <= len
+    requires body_count <= sorted_ids.length
+    requires body_count <= live_flags.length
+    terminates by len - offset
+    reaches none
+{
+    match offset == len {
+        true -> true,
+        false -> {
+            let target_id: u64 = calls_pool[start + offset];
+            let callee: u64 = lookup_id_slot(sorted_ids, body_count, target_id);
+            match callee < body_count && (!caller_live || live_flags[callee]) {
+                false -> false,
+                true -> verify_body_calls_closed(calls_pool, start, len, offset + 1u64, sorted_ids, body_count, live_flags, caller_live)
+            }
+        }
+    }
+}
+
+data BodyRowsCheck [copy] {
+    ok: bool;
+    provider_edges: u64;
+    offending_tag: u8;
+    offending_fact: u8;
+}
+
+machine verify_body_rows(
+    rows_pool: @[SerialSyncRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    is_live: bool,
+    provider_edges: u64
+) -> BodyRowsCheck
+    requires start <= rows_pool.length
+    requires len <= rows_pool.length - start
+    requires offset <= len
+    terminates by len - offset
+    reaches none
+{
+    match offset == len {
+        true -> BodyRowsCheck {
+                ok: true,
+                provider_edges: provider_edges,
+                offending_tag: 0u8,
+                offending_fact: 0u8
+            },
+        false -> {
+            let row: SerialSyncRow = rows_pool[start + offset];
+            match !row_allowed(row.tag, row.fact, is_live) {
+                true -> BodyRowsCheck {
+                        ok: false,
+                        provider_edges: provider_edges,
+                        offending_tag: row.tag,
+                        offending_fact: row.fact
+                    },
+                false -> {
+                    let is_provider_edge: bool = row.tag == 38u8 && (row.fact == 2u8 || row.fact == 3u8);
+                    let next_edges: u64 = match is_provider_edge && provider_edges < 18446744073709551615u64 {
+                        true -> provider_edges + 1u64,
+                        false -> provider_edges
+                    };
+                    verify_body_rows(rows_pool, start, len, offset + 1u64, is_live, next_edges)
+                }
+            }
+        }
+    }
+}
+
+machine verify_catalog_closed(
+    catalog: @[u64],
+    offset: u64,
+    sorted_ids: @[IdSlot],
+    body_count: u64,
+    live_flags: @[bool],
+    catalog_required: bool
+) -> bool
+    requires offset <= catalog.length
+    requires body_count <= sorted_ids.length
+    requires body_count <= live_flags.length
+    terminates by catalog.length - offset
+    reaches none
+{
+    match offset == catalog.length {
+        true -> true,
+        false -> {
+            let target_id: u64 = catalog[offset];
+            let target_slot: u64 = lookup_id_slot(sorted_ids, body_count, target_id);
+            match target_slot < body_count && (!catalog_required || live_flags[target_slot]) {
+                false -> false,
+                true -> verify_catalog_closed(catalog, offset + 1u64, sorted_ids, body_count, live_flags, catalog_required)
+            }
+        }
+    }
+}
+
+machine verify_all_bodies(
+    bodies: @[SerialBodySlice],
+    calls_pool: @[u64],
+    rows_pool: @[SerialSyncRow],
+    catalog: @[u64],
+    sorted_ids: @[IdSlot],
+    live_flags: @[bool],
+    idx: u64,
+    catalog_present: bool,
+    catalog_required: bool,
+    live_count: u64
+) -> SerialProjectionOutcome
+    requires bodies.length <= sorted_ids.length
+    requires bodies.length <= live_flags.length
+    requires idx <= bodies.length
+    terminates by bodies.length - idx
+    reaches none
+{
+    match idx == bodies.length {
+        true ->
+            match catalog_present == (catalog.length == 0u64) {
+                true -> outcome_invalid(),
+                false ->
+                    match verify_catalog_closed(catalog, 0u64, sorted_ids, bodies.length, live_flags, catalog_required) {
+                        false -> outcome_invalid(),
+                        true -> outcome_ok(live_count)
+                    }
+            },
+        false -> {
+            let body: SerialBodySlice = bodies[idx];
+            let is_live: bool = live_flags[idx];
+            match body.calls_start <= calls_pool.length && body.rows_start <= rows_pool.length && body.rows_len > 0u64 {
+                false -> outcome_invalid(),
+                true ->
+                    match body.calls_len <= calls_pool.length - body.calls_start && body.rows_len <= rows_pool.length - body.rows_start {
+                        false -> outcome_invalid(),
+                        true -> {
+                            let has_cat: bool = body_has_catalog_call(rows_pool, body.rows_start, body.rows_len, 0u64);
+                            let next_present: bool = catalog_present || has_cat;
+                            let next_required: bool = catalog_required || (has_cat && is_live);
+                            let calls_ok: bool = verify_body_calls_closed(
+                                calls_pool,
+                                body.calls_start,
+                                body.calls_len,
+                                0u64,
+                                sorted_ids,
+                                bodies.length,
+                                live_flags,
+                                is_live
+                            );
+                            match !calls_ok {
+                                true -> outcome_invalid(),
+                                false -> {
+                                    let rows_check: BodyRowsCheck = verify_body_rows(rows_pool, body.rows_start, body.rows_len, 0u64, is_live, 0u64);
+                                    match rows_check.provider_edges > body.calls_len {
+                                        true -> outcome_invalid(),
+                                        false ->
+                                            match !rows_check.ok {
+                                                true -> outcome_unsupported(body.id, rows_check.offending_tag, rows_check.offending_fact),
+                                                false ->
+                                                    verify_all_bodies(
+                                                        bodies,
+                                                        calls_pool,
+                                                        rows_pool,
+                                                        catalog,
+                                                        sorted_ids,
+                                                        live_flags,
+                                                        idx + 1u64,
+                                                        next_present,
+                                                        next_required,
+                                                        live_count
+                                                    )
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `serial.rs::Projection::check`: builds a sorted flat ID index (never
+// indexing by untrusted sparse machine IDs), computes closed-set reachability
+// from `entry_id` with one-shot catalog expansion, and independently checks
+// closure, call-edge counts, row allowlist, and catalog presence.
+public machine admit_serial_projection(
+    entry_id: u64,
+    bodies: @[SerialBodySlice],
+    calls_pool: @[u64],
+    rows_pool: @[SerialSyncRow],
+    catalog: @[u64],
+    id_slots: @mutable [IdSlot],
+    live_flags: @mutable [bool],
+    worklist: @mutable [u64]
+) -> SerialProjectionOutcome
+    reaches none
+{
+    match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length || bodies.length > worklist.length {
+        true -> outcome_invalid(),
+        false ->
+            match !build_sorted_id_index(bodies, calls_pool.length, rows_pool.length, id_slots, live_flags, 0u64) {
+                true -> outcome_invalid(),
+                false -> {
+                    let entry_slot: u64 = lookup_id_slot(id_slots, bodies.length, entry_id);
+                    match entry_slot >= bodies.length {
+                        true -> outcome_invalid(),
+                        false -> {
+                            live_flags[entry_slot] = true;
+                            worklist[0u64] = entry_slot;
+                            let live_count: u64 = traverse_live(bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, worklist, 1u64, false, 0u64);
+                            match !live_flags[entry_slot] {
+                                true -> outcome_invalid(),
+                                false -> verify_all_bodies(bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, 0u64, false, false, live_count)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

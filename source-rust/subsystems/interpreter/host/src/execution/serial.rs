@@ -14,8 +14,19 @@ struct Body {
 }
 
 // A boundary call and a completion may have different resolutions. Keep
-// the installed origin and exact local target (zero for host or absent).
-type Bindings = std::collections::BTreeMap<(u64, bool), (u8, u64)>;
+// the installed origin and exact local target (zero for host or absent),
+// sorted by `(boundary_id, is_exit)` in a flat Vec without BTreeMap nodes.
+type Bindings = Vec<((u64, bool), (u8, u64))>;
+
+fn insert_binding(bindings: &mut Bindings, key: (u64, bool), value: (u8, u64)) -> bool {
+    match bindings.binary_search_by_key(&key, |(existing_key, _)| *existing_key) {
+        Ok(index) => bindings[index].1 == value,
+        Err(index) => {
+            bindings.insert(index, (key, value));
+            true
+        }
+    }
+}
 
 struct Projection {
     bindings: Bindings,
@@ -77,7 +88,7 @@ impl Projection {
                 }
                 if let Some(key) = row.boundary_slot() {
                     let value = (fact, provider.map_or(0, |machine| machine.get()));
-                    if bindings.insert(key, value).is_some_and(|old| old != value) {
+                    if !insert_binding(&mut bindings, key, value) {
                         complete = false;
                     }
                 }
@@ -153,13 +164,16 @@ impl Projection {
         // A substituted local callee could itself satisfy every row and
         // closure check. It must also implement this exact requirement in
         // the independently requested executable.
-        let offers: std::collections::BTreeSet<_> = module
+        let mut offers: Vec<_> = module
             .interfaces
             .provider_candidates
             .iter()
             .map(|row| (row.boundary.get(), row.candidate.get()))
             .collect();
-        let mut used = std::collections::BTreeSet::new();
+        offers.sort_unstable();
+        offers.dedup();
+        let mut used = vec![false; self.bindings.len()];
+        let mut used_count = 0usize;
         let mut exits = self.exits.iter();
         let mut expected = Vec::<Body>::new();
         let mut complete = true;
@@ -192,11 +206,17 @@ impl Projection {
                     Row::Other(_) => 255,
                     Row::BoundaryCall(boundary_id) | Row::ProcessExit(boundary_id) => {
                         let key = row.boundary_slot().expect("boundary row");
-                        let Some(&(fact, target)) = self.bindings.get(&key) else {
+                        let Ok(binding_index) = self
+                            .bindings
+                            .binary_search_by_key(&key, |(existing_key, _)| *existing_key)
+                        else {
                             complete = false;
                             return;
                         };
-                        used.insert(key);
+                        let (fact, target) = self.bindings[binding_index].1;
+                        if !std::mem::replace(&mut used[binding_index], true) {
+                            used_count += 1;
+                        }
                         if key.1 {
                             let Some(required) = row.exit_requirement(module) else {
                                 complete = false;
@@ -227,7 +247,7 @@ impl Projection {
                             complete = false;
                         }
                         if target != 0 {
-                            if !offers.contains(&(key.0, target)) {
+                            if offers.binary_search(&(key.0, target)).is_err() {
                                 complete = false;
                             }
                             body.calls.push(target);
@@ -252,7 +272,7 @@ impl Projection {
         complete
             && exits.next().is_none()
             && same_catalog
-            && used.len() == self.bindings.len()
+            && used_count == self.bindings.len()
             && self.bodies == expected
     }
 
@@ -368,7 +388,7 @@ impl Projection {
         }
         let mut bindings = String::new();
         let mut sep = " bindings=";
-        for (&(id, exit), &(fact, target)) in &self.bindings {
+        for &((id, exit), (fact, target)) in &self.bindings {
             write!(bindings, "{sep}{id}:{}:{fact}:{target}", u8::from(exit)).unwrap();
             sep = ",";
         }
@@ -497,9 +517,9 @@ mod tests {
         }
         let mut graph = sample();
         graph.exits.extend([(11, 11), (12, 11), (12, 11)]);
-        graph.bindings.insert((11, true), (3, 42));
-        graph.bindings.insert((12, true), (5, 0));
-        graph.bindings.insert((7, false), (6, 0));
+        assert!(insert_binding(&mut graph.bindings, (11, true), (3, 42)));
+        assert!(insert_binding(&mut graph.bindings, (12, true), (5, 0)));
+        assert!(insert_binding(&mut graph.bindings, (7, false), (6, 0)));
         assert!(
             graph
                 .report()
