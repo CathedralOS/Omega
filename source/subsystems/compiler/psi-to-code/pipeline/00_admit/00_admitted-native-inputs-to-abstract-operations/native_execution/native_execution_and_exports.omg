@@ -309,3 +309,504 @@ public machine select_data_only_library_anchor(
 ) -> u64 {
     select_data_only_library_anchor_checked(machines).machine_id
 }
+
+// Direct boundary execution kinds matching `direct_boundary_bindings::DirectBoundaryExecution`.
+public const DIRECT_EXEC_INTRINSIC: u64 = 1u64;
+public const DIRECT_EXEC_FOREIGN: u64 = 2u64;
+public const DIRECT_EXEC_CHECKED_MACHINE: u64 = 3u64;
+
+// Selected intrinsic provenance verdicts matching `provider_bindings.rs::selected_intrinsic_provenance`.
+public const PROVENANCE_ORIGINAL: u64 = 1u64;
+public const PROVENANCE_DIRECT_INTRINSIC: u64 = 2u64;
+public const PROVENANCE_DIRECT_NON_INTRINSIC: u64 = 3u64;
+public const PROVENANCE_REFUSE_LOST_INTRINSIC_CUSTODY: u64 = 10u64;
+public const PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN: u64 = 11u64;
+public const PROVENANCE_REFUSE_INVALID_EXECUTION_KIND: u64 = 12u64;
+
+// Native root and callable entry kinds matching `native_execution.rs`.
+public const NATIVE_ROOT_PROGRAM: u64 = 1u64;
+public const NATIVE_ROOT_COMPONENT: u64 = 2u64;
+public const NATIVE_ROOT_SHARED_LIBRARY: u64 = 3u64;
+
+public const CALLABLE_ENTRY_MACHINE: u64 = 1u64;
+public const CALLABLE_ENTRY_NON_MACHINE: u64 = 2u64;
+
+public const PROGRESS_SCOPE_INVALID: u64 = 0u64;
+public const PROGRESS_SCOPE_EXECUTABLE: u64 = 1u64;
+public const PROGRESS_SCOPE_OPEN_INTERFACE: u64 = 2u64;
+public const PROGRESS_SCOPE_SKIP_NON_MACHINE: u64 = 3u64;
+
+// Reachable boundary demand admission verdicts matching `provider_bindings.rs::bind`.
+public const DEMAND_ADMIT_OK: u64 = 1u64;
+public const DEMAND_REFUSE_MISSING_EXACT_IDENTITY: u64 = 10u64;
+public const DEMAND_REFUSE_DIRECT_FOREIGN_DIAGNOSTIC: u64 = 11u64;
+public const DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING: u64 = 12u64;
+public const DEMAND_REFUSE_INVALID_LEAF_EXECUTION: u64 = 13u64;
+
+public data SelectedPlanKey [copy] {
+    plan_name_hash: u64;
+    plan_content_digest: u64;
+    plan_schema_hash: u64;
+}
+
+public data OriginalPlanRow [copy] {
+    plan_name_hash: u64;
+    plan_content_digest: u64;
+    has_intrinsic_row_custody: bool;
+    intrinsic_row_index: u64;
+}
+
+public data DirectLeafRow [copy] {
+    plan_name_hash: u64;
+    plan_content_digest: u64;
+    execution_kind: u64;
+    satisfied_schema_hash: u64;
+    intrinsic_identity_hash: u64;
+}
+
+public data PlanProvenanceResult [copy] {
+    verdict: u64;
+    semantic_schema_hash: u64;
+    row_or_intrinsic_id: u64;
+}
+
+public data ProviderCandidateRow [copy] {
+    boundary_slot_id: u64;
+    candidate_id: u64;
+    in_reach: bool;
+}
+
+public data CandidateLookupResult [copy] {
+    found: bool;
+    candidate_id: u64;
+}
+
+public data ReachableBoundaryRow [copy] {
+    in_reach: bool;
+    has_exact_identity: bool;
+    identity_hash: u64;
+    selected_in_provider_plan: bool;
+}
+
+public data DirectBoundaryLeafCandidate [copy] {
+    requirement_identity_hash: u64;
+    execution_kind: u64;
+    foreign_binding_ok: bool;
+    foreign_slot: ExternalBindingSlot;
+}
+
+public data BoundaryDemandAdmission [copy] {
+    verdict: u64;
+    reachable_demand_count: u64;
+    direct_demand_count: u64;
+    matched_direct_leaf_count: u64;
+    new_external_binding_count: u64;
+}
+
+// Resolve intrinsic row provenance for a selected provider plan, checking original plans
+// before direct boundary leaves (`provider_bindings.rs::selected_intrinsic_provenance`).
+public machine resolve_selected_intrinsic_provenance(
+    selected: SelectedPlanKey,
+    original_plans: @[OriginalPlanRow],
+    direct_leaves: @[DirectLeafRow]
+) -> PlanProvenanceResult {
+    scan_originals(selected, original_plans, direct_leaves, 0u64)
+
+    machine scan_originals(
+        plan: SelectedPlanKey,
+        originals: @[OriginalPlanRow],
+        leaves: @[DirectLeafRow],
+        idx: u64
+    ) -> PlanProvenanceResult
+        requires idx <= originals.length
+        terminates by (originals.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx == originals.length {
+            true -> scan_leaves(plan, leaves, 0u64),
+            false -> {
+                let row: OriginalPlanRow = originals[idx];
+                let matches_plan: bool = row.plan_name_hash == plan.plan_name_hash && row.plan_content_digest == plan.plan_content_digest;
+                transition matches_plan {
+                    false -> scan_originals(plan, originals, leaves, idx + 1u64),
+                    true -> {
+                        transition row.has_intrinsic_row_custody {
+                            true ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_ORIGINAL,
+                                    semantic_schema_hash: plan.plan_schema_hash,
+                                    row_or_intrinsic_id: row.intrinsic_row_index
+                                },
+                            false ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_REFUSE_LOST_INTRINSIC_CUSTODY,
+                                    semantic_schema_hash: 0u64,
+                                    row_or_intrinsic_id: 0u64
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_leaves(
+        plan: SelectedPlanKey,
+        leaves: @[DirectLeafRow],
+        idx: u64
+    ) -> PlanProvenanceResult
+        requires idx <= leaves.length
+        terminates by (leaves.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx == leaves.length {
+            true -> PlanProvenanceResult {
+                    verdict: PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN,
+                    semantic_schema_hash: 0u64,
+                    row_or_intrinsic_id: 0u64
+                },
+            false -> {
+                let leaf: DirectLeafRow = leaves[idx];
+                let matches_plan: bool = leaf.plan_name_hash == plan.plan_name_hash && leaf.plan_content_digest == plan.plan_content_digest;
+                transition matches_plan {
+                    false -> scan_leaves(plan, leaves, idx + 1u64),
+                    true -> {
+                        match leaf.execution_kind {
+                            1u64 ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_DIRECT_INTRINSIC,
+                                    semantic_schema_hash: leaf.satisfied_schema_hash,
+                                    row_or_intrinsic_id: leaf.intrinsic_identity_hash
+                                },
+                            2u64 ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_DIRECT_NON_INTRINSIC,
+                                    semantic_schema_hash: leaf.satisfied_schema_hash,
+                                    row_or_intrinsic_id: 0u64
+                                },
+                            3u64 ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_DIRECT_NON_INTRINSIC,
+                                    semantic_schema_hash: leaf.satisfied_schema_hash,
+                                    row_or_intrinsic_id: 0u64
+                                },
+                            _ ->
+                                PlanProvenanceResult {
+                                    verdict: PROVENANCE_REFUSE_INVALID_EXECUTION_KIND,
+                                    semantic_schema_hash: 0u64,
+                                    row_or_intrinsic_id: 0u64
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Select the invocation progress scope for a native root (`native_execution.rs::prepare_program`).
+public machine progress_scope_for_root(
+    root_kind: u64
+) -> u64 {
+    match root_kind {
+        1u64 -> PROGRESS_SCOPE_EXECUTABLE,
+        2u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
+        3u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
+        _ -> PROGRESS_SCOPE_INVALID
+    }
+}
+
+// Select the invocation progress scope for an exported callable entry (`native_execution.rs::prepare_callable`).
+public machine progress_scope_for_callable(
+    callable_entry_kind: u64
+) -> u64 {
+    match callable_entry_kind {
+        1u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
+        2u64 -> PROGRESS_SCOPE_SKIP_NON_MACHINE,
+        _ -> PROGRESS_SCOPE_INVALID
+    }
+}
+
+// Look up the reachable provider candidate bound to a boundary slot (`native_execution.rs`).
+public machine lookup_reachable_provider_candidate(
+    boundary_slot_id: u64,
+    candidates: @[ProviderCandidateRow]
+) -> CandidateLookupResult {
+    scan_candidates(boundary_slot_id, candidates, 0u64)
+
+    machine scan_candidates(
+        slot_id: u64,
+        rows: @[ProviderCandidateRow],
+        idx: u64
+    ) -> CandidateLookupResult
+        requires idx <= rows.length
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx == rows.length {
+            true -> CandidateLookupResult { found: false, candidate_id: 0u64 },
+            false -> {
+                let row: ProviderCandidateRow = rows[idx];
+                transition row.in_reach && row.boundary_slot_id == slot_id {
+                    true -> CandidateLookupResult { found: true, candidate_id: row.candidate_id },
+                    false -> scan_candidates(slot_id, rows, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Validate reachable boundary exact identities, partition direct demands, and check
+// matching direct boundary leaves against both retained and newly added external bindings
+// (`provider_bindings.rs::bind`).
+public machine admit_reachable_boundary_demands(
+    boundaries: @[ReachableBoundaryRow],
+    direct_leaves: @[DirectBoundaryLeafCandidate],
+    existing_external_bindings: @[ExternalBindingSlot]
+) -> BoundaryDemandAdmission {
+    scan_boundaries(boundaries, direct_leaves, existing_external_bindings, 0u64, 0u64, 0u64)
+
+    machine boundary_needs_direct(
+        req_hash: u64,
+        rows: @[ReachableBoundaryRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx == rows.length {
+            true -> false,
+            false -> {
+                let row: ReachableBoundaryRow = rows[idx];
+                transition row.in_reach && !row.selected_in_provider_plan && row.identity_hash == req_hash {
+                    true -> true,
+                    false -> boundary_needs_direct(req_hash, rows, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine classify_against_prior_matched_leaves(
+        incoming: ExternalBindingSlot,
+        boundaries_ref: @[ReachableBoundaryRow],
+        leaves: @[DirectBoundaryLeafCandidate],
+        limit: u64,
+        idx: u64,
+        found_exact_match: bool
+    ) -> u64
+        requires limit <= leaves.length
+        requires idx <= limit
+        terminates by (limit - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < limit {
+            false -> {
+                transition found_exact_match {
+                    true -> EXTERNAL_MERGE_IDENTICAL_EXISTING,
+                    false -> EXTERNAL_MERGE_INSERT_NEW
+                }
+            },
+            true -> {
+                let prior_leaf: DirectBoundaryLeafCandidate = leaves[idx];
+                let prior_is_matched_foreign: bool = prior_leaf.execution_kind == DIRECT_EXEC_FOREIGN && boundary_needs_direct(
+                    prior_leaf.requirement_identity_hash,
+                    boundaries_ref,
+                    0u64
+                );
+                transition !prior_is_matched_foreign {
+                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
+                    false -> {
+                        let same_slot: bool = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
+                        transition !same_slot {
+                            true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
+                            false -> {
+                                let is_equal: bool = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
+                                transition is_equal {
+                                    false -> EXTERNAL_MERGE_REFUSE_COMPETING,
+                                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_boundaries(
+        rows: @[ReachableBoundaryRow],
+        leaves: @[DirectBoundaryLeafCandidate],
+        existing: @[ExternalBindingSlot],
+        idx: u64,
+        reachable_count: u64,
+        direct_count: u64
+    ) -> BoundaryDemandAdmission
+        requires idx <= rows.length
+        requires reachable_count <= idx
+        requires direct_count <= idx
+        requires direct_count <= reachable_count
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < rows.length {
+            false -> {
+                transition direct_count == 0u64 {
+                    true ->
+                        BoundaryDemandAdmission {
+                            verdict: DEMAND_ADMIT_OK,
+                            reachable_demand_count: reachable_count,
+                            direct_demand_count: 0u64,
+                            matched_direct_leaf_count: 0u64,
+                            new_external_binding_count: 0u64
+                        },
+                    false -> scan_direct_leaves(rows, leaves, existing, 0u64, reachable_count, direct_count, 0u64, 0u64)
+                }
+            },
+            true -> {
+                let row: ReachableBoundaryRow = rows[idx];
+                transition !row.in_reach {
+                    true -> scan_boundaries(rows, leaves, existing, idx + 1u64, reachable_count, direct_count),
+                    false -> {
+                        transition !row.has_exact_identity || row.identity_hash == 0u64 {
+                            true ->
+                                BoundaryDemandAdmission {
+                                    verdict: DEMAND_REFUSE_MISSING_EXACT_IDENTITY,
+                                    reachable_demand_count: reachable_count,
+                                    direct_demand_count: direct_count,
+                                    matched_direct_leaf_count: 0u64,
+                                    new_external_binding_count: 0u64
+                                },
+                            false -> {
+                                let next_direct: u64 = match row.selected_in_provider_plan {
+                                    true -> direct_count,
+                                    false -> direct_count + 1u64
+                                };
+                                scan_boundaries(rows, leaves, existing, idx + 1u64, reachable_count + 1u64, next_direct)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_direct_leaves(
+        rows: @[ReachableBoundaryRow],
+        leaves: @[DirectBoundaryLeafCandidate],
+        existing: @[ExternalBindingSlot],
+        idx: u64,
+        reachable_count: u64,
+        direct_count: u64,
+        matched_count: u64,
+        new_ext_count: u64
+    ) -> BoundaryDemandAdmission
+        requires idx <= leaves.length
+        requires matched_count <= idx
+        requires new_ext_count <= idx
+        requires new_ext_count <= matched_count
+        terminates by (leaves.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < leaves.length {
+            false ->
+                BoundaryDemandAdmission {
+                    verdict: DEMAND_ADMIT_OK,
+                    reachable_demand_count: reachable_count,
+                    direct_demand_count: direct_count,
+                    matched_direct_leaf_count: matched_count,
+                    new_external_binding_count: new_ext_count
+                },
+            true -> {
+                let leaf: DirectBoundaryLeafCandidate = leaves[idx];
+                let matched: bool = boundary_needs_direct(leaf.requirement_identity_hash, rows, 0u64);
+                transition !matched {
+                    true -> scan_direct_leaves(rows, leaves, existing, idx + 1u64, reachable_count, direct_count, matched_count, new_ext_count),
+                    false -> {
+                        let valid_exec: bool = leaf.execution_kind == DIRECT_EXEC_INTRINSIC || leaf.execution_kind == DIRECT_EXEC_FOREIGN || leaf.execution_kind == DIRECT_EXEC_CHECKED_MACHINE;
+                        transition !valid_exec {
+                            true ->
+                                BoundaryDemandAdmission {
+                                    verdict: DEMAND_REFUSE_INVALID_LEAF_EXECUTION,
+                                    reachable_demand_count: reachable_count,
+                                    direct_demand_count: direct_count,
+                                    matched_direct_leaf_count: matched_count,
+                                    new_external_binding_count: new_ext_count
+                                },
+                            false -> {
+                                transition leaf.execution_kind != DIRECT_EXEC_FOREIGN {
+                                    true ->
+                                        scan_direct_leaves(
+                                            rows,
+                                            leaves,
+                                            existing,
+                                            idx + 1u64,
+                                            reachable_count,
+                                            direct_count,
+                                            matched_count + 1u64,
+                                            new_ext_count
+                                        ),
+                                    false -> {
+                                        transition !leaf.foreign_binding_ok {
+                                            true ->
+                                                BoundaryDemandAdmission {
+                                                    verdict: DEMAND_REFUSE_DIRECT_FOREIGN_DIAGNOSTIC,
+                                                    reachable_demand_count: reachable_count,
+                                                    direct_demand_count: direct_count,
+                                                    matched_direct_leaf_count: matched_count,
+                                                    new_external_binding_count: new_ext_count
+                                                },
+                                            false -> {
+                                                let existing_merge: u64 = classify_direct_external_binding_merge(leaf.foreign_slot, existing);
+                                                transition existing_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
+                                                    true ->
+                                                        BoundaryDemandAdmission {
+                                                            verdict: DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING,
+                                                            reachable_demand_count: reachable_count,
+                                                            direct_demand_count: direct_count,
+                                                            matched_direct_leaf_count: matched_count,
+                                                            new_external_binding_count: new_ext_count
+                                                        },
+                                                    false -> {
+                                                        let prior_merge: u64 = classify_against_prior_matched_leaves(
+                                                            leaf.foreign_slot,
+                                                            rows,
+                                                            leaves,
+                                                            idx,
+                                                            0u64,
+                                                            false
+                                                        );
+                                                        transition prior_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
+                                                            true ->
+                                                                BoundaryDemandAdmission {
+                                                                    verdict: DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING,
+                                                                    reachable_demand_count: reachable_count,
+                                                                    direct_demand_count: direct_count,
+                                                                    matched_direct_leaf_count: matched_count,
+                                                                    new_external_binding_count: new_ext_count
+                                                                },
+                                                            false -> {
+                                                                let inserted_new: bool = existing_merge == EXTERNAL_MERGE_INSERT_NEW && prior_merge == EXTERNAL_MERGE_INSERT_NEW;
+                                                                let next_ext: u64 = match inserted_new {
+                                                                    true -> new_ext_count + 1u64,
+                                                                    false -> new_ext_count
+                                                                };
+                                                                scan_direct_leaves(
+                                                                    rows,
+                                                                    leaves,
+                                                                    existing,
+                                                                    idx + 1u64,
+                                                                    reachable_count,
+                                                                    direct_count,
+                                                                    matched_count + 1u64,
+                                                                    next_ext
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

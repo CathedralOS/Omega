@@ -182,3 +182,283 @@ machine test_data_only_library_anchor_selection()
     let z_unit_sel: |native_execution_and_exports|::DataOnlyAnchorSelection = |native_execution_and_exports|::select_data_only_library_anchor_checked(@zero_unit_list[..]);
     assert_true(z_unit_sel.found && z_unit_sel.machine_id == 0u64);
 }
+
+machine test_selected_intrinsic_provenance()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    let originals: [|native_execution_and_exports|::OriginalPlanRow; 2] = [
+        |native_execution_and_exports|::OriginalPlanRow {
+            plan_name_hash: 10u64,
+            plan_content_digest: 100u64,
+            has_intrinsic_row_custody: true,
+            intrinsic_row_index: 7u64
+        },
+        |native_execution_and_exports|::OriginalPlanRow {
+            plan_name_hash: 20u64,
+            plan_content_digest: 200u64,
+            has_intrinsic_row_custody: false,
+            intrinsic_row_index: 0u64
+        }
+    ];
+    let leaves: [|native_execution_and_exports|::DirectLeafRow; 4] = [
+        |native_execution_and_exports|::DirectLeafRow {
+            plan_name_hash: 10u64,
+            plan_content_digest: 100u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_INTRINSIC,
+            satisfied_schema_hash: 999u64,
+            intrinsic_identity_hash: 888u64
+        },
+        |native_execution_and_exports|::DirectLeafRow {
+            plan_name_hash: 30u64,
+            plan_content_digest: 300u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_INTRINSIC,
+            satisfied_schema_hash: 303u64,
+            intrinsic_identity_hash: 304u64
+        },
+        |native_execution_and_exports|::DirectLeafRow {
+            plan_name_hash: 40u64,
+            plan_content_digest: 400u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_CHECKED_MACHINE,
+            satisfied_schema_hash: 404u64,
+            intrinsic_identity_hash: 405u64
+        },
+        |native_execution_and_exports|::DirectLeafRow {
+            plan_name_hash: 50u64,
+            plan_content_digest: 500u64,
+            execution_kind: 99u64,
+            satisfied_schema_hash: 505u64,
+            intrinsic_identity_hash: 0u64
+        }
+    ];
+
+    // Original plan takes precedence over direct leaves and preserves plan schema hash.
+    let orig_res: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 10u64,
+            plan_content_digest: 100u64,
+            plan_schema_hash: 111u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(orig_res.verdict == |native_execution_and_exports|::PROVENANCE_ORIGINAL);
+    assert_true(orig_res.semantic_schema_hash == 111u64 && orig_res.row_or_intrinsic_id == 7u64);
+
+    // Original plan with missing intrinsic row custody refuses fail-closed.
+    let lost_res: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 20u64,
+            plan_content_digest: 200u64,
+            plan_schema_hash: 222u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(lost_res.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_LOST_INTRINSIC_CUSTODY);
+
+    // Direct intrinsic leaf carries satisfied_schema_hash and intrinsic_identity_hash.
+    let direct_int: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 30u64,
+            plan_content_digest: 300u64,
+            plan_schema_hash: 333u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(direct_int.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_INTRINSIC);
+    assert_true(direct_int.semantic_schema_hash == 303u64 && direct_int.row_or_intrinsic_id == 304u64);
+
+    // Direct checked-machine / foreign leaf resolves as non-intrinsic with satisfied schema.
+    let direct_non_int: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 40u64,
+            plan_content_digest: 400u64,
+            plan_schema_hash: 444u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(direct_non_int.verdict == |native_execution_and_exports|::PROVENANCE_DIRECT_NON_INTRINSIC);
+    assert_true(direct_non_int.semantic_schema_hash == 404u64 && direct_non_int.row_or_intrinsic_id == 0u64);
+
+    // Invalid execution kind and unowned plans fail closed.
+    let bad_exec: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 50u64,
+            plan_content_digest: 500u64,
+            plan_schema_hash: 555u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(bad_exec.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_INVALID_EXECUTION_KIND);
+
+    let unowned: |native_execution_and_exports|::PlanProvenanceResult = |native_execution_and_exports|::resolve_selected_intrinsic_provenance(
+        |native_execution_and_exports|::SelectedPlanKey {
+            plan_name_hash: 60u64,
+            plan_content_digest: 600u64,
+            plan_schema_hash: 666u64
+        },
+        @originals[..],
+        @leaves[..]
+    );
+    assert_true(unowned.verdict == |native_execution_and_exports|::PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN);
+}
+
+machine test_progress_scope_and_reachable_provider_candidates()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_PROGRAM) == |native_execution_and_exports|::PROGRESS_SCOPE_EXECUTABLE);
+    assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_COMPONENT) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
+    assert_true(|native_execution_and_exports|::progress_scope_for_root(|native_execution_and_exports|::NATIVE_ROOT_SHARED_LIBRARY) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
+    assert_true(|native_execution_and_exports|::progress_scope_for_root(99u64) == |native_execution_and_exports|::PROGRESS_SCOPE_INVALID);
+
+    assert_true(|native_execution_and_exports|::progress_scope_for_callable(|native_execution_and_exports|::CALLABLE_ENTRY_MACHINE) == |native_execution_and_exports|::PROGRESS_SCOPE_OPEN_INTERFACE);
+    assert_true(|native_execution_and_exports|::progress_scope_for_callable(|native_execution_and_exports|::CALLABLE_ENTRY_NON_MACHINE) == |native_execution_and_exports|::PROGRESS_SCOPE_SKIP_NON_MACHINE);
+    assert_true(|native_execution_and_exports|::progress_scope_for_callable(0u64) == |native_execution_and_exports|::PROGRESS_SCOPE_INVALID);
+
+    let candidates: [|native_execution_and_exports|::ProviderCandidateRow; 3] = [
+        |native_execution_and_exports|::ProviderCandidateRow {
+            boundary_slot_id: 1u64,
+            candidate_id: 101u64,
+            in_reach: false
+        },
+        |native_execution_and_exports|::ProviderCandidateRow { boundary_slot_id: 1u64, candidate_id: 0u64, in_reach: true },
+        |native_execution_and_exports|::ProviderCandidateRow {
+            boundary_slot_id: 2u64,
+            candidate_id: 202u64,
+            in_reach: false
+        }
+    ];
+    let hit_zero: |native_execution_and_exports|::CandidateLookupResult = |native_execution_and_exports|::lookup_reachable_provider_candidate(
+        1u64,
+        @candidates[..]
+    );
+    assert_true(hit_zero.found && hit_zero.candidate_id == 0u64);
+    let unreachable_miss: |native_execution_and_exports|::CandidateLookupResult = |native_execution_and_exports|::lookup_reachable_provider_candidate(
+        2u64,
+        @candidates[..]
+    );
+    assert_true(!unreachable_miss.found);
+}
+
+machine test_reachable_boundary_demand_admission()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    let slot_existing: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 200u64,
+        payload_digest_hash: 500u64
+    };
+    let slot_new: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 300u64,
+        payload_digest_hash: 600u64
+    };
+    let slot_new_competing: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 300u64,
+        payload_digest_hash: 601u64
+    };
+    let existing: [|native_execution_and_exports|::ExternalBindingSlot; 1] = [slot_existing];
+
+    // Unreachable boundary without exact identity is ignored; reachable boundaries partition selected vs direct.
+    let valid_boundaries: [|native_execution_and_exports|::ReachableBoundaryRow; 4] = [
+        |native_execution_and_exports|::ReachableBoundaryRow {
+            in_reach: false,
+            has_exact_identity: false,
+            identity_hash: 0u64,
+            selected_in_provider_plan: false
+        },
+        |native_execution_and_exports|::ReachableBoundaryRow {
+            in_reach: true,
+            has_exact_identity: true,
+            identity_hash: 100u64,
+            selected_in_provider_plan: true
+        },
+        |native_execution_and_exports|::ReachableBoundaryRow {
+            in_reach: true,
+            has_exact_identity: true,
+            identity_hash: 200u64,
+            selected_in_provider_plan: false
+        },
+        |native_execution_and_exports|::ReachableBoundaryRow {
+            in_reach: true,
+            has_exact_identity: true,
+            identity_hash: 300u64,
+            selected_in_provider_plan: false
+        }
+    ];
+    let ok_leaves: [|native_execution_and_exports|::DirectBoundaryLeafCandidate; 3] = [
+        |native_execution_and_exports|::DirectBoundaryLeafCandidate {
+            requirement_identity_hash: 200u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN,
+            foreign_binding_ok: true,
+            foreign_slot: slot_existing
+        },
+        |native_execution_and_exports|::DirectBoundaryLeafCandidate {
+            requirement_identity_hash: 300u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN,
+            foreign_binding_ok: true,
+            foreign_slot: slot_new
+        },
+        |native_execution_and_exports|::DirectBoundaryLeafCandidate {
+            requirement_identity_hash: 300u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN,
+            foreign_binding_ok: true,
+            foreign_slot: slot_new
+        }
+    ];
+    let admitted: |native_execution_and_exports|::BoundaryDemandAdmission = |native_execution_and_exports|::admit_reachable_boundary_demands(
+        @valid_boundaries[..],
+        @ok_leaves[..],
+        @existing[..]
+    );
+    assert_true(admitted.verdict == |native_execution_and_exports|::DEMAND_ADMIT_OK);
+    assert_true(admitted.reachable_demand_count == 3u64 && admitted.direct_demand_count == 2u64);
+    assert_true(admitted.matched_direct_leaf_count == 3u64 && admitted.new_external_binding_count == 1u64);
+
+    // Competing foreign bindings between two matched leaves in the same batch must refuse.
+    let competing_batch_leaves: [|native_execution_and_exports|::DirectBoundaryLeafCandidate; 2] = [
+        |native_execution_and_exports|::DirectBoundaryLeafCandidate {
+            requirement_identity_hash: 300u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN,
+            foreign_binding_ok: true,
+            foreign_slot: slot_new
+        },
+        |native_execution_and_exports|::DirectBoundaryLeafCandidate {
+            requirement_identity_hash: 300u64,
+            execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN,
+            foreign_binding_ok: true,
+            foreign_slot: slot_new_competing
+        }
+    ];
+    let batch_conflict: |native_execution_and_exports|::BoundaryDemandAdmission = |native_execution_and_exports|::admit_reachable_boundary_demands(
+        @valid_boundaries[..],
+        @competing_batch_leaves[..],
+        @existing[..]
+    );
+    assert_true(batch_conflict.verdict == |native_execution_and_exports|::DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING);
+
+    // Direct foreign leaf with diagnostic failure refuses fail-closed.
+    let bad_foreign_leaves: [|native_execution_and_exports|::DirectBoundaryLeafCandidate; 1] = [|native_execution_and_exports|::DirectBoundaryLeafCandidate { requirement_identity_hash: 300u64, execution_kind: |native_execution_and_exports|::DIRECT_EXEC_FOREIGN, foreign_binding_ok: false, foreign_slot: slot_new }];
+    let diag_refused: |native_execution_and_exports|::BoundaryDemandAdmission = |native_execution_and_exports|::admit_reachable_boundary_demands(
+        @valid_boundaries[..],
+        @bad_foreign_leaves[..],
+        @existing[..]
+    );
+    assert_true(diag_refused.verdict == |native_execution_and_exports|::DEMAND_REFUSE_DIRECT_FOREIGN_DIAGNOSTIC);
+
+    // Reachable boundary missing exact identity refuses fail-closed.
+    let missing_id_boundaries: [|native_execution_and_exports|::ReachableBoundaryRow; 1] = [|native_execution_and_exports|::ReachableBoundaryRow { in_reach: true, has_exact_identity: false, identity_hash: 0u64, selected_in_provider_plan: false }];
+    let missing_id_res: |native_execution_and_exports|::BoundaryDemandAdmission = |native_execution_and_exports|::admit_reachable_boundary_demands(
+        @missing_id_boundaries[..],
+        @ok_leaves[..],
+        @existing[..]
+    );
+    assert_true(missing_id_res.verdict == |native_execution_and_exports|::DEMAND_REFUSE_MISSING_EXACT_IDENTITY);
+}
