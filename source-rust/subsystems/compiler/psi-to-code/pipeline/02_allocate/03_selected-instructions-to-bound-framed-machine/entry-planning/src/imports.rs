@@ -153,22 +153,80 @@ pub fn plan_import_program(
     target: NativeTarget,
     imports: impl IntoIterator<Item = NormalizedImportLocator>,
 ) -> Result<PhysicalImportProgram, &'static str> {
+    const LINEAR_THRESHOLD: usize = 8;
+    const EMPTY_SLOT: u32 = u32::MAX;
+
+    #[inline]
+    fn digest_hash(digest: target::ImportLocatorIdentityDigest) -> usize {
+        let bytes = digest.as_bytes();
+        u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]) as usize
+    }
+
     let mut retained = Vec::<NormalizedImportLocator>::new();
-    let mut retained_indices_by_digest = Vec::<(target::ImportLocatorIdentityDigest, usize)>::new();
+    let mut retained_digests = Vec::<target::ImportLocatorIdentityDigest>::new();
+    let mut buckets = Vec::<u32>::new();
+
     for import in imports {
         if import.target().native_target() != target {
             return Err("physical import locator belongs to another target");
         }
-        let digest = import.identity_digest();
-        let first = retained_indices_by_digest.partition_point(|&(existing, _)| existing < digest);
-        let duplicate = retained_indices_by_digest[first..]
-            .iter()
-            .take_while(|&&(existing, _)| existing == digest)
-            .any(|&(_, retained_index)| retained[retained_index] == import);
-        if !duplicate {
-            let retained_index = retained.len();
+        if buckets.is_empty() {
+            if retained.iter().any(|existing| existing == &import) {
+                continue;
+            }
             retained.push(import);
-            retained_indices_by_digest.insert(first, (digest, retained_index));
+            if retained.len() > LINEAR_THRESHOLD {
+                retained_digests.reserve(retained.len());
+                for existing in &retained {
+                    retained_digests.push(existing.identity_digest());
+                }
+                let cap = 32usize;
+                buckets.resize(cap, EMPTY_SLOT);
+                let mask = cap - 1;
+                for (index, &digest) in retained_digests.iter().enumerate() {
+                    let mut slot = digest_hash(digest) & mask;
+                    while buckets[slot] != EMPTY_SLOT {
+                        slot = (slot + 1) & mask;
+                    }
+                    buckets[slot] = index as u32;
+                }
+            }
+            continue;
+        }
+
+        let digest = import.identity_digest();
+        let mask = buckets.len() - 1;
+        let mut slot = digest_hash(digest) & mask;
+        loop {
+            let candidate = buckets[slot];
+            if candidate == EMPTY_SLOT {
+                let retained_index = retained.len();
+                retained.push(import);
+                retained_digests.push(digest);
+                if retained.len() * 10 > buckets.len() * 7 {
+                    let new_cap = buckets.len() * 2;
+                    let mut new_buckets = vec![EMPTY_SLOT; new_cap];
+                    let new_mask = new_cap - 1;
+                    for (index, &existing_digest) in retained_digests.iter().enumerate() {
+                        let mut new_slot = digest_hash(existing_digest) & new_mask;
+                        while new_buckets[new_slot] != EMPTY_SLOT {
+                            new_slot = (new_slot + 1) & new_mask;
+                        }
+                        new_buckets[new_slot] = index as u32;
+                    }
+                    buckets = new_buckets;
+                } else {
+                    buckets[slot] = retained_index as u32;
+                }
+                break;
+            }
+            let idx = candidate as usize;
+            if retained_digests[idx] == digest && retained[idx] == import {
+                break;
+            }
+            slot = (slot + 1) & mask;
         }
     }
     let recipe = if retained.is_empty() {

@@ -6,37 +6,179 @@ use {entry_planning_hosted}/hosted_entry.omg as entry_plan_04;
 use {stage03_installation_binding}/installation_binding.omg as entry_plan_05;
 use {entry_planning_native_entry_bridge}/protocol.omg as entry_plan_06;
 use {stage03_physical_entry}/physical_entry_plan.omg as entry_plan_07;
+use {stage03_physical_entry}/physical_stack_switch.omg as entry_plan_07_sw;
 
 public const ENTRY_PLAN_ENVELOPE_OK: u64 = 0u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_DISABLED: u64 = 1u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_BODY_CPU: u64 = 2u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_BRIDGES: u64 = 3u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_DISPATCH: u64 = 4u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_FIXED_ACT: u64 = 5u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_HOSTED: u64 = 6u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_INSTALL_BIND: u64 = 7u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_ENTRY_BRIDGE: u64 = 8u64;
+public const ENTRY_PLAN_ENVELOPE_ERR_PHYSICAL_ENTRY: u64 = 9u64;
 
 public data EntryPlanningEnvelopeResult [copy] {
     status: u64;
     checked_subpackages: u64;
 }
 
-machine touch_u64(
-    value: u64
-) -> u64 {
-    value
+public data EntryPlanningClosureInput [copy] {
+    state_read_mask: u64;
+    state_write_mask: u64;
+    bridge_align: u16;
+    known_stack_bytes: u64;
+    adapter_bytes: u64;
+    supply_bytes: u64;
+    headroom_bytes: u64;
+    fixed_base: u64;
+    fixed_delta: u64;
+    hosted_reg_id: u64;
+    install_align: u64;
+    bridge_reg_id: u64;
+    arrival_admits_incoming: bool;
+}
+
+public machine default_valid_entry_planning_input(
+) -> EntryPlanningClosureInput {
+    EntryPlanningClosureInput {
+        state_read_mask: 1u64,
+        state_write_mask: 2u64,
+        bridge_align: 8u16,
+        known_stack_bytes: 128u64,
+        adapter_bytes: 64u64,
+        supply_bytes: 512u64,
+        headroom_bytes: 64u64,
+        fixed_base: 1024u64,
+        fixed_delta: 64u64,
+        hosted_reg_id: 0u64,
+        install_align: 16u64,
+        bridge_reg_id: 1u64,
+        arrival_admits_incoming: true
+    }
+}
+
+machine verify_physical_entry_contract(
+    arrival_admits_incoming: bool
+) -> bool {
+    let contract: |entry_plan_07|::PhysicalEntryContract = |entry_plan_07|::PhysicalEntryContract {
+        object_format: |entry_plan_07|::FORMAT_COFF,
+        arch: |entry_plan_07_sw|::ARCH_X86_64,
+        target_profile: |entry_plan_07|::PROFILE_UEFI_X64,
+        program_profile: |entry_plan_07|::PROFILE_UEFI_X64,
+        psi_id: 1u64,
+        selection_psi: 1u64,
+        demand_psi: 1u64,
+        adapter_id: 10u64,
+        selection_adapter: 10u64,
+        demand_entry: 10u64,
+        semantic_entry: 20u64,
+        contract_stack_alignment: 16u64,
+        guaranteed_available_bytes: 4096u64,
+        admission_reserve_bytes: 64u64,
+        arrival_admits_incoming: arrival_admits_incoming,
+        has_finite_ceiling: true,
+        demand_ceiling_bytes: 256u64,
+        bridge_frame_bytes: 32u64,
+        bridge_call_bias: 8u64,
+        switch_overhead_bytes: 16u64
+    };
+    let incoming: |entry_plan_07_sw|::PhysicalIncomingStackRequirement = |entry_plan_07_sw|::PhysicalIncomingStackRequirement {
+        bytes_below_entry_rsp: 64u64,
+        readable_bytes_from_entry_rsp: 0u64,
+        caller_alignment: 16u64,
+        caller_rsp_bias: 8u64
+    };
+    let empty_reqs: [|entry_plan_07|::StackRequirementRow; 0] = [];
+    let empty_privs: [|entry_plan_07|::PrivateInterruptEntry; 0] = [];
+    mutable out_scopes: [|entry_plan_07|::ScopeKey; 1] = zero_value::<[|entry_plan_07|::ScopeKey; 1]>();
+    let plan: |entry_plan_07|::PhysicalEntryPlanResult = |entry_plan_07|::plan_physical_entry(
+        contract,
+        incoming,
+        @empty_reqs[..],
+        @empty_privs[..],
+        @mutable out_scopes[..]
+    );
+    plan.status == |entry_plan_07|::PLAN_OK
+}
+
+public machine admit_entry_planning_closure(
+    input: EntryPlanningClosureInput
+) -> EntryPlanningEnvelopeResult {
+    // 1. entry_planning_body_cpu
+    let eff: |entry_plan_00|::StateEffectsMask = |entry_plan_00|::add_state_footprint(
+        |entry_plan_00|::empty_effects(),
+        input.state_read_mask,
+        input.state_write_mask
+    );
+    let cpu_ok: bool = eff.state_reads != 0u64 || eff.state_writes != 0u64;
+    // 2. entry_planning_bridges
+    let bridges_ok: bool = |entry_plan_01|::is_pow2_u16(input.bridge_align);
+    // 3. entry_planning_entry_dispatch
+    let dispatch_ok: bool = |entry_plan_02|::check_loader_stack_supply(
+        input.known_stack_bytes,
+        input.adapter_bytes,
+        true,
+        input.supply_bytes,
+        input.headroom_bytes
+    );
+    // 4. entry_planning_fixed_activation
+    let fixed_ok: bool = |entry_plan_03|::checked_add_u64(input.fixed_base, input.fixed_delta).ok;
+    // 5. entry_planning_hosted
+    let hosted_ok: bool = |entry_plan_04|::reg_bit(input.hosted_reg_id) != 0u64;
+    // 6. stage03_installation_binding
+    let install_ok: bool = |entry_plan_05|::is_power_of_two(input.install_align);
+    // 7. entry_planning_native_entry_bridge
+    let bridge_reg_ok: bool = |entry_plan_06|::reg_bit(input.bridge_reg_id) != 0u64;
+    // 8. stage03_physical_entry
+    let physical_ok: bool = verify_physical_entry_contract(input.arrival_admits_incoming);
+
+    transition {
+        !cpu_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_BODY_CPU,
+                checked_subpackages: 1u64
+            },
+        !bridges_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_BRIDGES,
+                checked_subpackages: 2u64
+            },
+        !dispatch_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_DISPATCH,
+                checked_subpackages: 3u64
+            },
+        !fixed_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_FIXED_ACT,
+                checked_subpackages: 4u64
+            },
+        !hosted_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_HOSTED,
+                checked_subpackages: 5u64
+            },
+        !install_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_INSTALL_BIND,
+                checked_subpackages: 6u64
+            },
+        !bridge_reg_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_ENTRY_BRIDGE,
+                checked_subpackages: 7u64
+            },
+        !physical_ok -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_PHYSICAL_ENTRY,
+                checked_subpackages: 8u64
+            },
+        _ -> EntryPlanningEnvelopeResult { status: ENTRY_PLAN_ENVELOPE_OK, checked_subpackages: 8u64 }
+    }
 }
 
 public machine validate_entry_planning_envelope(
     enabled: bool
 ) -> EntryPlanningEnvelopeResult {
     transition !enabled {
-        true -> {
-            EntryPlanningEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
-        },
-        false -> {
-            _ = touch_u64(|entry_plan_00|::ARCH_X86_64);
-            _ = touch_u64(|entry_plan_01|::BR_ARCH_X86_64);
-            _ = touch_u64(|entry_plan_02|::MODE_OWNED_STACK);
-            _ = touch_u64(|entry_plan_03|::WORD_BYTES);
-            _ = touch_u64(|entry_plan_04|::STATUS_OK);
-            _ = touch_u64(|entry_plan_05|::BIND_OK);
-            _ = touch_u64(|entry_plan_06|::NEB_OK);
-            _ = touch_u64(|entry_plan_07|::PLAN_OK);
-            EntryPlanningEnvelopeResult { status: ENTRY_PLAN_ENVELOPE_OK, checked_subpackages: 8u64 }
-        }
+        true -> EntryPlanningEnvelopeResult {
+                status: ENTRY_PLAN_ENVELOPE_ERR_DISABLED,
+                checked_subpackages: 0u64
+            },
+        false -> admit_entry_planning_closure(default_valid_entry_planning_input())
     }
 }
