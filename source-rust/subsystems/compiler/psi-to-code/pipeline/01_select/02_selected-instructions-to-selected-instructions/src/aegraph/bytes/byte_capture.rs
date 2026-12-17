@@ -188,7 +188,7 @@ impl Capture {
             }
             for (position, (name, bytes, node_id, node)) in alternatives.into_iter().enumerate() {
                 if let ENode::External(source) | ENode::ExternalVec(source) = node {
-                    let Some(last) = scratch.orig_last_ext_use[source.0 as usize] else {
+                    let Some(last) = scratch.orig_last_ext_use_at(source.0 as usize) else {
                         return;
                     };
                     let cutoff = scratch
