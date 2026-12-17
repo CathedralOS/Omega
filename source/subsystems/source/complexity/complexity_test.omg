@@ -2,6 +2,7 @@ use work_algebra.omg as wa;
 use lengths_and_summaries.omg as ls;
 use inputs_and_estimate.omg as ie;
 use paths.omg;
+use report.omg;
 
 public trait SourceComplexityTests {
     machine run()
@@ -1071,4 +1072,436 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         config,
         |wa|::FuelState { remaining: 1u64 }
     ).status == |wa|::STATUS_LIMIT);
+}
+
+machine bytes_equal_test(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
+        true -> false,
+        false -> bytes_equal_test_loop(left, right, 0u64)
+    }
+}
+
+machine bytes_equal_test_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index == left.length {
+        true -> true,
+        false -> {
+            transition left[byte_index] != right[byte_index] {
+                true -> false,
+                false -> bytes_equal_test_loop(left, right, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_report_helper_selection_cycles_partial_helpers_and_rendering()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    // 1. Helper selection: exact qualified path, short suffix after `::`,
+    //    not-found negative twin, and ambiguous short-name negative twin.
+    let names: @[u8] = "pkg::alpha::workpkg::beta::workpkg::gamma::unique";
+    let machine_ids: [u64; 3] = [10u64, 20u64, 30u64];
+    let name_starts: [u64; 3] = [0u64, 16u64, 31u64];
+    let name_lengths: [u64; 3] = [16u64, 15u64, 18u64];
+
+    let exact_sel: |report|::HelperSelection = |report|::select_helper_machine(
+        names,
+        @machine_ids[..],
+        @name_starts[..],
+        @name_lengths[..],
+        3u64,
+        "pkg::beta::work"
+    );
+    require_true(exact_sel.status == |report|::HELPER_SELECT_OK && exact_sel.machine_index == 1u64 && exact_sel.machine_id == 20u64);
+
+    let short_sel: |report|::HelperSelection = |report|::select_helper_machine(names, @machine_ids[..], @name_starts[..], @name_lengths[..], 3u64, "unique");
+    require_true(short_sel.status == |report|::HELPER_SELECT_OK && short_sel.machine_index == 2u64 && short_sel.machine_id == 30u64);
+
+    let missing_sel: |report|::HelperSelection = |report|::select_helper_machine(
+        names,
+        @machine_ids[..],
+        @name_starts[..],
+        @name_lengths[..],
+        3u64,
+        "nonexistent"
+    );
+    require_true(missing_sel.status == |report|::HELPER_SELECT_NOT_FOUND);
+
+    let ambig_sel: |report|::HelperSelection = |report|::select_helper_machine(names, @machine_ids[..], @name_starts[..], @name_lengths[..], 3u64, "work");
+    require_true(ambig_sel.status == |report|::HELPER_SELECT_AMBIGUOUS);
+
+    // 2. Single-cycle SCC detection vs multi-cycle fail-closed rejection.
+    // Graph A (single cycle): b0 -> b1 -> b2 -> b1, b1 -> b3 (return).
+    // Expected cycle blocks: b1 (101), b2 (102).
+    let edge_0_1: |paths|::PathEdge = |paths|::PathEdge { edge_id: 1u64, target_block_id: 101u64, .. };
+    let edge_1_2: |paths|::PathEdge = |paths|::PathEdge { edge_id: 2u64, target_block_id: 102u64, .. };
+    let edge_1_3: |paths|::PathEdge = |paths|::PathEdge { edge_id: 3u64, target_block_id: 103u64, .. };
+    let edge_2_1: |paths|::PathEdge = |paths|::PathEdge { edge_id: 4u64, target_block_id: 101u64, .. };
+    let single_edges: [|paths|::PathEdge; 4] = [edge_0_1, edge_1_2, edge_1_3, edge_2_1];
+    let single_blocks: [|paths|::PathBlock; 4] = [
+        |paths|::PathBlock {
+            block_id: 100u64,
+            terminator_kind: |paths|::TERM_JUMP,
+            edges_start: 0u64,
+            edges_count: 1u64,
+            ..
+        },
+        |paths|::PathBlock {
+            block_id: 101u64,
+            terminator_kind: |paths|::TERM_CONDITIONAL,
+            edges_start: 1u64,
+            edges_count: 2u64,
+            ..
+        },
+        |paths|::PathBlock {
+            block_id: 102u64,
+            terminator_kind: |paths|::TERM_JUMP,
+            edges_start: 3u64,
+            edges_count: 1u64,
+            ..
+        },
+        |paths|::PathBlock { block_id: 103u64, terminator_kind: |paths|::TERM_RETURN, .. }
+    ];
+    mutable detected_cycles: [u64; 16];
+    let single_detect: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
+        @single_blocks[..],
+        0u64,
+        4u64,
+        @single_edges[..],
+        @mutable detected_cycles[..],
+        0u64
+    );
+    require_true(single_detect.status == |report|::CYCLE_OK && single_detect.cycle_count == 2u64 && detected_cycles[0u64] == 101u64 && detected_cycles[1u64] == 102u64);
+
+    // Graph B (negative twin — two disjoint self-loops: b0 -> b0, b0 -> b1, b1 -> b1).
+    let multi_edges: [|paths|::PathEdge; 3] = [
+        |paths|::PathEdge { edge_id: 10u64, target_block_id: 200u64, .. },
+        |paths|::PathEdge { edge_id: 11u64, target_block_id: 201u64, .. },
+        |paths|::PathEdge { edge_id: 12u64, target_block_id: 201u64, .. }
+    ];
+    let multi_blocks: [|paths|::PathBlock; 2] = [
+        |paths|::PathBlock {
+            block_id: 200u64,
+            terminator_kind: |paths|::TERM_CONDITIONAL,
+            edges_start: 0u64,
+            edges_count: 2u64,
+            ..
+        },
+        |paths|::PathBlock {
+            block_id: 201u64,
+            terminator_kind: |paths|::TERM_JUMP,
+            edges_start: 2u64,
+            edges_count: 1u64,
+            ..
+        }
+    ];
+    let multi_detect: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
+        @multi_blocks[..],
+        0u64,
+        2u64,
+        @multi_edges[..],
+        @mutable detected_cycles[..],
+        0u64
+    );
+    require_true(multi_detect.status == |report|::CYCLE_MULTIPLE_CYCLES);
+
+    // 3. Full entry analysis, budget rendering, review comparison, no-entry twin,
+    //    and failed-entry partial-helper fuel-splitting fallback.
+    // Machine 10 (`app::main`, index 0): 1 op (work 4) + return (work 1) = 5 units.
+    // Machine 20 (`app::helper`, index 1): 1 op (work 2) + return (work 1) = 3 units.
+    // Machine 30 (`app::blocking`, index 2): 1 blocking boundary call -> STATUS_EXTERNAL.
+    let report_names: @[u8] = "app::mainapp::helperapp::blocking";
+    let report_starts: [u64; 3] = [0u64, 9u64, 20u64];
+    let report_lens: [u64; 3] = [9u64, 11u64, 13u64];
+
+    let empty_block_op: |ie|::BlockOp = |ie|::BlockOp { .. };
+    let ops: [|paths|::PathOperation; 3] = [
+        |paths|::PathOperation {
+            block_op: empty_block_op,
+            work_units: 4u64,
+            call_kind: |paths|::CALL_NONE,
+            ..
+        },
+        |paths|::PathOperation {
+            block_op: empty_block_op,
+            work_units: 2u64,
+            call_kind: |paths|::CALL_NONE,
+            ..
+        },
+        |paths|::PathOperation {
+            block_op: empty_block_op,
+            work_units: 1u64,
+            call_kind: |paths|::CALL_BOUNDARY_BLOCKING,
+            ..
+        }
+    ];
+    let blocks: [|paths|::PathBlock; 3] = [
+        |paths|::PathBlock {
+            block_id: 1u64,
+            ops_start: 0u64,
+            ops_count: 1u64,
+            terminator_kind: |paths|::TERM_RETURN,
+            terminator_work_units: 1u64,
+            ..
+        },
+        |paths|::PathBlock {
+            block_id: 2u64,
+            ops_start: 1u64,
+            ops_count: 1u64,
+            terminator_kind: |paths|::TERM_RETURN,
+            terminator_work_units: 1u64,
+            ..
+        },
+        |paths|::PathBlock {
+            block_id: 3u64,
+            ops_start: 2u64,
+            ops_count: 1u64,
+            terminator_kind: |paths|::TERM_RETURN,
+            terminator_work_units: 1u64,
+            ..
+        }
+    ];
+    let machines: [|paths|::PathMachine; 3] = [
+        |paths|::PathMachine {
+            machine_id: 10u64,
+            entry_block_id: 1u64,
+            blocks_start: 0u64,
+            blocks_count: 1u64,
+            ..
+        },
+        |paths|::PathMachine {
+            machine_id: 20u64,
+            entry_block_id: 2u64,
+            blocks_start: 1u64,
+            blocks_count: 1u64,
+            ..
+        },
+        |paths|::PathMachine {
+            machine_id: 30u64,
+            entry_block_id: 3u64,
+            blocks_start: 2u64,
+            blocks_count: 1u64,
+            ..
+        }
+    ];
+    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { .. }];
+    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { .. }];
+    let empty_edges: [|paths|::PathEdge; 1] = [|paths|::PathEdge { .. }];
+    let empty_scalars: [u64; 1] = [0u64];
+    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { .. }];
+    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { .. }];
+    let empty_cycles: [u64; 1] = [0u64];
+    let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 8u64, max_steps: 200u64 };
+    mutable summary_table: [|ls|::SummaryRecord; 16];
+    mutable partial_helpers: [|report|::PartialHelperEntry; 8];
+
+    // Positive: numeric report with covered budget (ceiling 5 <= budget 10).
+    let main_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+        @machines[..],
+        3u64,
+        @blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        0u64,
+        10u64,
+        true,
+        10u64,
+        true,
+        1000u64,
+        config,
+        @mutable summary_table[..],
+        @mutable partial_helpers[..]
+    );
+    require_true(main_report.status == |wa|::STATUS_OK && main_report.conclusion.kind == |wa|::CONCLUSION_NUMERIC && main_report.conclusion.maximum == 5u64
+        && main_report.steps_used > 0u64 && main_report.step_limit == 1000u64);
+
+    mutable text_buf: [u8; 2048];
+    let rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+        @main_report,
+        report_names,
+        @report_starts[..],
+        @report_lens[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    require_true(rendered.ok && rendered.written_length > 0u64);
+    let expected_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 10 units \xC2\xB7 covered by ceiling\n";
+    require_true(rendered.written_length >= expected_prefix.length && bytes_equal_test(@text_buf[0u64..expected_prefix.length], expected_prefix));
+
+    // Review comparison: same report -> unchanged; cheaper helper (3 vs 5) -> decreased;
+    // more expensive (5 vs 3) -> increased.
+    let helper_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+        @machines[..],
+        3u64,
+        @blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        1u64,
+        20u64,
+        false,
+        0u64,
+        true,
+        1000u64,
+        config,
+        @mutable summary_table[..],
+        @mutable partial_helpers[..]
+    );
+    require_true(|report|::review_complexity_reports(@main_report, @main_report) == |wa|::REVIEW_UNCHANGED);
+    require_true(|report|::review_complexity_reports(@helper_report, @main_report) == |wa|::REVIEW_CEILING_DECREASED);
+    require_true(|report|::review_complexity_reports(@main_report, @helper_report) == |wa|::REVIEW_CEILING_INCREASED);
+
+    let unchanged_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_UNCHANGED, @mutable text_buf[..]);
+    require_true(unchanged_line.ok && bytes_equal_test(@text_buf[0u64..unchanged_line.written_length], "Unchanged advisory evidence\n"));
+    let increased_line: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_CEILING_INCREASED, @mutable text_buf[..]);
+    require_true(increased_line.ok && bytes_equal_test(@text_buf[0u64..increased_line.written_length], "Review required \xC2\xB7 work ceiling increased\n"));
+
+    // No-entry report twin.
+    let no_entry_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+        @machines[..],
+        3u64,
+        @blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        false,
+        0u64,
+        0u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        config,
+        @mutable summary_table[..],
+        @mutable partial_helpers[..]
+    );
+    let no_entry_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+        @no_entry_report,
+        report_names,
+        @report_starts[..],
+        @report_lens[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    let expected_no_entry: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nUnknown: no executable entry. Select --machine.\n";
+    require_true(no_entry_rendered.ok && bytes_equal_test(@text_buf[0u64..no_entry_rendered.written_length], expected_no_entry));
+    require_true(|report|::review_complexity_reports(@no_entry_report, @main_report) == |wa|::REVIEW_INCOMPLETE);
+
+    // Failed entry (blocking boundary call on machine 30) triggers partial-helper
+    // fallback over machines 10 (5 units) and 20 (3 units) with fair fuel splitting.
+    let failed_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+        @machines[..],
+        3u64,
+        @blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        true,
+        2u64,
+        30u64,
+        false,
+        0u64,
+        true,
+        500u64,
+        config,
+        @mutable summary_table[..],
+        @mutable partial_helpers[..]
+    );
+    require_true(failed_report.status == |wa|::STATUS_EXTERNAL && failed_report.conclusion.kind == |wa|::CONCLUSION_INCOMPLETE && failed_report.partial_helper_count == 2u64
+        && !failed_report.partial_helpers_truncated && partial_helpers[0u64].machine_id == 10u64 && partial_helpers[0u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
+        && partial_helpers[0u64].bound.maximum == 5u64 && partial_helpers[1u64].machine_id == 20u64 && partial_helpers[1u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
+        && partial_helpers[1u64].bound.maximum == 3u64);
+    let failed_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+        @failed_report,
+        report_names,
+        @report_starts[..],
+        @report_lens[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    let expected_failed_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] \xE2\x89\xA4 5 units\n  app::helper[m20] \xE2\x89\xA4 3 units\n";
+    require_true(failed_rendered.ok && failed_rendered.written_length >= expected_failed_prefix.length && bytes_equal_test(
+        @text_buf[0u64..expected_failed_prefix.length],
+        expected_failed_prefix
+    ));
+
+    // Budget above ceiling (ceiling 5 > budget 2) renders "ceiling above budget, overrun not established".
+    mutable over_budget_report: |report|::ComplexityReport = main_report;
+    over_budget_report.budget = 2u64;
+    let over_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+        @over_budget_report,
+        report_names,
+        @report_starts[..],
+        @report_lens[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    let expected_over: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 2 units \xC2\xB7 ceiling above budget, overrun not established\n";
+    require_true(over_rendered.ok && over_rendered.written_length >= expected_over.length && bytes_equal_test(
+        @text_buf[0u64..expected_over.length],
+        expected_over
+    ));
+
+    // Symbolic + failed partial helper rendering arms.
+    partial_helpers[0u64] = |report|::PartialHelperEntry {
+        machine_index: 0u64,
+        machine_id: 10u64,
+        outcome_kind: |report|::PARTIAL_OUTCOME_SYMBOLIC,
+        failure_status: |wa|::STATUS_OK,
+        bound: |wa|::bound_input(1u64, 99u64, false, 0u64)
+    };
+    partial_helpers[1u64] = |report|::PartialHelperEntry {
+        machine_index: 1u64,
+        machine_id: 20u64,
+        outcome_kind: |report|::PARTIAL_OUTCOME_FAILED,
+        failure_status: |wa|::STATUS_LIMIT,
+        bound: |wa|::bound_units(0u64)
+    };
+    let mixed_partials_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+        @failed_report,
+        report_names,
+        @report_starts[..],
+        @report_lens[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    let expected_mixed_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::blocking[m30]\nNo finite response guarantee: possible wait. Logical work unknown without a completion summary at app::blocking[m30]\nPartial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n  app::main[m10] symbolic \xE2\x89\xA4 symbolic units (missing input bound)\n  app::helper[m20] \xC2\xB7 Unknown: analysis limit exhausted\n";
+    require_true(mixed_partials_rendered.ok && mixed_partials_rendered.written_length >= expected_mixed_prefix.length && bytes_equal_test(
+        @text_buf[0u64..expected_mixed_prefix.length],
+        expected_mixed_prefix
+    ));
 }
