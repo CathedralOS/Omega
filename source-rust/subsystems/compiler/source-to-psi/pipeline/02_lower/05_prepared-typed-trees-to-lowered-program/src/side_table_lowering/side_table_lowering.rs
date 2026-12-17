@@ -199,6 +199,8 @@ fn populate_side_table_proof_scope(
     let mut declarations: Vec<(MachineId, ProofDeclarationId)> =
         Vec::with_capacity(elaboration.module.machines.len());
 
+    // Emit each header with its declaration so the wire order follows
+    // declaration IDs. Only call edges need both declaration tables.
     for machine in &elaboration.module.machines {
         let Some(saved) = machine.declaration.as_ref() else {
             continue;
@@ -213,6 +215,40 @@ fn populate_side_table_proof_scope(
         scope
             .declarations
             .insert(ProofScopeDeclaration::Callable(saved.clone()));
+        let local_terminates = terminal_semantics::control_graph::control_cycle_members(machine)
+            .map(|cycles| cycles.is_empty())
+            .unwrap_or(false);
+        let name = elaboration
+            .module
+            .identities
+            .text(saved.callable)
+            .unwrap_or("side_table_machine")
+            .to_owned();
+        let evaluation = Ok(CompilerEvaluationDeclaration {
+            name,
+            custody: policy_custody,
+            effects: CompilerEvaluationEffects {
+                services: Vec::new(),
+                may_suspend: saved.published_may_suspend,
+                may_block: saved.published_may_block,
+            },
+            local_terminates,
+            entry_requires: !machine.contract.requires.is_empty()
+                || !machine.contract.source_checked_requires.is_empty(),
+            linear_carrier: None,
+            invocation_refusal: None,
+            selections: Ok(Vec::new()),
+        });
+        scope.callable_headers.insert(ProofCallableHeader {
+            declaration: id,
+            callable: Ok(saved.callable),
+            package: None,
+            product_eligible: true,
+            supplies_checked_body: false,
+            type_parameter_count: 0,
+            compiler_evaluation: evaluation,
+            synchronous_invocations: Ok(Vec::new()),
+        });
         declarations.push((machine.id, id));
     }
 
@@ -290,9 +326,6 @@ fn populate_side_table_proof_scope(
         let Some(machine) = elaboration.module.machine(machine_id) else {
             continue;
         };
-        let Some(saved) = machine.declaration.as_ref() else {
-            continue;
-        };
         let mut calls = Vec::new();
         let mut cleanup = Vec::new();
         for block in &machine.blocks {
@@ -332,40 +365,6 @@ fn populate_side_table_proof_scope(
                 }
             }
         }
-        let local_terminates = terminal_semantics::control_graph::control_cycle_members(machine)
-            .map(|cycles| cycles.is_empty())
-            .unwrap_or(false);
-        let name = elaboration
-            .module
-            .identities
-            .text(saved.callable)
-            .unwrap_or("side_table_machine")
-            .to_owned();
-        let evaluation = Ok(CompilerEvaluationDeclaration {
-            name,
-            custody: policy_custody,
-            effects: CompilerEvaluationEffects {
-                services: Vec::new(),
-                may_suspend: saved.published_may_suspend,
-                may_block: saved.published_may_block,
-            },
-            local_terminates,
-            entry_requires: !machine.contract.requires.is_empty()
-                || !machine.contract.source_checked_requires.is_empty(),
-            linear_carrier: None,
-            invocation_refusal: None,
-            selections: Ok(Vec::new()),
-        });
-        scope.callable_headers.insert(ProofCallableHeader {
-            declaration: id,
-            callable: Ok(saved.callable),
-            package: None,
-            product_eligible: true,
-            supplies_checked_body: false,
-            type_parameter_count: 0,
-            compiler_evaluation: evaluation,
-            synchronous_invocations: Ok(Vec::new()),
-        });
         scope.callables.insert(ProofCallableAssociation::Callable {
             declaration: id,
             callable: TargetMachineCallable::Machine(machine_id),
