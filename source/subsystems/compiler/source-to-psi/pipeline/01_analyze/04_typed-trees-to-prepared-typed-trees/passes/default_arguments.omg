@@ -580,21 +580,16 @@ machine dedup_sorted_exprs(
         ensures result <= count
         terminates by count - read_i
     {
-        transition read_i == count {
-            true -> write_i,
-            false -> {
+        transition read_i < count {
+            false -> write_i,
+            true -> {
                 let cur: DefaultRead = buf[read_i];
                 let prev: DefaultRead = buf[write_i - 1u64];
                 transition read_expr_eq(prev, cur) {
                     true -> walk(buf, count, read_i + 1u64, write_i),
                     false -> {
-                        transition write_i < buf.length {
-                            true -> {
-                                buf[write_i] = cur;
-                                walk(buf, count, read_i + 1u64, write_i + 1u64)
-                            },
-                            false -> write_i
-                        }
+                        buf[write_i] = cur;
+                        walk(buf, count, read_i + 1u64, write_i + 1u64)
                     }
                 }
             }

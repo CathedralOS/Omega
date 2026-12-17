@@ -373,20 +373,15 @@ machine collect_projection_candidates_loop(
     requires count <= cursor
     terminates by nodes.length - cursor
 {
-    transition cursor == nodes.length {
-        true -> count,
-        false -> {
+    transition cursor < nodes.length {
+        false -> count,
+        true -> {
             let n: ProjectionNodeSpec = nodes[cursor];
             transition n.is_projection {
                 false -> collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count),
                 true -> {
-                    transition count < worklist.length {
-                        false -> count,
-                        true -> {
-                            worklist[count] = cursor as u32;
-                            collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count + 1u64)
-                        }
-                    }
+                    worklist[count] = cursor as u32;
+                    collect_projection_candidates_loop(nodes, cursor + 1u64, worklist, count + 1u64)
                 }
             }
         }
@@ -409,9 +404,9 @@ machine run_projection_round_loop(
     requires write_cursor <= cursor
     terminates by len - cursor
 {
-    transition cursor == len {
-        true -> write_cursor,
-        false -> {
+    transition cursor < len {
+        false -> write_cursor,
+        true -> {
             let idx: u64 = worklist[cursor] as u64;
             let folds_now: bool = match idx < nodes.length {
                 true -> nodes[idx].folds_on_round == round,
@@ -420,13 +415,8 @@ machine run_projection_round_loop(
             transition folds_now {
                 true -> run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor),
                 false -> {
-                    transition write_cursor < worklist.length {
-                        false -> write_cursor,
-                        true -> {
-                            worklist[write_cursor] = idx as u32;
-                            run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor + 1u64)
-                        }
-                    }
+                    worklist[write_cursor] = idx as u32;
+                    run_projection_round_loop(nodes, round, worklist, len, cursor + 1u64, write_cursor + 1u64)
                 }
             }
         }

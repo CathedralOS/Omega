@@ -356,21 +356,16 @@ machine filter_remaining_type_params(
     requires write_cursor <= cursor
     terminates by source_type_params.length - cursor
 {
-    transition cursor == source_type_params.length {
-        true -> write_cursor,
-        false -> {
+    transition cursor < source_type_params.length {
+        false -> write_cursor,
+        true -> {
             let sym: u32 = source_type_params[cursor];
             let bound: bool = is_bound_parameter(sorted_bound_params, sym);
             transition bound {
                 true -> filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor, cursor + 1u64),
                 false -> {
-                    transition write_cursor < remaining_out.length {
-                        false -> write_cursor,
-                        true -> {
-                            remaining_out[write_cursor] = sym;
-                            filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor + 1u64, cursor + 1u64)
-                        }
-                    }
+                    remaining_out[write_cursor] = sym;
+                    filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor + 1u64, cursor + 1u64)
                 }
             }
         }
@@ -420,21 +415,16 @@ machine record_unique_source_coords(
     requires seen_len <= seen_out.length
     terminates by source_coords.length - cursor
 {
-    transition cursor == source_coords.length {
-        true -> RecordCoordsResult { err_kind: COPY_ERR_NONE, recorded_count: seen_len },
-        false -> {
+    transition cursor < source_coords.length {
+        false -> RecordCoordsResult { err_kind: COPY_ERR_NONE, recorded_count: seen_len },
+        true -> {
             let coord: u32 = source_coords[cursor];
             let dup: bool = slice_contains_prefix(@seen_out[..], seen_len, coord, 0u64);
             transition dup {
                 true -> RecordCoordsResult { err_kind: COPY_ERR_DUPLICATE_COORD, recorded_count: seen_len },
                 false -> {
-                    transition seen_len < seen_out.length {
-                        false -> RecordCoordsResult { err_kind: COPY_ERR_CAPACITY, recorded_count: seen_len },
-                        true -> {
-                            seen_out[seen_len] = coord;
-                            record_unique_source_coords(source_coords, seen_out, seen_len + 1u64, cursor + 1u64)
-                        }
-                    }
+                    seen_out[seen_len] = coord;
+                    record_unique_source_coords(source_coords, seen_out, seen_len + 1u64, cursor + 1u64)
                 }
             }
         }
