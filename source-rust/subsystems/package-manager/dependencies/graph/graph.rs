@@ -174,12 +174,12 @@ pub(crate) struct ResolvedPackageClosure {
     packages: Vec<ResolvedPackageNode>,
     // Empty when `packages` is already strictly sorted by `source.key()` (identity order);
     // otherwise sorted indices into `packages` ordered by `packages[index].source.key()`.
-    package_indices: Vec<usize>,
+    package_indices: Vec<u32>,
 }
 
 fn lookup_package_position(
     packages: &[ResolvedPackageNode],
-    package_indices: &[usize],
+    package_indices: &[u32],
     key: &PackageKey,
 ) -> Option<usize> {
     if package_indices.is_empty() {
@@ -206,7 +206,7 @@ fn lookup_package_position(
             .ok()
             .map(|offset| offset + 1)
     } else {
-        let first_slot = package_indices[0];
+        let first_slot = package_indices[0] as usize;
         match packages[first_slot].source.key().cmp(key) {
             std::cmp::Ordering::Equal => return Some(first_slot),
             std::cmp::Ordering::Greater => return None,
@@ -216,7 +216,7 @@ fn lookup_package_position(
         if last_index == 0 {
             return None;
         }
-        let last_slot = package_indices[last_index];
+        let last_slot = package_indices[last_index] as usize;
         match packages[last_slot].source.key().cmp(key) {
             std::cmp::Ordering::Equal => return Some(last_slot),
             std::cmp::Ordering::Less => return None,
@@ -226,9 +226,9 @@ fn lookup_package_position(
             return None;
         }
         package_indices[1..last_index]
-            .binary_search_by(|&index| packages[index].source.key().cmp(key))
+            .binary_search_by(|&index| packages[index as usize].source.key().cmp(key))
             .ok()
-            .map(|offset| package_indices[offset + 1])
+            .map(|offset| package_indices[offset + 1] as usize)
     }
 }
 
@@ -239,6 +239,8 @@ impl ResolvedPackageClosure {
         packages: Vec<ResolvedPackageNode>,
     ) -> Result<Self, Vec<PackageClosureValidationError>> {
         let mut errors = Vec::new();
+        let package_count =
+            u32::try_from(packages.len()).expect("package closure node count fits in u32");
         let strictly_sorted = packages
             .windows(2)
             .all(|pair| pair[0].source.key() < pair[1].source.key());
@@ -246,21 +248,22 @@ impl ResolvedPackageClosure {
         let (package_indices, first_by_authored) = if strictly_sorted {
             (Vec::new(), None)
         } else {
-            let mut sorted_order: Vec<usize> = (0..packages.len()).collect();
-            sorted_order.sort_unstable_by(|left, right| {
-                packages[*left]
+            let mut sorted_order: Vec<u32> = (0..package_count).collect();
+            sorted_order.sort_unstable_by(|&left, &right| {
+                packages[left as usize]
                     .source
                     .key()
-                    .cmp(packages[*right].source.key())
-                    .then_with(|| left.cmp(right))
+                    .cmp(packages[right as usize].source.key())
+                    .then_with(|| left.cmp(&right))
             });
-            let mut indices: Vec<usize> = Vec::with_capacity(packages.len());
-            let mut first_by_authored: Vec<usize> = (0..packages.len()).collect();
+            let mut indices: Vec<u32> = Vec::with_capacity(packages.len());
+            let mut first_by_authored: Vec<u32> = (0..package_count).collect();
             for index in sorted_order {
                 if let Some(&previous_index) = indices.last()
-                    && packages[previous_index].source.key() == packages[index].source.key()
+                    && packages[previous_index as usize].source.key()
+                        == packages[index as usize].source.key()
                 {
-                    first_by_authored[index] = previous_index;
+                    first_by_authored[index as usize] = previous_index;
                 } else {
                     indices.push(index);
                 }
@@ -272,7 +275,7 @@ impl ResolvedPackageClosure {
         for (index, package) in packages.iter().enumerate() {
             let key = package.source.key();
             if let Some(first_map) = &first_by_authored {
-                let previous_index = first_map[index];
+                let previous_index = first_map[index] as usize;
                 if previous_index != index {
                     let previous = &packages[previous_index];
                     if previous.source.resolution() == package.source.resolution() {
@@ -363,15 +366,16 @@ impl ResolvedPackageClosure {
         // Pre-resolve every dependency target once into a flat CSR adjacency table
         // shared by missing-target validation, reachability DFS, and cycle detection.
         let total_edges: usize = packages.iter().map(|node| node.dependencies().len()).sum();
-        let mut edge_offsets = Vec::with_capacity(packages.len() + 1);
-        let mut edge_targets = Vec::with_capacity(total_edges);
+        let _ = u32::try_from(total_edges).expect("package closure edge count fits in u32");
+        let mut edge_offsets: Vec<u32> = Vec::with_capacity(packages.len() + 1);
+        let mut edge_targets: Vec<u32> = Vec::with_capacity(total_edges);
         for package in &packages {
-            edge_offsets.push(edge_targets.len());
+            edge_offsets.push(edge_targets.len() as u32);
             for dependency in package.dependencies() {
                 if let Some(target_index) =
                     lookup_package_position(&packages, &package_indices, dependency.target())
                 {
-                    edge_targets.push(target_index);
+                    edge_targets.push(target_index as u32);
                 } else {
                     errors.push(PackageClosureValidationError::MissingDependencyTarget {
                         requester: package.source.key().clone(),
@@ -382,7 +386,7 @@ impl ResolvedPackageClosure {
                 }
             }
         }
-        edge_offsets.push(edge_targets.len());
+        edge_offsets.push(edge_targets.len() as u32);
 
         if let Some(root_index) = root_index {
             let unique_package_count = if package_indices.is_empty() {
@@ -391,15 +395,17 @@ impl ResolvedPackageClosure {
                 package_indices.len()
             };
             let mut reachable = vec![false; packages.len()];
-            let mut pending = Vec::with_capacity(unique_package_count);
+            let mut pending: Vec<u32> = Vec::with_capacity(unique_package_count);
             reachable[root_index] = true;
-            pending.push(root_index);
+            pending.push(root_index as u32);
             while let Some(index) = pending.pop() {
-                let start = edge_offsets[index];
-                let end = edge_offsets[index + 1];
+                let index = index as usize;
+                let start = edge_offsets[index] as usize;
+                let end = edge_offsets[index + 1] as usize;
                 for &target_index in edge_targets[start..end].iter().rev() {
-                    if !reachable[target_index] {
-                        reachable[target_index] = true;
+                    let target = target_index as usize;
+                    if !reachable[target] {
+                        reachable[target] = true;
                         pending.push(target_index);
                     }
                 }
@@ -414,6 +420,7 @@ impl ResolvedPackageClosure {
                 }
             } else {
                 for &index in &package_indices {
+                    let index = index as usize;
                     if !reachable[index] {
                         errors.push(PackageClosureValidationError::UnreachablePackage {
                             key: packages[index].source.key().clone(),
@@ -568,9 +575,9 @@ pub(crate) fn reachable_packages<'node>(
 
 fn find_dependency_cycle(
     packages: &[ResolvedPackageNode],
-    package_indices: &[usize],
-    edge_offsets: &[usize],
-    edge_targets: &[usize],
+    package_indices: &[u32],
+    edge_offsets: &[u32],
+    edge_targets: &[u32],
 ) -> Option<Vec<PackageKey>> {
     let unique_package_count = if package_indices.is_empty() {
         packages.len()
@@ -578,13 +585,13 @@ fn find_dependency_cycle(
         package_indices.len()
     };
     let mut states = vec![0u8; packages.len()];
-    let mut stack = Vec::with_capacity(unique_package_count);
+    let mut stack: Vec<u32> = Vec::with_capacity(unique_package_count);
 
     if package_indices.is_empty() {
         for index in 0..packages.len() {
             if states[index] == 0
                 && let Some(cycle) = visit_for_cycle(
-                    index,
+                    index as u32,
                     packages,
                     edge_offsets,
                     edge_targets,
@@ -597,7 +604,7 @@ fn find_dependency_cycle(
         }
     } else {
         for &index in package_indices {
-            if states[index] == 0
+            if states[index as usize] == 0
                 && let Some(cycle) = visit_for_cycle(
                     index,
                     packages,
@@ -616,20 +623,22 @@ fn find_dependency_cycle(
 }
 
 fn visit_for_cycle(
-    index: usize,
+    index: u32,
     packages: &[ResolvedPackageNode],
-    edge_offsets: &[usize],
-    edge_targets: &[usize],
+    edge_offsets: &[u32],
+    edge_targets: &[u32],
     states: &mut [u8],
-    stack: &mut Vec<usize>,
+    stack: &mut Vec<u32>,
 ) -> Option<Vec<PackageKey>> {
-    states[index] = 1;
+    let slot = index as usize;
+    states[slot] = 1;
     stack.push(index);
 
-    let start = edge_offsets[index];
-    let end = edge_offsets[index + 1];
+    let start = edge_offsets[slot] as usize;
+    let end = edge_offsets[slot + 1] as usize;
     for &target_index in &edge_targets[start..end] {
-        match states[target_index] {
+        let target_slot = target_index as usize;
+        match states[target_slot] {
             1 => {
                 let cycle_start = stack
                     .iter()
@@ -637,9 +646,9 @@ fn visit_for_cycle(
                     .expect("a visiting package is present in the DFS stack");
                 let mut cycle = Vec::with_capacity(stack.len() - cycle_start + 1);
                 for &member in &stack[cycle_start..] {
-                    cycle.push(packages[member].source.key().clone());
+                    cycle.push(packages[member as usize].source.key().clone());
                 }
-                cycle.push(packages[target_index].source.key().clone());
+                cycle.push(packages[target_slot].source.key().clone());
                 return Some(cycle);
             }
             2 => {}
@@ -660,6 +669,6 @@ fn visit_for_cycle(
 
     let removed = stack.pop();
     debug_assert_eq!(removed, Some(index));
-    states[index] = 2;
+    states[slot] = 2;
     None
 }

@@ -1691,3 +1691,339 @@ public machine closure_has_cycle_csr(
         }
     }
 }
+
+// =========================================================================
+// Unbounded flat-u32 BFS shortest-path predecessor tree and path extraction
+// (1:1 mirror of `dependency_paths.rs::DependencyRequestPaths`, removing the
+// 16-package fixed stack-array cap of `build_dependency_request_paths`).
+// =========================================================================
+
+public const NO_PREDECESSOR_U32: u32 = 4294967295u32;
+
+public data CompactPredecessor [copy] {
+    requester_pos: u32;
+    edge_idx: u32;
+}
+
+data CompactBfsState [copy] {
+    ok: bool;
+    q_tail: u64;
+    stopped: bool;
+}
+
+machine clear_compact_preds_loop(
+    preds: @mutable [CompactPredecessor],
+    pkg_count: u64,
+    idx: u64
+)
+    requires pkg_count <= preds.length && idx <= pkg_count
+    terminates by pkg_count - idx
+{
+    transition idx >= pkg_count {
+        true -> {},
+        false -> {
+            preds[idx] = CompactPredecessor {
+                requester_pos: NO_PREDECESSOR_U32,
+                edge_idx: NO_PREDECESSOR_U32
+            };
+            clear_compact_preds_loop(preds, pkg_count, idx + 1u64)
+        }
+    }
+}
+
+machine expand_node_edges_u32_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    req_pos: u64,
+    root_pos: u64,
+    has_stop: bool,
+    stop_pos: u64,
+    e_start: u64,
+    e_idx: u64,
+    e_len: u64,
+    preds: @mutable [CompactPredecessor],
+    pending: @mutable [u32],
+    st: CompactBfsState
+) -> CompactBfsState
+    requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
+    requires pkg_count < 4294967295u64 && edges.length < 4294967295u64
+    requires req_pos < pkg_count && root_pos < pkg_count
+    requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
+    requires st.q_tail <= pkg_count
+    ensures result.q_tail <= pkg_count
+    terminates by e_len - e_idx
+{
+    transition e_idx >= e_len || !st.ok || st.stopped {
+        true -> st,
+        false -> {
+            let edge_pos: u64 = e_start + e_idx;
+            let t_pos: u64 = resolve_edge_target_unbounded(nodes, pkg_count, edges[edge_pos]);
+            transition t_pos < pkg_count {
+                false -> CompactBfsState { ok: false, q_tail: st.q_tail, stopped: true },
+                true -> {
+                    transition t_pos == root_pos || preds[t_pos].requester_pos != NO_PREDECESSOR_U32 {
+                        true ->
+                            expand_node_edges_u32_loop(
+                                nodes,
+                                pkg_count,
+                                edges,
+                                req_pos,
+                                root_pos,
+                                has_stop,
+                                stop_pos,
+                                e_start,
+                                e_idx + 1u64,
+                                e_len,
+                                preds,
+                                pending,
+                                st
+                            ),
+                        false -> {
+                            preds[t_pos] = CompactPredecessor { requester_pos: req_pos as u32, edge_idx: edge_pos as u32 };
+                            transition has_stop && t_pos == stop_pos {
+                                true -> CompactBfsState { ok: true, q_tail: st.q_tail, stopped: true },
+                                false -> {
+                                    transition st.q_tail < pkg_count {
+                                        false -> CompactBfsState { ok: false, q_tail: st.q_tail, stopped: true },
+                                        true -> {
+                                            pending[st.q_tail] = t_pos as u32;
+                                            expand_node_edges_u32_loop(
+                                                nodes,
+                                                pkg_count,
+                                                edges,
+                                                req_pos,
+                                                root_pos,
+                                                has_stop,
+                                                stop_pos,
+                                                e_start,
+                                                e_idx + 1u64,
+                                                e_len,
+                                                preds,
+                                                pending,
+                                                CompactBfsState { ok: true, q_tail: st.q_tail + 1u64, stopped: false }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_preds_bfs_u32_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    root_pos: u64,
+    has_stop: bool,
+    stop_pos: u64,
+    preds: @mutable [CompactPredecessor],
+    pending: @mutable [u32],
+    q_head: u64,
+    st: CompactBfsState
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
+    requires pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_pos < pkg_count
+    requires q_head <= pkg_count && st.q_tail <= pkg_count
+    terminates by pkg_count - q_head
+{
+    transition !st.ok {
+        true -> false,
+        false -> {
+            transition q_head >= st.q_tail || q_head >= pkg_count || st.stopped {
+                true -> true,
+                false -> {
+                    let req_pos: u64 = pending[q_head] as u64;
+                    transition req_pos < pkg_count {
+                        false -> false,
+                        true -> {
+                            let es: u64 = nodes[req_pos].edges_start;
+                            let el: u64 = nodes[req_pos].edges_len;
+                            transition es <= edges.length && el <= edges.length - es {
+                                false -> false,
+                                true -> {
+                                    let next_st: CompactBfsState = expand_node_edges_u32_loop(
+                                        nodes,
+                                        pkg_count,
+                                        edges,
+                                        req_pos,
+                                        root_pos,
+                                        has_stop,
+                                        stop_pos,
+                                        es,
+                                        0u64,
+                                        el,
+                                        preds,
+                                        pending,
+                                        st
+                                    );
+                                    build_preds_bfs_u32_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_dependency_request_paths_csr(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    root_key: u32,
+    has_stop: bool,
+    stop_key: u32,
+    preds: @mutable [CompactPredecessor],
+    pending: @mutable [u32]
+) -> bool {
+    transition pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length && pkg_count < 4294967295u64 && edges.length < 4294967295u64 {
+        false -> false,
+        true -> {
+            clear_compact_preds_loop(preds, pkg_count, 0u64);
+            let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
+            transition root_pos < pkg_count {
+                false -> false,
+                true -> {
+                    let stop_pos: u64 = match has_stop {
+                        true -> find_node_by_key_loop(nodes, 0u64, pkg_count, stop_key),
+                        false -> NONE_IDX
+                    };
+                    transition has_stop && stop_pos >= pkg_count {
+                        true -> false,
+                        false -> {
+                            transition has_stop && stop_pos == root_pos {
+                                true -> true,
+                                false -> {
+                                    pending[0u64] = root_pos as u32;
+                                    build_preds_bfs_u32_loop(
+                                        nodes,
+                                        pkg_count,
+                                        edges,
+                                        root_pos,
+                                        has_stop,
+                                        stop_pos,
+                                        preds,
+                                        pending,
+                                        0u64,
+                                        CompactBfsState { ok: true, q_tail: 1u64, stopped: false }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_pred_chain_u32_loop(
+    preds: @[CompactPredecessor],
+    pkg_count: u64,
+    root_pos: u64,
+    cur: u64,
+    rev_edge_indices: @mutable [u32],
+    step_count: u64
+) -> PathExtractResult
+    requires pkg_count <= preds.length && pkg_count <= rev_edge_indices.length
+    requires step_count <= pkg_count
+    ensures result.step_count <= pkg_count
+    terminates by pkg_count - step_count
+{
+    transition cur == root_pos {
+        true -> PathExtractResult { found: true, step_count: step_count },
+        false -> {
+            transition cur < pkg_count && step_count < pkg_count {
+                false -> PathExtractResult { found: false, step_count: 0u64 },
+                true -> {
+                    let pe: CompactPredecessor = preds[cur];
+                    transition pe.requester_pos == NO_PREDECESSOR_U32 {
+                        true -> PathExtractResult { found: false, step_count: 0u64 },
+                        false -> {
+                            rev_edge_indices[step_count] = pe.edge_idx;
+                            walk_pred_chain_u32_loop(preds, pkg_count, root_pos, pe.requester_pos as u64, rev_edge_indices, step_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_path_steps_u32_loop(
+    edges: @[ResolvedEdge],
+    rev_edge_indices: @[u32],
+    idx: u64,
+    count: u64,
+    out_steps: @mutable [ResolvedEdge]
+) -> bool
+    requires count <= rev_edge_indices.length && count <= out_steps.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let e_idx: u64 = rev_edge_indices[count - 1u64 - idx] as u64;
+            transition e_idx < edges.length {
+                false -> false,
+                true -> {
+                    out_steps[idx] = edges[e_idx];
+                    reverse_path_steps_u32_loop(edges, rev_edge_indices, idx + 1u64, count, out_steps)
+                }
+            }
+        }
+    }
+}
+
+public machine extract_dependency_path_at_csr(
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    preds: @[CompactPredecessor],
+    root_position: u64,
+    target_position: u64,
+    rev_edge_indices: @mutable [u32],
+    out_steps: @mutable [ResolvedEdge]
+) -> PathExtractResult {
+    transition pkg_count <= preds.length && pkg_count <= rev_edge_indices.length && root_position < pkg_count && target_position < pkg_count {
+        false -> PathExtractResult { found: false, step_count: 0u64 },
+        true -> {
+            let res: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, root_position, target_position, rev_edge_indices, 0u64);
+            transition res.found && res.step_count <= out_steps.length {
+                false -> PathExtractResult { found: false, step_count: 0u64 },
+                true -> {
+                    transition reverse_path_steps_u32_loop(edges, @rev_edge_indices[..], 0u64, res.step_count, out_steps) {
+                        true -> res,
+                        false -> PathExtractResult { found: false, step_count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_dependency_path_csr(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    preds: @[CompactPredecessor],
+    root_key: u32,
+    target_key: u32,
+    rev_edge_indices: @mutable [u32],
+    out_steps: @mutable [ResolvedEdge]
+) -> PathExtractResult {
+    transition pkg_count <= nodes.length {
+        false -> PathExtractResult { found: false, step_count: 0u64 },
+        true -> {
+            let root_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
+            let target_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
+            extract_dependency_path_at_csr(pkg_count, edges, preds, root_position, target_position, rev_edge_indices, out_steps)
+        }
+    }
+}

@@ -882,3 +882,202 @@ public machine test_unbounded_csr_cycle_detection(
         @mutable queue[..]
     ));
 }
+
+// Test 7: Unbounded flat-u32 BFS shortest-path predecessor tree and extraction past MAX_PACKAGES=16.
+public machine test_unbounded_csr_dependency_paths(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    require_true(bufs.nodes.length == 16u64);
+
+    // Build a 40-package chain 0 -> 1 -> ... -> 39, plus a shortcut 0 -> 20
+    // so the shortest path from root(key=1) to leaf(key=40) takes 1 + 19 = 20 steps
+    // instead of 39 steps (and authored order on node 0 is edge 0 -> 1, edge 1 -> 20).
+    mutable big_nodes: [|rec|::AcceptedNode; 40];
+    mutable big_edges: [|rec|::ResolvedEdge; 42];
+    fill_large_dag_loop(@mutable big_nodes[..], @mutable big_edges[..], 0u64, 40u64);
+
+    // Move node 0's edges to [39..41]: edge 39 = 0 -> 1, edge 40 = 0 -> 20.
+    big_edges[39u64] = |rec|::ResolvedEdge {
+        requester_key: 1u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 2u32,
+        target_node_index: 1u64
+    };
+    big_edges[40u64] = |rec|::ResolvedEdge {
+        requester_key: 1u32,
+        purpose: |rec|::PURPOSE_BUILD,
+        dependency_index: 0u64,
+        alias_id: 21u32,
+        target_key: 21u32,
+        target_node_index: 20u64
+    };
+    big_nodes[0u64].edges_start = 39u64;
+    big_nodes[0u64].edges_len = 2u64;
+
+    mutable preds: [|rec|::CompactPredecessor; 40];
+    mutable pending: [u32; 40];
+    mutable rev_indices: [u32; 40];
+    mutable out_steps: [|rec|::ResolvedEdge; 40];
+
+    // 1. Full BFS across 40 packages finds 20-step shortest path root(1) -> node 20(21) -> ... -> node 39(40).
+    require_true(|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        false,
+        0u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+    let leaf_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        1u32,
+        40u32,
+        @mutable rev_indices[..],
+        @mutable out_steps[..]
+    );
+    require_true(leaf_path.found && leaf_path.step_count == 20u64);
+    require_true(out_steps[0u64].requester_key == 1u32 && out_steps[0u64].target_key == 21u32);
+    require_true(out_steps[1u64].requester_key == 21u32 && out_steps[1u64].target_key == 22u32);
+    require_true(out_steps[19u64].requester_key == 39u32 && out_steps[19u64].target_key == 40u32);
+
+    // 2. Root-to-root extracts 0 steps cleanly.
+    let self_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        0u64,
+        0u64,
+        @mutable rev_indices[..],
+        @mutable out_steps[..]
+    );
+    require_true(self_path.found && self_path.step_count == 0u64);
+
+    // 3. Early stop at key 21 (node 20) stops immediately on discovering node 20;
+    // node 20 has its 1-step path, while deeper node 39 was not yet visited.
+    require_true(|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        true,
+        21u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+    let stopped_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        1u32,
+        21u32,
+        @mutable rev_indices[..],
+        @mutable out_steps[..]
+    );
+    require_true(stopped_path.found && stopped_path.step_count == 1u64 && out_steps[0u64].target_key == 21u32);
+    let unvisited_path: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        1u32,
+        40u32,
+        @mutable rev_indices[..],
+        @mutable out_steps[..]
+    );
+    require_true(!unvisited_path.found && unvisited_path.step_count == 0u64);
+
+    // 4. Fail-closed negative twins: missing root, missing stop key, undersized scratch,
+    // unresolved edge target, undersized out_steps, and corrupted predecessor cycle.
+    require_true(!|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        9999u32,
+        false,
+        0u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+    require_true(!|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        true,
+        9999u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+    require_true(!|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        false,
+        0u32,
+        @mutable preds[0u64..39u64],
+        @mutable pending[..]
+    ));
+
+    // Undersized out_steps fails closed on 20-step path.
+    require_true(|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        false,
+        0u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+    let short_out: |rec|::PathExtractResult = |rec|::extract_dependency_path_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        1u32,
+        40u32,
+        @mutable rev_indices[..],
+        @mutable out_steps[0u64..10u64]
+    );
+    require_true(!short_out.found && short_out.step_count == 0u64);
+
+    // Unresolved edge target fails closed in BFS.
+    big_edges[20u64].target_key = 9999u32;
+    big_edges[20u64].target_node_index = |rec|::NONE_IDX;
+    require_true(!|rec|::build_dependency_request_paths_csr(
+        @big_nodes[..],
+        40u64,
+        @big_edges[0u64..41u64],
+        1u32,
+        false,
+        0u32,
+        @mutable preds[..],
+        @mutable pending[..]
+    ));
+
+    // Corrupted predecessor cycle (node 1 -> node 2 -> node 1) fails closed in extraction.
+    preds[1u64] = |rec|::CompactPredecessor { requester_pos: 2u32, edge_idx: 1u32 };
+    preds[2u64] = |rec|::CompactPredecessor { requester_pos: 1u32, edge_idx: 2u32 };
+    let cyclic_pred: |rec|::PathExtractResult = |rec|::extract_dependency_path_at_csr(
+        40u64,
+        @big_edges[0u64..41u64],
+        @preds[..],
+        0u64,
+        1u64,
+        @mutable rev_indices[..],
+        @mutable out_steps[..]
+    );
+    require_true(!cyclic_pred.found && cyclic_pred.step_count == 0u64);
+}
