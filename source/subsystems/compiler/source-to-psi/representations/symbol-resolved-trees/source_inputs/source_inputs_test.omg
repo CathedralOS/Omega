@@ -409,4 +409,137 @@ public machine test_checked_instance_index_probing_latest_and_full_refusal()
     // Negative twin 2: full bucket table (capacity 2 for 3 distinct keys) fails closed with false.
     mutable tiny_buckets: [u32; 2] = [0u32, 0u32];
     require_true(!|si|::checked_instance_rebuild(@files[..], 4u64, @mutable hashes[..], @mutable tiny_buckets[..]));
+
+    // Negative twin 3: length-first mismatch rejects even when paths and digest match.
+    mutable k_diff_len: |si|::CheckedInstanceKey = k0;
+    k_diff_len.source_len = 65u64;
+    require_true(!|si|::checked_instance_key_eq(k0, k_diff_len));
+}
+
+public machine test_toolchain_source_identities_matching_and_error_scoping()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let core_root_id: u64 = 10u64;
+    let contract_root_id: u64 = 20u64;
+    let user_root_id: u64 = 30u64;
+
+    // Deliberately place source_id 3 before source_id 1 to verify ascending sort preservation.
+    let files: [|si|::SourceFileMeta; 5] = [
+        // 0: core toolchain file (excluded by root filter)
+        |si|::SourceFileMeta {
+            source_id: 0u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_TOOLCHAIN,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: false,
+            package_identity: 0u64,
+            package_root_id: core_root_id
+        },
+        // 1: contract toolchain file (source_id 3 -> kept)
+        |si|::SourceFileMeta {
+            source_id: 3u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_TOOLCHAIN_LIBRARY,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: false,
+            package_identity: 0u64,
+            package_root_id: contract_root_id
+        },
+        // 2: user file (no toolchain digest -> skipped)
+        |si|::SourceFileMeta {
+            source_id: 2u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: false,
+            package_identity: 0u64,
+            package_root_id: user_root_id
+        },
+        // 3: contract toolchain file (source_id 1 -> kept, sorted before 3)
+        |si|::SourceFileMeta {
+            source_id: 1u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_TOOLCHAIN_CONTRACT,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: false,
+            package_identity: 0u64,
+            package_root_id: contract_root_id
+        },
+        // 4: invalid custody toolchain file under core_root_id
+        |si|::SourceFileMeta {
+            source_id: 4u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_TOOLCHAIN,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: false,
+            package_identity: 0u64,
+            package_root_id: core_root_id
+        }
+    ];
+    let digests: [|si|::AdmittedToolchainDigest; 5] = [
+        |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_OK, digest_tag: 100u64 },
+        |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_OK, digest_tag: 300u64 },
+        |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_NONE, digest_tag: 0u64 },
+        |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_OK, digest_tag: 200u64 },
+        |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_ERR, digest_tag: 0u64 }
+    ];
+    let empty_sel: [bool; 0] = [];
+    mutable out: [|si|::ToolchainIdentityRow; 4] = [
+        |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
+        |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
+        |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
+        |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 }
+    ];
+
+    // Positive 1: excluding core_root_id skips both core file 0 and invalid file 4, returning sorted [1, 3].
+    let excluded_res: |si|::ToolchainIdentityMatchResult = |si|::toolchain_source_identities_excluding_root(
+        @files[..],
+        @digests[..],
+        true,
+        @empty_sel[..],
+        core_root_id,
+        @mutable out[..]
+    );
+    require_true(excluded_res.status == |si|::TOOLCHAIN_MATCH_OK && excluded_res.count == 2u64);
+    require_true(out[0u64].source_id == 1u64 && out[0u64].digest_tag == 200u64);
+    require_true(out[1u64].source_id == 3u64 && out[1u64].digest_tag == 300u64);
+
+    // Positive 2: explicit selection masks out source_id 4 even when keep_flags is all-true.
+    let all_keep: [bool; 5] = [true, true, true, true, true];
+    let explicit_sel: [bool; 5] = [true, true, true, false, false];
+    let masked_res: |si|::ToolchainIdentityMatchResult = |si|::toolchain_source_identities_matching(
+        @files[..],
+        @digests[..],
+        false,
+        @explicit_sel[..],
+        @all_keep[..],
+        @mutable out[..]
+    );
+    require_true(masked_res.status == |si|::TOOLCHAIN_MATCH_OK && masked_res.count == 2u64);
+    require_true(out[0u64].source_id == 0u64 && out[0u64].digest_tag == 100u64);
+    require_true(out[1u64].source_id == 1u64 && out[1u64].digest_tag == 200u64);
+
+    // Negative twin 1: including the invalid toolchain file reports its custody error and source_id 4.
+    let err_res: |si|::ToolchainIdentityMatchResult = |si|::toolchain_source_identities_matching(
+        @files[..],
+        @digests[..],
+        true,
+        @empty_sel[..],
+        @all_keep[..],
+        @mutable out[..]
+    );
+    require_true(err_res.status == |si|::TOOLCHAIN_MATCH_ERR_INVALID_CUSTODY && err_res.failing_source_id == 4u64);
+
+    // Negative twin 2: insufficient output buffer fails closed with TOOLCHAIN_MATCH_ERR_CAPACITY.
+    mutable tiny_out: [|si|::ToolchainIdentityRow; 1] = [|si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 }];
+    let cap_res: |si|::ToolchainIdentityMatchResult = |si|::toolchain_source_identities_excluding_root(
+        @files[..],
+        @digests[..],
+        true,
+        @empty_sel[..],
+        core_root_id,
+        @mutable tiny_out[..]
+    );
+    require_true(cap_res.status == |si|::TOOLCHAIN_MATCH_ERR_CAPACITY && cap_res.failing_source_id == 1u64);
 }
