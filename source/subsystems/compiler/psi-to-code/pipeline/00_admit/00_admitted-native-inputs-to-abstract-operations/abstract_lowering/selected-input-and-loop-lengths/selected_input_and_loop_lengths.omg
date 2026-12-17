@@ -495,3 +495,278 @@ public machine find_loop_preheader_slot(
         }
     }
 }
+
+// Native scalar-application closure binding verdicts (`selected_input/scalar_applications.rs::bind`).
+public const SCALAR_CLOSURE_OK: u8 = 0u8;
+public const SCALAR_CLOSURE_ERR_PRODUCT_FORMATION: u8 = 1u8;
+public const SCALAR_CLOSURE_ERR_IDENTITY_MISMATCH: u8 = 2u8;
+public const SCALAR_CLOSURE_ERR_UNADMITTED_MACHINE: u8 = 3u8;
+public const SCALAR_CLOSURE_ERR_NO_DEPLOYMENT: u8 = 4u8;
+public const SCALAR_CLOSURE_ERR_INVALID_TARGET: u8 = 5u8;
+public const SCALAR_CLOSURE_ERR_CARRIER_GEOMETRY: u8 = 6u8;
+public const SCALAR_CLOSURE_ERR_UNAVAILABLE_ADDRESS_MODEL: u8 = 7u8;
+public const SCALAR_CLOSURE_ERR_ADDRESS_MODEL_MISMATCH: u8 = 8u8;
+public const SCALAR_CLOSURE_ERR_PROVIDER_CUSTODY: u8 = 9u8;
+public const SCALAR_CLOSURE_ERR_LOCAL_PROVIDER_MISMATCH: u8 = 10u8;
+public const SCALAR_CLOSURE_ERR_UNCOMPLETED_DEMAND: u8 = 11u8;
+
+// Native scope preparation and evidence admission verdicts (`selected_input/native.rs`).
+public const SCOPE_ADMIT_OK: u8 = 0u8;
+public const SCOPE_ERR_SOURCE_INPUT: u8 = 1u8;
+public const SCOPE_ERR_MUTATED_INPUTS: u8 = 2u8;
+public const SCOPE_ERR_ADDRESS_REPRESENTATION: u8 = 3u8;
+public const SCOPE_ERR_MISSING_LAYOUT_FACTS: u8 = 4u8;
+public const SCOPE_ERR_LAYOUT_OR_DEMAND: u8 = 5u8;
+public const SCOPE_ERR_EVIDENCE_MODULE_MISMATCH: u8 = 6u8;
+public const SCOPE_ERR_EVIDENCE_INVALID: u8 = 7u8;
+public const SCOPE_ERR_EVIDENCE_UNKNOWN_MACHINE: u8 = 8u8;
+
+public data ExecutionMachineClosureRow [copy] {
+    has_checked_declaration: bool;
+    admitted_by_primary: bool;
+}
+
+public data ClosureTargetInputRow [copy] {
+    has_deployment_target: bool;
+    target_profile_valid: bool;
+    carrier_layout_matches_target: bool;
+    has_address_model: bool;
+    target_has_address_model: bool;
+    address_model_target_matches: bool;
+    address_model_carrier_matches: bool;
+    address_model_version_matches: bool;
+    address_model_commitment_matches: bool;
+}
+
+public data ScalarClosureHeaderCheck [copy] {
+    product_formation_ok: bool;
+    terminal_identity_matches: bool;
+    primary_targets_match: bool;
+    primary_layouts_match: bool;
+    checked_providers_admitted: bool;
+    primary_providers_match: bool;
+}
+
+public data NativeScopeAndEvidenceCheck [copy] {
+    has_scope: bool;
+    scope_source_input_ok: bool;
+    entry_call_matches: bool;
+    callbacks_match: bool;
+    address_representation_admitted: bool;
+    has_layout_target_facts: bool;
+    target_layouts_admitted: bool;
+    full_module_demand_ok: bool;
+    has_evidence: bool;
+    evidence_module_matches_artifact: bool;
+    evidence_validate_all_ok: bool;
+    all_selected_machines_in_module: bool;
+}
+
+// Mirrors `selected_input/scalar_applications.rs::NativeScalarApplications::bind`.
+public machine bind_native_scalar_applications(
+    header: ScalarClosureHeaderCheck,
+    execution_machines: @[ExecutionMachineClosureRow],
+    closure_inputs: @[ClosureTargetInputRow],
+    scalar_providers: @[u64],
+    full_adapters: @[u64],
+    scalar_demand: @[u64],
+    completed_application_ids: @[u64]
+) -> u8 {
+    match header.product_formation_ok {
+        false -> SCALAR_CLOSURE_ERR_PRODUCT_FORMATION,
+        true -> {
+            match header.terminal_identity_matches && header.primary_targets_match && header.primary_layouts_match {
+                false -> SCALAR_CLOSURE_ERR_IDENTITY_MISMATCH,
+                true -> {
+                    match check_execution_machines(execution_machines, 0u64) {
+                        false -> SCALAR_CLOSURE_ERR_UNADMITTED_MACHINE,
+                        true -> {
+                            let input_verdict: u8 = check_closure_inputs(closure_inputs, 0u64);
+                            match input_verdict != SCALAR_CLOSURE_OK {
+                                true -> input_verdict,
+                                false -> {
+                                    match header.checked_providers_admitted && header.primary_providers_match {
+                                        false -> SCALAR_CLOSURE_ERR_PROVIDER_CUSTODY,
+                                        true -> {
+                                            match all_ids_contained(scalar_providers, full_adapters, 0u64) {
+                                                false -> SCALAR_CLOSURE_ERR_LOCAL_PROVIDER_MISMATCH,
+                                                true -> {
+                                                    match all_ids_contained(scalar_demand, completed_application_ids, 0u64) {
+                                                        false -> SCALAR_CLOSURE_ERR_UNCOMPLETED_DEMAND,
+                                                        true -> SCALAR_CLOSURE_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_execution_machines(
+        rows: @[ExecutionMachineClosureRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> true,
+            true -> {
+                let row: ExecutionMachineClosureRow = rows[idx];
+                match row.has_checked_declaration && !row.admitted_by_primary {
+                    true -> false,
+                    false -> check_execution_machines(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_closure_inputs(
+        rows: @[ClosureTargetInputRow],
+        idx: u64
+    ) -> u8
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> SCALAR_CLOSURE_OK,
+            true -> {
+                let row: ClosureTargetInputRow = rows[idx];
+                match row.has_deployment_target {
+                    false -> SCALAR_CLOSURE_ERR_NO_DEPLOYMENT,
+                    true -> {
+                        match row.target_profile_valid {
+                            false -> SCALAR_CLOSURE_ERR_INVALID_TARGET,
+                            true -> {
+                                match row.carrier_layout_matches_target {
+                                    false -> SCALAR_CLOSURE_ERR_CARRIER_GEOMETRY,
+                                    true -> {
+                                        match row.has_address_model {
+                                            false -> check_closure_inputs(rows, idx + 1u64),
+                                            true -> {
+                                                match row.target_has_address_model {
+                                                    false -> SCALAR_CLOSURE_ERR_UNAVAILABLE_ADDRESS_MODEL,
+                                                    true -> {
+                                                        let model_ok: bool = row.address_model_target_matches && row.address_model_carrier_matches
+                                                            && row.address_model_version_matches && row.address_model_commitment_matches;
+                                                        match model_ok {
+                                                            false -> SCALAR_CLOSURE_ERR_ADDRESS_MODEL_MISMATCH,
+                                                            true -> check_closure_inputs(rows, idx + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_id(
+        haystack: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= haystack.length
+        terminates by haystack.length - idx
+    {
+        transition idx < haystack.length {
+            false -> false,
+            true -> {
+                match haystack[idx] == needle {
+                    true -> true,
+                    false -> contains_id(haystack, needle, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine all_ids_contained(
+        needles: @[u64],
+        haystack: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= needles.length
+        terminates by needles.length - idx
+    {
+        transition idx < needles.length {
+            false -> true,
+            true -> {
+                match contains_id(haystack, needles[idx], 0u64) {
+                    false -> false,
+                    true -> all_ids_contained(needles, haystack, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selected_input/native.rs::NativeScopePreparation::{prepare, lower}` scope and evidence guards.
+public machine admit_native_scope_and_evidence(
+    check: NativeScopeAndEvidenceCheck
+) -> u8 {
+    let scope_verdict: u8 = match check.has_scope {
+        true -> {
+            match check.scope_source_input_ok {
+                false -> SCOPE_ERR_SOURCE_INPUT,
+                true -> {
+                    match check.entry_call_matches && check.callbacks_match {
+                        true -> SCOPE_ADMIT_OK,
+                        false -> SCOPE_ERR_MUTATED_INPUTS
+                    }
+                }
+            }
+        },
+        false -> {
+            match check.address_representation_admitted {
+                false -> SCOPE_ERR_ADDRESS_REPRESENTATION,
+                true -> {
+                    match check.has_layout_target_facts {
+                        false -> SCOPE_ERR_MISSING_LAYOUT_FACTS,
+                        true -> {
+                            match check.target_layouts_admitted && check.full_module_demand_ok {
+                                true -> SCOPE_ADMIT_OK,
+                                false -> SCOPE_ERR_LAYOUT_OR_DEMAND
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    match scope_verdict != SCOPE_ADMIT_OK {
+        true -> scope_verdict,
+        false -> {
+            match check.has_evidence {
+                false -> SCOPE_ADMIT_OK,
+                true -> {
+                    match check.evidence_module_matches_artifact {
+                        false -> SCOPE_ERR_EVIDENCE_MODULE_MISMATCH,
+                        true -> {
+                            match check.evidence_validate_all_ok {
+                                false -> SCOPE_ERR_EVIDENCE_INVALID,
+                                true -> {
+                                    match check.all_selected_machines_in_module {
+                                        true -> SCOPE_ADMIT_OK,
+                                        false -> SCOPE_ERR_EVIDENCE_UNKNOWN_MACHINE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -317,3 +317,164 @@ machine test_loop_length_hoisting_preheader_dominance()
     ];
     assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(@nine_block_loop[..], 1u64, 2u64) == 0u64);
 }
+
+machine test_native_scalar_closure_and_scope_evidence_admission()
+    satisfies AdmitSelectedInputAndLoopLengthsTests::run
+    crashes? Trap
+{
+    let ok_header: |selected_input_and_loop_lengths|::ScalarClosureHeaderCheck = |selected_input_and_loop_lengths|::ScalarClosureHeaderCheck {
+        product_formation_ok: true,
+        terminal_identity_matches: true,
+        primary_targets_match: true,
+        primary_layouts_match: true,
+        checked_providers_admitted: true,
+        primary_providers_match: true
+    };
+    let ok_machines: [|selected_input_and_loop_lengths|::ExecutionMachineClosureRow; 2] = [
+        |selected_input_and_loop_lengths|::ExecutionMachineClosureRow { has_checked_declaration: false, admitted_by_primary: false },
+        |selected_input_and_loop_lengths|::ExecutionMachineClosureRow { has_checked_declaration: true, admitted_by_primary: true }
+    ];
+    let unadmitted_machines: [|selected_input_and_loop_lengths|::ExecutionMachineClosureRow; 1] = [|selected_input_and_loop_lengths|::ExecutionMachineClosureRow { has_checked_declaration: true, admitted_by_primary: false }];
+    let ok_inputs: [|selected_input_and_loop_lengths|::ClosureTargetInputRow; 2] = [
+        |selected_input_and_loop_lengths|::ClosureTargetInputRow {
+            has_deployment_target: true,
+            target_profile_valid: true,
+            carrier_layout_matches_target: true,
+            has_address_model: false,
+            target_has_address_model: false,
+            address_model_target_matches: false,
+            address_model_carrier_matches: false,
+            address_model_version_matches: false,
+            address_model_commitment_matches: false
+        },
+        |selected_input_and_loop_lengths|::ClosureTargetInputRow {
+            has_deployment_target: true,
+            target_profile_valid: true,
+            carrier_layout_matches_target: true,
+            has_address_model: true,
+            target_has_address_model: true,
+            address_model_target_matches: true,
+            address_model_carrier_matches: true,
+            address_model_version_matches: true,
+            address_model_commitment_matches: true
+        }
+    ];
+    let bad_addr_inputs: [|selected_input_and_loop_lengths|::ClosureTargetInputRow; 1] = [|selected_input_and_loop_lengths|::ClosureTargetInputRow { has_deployment_target: true, target_profile_valid: true, carrier_layout_matches_target: true, has_address_model: true, target_has_address_model: true, address_model_target_matches: true, address_model_carrier_matches: true, address_model_version_matches: true, address_model_commitment_matches: false }];
+    let scalar_providers: [u64; 2] = [10u64, 20u64];
+    let full_adapters: [u64; 3] = [10u64, 20u64, 30u64];
+    let short_adapters: [u64; 1] = [10u64];
+    let scalar_demand: [u64; 2] = [100u64, 200u64];
+    let completed_ids: [u64; 2] = [200u64, 100u64];
+    let incomplete_ids: [u64; 1] = [100u64];
+
+    assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
+        ok_header,
+        @ok_machines[..],
+        @ok_inputs[..],
+        @scalar_providers[..],
+        @full_adapters[..],
+        @scalar_demand[..],
+        @completed_ids[..]
+    ) == |selected_input_and_loop_lengths|::SCALAR_CLOSURE_OK);
+    assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
+        ok_header,
+        @unadmitted_machines[..],
+        @ok_inputs[..],
+        @scalar_providers[..],
+        @full_adapters[..],
+        @scalar_demand[..],
+        @completed_ids[..]
+    ) == |selected_input_and_loop_lengths|::SCALAR_CLOSURE_ERR_UNADMITTED_MACHINE);
+    assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
+        ok_header,
+        @ok_machines[..],
+        @bad_addr_inputs[..],
+        @scalar_providers[..],
+        @full_adapters[..],
+        @scalar_demand[..],
+        @completed_ids[..]
+    ) == |selected_input_and_loop_lengths|::SCALAR_CLOSURE_ERR_ADDRESS_MODEL_MISMATCH);
+    assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
+        ok_header,
+        @ok_machines[..],
+        @ok_inputs[..],
+        @scalar_providers[..],
+        @short_adapters[..],
+        @scalar_demand[..],
+        @completed_ids[..]
+    ) == |selected_input_and_loop_lengths|::SCALAR_CLOSURE_ERR_LOCAL_PROVIDER_MISMATCH);
+    assert_true(|selected_input_and_loop_lengths|::bind_native_scalar_applications(
+        ok_header,
+        @ok_machines[..],
+        @ok_inputs[..],
+        @scalar_providers[..],
+        @full_adapters[..],
+        @scalar_demand[..],
+        @incomplete_ids[..]
+    ) == |selected_input_and_loop_lengths|::SCALAR_CLOSURE_ERR_UNCOMPLETED_DEMAND);
+
+    // NativeScopePreparation scope + evidence checks (scoped, unscoped, and evidence refusals).
+    let scoped_ok: |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck = |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck {
+        has_scope: true,
+        scope_source_input_ok: true,
+        entry_call_matches: true,
+        callbacks_match: true,
+        address_representation_admitted: false,
+        has_layout_target_facts: false,
+        target_layouts_admitted: false,
+        full_module_demand_ok: false,
+        has_evidence: true,
+        evidence_module_matches_artifact: true,
+        evidence_validate_all_ok: true,
+        all_selected_machines_in_module: true
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_native_scope_and_evidence(scoped_ok) == |selected_input_and_loop_lengths|::SCOPE_ADMIT_OK);
+
+    let scoped_mutated: |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck = |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck {
+        has_scope: true,
+        scope_source_input_ok: true,
+        entry_call_matches: true,
+        callbacks_match: false,
+        address_representation_admitted: true,
+        has_layout_target_facts: true,
+        target_layouts_admitted: true,
+        full_module_demand_ok: true,
+        has_evidence: false,
+        evidence_module_matches_artifact: true,
+        evidence_validate_all_ok: true,
+        all_selected_machines_in_module: true
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_native_scope_and_evidence(scoped_mutated) == |selected_input_and_loop_lengths|::SCOPE_ERR_MUTATED_INPUTS);
+
+    let unscoped_no_facts: |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck = |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck {
+        has_scope: false,
+        scope_source_input_ok: false,
+        entry_call_matches: false,
+        callbacks_match: false,
+        address_representation_admitted: true,
+        has_layout_target_facts: false,
+        target_layouts_admitted: true,
+        full_module_demand_ok: true,
+        has_evidence: false,
+        evidence_module_matches_artifact: true,
+        evidence_validate_all_ok: true,
+        all_selected_machines_in_module: true
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_native_scope_and_evidence(unscoped_no_facts) == |selected_input_and_loop_lengths|::SCOPE_ERR_MISSING_LAYOUT_FACTS);
+
+    let bad_ev_machine: |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck = |selected_input_and_loop_lengths|::NativeScopeAndEvidenceCheck {
+        has_scope: true,
+        scope_source_input_ok: true,
+        entry_call_matches: true,
+        callbacks_match: true,
+        address_representation_admitted: true,
+        has_layout_target_facts: true,
+        target_layouts_admitted: true,
+        full_module_demand_ok: true,
+        has_evidence: true,
+        evidence_module_matches_artifact: true,
+        evidence_validate_all_ok: true,
+        all_selected_machines_in_module: false
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_native_scope_and_evidence(bad_ev_machine) == |selected_input_and_loop_lengths|::SCOPE_ERR_EVIDENCE_UNKNOWN_MACHINE);
+}
