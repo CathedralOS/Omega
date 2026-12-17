@@ -1,0 +1,36 @@
+machine verify(
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    match bytes.length == 8u64 {
+        true -> {
+            match bytes[0u64] == 0xddu8 && bytes[3u64] == 0xaau8 && bytes[4u64] == 3u8 && bytes[7u64] == 0u8 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine inspect(
+    words: @[u32]
+)
+    requires words.length <= 2u64
+    crashes? Trap
+{
+    let bytes: @[u8] = words as @[u8];
+    verify(bytes);
+}
+
+public machine main()
+    crashes? Trap
+{
+    let words: [u32; 4] = [0u32, 0xaabbccddu32, 0x00010203u32, 4u32];
+    inspect(@words[1u64..3u64]);
+}

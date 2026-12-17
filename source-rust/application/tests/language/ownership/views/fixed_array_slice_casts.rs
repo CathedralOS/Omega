@@ -288,3 +288,27 @@ fn a_captured_array_window_requires_its_extent_and_keeps_its_loan() {
         assert!(report.contains(expected), "{name}: {report}");
     }
 }
+
+const SCALED_WINDOW: &str =
+    include_str!("../../../fixtures/representation_recast/run/scaled_window/main.omg");
+
+/// The cast measures the two-word window handed to the callee. Reading the
+/// first and last bytes of each word also checks the offset into the backing.
+#[test]
+fn a_shared_slice_recast_uses_the_captured_offset_and_converted_count() {
+    for source in ["words", "@words[..]"] {
+        let program = SCALED_WINDOW.replace("words as", &format!("{source} as"));
+        observations::assert_silent_return(|| stage("scaled-window", &program), &["build.omg"]);
+    }
+}
+
+#[test]
+fn a_shared_slice_recast_requires_a_bound_on_the_converted_count() {
+    let unbounded = SCALED_WINDOW.replace("requires words.length <= 2u64", "");
+    let scratch = stage("unbounded-window", &unbounded);
+    let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
+    assert!(
+        !output.status.success() && report.contains("cannot prove operation safety"),
+        "{report}"
+    );
+}

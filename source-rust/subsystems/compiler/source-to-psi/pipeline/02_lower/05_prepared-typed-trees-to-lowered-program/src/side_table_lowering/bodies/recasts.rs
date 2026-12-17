@@ -1,5 +1,5 @@
-//! Lower explicit casts between a fixed array reference and a slice of the same
-//! elements. The view owns the loan. Its measured length must prove the extent.
+//! Lower explicit collection casts. The view owns the loan, and the measured
+//! window supplies the proof of a fixed extent or a scaled element count.
 use super::*;
 use crate::body::Qualification;
 use crate::lower::places::borrowed_access;
@@ -47,6 +47,21 @@ impl BodyLowerer<'_, '_> {
                 )
             };
             match (shape(storage), shape(destination)) {
+                (Some(StorageShape::ElementView { .. }), Some(view))
+                    if requested == StructuralAccess::SharedBorrow
+                        && view.descriptor_length_operation().is_some() =>
+                {
+                    // Re-view the captured elements, never the descriptor's
+                    // own storage. CollectionView measures this window before
+                    // borrowing it and checks the converted count for overflow.
+                    let element = match view {
+                        StorageShape::ElementView { element, .. } => *element,
+                        StorageShape::ByteSequence(_) => self.byte_element_record(),
+                        _ => return Err(mismatch()),
+                    };
+                    let (base, _) = self.project_record(*place, backing);
+                    return Ok(collection_view(base, access, element, target, source));
+                }
                 (
                     Some(StorageShape::FixedArray {
                         element,
