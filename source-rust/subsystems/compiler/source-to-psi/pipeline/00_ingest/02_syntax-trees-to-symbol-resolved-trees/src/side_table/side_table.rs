@@ -13,8 +13,87 @@ mod declarations;
 mod symbols;
 
 use crate::resolver::ResolutionRequest;
-use symbol_resolved_trees::side_table::ResolvedSyntaxProgram;
+use symbol_resolved_trees::side_table::{
+    CallRoute, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
+};
 use symbols::SideTableSymbolIndex;
+use syntax_trees::DenseSyntaxIndex;
+use syntax_trees::expression::ExpressionHandle;
+use syntax_trees::item::ItemHandle;
+use syntax_trees::statement::StatementHandle;
+use syntax_trees::types::TypeReferenceHandle;
+
+/// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
+/// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
+pub(super) struct ResolveSink<'a> {
+    dense_index: &'a DenseSyntaxIndex,
+    pub(super) side_table: &'a mut ResolvedSideTable,
+}
+
+impl ResolveSink<'_> {
+    #[inline]
+    pub(super) fn bind_expression_symbol(
+        &mut self,
+        expression: ExpressionHandle,
+        symbol: SymbolId,
+    ) -> bool {
+        self.side_table
+            .bind_expression_symbol(self.dense_index, expression, symbol)
+    }
+
+    #[inline]
+    pub(super) fn expression_symbol(&self, expression: ExpressionHandle) -> Option<SymbolId> {
+        self.side_table
+            .expression_symbol(self.dense_index, expression)
+    }
+
+    #[inline]
+    pub(super) fn bind_type_symbol(
+        &mut self,
+        type_reference: TypeReferenceHandle,
+        symbol: SymbolId,
+    ) -> bool {
+        self.side_table
+            .bind_type_symbol(self.dense_index, type_reference, symbol)
+    }
+
+    #[inline]
+    pub(super) fn type_symbol(&self, type_reference: TypeReferenceHandle) -> Option<SymbolId> {
+        self.side_table
+            .type_symbol(self.dense_index, type_reference)
+    }
+
+    #[inline]
+    pub(super) fn bind_item_symbol(&mut self, item: ItemHandle, symbol: SymbolId) -> bool {
+        self.side_table
+            .bind_item_symbol(self.dense_index, item, symbol)
+    }
+
+    #[inline]
+    pub(super) fn item_symbol(&self, item: ItemHandle) -> Option<SymbolId> {
+        self.side_table.item_symbol(self.dense_index, item)
+    }
+
+    #[inline]
+    pub(super) fn bind_local_symbol(
+        &mut self,
+        statement: StatementHandle,
+        symbol: SymbolId,
+    ) -> bool {
+        self.side_table
+            .bind_local_symbol(self.dense_index, statement, symbol)
+    }
+
+    #[inline]
+    pub(super) fn record_call_route(
+        &mut self,
+        expression: ExpressionHandle,
+        route: CallRoute,
+    ) -> bool {
+        self.side_table
+            .record_call_route(self.dense_index, expression, route)
+    }
+}
 
 /// Resolve a [`ResolutionRequest`] directly into a zero-copy [`ResolvedSyntaxProgram`]
 /// without cloning or mutating syntax nodes.
@@ -30,16 +109,25 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
     } = request;
 
     let mut program = ResolvedSyntaxProgram::from_syntax_trees(syntax);
-    let mut symbol_index = SideTableSymbolIndex::new();
+    let mut symbol_index =
+        SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
 
-    declarations::index_file_aliases(
-        &mut program,
-        &mut symbol_index,
-        sources.as_deref(),
-        &top_level_bindings,
-    );
-    declarations::index_all_declarations(&mut program, &mut symbol_index);
-    bodies::resolve_all_bodies(&mut program, &mut symbol_index);
+    {
+        let ast = &program.ast;
+        let mut sink = ResolveSink {
+            dense_index: &program.dense_index,
+            side_table: &mut program.side_table,
+        };
+        declarations::index_file_aliases(
+            ast,
+            &mut sink,
+            &mut symbol_index,
+            sources.as_deref(),
+            &top_level_bindings,
+        );
+        declarations::index_all_declarations(ast, &mut sink, &mut symbol_index);
+        bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
+    }
 
     program
 }
