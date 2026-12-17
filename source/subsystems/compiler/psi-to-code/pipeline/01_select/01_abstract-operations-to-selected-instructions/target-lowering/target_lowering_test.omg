@@ -1328,3 +1328,34 @@ public machine test_stage01_target_lowering_envelope(
     require_ok(|tl|::stage01_target_lowering_ready());
     require_ok(bufs.doms.length == 8u64);
 }
+
+public machine test_stage01_target_lowering_closure_phases(
+    bufs: @mutable TlTestBufs
+)
+    satisfies TargetLoweringTests::run
+    crashes? Trap
+{
+    let base: |tl|::Stage01TargetLoweringSpec = |tl|::default_stage01_target_lowering_spec(0u64);
+    let ok: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(base);
+    require_ok(ok.status == |tl|::TL_OK);
+    require_ok(ok.dense_header_valid && ok.empty_shape_bytes == 0u32 && ok.invalid_shape_flag);
+
+    // Phase 1 negative twin: suspension crossing refuses calls/custody admission.
+    mutable p1_spec: |tl|::Stage01TargetLoweringSpec = base;
+    p1_spec.accessor_has_suspension_crossing = true;
+    let p1: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p1_spec);
+    require_ok(p1.status == |tl|::TL_ERR_CALLS_AND_CUSTODY);
+
+    // Phase 2 negative twin: unexpected scalar source kind refuses scalar/reference admission.
+    mutable p2_spec: |tl|::Stage01TargetLoweringSpec = base;
+    p2_spec.expected_scalar_source_kind = 9u8;
+    let p2: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p2_spec);
+    require_ok(p2.status == |tl|::TL_ERR_SCALAR_AND_REFERENCES);
+
+    // Phase 3 negative twin: conflicting lattice root collapses to bottom and refuses preparation/roots admission.
+    mutable p3_spec: |tl|::Stage01TargetLoweringSpec = base;
+    p3_spec.right_lattice_root = 8u32;
+    let p3: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p3_spec);
+    require_ok(p3.status == |tl|::TL_ERR_PREPARATION_AND_ROOTS);
+    require_ok(bufs.doms.length == 8u64);
+}
