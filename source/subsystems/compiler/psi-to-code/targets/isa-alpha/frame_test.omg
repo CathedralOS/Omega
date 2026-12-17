@@ -6256,3 +6256,69 @@ machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
         }
     }
 }
+
+machine test_scalar_representation_view()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 256];
+    let neg1_f32: u64 = 3212836864u64; // 0xBF80_0000 (-1.0f32)
+    let neg1_dirty: u64 = 16045690984310243328u64; // 0xDEAD_BEEF_BF80_0000
+    let neg1_sext: u64 = 18446744072627421184u64; // 0xFFFF_FFFF_BF80_0000
+    let pos1_5_f32: u64 = 1069547520u64; // 0x3FC0_0000 (1.5f32)
+    let sign_min_64: u64 = 9223372036854775808u64; // 0x8000_0000_0000_0000
+    let all_ones: u64 = 18446744073709551615u64; // 0xFFFF_FFFF_FFFF_FFFF
+    let low_ones_32: u64 = 4294967295u64; // 0x0000_0000_FFFF_FFFF
+    let neg_pi_f64: u64 = 13837628693406821656u64; // 0xC009_21FB_5444_2D18
+
+    // Copy views (`bool <-> u8/i8`, `f64 <-> u64/i64`).
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_COPY, 0u64, 0u64);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_COPY, 1u64, 1u64);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_COPY, neg_pi_f64, neg_pi_f64);
+
+    // Unsigned low-32 masking (`f32 -> u32`, `u32/i32 -> f32`), including negative 64-bit inputs.
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, 0u64, 0u64);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, pos1_5_f32, pos1_5_f32);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, neg1_dirty, neg1_f32);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, neg1_sext, neg1_f32);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, sign_min_64, 0u64);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_U32, all_ones, low_ones_32);
+
+    // Signed low-32 masking (`f32 -> i32`): sign-extends bit 31 and leaves positive bit 31 = 0 clean.
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_I32, 0u64, 0u64);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_I32, pos1_5_f32, pos1_5_f32);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_I32, neg1_f32, neg1_sext);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_I32, neg1_dirty, neg1_sext);
+    check_view(@mutable code_buf[..], |operations|::ALPHA_SCALAR_VIEW_MASK_I32, all_ones, all_ones);
+
+    // Fail-closed validation on invalid registers and unknown view_kind.
+    mutable bad_tape: |tape|::Tape;
+    bad_tape.writing = true;
+    require_true(!|operations|::emit_scalar_representation_view(@mutable bad_tape, @mutable code_buf[..], 15u8, 16u8, |operations|::ALPHA_SCALAR_VIEW_COPY));
+    require_true(!|operations|::emit_scalar_representation_view(@mutable bad_tape, @mutable code_buf[..], 16u8, 32u8, |operations|::ALPHA_SCALAR_VIEW_MASK_U32));
+    require_true(!|operations|::emit_scalar_representation_view(@mutable bad_tape, @mutable code_buf[..], 16u8, 17u8, 3u8));
+
+    machine check_view(
+        code_buf: @mutable [u8],
+        view_kind: u8,
+        input: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // Exercise in-place aliasing (`dst_reg == src_reg == 16`).
+        require_true(|operations|::emit_scalar_representation_view(@mutable tape_state, code_buf, 16u8, 16u8, view_kind));
+        |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
+        |tape|::byte(@mutable tape_state, code_buf, 16u8);
+        let len: u64 = tape_state.length;
+        transition len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                let res: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], len, input, 0u64, 16u8);
+                require_true(res.ok && res.value == expected);
+            }
+        }
+    }
+}

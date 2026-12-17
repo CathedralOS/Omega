@@ -3111,7 +3111,7 @@ machine eval_alpha(
     machine is_value(
         shape: |voc|::ValueShape
     ) -> bool {
-        shape.class_kind == |voc|::VAL_CLASS_INTEGER
+        shape.class_kind == |voc|::VAL_CLASS_INTEGER || shape.class_kind == |voc|::VAL_CLASS_FLOAT
     }
 
     machine is_argument(
