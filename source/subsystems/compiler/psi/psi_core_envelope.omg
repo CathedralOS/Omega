@@ -102,10 +102,547 @@ public data PsiCoreEnvelopeResult [copy] {
     checked_subpackages: u64;
 }
 
-machine touch_psi_sem_u16(
-    value: u16
-) -> u16 {
-    value
+machine check_core_phase_a(
+) -> u64 {
+    let ok00: bool = |pc_00|::access_tag_admits(|pc_00|::ACCESS_SHARED_BORROW, |pc_00|::ACCESS_MUTABLE_BORROW) && !|pc_00|::access_tag_admits(
+        |pc_00|::ACCESS_MUTABLE_BORROW,
+        |pc_00|::ACCESS_SHARED_BORROW
+    );
+
+    let ok01: bool = |pc_01|::extent_identity_tag_valid(|pc_01|::EXT_ID_ADDRESS_SPACE) && !|pc_01|::extent_identity_tag_valid(0u8);
+
+    let p02_empty: |pc_02|::AtomicPermissions = |pc_02|::atomic_perms_empty();
+    let p02_load: |pc_02|::AtomicPermissions = |pc_02|::atomic_perms_from_mask(|pc_02|::AP_BIT_LOAD);
+    let ok02: bool = !|pc_02|::atomic_perms_any(p02_empty) && |pc_02|::atomic_perms_any(p02_load);
+
+    let ok03: bool = |pc_03|::is_power_of_two_u64(16u64) && !|pc_03|::is_power_of_two_u64(3u64);
+
+    let sp04: |pc_04|::TextSpan = |pc_04|::text_span_empty();
+    let ok04: bool = sp04.start == 0u32 && sp04.len == 0u32;
+
+    let inv05: |pc_05|::InvocationRow = |pc_05|::empty_invocation();
+    let ok05: bool = inv05.tag == 0u8 && inv05.target == 0u32 && inv05.segment_count == 0u32;
+
+    let own06: |pc_06|::CallableOwnerRow = |pc_06|::empty_owner();
+    let ok06: bool = own06.tag == 0u8 && own06.id == 0u32;
+
+    let ok07: bool = |pc_07|::validate_scalar_predicate_telescope(false, 0u64, false) && !|pc_07|::validate_scalar_predicate_telescope(true, 0u64, false);
+
+    let ok08: bool = |pc_08|::decode_optional_byte_predicate(1u8) == 1u8 && |pc_08|::decode_optional_byte_predicate(3u8) == 255u8;
+
+    let ok09: bool = |pc_09|::decode_accessor_kind(2u8) == 2u8 && |pc_09|::decode_accessor_kind(9u8) == 255u8;
+
+    let ok10: bool = |pc_10|::validate_exit_wire_tag(|pc_10|::TAG_ADJACENT) == |pc_10|::OK && |pc_10|::validate_exit_wire_tag(0u8) == |pc_10|::ERR_INVALID_TAG;
+
+    let ok11: bool = |pc_11|::is_valid_memory_ordering(|pc_11|::TAG_ORD_NO_ORDERING) && !|pc_11|::is_valid_memory_ordering(0u8);
+
+    let ok12: bool = |pc_12|::is_assigned_operation_tag(1u8) && !|pc_12|::is_assigned_operation_tag(0u8);
+
+    let ok13: bool = |pc_13|::validate_candidate_selection(1u32, false, 0u32) == |pc_13|::OK && |pc_13|::validate_candidate_selection(0u32, false, 0u32) == |pc_13|::ERR_EMPTY_CANDIDATE_IDENTITY;
+
+    let res14: |pc_14|::DescriptorResolution = |pc_14|::validate_byte_descriptor_source(
+        |pc_14|::ACCESS_WRITE_ONLY_BORROW,
+        false,
+        0u64,
+        0u64,
+        |pc_14|::CARRIER_OTHER,
+        false
+    );
+    let ok14: bool = res14.code != |pc_14|::ERR_OK;
+
+    let ok15: bool = |pc_15|::validate_call_unit(|pc_15|::RESULT_UNIT, true, |pc_15|::RESULT_UNIT, 0u64, 0u64) == |pc_15|::OK && |pc_15|::validate_call_unit(
+        |pc_15|::RESULT_SCALAR,
+        true,
+        |pc_15|::RESULT_UNIT,
+        0u64,
+        0u64
+    ) == |pc_15|::ERR_UNIT_CALL_RESULT;
+
+    let row16: |pc_16|::RegisterAccessRow = |pc_16|::empty_row();
+    let ok16: bool = !row16.has_service && |pc_16|::system_read_tag(3u8) == 3u16 && |pc_16|::system_write_tag(3u8) == 0x0103u16;
+
+    let eff17_bad: |pc_17|::EffectCeilingSpec = |pc_17|::EffectCeilingSpec {
+        has_declared_reach: false,
+        declared_reach_hash: 0u64,
+        published_reach_hash: 0u64,
+        has_declared_sync: false,
+        declared_sync_hash: 0u64,
+        published_sync_hash: 0u64,
+        crash_routes_match: false,
+        has_fixed_suspend: false,
+        fixed_suspend: false,
+        published_may_suspend: false,
+        has_fixed_block: false,
+        fixed_block: false,
+        published_may_block: false
+    };
+    let decl17_bad: |pc_17|::DeclContractSpec = |pc_17|::DeclContractSpec {
+        id: 0u64,
+        has_declaration: false,
+        commitment_nonzero: false,
+        decl_may_suspend: false,
+        decl_may_block: false,
+        contract_may_suspend: false,
+        contract_may_block: false,
+        decl_param_type_count: 0u64,
+        parameter_order_len: 0u64,
+        erased_scalar_len: 0u64,
+        erased_value_proof_len: 0u64
+    };
+    let ok17: bool = |pc_17|::validate_effect_ceilings_and_decl_contract(eff17_bad, decl17_bad) != |pc_17|::ERR_OK;
+
+    let pol18_ok: |pc_18|::PolicyInstanceSpec = |pc_18|::PolicyInstanceSpec {
+        has_policy_decl: true,
+        policy_decl_known: true,
+        policy_decl_id: 1u64,
+        policy_decl_refusal_nonempty: false,
+        has_policy_callable: true,
+        policy_callable_known: true,
+        policy_callable_decl_id: 1u64,
+        policy_callable_refusal_nonempty: false,
+        has_declaring_application: true,
+        signatures_ok: true
+    };
+    let pol18_bad: |pc_18|::PolicyInstanceSpec = |pc_18|::PolicyInstanceSpec {
+        has_policy_decl: false,
+        policy_decl_known: false,
+        policy_decl_id: 0u64,
+        policy_decl_refusal_nonempty: false,
+        has_policy_callable: false,
+        policy_callable_known: false,
+        policy_callable_decl_id: 0u64,
+        policy_callable_refusal_nonempty: false,
+        has_declaring_application: false,
+        signatures_ok: false
+    };
+    let ok18: bool = |pc_18|::validate_calling_policy_instance(pol18_ok) == |pc_18|::ERR_OK && |pc_18|::validate_calling_policy_instance(pol18_bad) != |pc_18|::ERR_OK;
+
+    let asc19: [u64; 2] = [1u64, 2u64];
+    let bad19: [u64; 2] = [2u64, 2u64];
+    let ok19: bool = |pc_19|::strictly_increasing_u64(@asc19[..]) && !|pc_19|::strictly_increasing_u64(@bad19[..]);
+
+    let out20_ok: |pc_20|::ValidationOutcome = |pc_20|::outcome_ok(true);
+    let out20_err: |pc_20|::ValidationOutcome = |pc_20|::outcome_err(|pc_20|::ERR_RELEASE_MISSING_CASE, false);
+    let ok20: bool = out20_ok.ok && out20_ok.code == |pc_20|::ERR_OK && !out20_err.ok && out20_err.code == |pc_20|::ERR_RELEASE_MISSING_CASE;
+
+    let ok21: bool = |pc_21|::formal_same_location_view(|pc_21|::ACCESS_SHARED_BORROW, 0u64) && !|pc_21|::formal_same_location_view(|pc_21|::ACCESS_OWNED, 0u64);
+
+    let ok22: bool = |pc_22|::validate_element_view_length(|pc_22|::ACCESS_SHARED_BORROW, true, |pc_22|::SHAPE_ELEMENT_VIEW, true) == |pc_22|::ERR_OK
+        && |pc_22|::validate_element_view_length(|pc_22|::ACCESS_WRITE_ONLY_BORROW, true, |pc_22|::SHAPE_ELEMENT_VIEW, true) == |pc_22|::ERR_SOURCE_NOT_READABLE;
+
+    mutable buf23: [u8; 1] = [0u8];
+    let c23_ok: |pc_23|::WireCursor = |pc_23|::write_u8(@mutable buf23[..], 0u64, 7u8);
+    let c23_bad: |pc_23|::WireCursor = |pc_23|::write_u8(@mutable buf23[..], 1u64, 7u8);
+    let ok23: bool = c23_ok.code == |pc_23|::OK && c23_ok.offset == 1u64 && buf23[0u64] == 7u8 && c23_bad.code == |pc_23|::ERR_BUFFER_TOO_SMALL;
+
+    transition {
+        !ok00 -> 10u64,
+        !ok01 -> 11u64,
+        !ok02 -> 12u64,
+        !ok03 -> 13u64,
+        !ok04 -> 14u64,
+        !ok05 -> 15u64,
+        !ok06 -> 16u64,
+        !ok07 -> 17u64,
+        !ok08 -> 18u64,
+        !ok09 -> 19u64,
+        !ok10 -> 20u64,
+        !ok11 -> 21u64,
+        !ok12 -> 22u64,
+        !ok13 -> 23u64,
+        !ok14 -> 24u64,
+        !ok15 -> 25u64,
+        !ok16 -> 26u64,
+        !ok17 -> 27u64,
+        !ok18 -> 28u64,
+        !ok19 -> 29u64,
+        !ok20 -> 30u64,
+        !ok21 -> 31u64,
+        !ok22 -> 32u64,
+        !ok23 -> 33u64,
+        _ -> PSI_CORE_OK
+    }
+}
+
+machine check_core_phase_b(
+) -> u64 {
+    let cat24: |pc_24|::IdentityCatalog = zero_value::<|pc_24|::IdentityCatalog>();
+    let ok24: bool = |pc_24|::validate_identity_formations(@cat24) == |pc_24|::ID_OK;
+
+    let ops25: [bool; 0] = [];
+    let ok25: bool = |pc_25|::validate_privilege_exit(true, true, 0u64, @ops25[..], false, false, 0u32) == |pc_25|::ERR_OK && |pc_25|::validate_privilege_exit(
+        false,
+        true,
+        0u64,
+        @ops25[..],
+        false,
+        false,
+        0u32
+    ) == |pc_25|::ERR_PRIV_MISSING_SERVICE;
+
+    mutable buf26: [u8; 1] = [0u8];
+    let c26_ok: |pc_26|::WireCursor = |pc_26|::write_u8(@mutable buf26[..], 0u64, 9u8);
+    let c26_bad: |pc_26|::WireCursor = |pc_26|::write_u8(@mutable buf26[..], 1u64, 9u8);
+    let ok26: bool = c26_ok.code == |pc_26|::OK && c26_ok.offset == 1u64 && buf26[0u64] == 9u8 && c26_bad.code == |pc_26|::ERR_BUFFER_TOO_SMALL;
+
+    let ok27: bool = |pc_27|::validate_mathematical_carrier(1u32, 0u32, 0u32, true) == |pc_27|::OK && |pc_27|::validate_mathematical_carrier(
+        0u32,
+        0u32,
+        0u32,
+        true
+    ) == |pc_27|::ERR_INVALID_MATHEMATICAL_CARRIER;
+
+    let inv28_ok: [u64; 2] = [1u64, 2u64];
+    let inv28_bad: [u64; 1] = [1u64];
+    let ok28: bool = |pc_28|::validate_ordered_record_inventory(@inv28_ok[..], @inv28_ok[..]) == |pc_28|::ERR_OK && |pc_28|::validate_ordered_record_inventory(
+        @inv28_ok[..],
+        @inv28_bad[..]
+    ) == |pc_28|::ERR_RECORD_INVENTORY;
+
+    let s29_a: |pc_29|::ExecutionSite = |pc_29|::ExecutionSite { kind: |pc_29|::SITE_OPERATION, id: 1u64 };
+    let s29_b: |pc_29|::ExecutionSite = |pc_29|::ExecutionSite { kind: |pc_29|::SITE_OPERATION, id: 2u64 };
+    let ok29: bool = |pc_29|::site_eq(s29_a, s29_a) && !|pc_29|::site_eq(s29_a, s29_b) && |pc_29|::site_lt(s29_a, s29_b);
+
+    let rel30_empty: [|pc_30|::OpaqueRelationSpec; 0] = [];
+    let ok30: bool = |pc_30|::validate_opaque_relations(@rel30_empty[..]) == |pc_30|::ERR_OK;
+
+    let ok31: bool = |pc_31|::validate_activation_op(|pc_31|::ACT_ESTABLISH, 0u8, 0u8, 0u8, true, true) == |pc_31|::OK && |pc_31|::validate_activation_op(
+        |pc_31|::ACT_ESTABLISH,
+        0u8,
+        0u8,
+        0u8,
+        false,
+        true
+    ) == |pc_31|::ERR_ACTIVATION_SHAPE;
+
+    let ok32: bool = |pc_32|::is_valid_cc_param_kind(1u8) && !|pc_32|::is_valid_cc_param_kind(0u8);
+
+    let ok33: bool = |pc_33|::validate_declaration_tag(|pc_33|::TAG_DECL_NOMINAL) == |pc_33|::OK && |pc_33|::validate_declaration_tag(0u8) == |pc_33|::ERR_ABSENT_DECLARATION;
+
+    let req34: |pc_34|::RequiredInstanceRow = |pc_34|::empty_required_instance();
+    let ok34: bool = req34.requirement_identity == 0u32 && req34.candidate_identity == 0u32;
+
+    let apps35_empty: [|pc_35|::ScalarAppSpec; 0] = [];
+    let ok35: bool = |pc_35|::validate_scalar_application_catalog(@apps35_empty[..]) == |pc_35|::ERR_OK;
+
+    let b36: [|pc_36|::BoundaryScalarSpec; 0] = [];
+    let p36: [u64; 0] = [];
+    let r36: [|pc_36|::ScalarReqRow; 0] = [];
+    let d36: [|pc_36|::ScalarDomainRow; 0] = [];
+    let q36: [|pc_36|::QualSetRow; 0] = [];
+    let pool36: [u64; 0] = [];
+    let ok36: bool = |pc_36|::validate_declarations(@b36[..], @p36[..], @r36[..], @d36[..], @q36[..], @pool36[..]) == |pc_36|::ERR_OK;
+
+    let ok37: bool = |pc_37|::validate_role_tag(|pc_37|::ROLE_PREREQUISITE) == |pc_37|::OK && |pc_37|::validate_role_tag(0u8) == |pc_37|::ERR_INVALID_ROLE_TAG;
+
+    let rows38: [|pc_38|::FieldQualRow; 1] = [|pc_38|::FieldQualRow { field_id: 5u64, scalar_type: 1u64, qual_set_id: 1u64, dom_start: 0u64, dom_count: 0u64, qual_set_present: true }];
+    let ok38: bool = |pc_38|::find_field_qual_row(@rows38[..], 5u64) == 0u64 && |pc_38|::find_field_qual_row(@rows38[..], 2u64) == 1u64;
+
+    let segs39: [|pc_39|::PathSegSpec; 0] = [];
+    let params39: [|pc_39|::StructuralParamSpec; 0] = [];
+    let writes39: [|pc_39|::PublishedWriteSpec; 0] = [];
+    let pool39: [u64; 0] = [];
+    let res39: |pc_39|::StoredScalarMatch = |pc_39|::match_returned_stored_scalar(false, 0u32, 0u64, @segs39[..], @params39[..], @writes39[..], @pool39[..]);
+    let ok39: bool = !res39.matched;
+
+    let ok40: bool = |pc_40|::validate_operator_tag(|pc_40|::OP_AND) == |pc_40|::OK && |pc_40|::validate_operator_tag(0u8) == |pc_40|::ERR_INVALID_OP_TAG;
+
+    let cp41: |pc_41|::CarryPolicy = |pc_41|::strict_carry_policy();
+    let ok41: bool = |pc_41|::carry_policy_tags_valid(cp41);
+
+    let ok42: bool = |pc_42|::validate_unsigned_result(true, true, 64u16, 64u16) == |pc_42|::ERR_OK && |pc_42|::validate_unsigned_result(
+        true,
+        true,
+        32u16,
+        64u16
+    ) == |pc_42|::ERR_UNSIGNED_RESULT;
+
+    let ok43: bool = |pc_43|::select_optional_step_opcode(|pc_43|::OP_ELEMENT_VIEW_READ, |pc_43|::OP_ELEMENT_VIEW_READ_PROJECTED, 0u32) == |pc_43|::OP_ELEMENT_VIEW_READ
+        && |pc_43|::select_optional_step_opcode(|pc_43|::OP_ELEMENT_VIEW_READ, |pc_43|::OP_ELEMENT_VIEW_READ_PROJECTED, 1u32) == |pc_43|::OP_ELEMENT_VIEW_READ_PROJECTED;
+
+    let ok44: bool = |pc_44|::is_valid_field_type_tag(|pc_44|::TAG_FIELD_SCALAR) && !|pc_44|::is_valid_field_type_tag(0u8);
+
+    let ok45: bool = |pc_45|::validate_structural_case_membership(true, true, true) == |pc_45|::ERR_OK && |pc_45|::validate_structural_case_membership(
+        true,
+        false,
+        true
+    ) == |pc_45|::ERR_CASE_MEMBERSHIP_RESULT;
+
+    mutable w46: |pc_46_u_wire|::WireWriter = zero_value::<|pc_46_u_wire|::WireWriter>();
+    mutable b46: [u8; 0] = [];
+    let arg46: |pc_46|::StructuralArgument = zero_value::<|pc_46|::StructuralArgument>();
+    let ok46: bool = |pc_46|::encode_structural_argument(@mutable w46, @mutable b46[..], @arg46) != 0u8;
+
+    transition {
+        !ok24 -> 34u64,
+        !ok25 -> 35u64,
+        !ok26 -> 36u64,
+        !ok27 -> 37u64,
+        !ok28 -> 38u64,
+        !ok29 -> 39u64,
+        !ok30 -> 40u64,
+        !ok31 -> 41u64,
+        !ok32 -> 42u64,
+        !ok33 -> 43u64,
+        !ok34 -> 44u64,
+        !ok35 -> 45u64,
+        !ok36 -> 46u64,
+        !ok37 -> 47u64,
+        !ok38 -> 48u64,
+        !ok39 -> 49u64,
+        !ok40 -> 50u64,
+        !ok41 -> 51u64,
+        !ok42 -> 52u64,
+        !ok43 -> 53u64,
+        !ok44 -> 54u64,
+        !ok45 -> 55u64,
+        !ok46 -> 56u64,
+        _ -> PSI_CORE_OK
+    }
+}
+
+machine check_core_phase_c(
+) -> u64 {
+    let ref47: |pc_47|::ReferenceSourceOutcome = |pc_47|::evaluate_reference_source_entry(false, false, 0u8, 0u8, 0u8, 0u64, 0u64, false, 0u64);
+    let ok47: bool = ref47.code == |pc_47|::ERR_NOT_REFERENCE_LEAF && !ref47.needs_package_replay;
+
+    let ok48: bool = |pc_48|::is_valid_activation_op(|pc_48|::TAG_ACT_PARK) && !|pc_48|::is_valid_activation_op(255u8);
+
+    let mv49_bad: |pc_49|::MoveStructuralSpec = zero_value::<|pc_49|::MoveStructuralSpec>();
+    let ok49: bool = |pc_49|::validate_move_structural_value(mv49_bad) == |pc_49|::ERR_MOVE_NO_RESULT;
+
+    let ok50: bool = |pc_50|::valid_authored_alignment(8u64) && !|pc_50|::valid_authored_alignment(0u64) && !|pc_50|::valid_authored_alignment(3u64);
+
+    let ok51: bool = |pc_51|::is_ordinary_record_storage_tag(|pc_51|::TAG_RECORD_PACKED) && !|pc_51|::is_ordinary_record_storage_tag(0u8);
+
+    let ok52: bool = |pc_52|::validate_call_target_tag(|pc_52|::TARGET_MACHINE) == |pc_52|::OK && |pc_52|::validate_call_target_tag(0u8) == |pc_52|::ERR_INVALID_TAG;
+
+    let cs53: |pc_53|::CaseSuccessorRow = |pc_53|::empty_case_successor();
+    let ok53: bool = cs53.edge_id == 0u64 && cs53.target_id == 0u64 && cs53.case_id == 0u64;
+
+    let tbl54: |pc_54|::TheoremModuleTable = zero_value::<|pc_54|::TheoremModuleTable>();
+    let ok54: bool = |pc_54|::validate_theorem_supply_sites(@tbl54) == |pc_54|::STATUS_OK;
+
+    let op55_a: |pc_55|::UnoptimizedOp = |pc_55|::UnoptimizedOp {
+        kind: |pc_55|::OP_INVOCATION,
+        site_role: 0u8,
+        target_id: 1u64
+    };
+    let op55_b: |pc_55|::UnoptimizedOp = |pc_55|::UnoptimizedOp {
+        kind: |pc_55|::OP_INVOCATION,
+        site_role: 0u8,
+        target_id: 2u64
+    };
+    let ok55: bool = |pc_55|::same_contribution(op55_a, op55_a) && !|pc_55|::same_contribution(op55_a, op55_b);
+
+    let ok56: bool = |pc_56|::validate_establish_scalar_array(false, false, 0u64, false, 0u8, false, false, false, false, false, 0u64, false, false) == |pc_56|::ERR_NO_STRUCTURAL_RESULT;
+
+    let magic57: @[u8] = |pc_57|::observation_magic();
+    let ok57: bool = magic57.length == 8u64 && magic57[0u64] == 79u8 && magic57[7u64] == 77u8;
+
+    let ims58: |pc_58|::InvokedMachineSet = |pc_58|::invoked_machine_set_new();
+    let ok58: bool = !ims58.has_overflow && ims58.dense_words[0u64] == 0u64;
+
+    let uid59: |pc_59|::UniqueIdListState = |pc_59|::unique_id_list_new();
+    let ok59: bool = uid59.written_count == 0u64 && !uid59.using_seen_table;
+
+    let pos60_e: |pc_60|::CallableValuePossibilities = |pc_60|::possibilities_empty();
+    let pos60_c: |pc_60|::CallableValuePossibilities = |pc_60|::possibilities_ceiling(7u32);
+    let ok60: bool = pos60_e.unresolved_ceilings_len == 0u64 && pos60_c.unresolved_ceilings_len == 1u64 && pos60_c.unresolved_ceilings[0u64] == 7u32;
+
+    let hex61_ok: |pc_61|::HexParseResult = |pc_61|::parse_canonical_lowercase_hex("0f", 2u64);
+    let hex61_bad: |pc_61|::HexParseResult = |pc_61|::parse_canonical_lowercase_hex("0F", 2u64);
+    let ok61: bool = hex61_ok.ok && hex61_ok.bits == 15u64 && !hex61_bad.ok;
+
+    let cb62_ok: |pc_62|::CallBoundsResult = |pc_62|::parse_call_bounds("f(x)");
+    let cb62_bad: |pc_62|::CallBoundsResult = |pc_62|::parse_call_bounds("ab");
+    let ok62: bool = cb62_ok.ok && cb62_ok.tag_len == 1u64 && !cb62_bad.ok;
+
+    let td63_bad: |pc_63|::ParseResult = |pc_63|::validate_source_type_description("");
+    let ok63: bool = td63_bad.status != |pc_63|::ERR_OK;
+
+    let al64_ok: |pc_64|::ParseResult = |pc_64|::parse_array_length("literal(16)");
+    let al64_bad: |pc_64|::ParseResult = |pc_64|::parse_array_length("invalid-array-expression");
+    let ok64: bool = al64_ok.status == |pc_64|::ERR_OK && al64_bad.status == |pc_64|::ERR_UNADMITTED_INVALID;
+
+    let tbl65_p: |pc_65|::IdentityTable = |pc_65|::table_new_portable();
+    let tbl65_i: |pc_65|::IdentityTable = |pc_65|::table_new_for_invocation(5u64);
+    let ok65: bool = !tbl65_p.has_invocation && tbl65_p.entries_len == 1u64 && tbl65_i.has_invocation && tbl65_i.invocation_scope == 5u64;
+
+    let ok66: bool = |pc_66|::fnv1a_byte(|pc_66|::FNV1A_OFFSET_BASIS, 1u8) != |pc_66|::fnv1a_byte(|pc_66|::FNV1A_OFFSET_BASIS, 2u8);
+
+    let req67: |pc_67|::CallbackRequirementDeclaration = |pc_67|::default_callback_requirement();
+    let ok67: bool = !req67.has_owner && !req67.has_callable && !req67.is_boundary;
+
+    let sig68: |pc_68|::ProviderSignature = |pc_68|::provider_signature_empty();
+    let ok68: bool = sig68.params_start == 0u64 && sig68.params_len == 0u64;
+
+    let ok69: bool = |pc_69|::write_only_bytes(|pc_69|::CARRIER_BORROWED_VIEW, true, |pc_69|::ACCESS_WRITE_ONLY) && !|pc_69|::write_only_bytes(
+        |pc_69|::CARRIER_BORROWED_VIEW,
+        true,
+        |pc_69|::ACCESS_SHARED
+    );
+
+    transition {
+        !ok47 -> 57u64,
+        !ok48 -> 58u64,
+        !ok49 -> 59u64,
+        !ok50 -> 60u64,
+        !ok51 -> 61u64,
+        !ok52 -> 62u64,
+        !ok53 -> 63u64,
+        !ok54 -> 64u64,
+        !ok55 -> 65u64,
+        !ok56 -> 66u64,
+        !ok57 -> 67u64,
+        !ok58 -> 68u64,
+        !ok59 -> 69u64,
+        !ok60 -> 70u64,
+        !ok61 -> 71u64,
+        !ok62 -> 72u64,
+        !ok63 -> 73u64,
+        !ok64 -> 74u64,
+        !ok65 -> 75u64,
+        !ok66 -> 76u64,
+        !ok67 -> 77u64,
+        !ok68 -> 78u64,
+        !ok69 -> 79u64,
+        _ -> PSI_CORE_OK
+    }
+}
+
+machine check_core_phase_d(
+) -> u64 {
+    let pid70_bad: |pc_70|::ProviderIdentityId = |pc_70|::provider_id_invalid();
+    let pid70_ok: |pc_70|::ProviderIdentityId = |pc_70|::ProviderIdentityId { raw: 1u32 };
+    let ok70: bool = !|pc_70|::provider_id_is_valid(pid70_bad) && |pc_70|::provider_id_is_valid(pid70_ok);
+
+    let recs71: [|pc_71|::NativeRecordLayout; 1] = [|pc_71|::NativeRecordLayout { record_id: 7u64, data_identity: 1u32, policy_identity: 0u32, semantic_identity: 0u32, fields_start: 0u64, fields_len: 0u64, realizations_start: 0u64, realizations_len: 0u64 }];
+    let ok71: bool = |pc_71|::find_native_record(@recs71[..], 1u64, 7u64) == 0u64 && |pc_71|::find_native_record(@recs71[..], 1u64, 9u64) == |pc_71|::NOT_FOUND;
+
+    let ok72: bool = |pc_72|::direct_bit_address(1u64, 8u64, true, 3u64) == 11u64 && |pc_72|::direct_bit_address(0u64, 8u64, true, 0u64) == 0u64;
+
+    let ack73: |pc_73|::CallAcknowledgement = |pc_73|::call_acknowledgement_generated();
+    let ok73: bool = ack73.suspension_position && |pc_73|::call_acknowledgement_has_waiting(ack73);
+
+    let blks74: [|pc_74|::BlockSummary; 1] = [|pc_74|::BlockSummary { id: 1u32, ops_start: 0u64, ops_len: 0u64, exit_kind: |pc_74|::EXIT_NONE, hardware_entry_kind: 0u8 }];
+    let ok74: bool = |pc_74|::machine_block_index(@blks74[..], 1u64, 1u32) == 0u64 && |pc_74|::machine_block_index(@blks74[..], 1u64, 9u32) == |pc_74|::NOT_FOUND;
+
+    let ok75: bool = |pc_75|::store_disposition_required_access(|pc_75|::STORE_VACANT) == |pc_75|::ACCESS_MUTABLE_BORROW && |pc_75|::store_disposition_required_access(|pc_75|::STORE_REPLACE_DISCARDABLE) == |pc_75|::ACCESS_WRITE_ONLY_BORROW;
+
+    let ok76: bool = |pc_76|::ordering_valid_for_load(|pc_76|::ORDER_RECEIVE) && !|pc_76|::ordering_valid_for_load(|pc_76|::ORDER_PUBLISH);
+
+    let sp77: |pc_77|::SymSpan = |pc_77|::span_empty();
+    let ok77: bool = sp77.start == 0u32 && sp77.len == 0u32;
+
+    let ok78: bool = |pc_78|::proof_declaration_slot(1u32, 4u64) == 0u64 && |pc_78|::proof_declaration_slot(0u32, 4u64) == |pc_78|::NO_SLOT;
+
+    let ok79: bool = |pc_79|::proof_system_marker_valid(|pc_79|::PROOF_SYSTEM_MARKER_CURRENT) && !|pc_79|::proof_system_marker_valid(0u16);
+
+    let hdr80_ok: |pc_80|::ProofCallableHeaderRow = |pc_80|::ProofCallableHeaderRow {
+        declaration_id: 1u32,
+        has_callable: true,
+        callable_identity: 1u64,
+        product_eligible: true,
+        supplies_checked_body: true,
+        type_parameter_count: 0u64,
+        has_compiler_evaluation: true,
+        has_synchronous_invocations: true
+    };
+    let hdr80_bad: |pc_80|::ProofCallableHeaderRow = zero_value::<|pc_80|::ProofCallableHeaderRow>();
+    let ok80: bool = |pc_80|::callable_header_is_ready(hdr80_ok) && !|pc_80|::callable_header_is_ready(hdr80_bad);
+
+    let app81: |pc_81|::ScalarApplication = |pc_81|::missing_application();
+    let ok81: bool = app81.kind == |pc_81|::APP_MISSING && app81.scalar_type == |pc_81|::ST_NONE;
+
+    let seg82: |pc_82|::DescriptorPathSegment = |pc_82|::seg_extent();
+    let ok82: bool = seg82.kind == |pc_82|::SEG_EXTENT && !seg82.has_c;
+
+    let tys83: [|pc_83|::StructuralTypeEntry; 0] = [];
+    let ids83: [|pc_83|::IdentityText; 0] = [];
+    let res83: |pc_83|::DigestResult = |pc_83|::encode_type_id(|pc_83|::FNV1A_OFFSET_BASIS, @tys83[..], 0u64, @ids83[..], 0u64, true, 1u64);
+    let ok83: bool = !res83.ok;
+
+    let r84: |pc_84|::StructuralEstablishmentRoute = |pc_84|::StructuralEstablishmentRoute {
+        kind: |pc_84|::ROUTE_BOUNDARY_REQUIREMENT,
+        declaration_owner: 2u32,
+        declaration_item: 3u32,
+        target_identity: 9u32
+    };
+    let ok84: bool = |pc_84|::route_identity(r84) == 9u32 && |pc_84|::route_matches_boundary(r84, 9u32, true, 2u32, 3u32) && !|pc_84|::route_matches_boundary(
+        r84,
+        8u32,
+        true,
+        2u32,
+        3u32
+    );
+
+    let txt85: |pc_85|::TextSpan = |pc_85|::text_none();
+    let ok85: bool = !txt85.some && txt85.len == 0u32;
+
+    let sc86_a: |pc_86|::ScalarTypeDesc = |pc_86|::ScalarTypeDesc {
+        kind: |pc_86|::SCALAR_INTEGER,
+        is_address: false,
+        is_signed: false,
+        bits: 64u16,
+        callable_id: 0u32
+    };
+    let sc86_b: |pc_86|::ScalarTypeDesc = |pc_86|::ScalarTypeDesc {
+        kind: |pc_86|::SCALAR_INTEGER,
+        is_address: false,
+        is_signed: false,
+        bits: 32u16,
+        callable_id: 0u32
+    };
+    let ok86: bool = |pc_86|::scalar_type_eq(sc86_a, sc86_a) && !|pc_86|::scalar_type_eq(sc86_a, sc86_b);
+
+    let ok87: bool = |pc_87|::is_fixed_native_integer(true, false, 64u8) && !|pc_87|::is_fixed_native_integer(true, true, 64u8);
+
+    let car88_none: |pc_88|::ByteSequenceCarrier = |pc_88|::carrier_none();
+    let car88_bv: |pc_88|::ByteSequenceCarrier = |pc_88|::carrier_borrowed_view(|pc_88|::ACCESS_SHARED_BORROW);
+    let ok88: bool = car88_none.kind == |pc_88|::CARRIER_NONE && car88_bv.kind == |pc_88|::CARRIER_BORROWED_VIEW;
+
+    let seg89_a: |pc_89|::ResolvedSegment = |pc_89|::ResolvedSegment { kind: |pc_89|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
+    let seg89_b: |pc_89|::ResolvedSegment = |pc_89|::ResolvedSegment { kind: |pc_89|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
+    let ok89: bool = |pc_89|::resolved_segment_cmp(seg89_a, seg89_b) == -1i8 && |pc_89|::resolved_segment_cmp(seg89_a, seg89_a) == 0i8;
+
+    let g90_ok: |pc_90|::StorageGeometryResult = |pc_90|::standalone_integer_geometry(64u16);
+    let g90_bad: |pc_90|::StorageGeometryResult = |pc_90|::standalone_integer_geometry(0u16);
+    let ok90: bool = g90_ok.found && g90_ok.geometry.byte_size == 8u64 && !g90_bad.found;
+
+    let g91_ok: |pc_91|::OptionalGeometry = |pc_91|::standalone_integer_geometry(64u16);
+    let g91_bad: |pc_91|::OptionalGeometry = |pc_91|::standalone_integer_geometry(0u16);
+    let ok91: bool = g91_ok.present && g91_ok.geometry.byte_size == 8u64 && !g91_bad.present;
+
+    let pol92: |pc_92|::PsiVerifyPolicy = |pc_92|::default_host_verify_policy();
+    let ok92: bool = pol92.require_published_v4 && pol92.require_portable_scope && pol92.require_scalar_closure;
+
+    transition {
+        !ok70 -> 80u64,
+        !ok71 -> 81u64,
+        !ok72 -> 82u64,
+        !ok73 -> 83u64,
+        !ok74 -> 84u64,
+        !ok75 -> 85u64,
+        !ok76 -> 86u64,
+        !ok77 -> 87u64,
+        !ok78 -> 88u64,
+        !ok79 -> 89u64,
+        !ok80 -> 90u64,
+        !ok81 -> 91u64,
+        !ok82 -> 92u64,
+        !ok83 -> 93u64,
+        !ok84 -> 94u64,
+        !ok85 -> 95u64,
+        !ok86 -> 96u64,
+        !ok87 -> 97u64,
+        !ok88 -> 98u64,
+        !ok89 -> 99u64,
+        !ok90 -> 100u64,
+        !ok91 -> 101u64,
+        !ok92 -> 102u64,
+        _ -> PSI_CORE_OK
+    }
 }
 
 public machine validate_psi_core_envelope(
@@ -113,240 +650,54 @@ public machine validate_psi_core_envelope(
 ) -> PsiCoreEnvelopeResult {
     let align_ok: bool = |pc_03|::is_power_of_two_u64(alignment);
     transition !align_ok {
-        true -> {
-            PsiCoreEnvelopeResult {
+        true -> PsiCoreEnvelopeResult {
                 status: PSI_CORE_ERR_ALIGN,
                 alignment_valid: false,
                 checked_subpackages: 0u64
-            }
-        },
+            },
         false -> {
-            _ = |pc_00|::access_tag_admits(0u8, 0u8);
-            _ = |pc_01|::extent_identity_tag_valid(0u8);
-            _ = |pc_02|::atomic_perms_empty();
-            _ = |pc_04|::text_span_empty();
-            _ = |pc_05|::empty_invocation();
-            _ = |pc_06|::empty_owner();
-            _ = |pc_07|::validate_scalar_predicate_telescope(false, 0u64, false);
-            _ = |pc_08|::decode_optional_byte_predicate(0u8);
-            _ = |pc_09|::decode_accessor_kind(0u8);
-            _ = |pc_10|::validate_exit_wire_tag(0u8);
-            _ = |pc_11|::is_valid_memory_ordering(0u8);
-            _ = |pc_12|::is_assigned_operation_tag(0u8);
-            _ = |pc_13|::validate_candidate_selection(0u32, false, 0u32);
-            _ = |pc_14|::validate_byte_descriptor_source(0u32, false, 0u64, 0u64, 0u32, false);
-            _ = |pc_15|::validate_call_unit(0u8, false, 0u8, 0u64, 0u64);
-            _ = |pc_16|::empty_row();
-            _ = |pc_17|::validate_effect_ceilings_and_decl_contract(
-                |pc_17|::EffectCeilingSpec {
-                    has_declared_reach: false,
-                    declared_reach_hash: 0u64,
-                    published_reach_hash: 0u64,
-                    has_declared_sync: false,
-                    declared_sync_hash: 0u64,
-                    published_sync_hash: 0u64,
-                    crash_routes_match: false,
-                    has_fixed_suspend: false,
-                    fixed_suspend: false,
-                    published_may_suspend: false,
-                    has_fixed_block: false,
-                    fixed_block: false,
-                    published_may_block: false
-                },
-                |pc_17|::DeclContractSpec {
-                    id: 0u64,
-                    has_declaration: false,
-                    commitment_nonzero: false,
-                    decl_may_suspend: false,
-                    decl_may_block: false,
-                    contract_may_suspend: false,
-                    contract_may_block: false,
-                    decl_param_type_count: 0u64,
-                    parameter_order_len: 0u64,
-                    erased_scalar_len: 0u64,
-                    erased_value_proof_len: 0u64
+            let phase_a: u64 = check_core_phase_a();
+            transition phase_a != PSI_CORE_OK {
+                true -> PsiCoreEnvelopeResult {
+                        status: phase_a,
+                        alignment_valid: true,
+                        checked_subpackages: 0u64
+                    },
+                false -> {
+                    let phase_b: u64 = check_core_phase_b();
+                    transition phase_b != PSI_CORE_OK {
+                        true -> PsiCoreEnvelopeResult {
+                                status: phase_b,
+                                alignment_valid: true,
+                                checked_subpackages: 24u64
+                            },
+                        false -> {
+                            let phase_c: u64 = check_core_phase_c();
+                            transition phase_c != PSI_CORE_OK {
+                                true -> PsiCoreEnvelopeResult {
+                                        status: phase_c,
+                                        alignment_valid: true,
+                                        checked_subpackages: 47u64
+                                    },
+                                false -> {
+                                    let phase_d: u64 = check_core_phase_d();
+                                    transition phase_d != PSI_CORE_OK {
+                                        true -> PsiCoreEnvelopeResult {
+                                                status: phase_d,
+                                                alignment_valid: true,
+                                                checked_subpackages: 70u64
+                                            },
+                                        false -> PsiCoreEnvelopeResult {
+                                                status: PSI_CORE_OK,
+                                                alignment_valid: true,
+                                                checked_subpackages: 93u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            );
-            _ = |pc_18|::validate_calling_policy_instance(|pc_18|::PolicyInstanceSpec {
-                has_policy_decl: false,
-                policy_decl_known: false,
-                policy_decl_id: 0u64,
-                policy_decl_refusal_nonempty: false,
-                has_policy_callable: false,
-                policy_callable_known: false,
-                policy_callable_decl_id: 0u64,
-                policy_callable_refusal_nonempty: false,
-                has_declaring_application: false,
-                signatures_ok: false
-            });
-            let e_19_0: [u64; 0] = [];
-            _ = |pc_19|::strictly_increasing_u64(@e_19_0[..]);
-            _ = |pc_20|::outcome_ok(false);
-            _ = |pc_21|::formal_same_location_view(0u32, 0u64);
-            _ = |pc_22|::validate_element_view_length(0u32, false, 0u32, false);
-            mutable m_23_0: [u8; 0] = [];
-            _ = |pc_23|::write_u8(@mutable m_23_0[..], 0u64, 0u8);
-            let id_ok: u64 = |pc_24|::ID_OK;
-            let e_25_3: [bool; 0] = [];
-            _ = |pc_25|::validate_privilege_exit(false, false, 0u64, @e_25_3[..], false, false, 0u32);
-            mutable m_26_0: [u8; 0] = [];
-            _ = |pc_26|::write_u8(@mutable m_26_0[..], 0u64, 0u8);
-            _ = |pc_27|::validate_mathematical_carrier(0u32, 0u32, 0u32, false);
-            let e_28_0: [u64; 0] = [];
-            let e_28_1: [u64; 0] = [];
-            _ = |pc_28|::validate_ordered_record_inventory(@e_28_0[..], @e_28_1[..]);
-            _ = |pc_29|::site_eq(|pc_29|::ExecutionSite { kind: 0u8, id: 0u64 }, |pc_29|::ExecutionSite { kind: 0u8, id: 0u64 });
-            let e_30_0: [|pc_30|::OpaqueRelationSpec; 0] = [];
-            _ = |pc_30|::validate_opaque_relations(@e_30_0[..]);
-            _ = |pc_31|::validate_activation_op(0u8, 0u8, 0u8, 0u8, false, false);
-            _ = |pc_32|::is_valid_cc_param_kind(0u8);
-            _ = |pc_33|::validate_declaration_tag(0u8);
-            _ = |pc_34|::empty_required_instance();
-            let e_35_0: [|pc_35|::ScalarAppSpec; 0] = [];
-            _ = |pc_35|::validate_scalar_application_catalog(@e_35_0[..]);
-            let e_36_0: [|pc_36|::BoundaryScalarSpec; 0] = [];
-            let e_36_1: [u64; 0] = [];
-            let e_36_2: [|pc_36|::ScalarReqRow; 0] = [];
-            let e_36_3: [|pc_36|::ScalarDomainRow; 0] = [];
-            let e_36_4: [|pc_36|::QualSetRow; 0] = [];
-            let e_36_5: [u64; 0] = [];
-            _ = |pc_36|::validate_declarations(@e_36_0[..], @e_36_1[..], @e_36_2[..], @e_36_3[..], @e_36_4[..], @e_36_5[..]);
-            _ = |pc_37|::validate_role_tag(0u8);
-            let e_38_0: [|pc_38|::FieldQualRow; 0] = [];
-            _ = |pc_38|::find_field_qual_row(@e_38_0[..], 0u64);
-            let e_39_3: [|pc_39|::PathSegSpec; 0] = [];
-            let e_39_4: [|pc_39|::StructuralParamSpec; 0] = [];
-            let e_39_5: [|pc_39|::PublishedWriteSpec; 0] = [];
-            let e_39_6: [u64; 0] = [];
-            _ = |pc_39|::match_returned_stored_scalar(false, 0u32, 0u64, @e_39_3[..], @e_39_4[..], @e_39_5[..], @e_39_6[..]);
-            _ = |pc_40|::validate_operator_tag(0u8);
-            _ = |pc_41|::strict_carry_policy();
-            _ = |pc_42|::validate_unsigned_result(false, false, 0u16, 0u16);
-            _ = |pc_43|::select_optional_step_opcode(0u8, 0u8, 0u32);
-            _ = |pc_44|::is_valid_field_type_tag(0u8);
-            _ = |pc_45|::validate_structural_case_membership(false, false, false);
-            mutable qm_46_0: |pc_46_u_wire|::WireWriter;
-            mutable m_46_1: [u8; 0] = [];
-            mutable z_46_2: |pc_46|::StructuralArgument;
-            _ = |pc_46|::encode_structural_argument(@mutable qm_46_0, @mutable m_46_1[..], @z_46_2);
-            _ = |pc_47|::evaluate_reference_source_entry(false, false, 0u8, 0u8, 0u8, 0u64, 0u64, false, 0u64);
-            _ = |pc_48|::is_valid_activation_op(0u8);
-            _ = |pc_49|::validate_move_structural_value(|pc_49|::MoveStructuralSpec {
-                has_structural_result: false,
-                source_slot: 0u64,
-                result_slot: 0u64,
-                source_access: 0u32,
-                source_path_empty: false,
-                result_multiplicity: 0u32,
-                result_has_empty_path_claim: false,
-                result_has_establishments: false,
-                source_is_param: false,
-                source_param_access: 0u32,
-                has_whole_multiplicity: false,
-                whole_multiplicity: 0u32,
-                has_root: false,
-                has_static_projection: false,
-                selected_type: 0u64,
-                result_type: 0u64,
-                has_projected_override: false,
-                projected_override_type: 0u64,
-                is_fresh_op_result: false,
-                has_declared_contract: false,
-                move_preserves_quals: false,
-                moved_owner_carries: false,
-                current_source_memberships_ok: false,
-                byte_transfer_ok: false
-            });
-            _ = |pc_50|::valid_authored_alignment(0u64);
-            _ = |pc_51|::is_ordinary_record_storage_tag(0u8);
-            _ = |pc_52|::validate_call_target_tag(0u8);
-            _ = |pc_53|::empty_case_successor();
-            let tc_cap: u8 = |pc_54|::STATUS_CAPACITY_EXCEEDED;
-            _ = |pc_55|::same_contribution(
-                |pc_55|::UnoptimizedOp { kind: 0u8, site_role: 0u8, target_id: 0u64 },
-                |pc_55|::UnoptimizedOp { kind: 0u8, site_role: 0u8, target_id: 0u64 }
-            );
-            _ = |pc_56|::validate_establish_scalar_array(false, false, 0u64, false, 0u8, false, false, false, false, false, 0u64, false, false);
-            _ = |pc_57|::observation_magic();
-            _ = |pc_58|::invoked_machine_set_new();
-            _ = |pc_59|::unique_id_list_new();
-            _ = |pc_60|::possibilities_empty();
-            let e_61_0: [u8; 0] = [];
-            _ = |pc_61|::parse_canonical_lowercase_hex(@e_61_0[..], 0u64);
-            let e_62_0: [u8; 0] = [];
-            _ = |pc_62|::parse_call_bounds(@e_62_0[..]);
-            let e_63_0: [u8; 0] = [];
-            _ = |pc_63|::validate_source_type_description(@e_63_0[..]);
-            let e_64_0: [u8; 0] = [];
-            _ = |pc_64|::parse_array_length(@e_64_0[..]);
-            _ = |pc_65|::table_new_portable();
-            _ = |pc_66|::fnv1a_byte(0u64, 0u8);
-            _ = |pc_67|::default_callback_requirement();
-            _ = |pc_68|::provider_signature_empty();
-            _ = |pc_69|::write_only_bytes(0u8, false, 0u8);
-            _ = |pc_70|::provider_id_invalid();
-            let e_71_0: [|pc_71|::NativeRecordLayout; 0] = [];
-            _ = |pc_71|::find_native_record(@e_71_0[..], 0u64, 0u64);
-            _ = |pc_72|::direct_bit_address(0u64, 8u64, true, 0u64);
-            _ = |pc_73|::call_acknowledgement_generated();
-            let e_74_0: [|pc_74|::BlockSummary; 0] = [];
-            _ = |pc_74|::machine_block_index(@e_74_0[..], 0u64, 0u32);
-            _ = |pc_75|::store_disposition_required_access(0u8);
-            _ = |pc_76|::ordering_valid_for_load(0u8);
-            _ = |pc_77|::span_empty();
-            _ = |pc_78|::proof_declaration_slot(0u32, 0u64);
-            _ = |pc_79|::proof_system_marker_valid(0u16);
-            _ = |pc_80|::callable_header_is_ready(|pc_80|::ProofCallableHeaderRow {
-                declaration_id: 0u32,
-                has_callable: false,
-                callable_identity: 0u64,
-                product_eligible: false,
-                supplies_checked_body: false,
-                type_parameter_count: 0u64,
-                has_compiler_evaluation: false,
-                has_synchronous_invocations: false
-            });
-            _ = |pc_81|::missing_application();
-            _ = |pc_82|::seg_extent();
-            let e_83_1: [|pc_83|::StructuralTypeEntry; 0] = [];
-            let e_83_3: [|pc_83|::IdentityText; 0] = [];
-            _ = |pc_83|::encode_type_id(0u64, @e_83_1[..], 0u64, @e_83_3[..], 0u64, false, 0u64);
-            _ = |pc_84|::route_identity(|pc_84|::StructuralEstablishmentRoute {
-                kind: 0u8,
-                declaration_owner: 0u32,
-                declaration_item: 0u32,
-                target_identity: 0u32
-            });
-            _ = |pc_85|::text_none();
-            _ = |pc_86|::scalar_type_eq(
-                |pc_86|::ScalarTypeDesc {
-                    kind: 0u8,
-                    is_address: false,
-                    is_signed: false,
-                    bits: 0u16,
-                    callable_id: 0u32
-                },
-                |pc_86|::ScalarTypeDesc {
-                    kind: 0u8,
-                    is_address: false,
-                    is_signed: false,
-                    bits: 0u16,
-                    callable_id: 0u32
-                }
-            );
-            _ = |pc_87|::is_fixed_native_integer(false, false, 0u8);
-            _ = |pc_88|::carrier_none();
-            _ = |pc_89|::resolved_segment_cmp(
-                |pc_89|::ResolvedSegment { kind: 0u8, a: 0u64, b: 0u64, has_b: false },
-                |pc_89|::ResolvedSegment { kind: 0u8, a: 0u64, b: 0u64, has_b: false }
-            );
-            _ = touch_psi_sem_u16(|pc_90|::MAX_ADMITTED_INTEGER_BITS);
-            _ = |pc_91|::standalone_integer_geometry(64u16);
-            _ = |pc_92|::default_host_verify_policy();
-            PsiCoreEnvelopeResult {
-                status: PSI_CORE_OK,
-                alignment_valid: true,
-                checked_subpackages: 93u64
             }
         }
     }
@@ -356,6 +707,25 @@ public machine psi_core_envelope_ready(
 ) -> bool {
     let res: PsiCoreEnvelopeResult = validate_psi_core_envelope(8u64);
     res.status == PSI_CORE_OK && res.alignment_valid && res.checked_subpackages == 93u64
+}
+
+public machine psi_core_access_tag_admits(
+    requested: u8,
+    granted: u8
+) -> bool {
+    |pc_00|::access_tag_admits(requested, granted)
+}
+
+public machine psi_core_ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    |pc_76|::ordering_valid_for_load(ordering)
+}
+
+public machine psi_core_proof_system_marker_valid(
+    raw: u16
+) -> bool {
+    |pc_79|::proof_system_marker_valid(raw)
 }
 
 public machine psi_core_standalone_integer_geometry(
