@@ -2735,3 +2735,219 @@ public machine test_mcs_width_csr_u32_64_domains_and_fail_closed()
     );
     require_ok(bad_endpoint.valid == 0u32);
 }
+
+machine build_64_proj_legality_loop(
+    legality: @mutable [|es|::ProjectVregLegality],
+    homes: @mutable [|es|::ProjectHomeEntry],
+    idx: u64
+)
+    requires idx <= 64u64 && legality.length == 64u64 && homes.length == 64u64
+    terminates by 64u64 - idx
+{
+    match idx >= 64u64 {
+        true -> {},
+        false -> {
+            let mask: u64 = match idx == 15u64 {
+                true -> 6u64,
+                false -> 15u64
+            };
+            legality[idx] = |es|::ProjectVregLegality { candidate_mask: mask, vreg: idx as u32, has_spans: 1u32 };
+            homes[idx] = |es|::ProjectHomeEntry { vreg: idx as u32, view: (idx / 16u64) as u32 };
+            build_64_proj_legality_loop(legality, homes, idx + 1u64)
+        }
+    }
+}
+
+machine build_64_proj_links_loop(
+    links: @mutable [|es|::SolverEdgeU32],
+    idx: u64
+)
+    requires idx <= 60u64 && links.length == 60u64
+    terminates by 60u64 - idx
+{
+    match idx >= 60u64 {
+        true -> {},
+        false -> {
+            let comp: u64 = idx / 15u64;
+            let step: u64 = idx % 15u64;
+            let left: u64 = comp * 16u64 + step;
+            let right: u64 = left + 1u64;
+            links[idx] = |es|::SolverEdgeU32 { left_domain: left as u32, right_domain: right as u32 };
+            build_64_proj_links_loop(links, idx + 1u64)
+        }
+    }
+}
+
+public machine test_project_equality_components_csr_u32_64_vregs_and_fail_closed()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. 64 virtual registers chained into 4 equality components (0..16, 16..32, 32..48, 48..64),
+    // mirroring `research.rs::tests::project_csr_chains_64_vregs_and_fails_closed` 1:1.
+    mutable legality: [|es|::ProjectVregLegality; 64];
+    mutable homes: [|es|::ProjectHomeEntry; 64];
+    build_64_proj_legality_loop(@mutable legality[..], @mutable homes[..], 0u64);
+
+    mutable links: [|es|::SolverEdgeU32; 60];
+    build_64_proj_links_loop(@mutable links[..], 0u64);
+
+    let interf_in: [|es|::SolverEdgeU32; 1] = [|es|::SolverEdgeU32 { left_domain: 15u32, right_domain: 32u32 }];
+    let early_in: [|es|::SolverEdgeU32; 1] = [|es|::SolverEdgeU32 { left_domain: 0u32, right_domain: 48u32 }];
+    let copies_in: [|es|::SolverEdgeU32; 1] = [|es|::SolverEdgeU32 { left_domain: 0u32, right_domain: 16u32 }];
+
+    mutable link_offsets: [u32; 65];
+    mutable link_cursor: [u32; 64];
+    mutable link_neighbors: [u32; 128];
+    mutable vreg_to_domain: [u32; 64];
+    mutable dfs_stack: [u32; 64];
+    mutable domain_cands: [u64; 64];
+    mutable interf_out: [|es|::SolverEdgeU32; 4];
+    mutable early_out: [|es|::SolverEdgeU32; 4];
+    mutable copies_out: [|es|::SolverEdgeU32; 4];
+    mutable domain_homes: [u32; 64];
+
+    let res: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+        64u64,
+        @legality[..],
+        @links[..],
+        60u64,
+        @interf_in[..],
+        @early_in[..],
+        @copies_in[..],
+        @homes[..],
+        true,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable link_neighbors[..],
+        @mutable vreg_to_domain[..],
+        @mutable dfs_stack[..],
+        @mutable domain_cands[..],
+        @mutable interf_out[..],
+        @mutable early_out[..],
+        @mutable copies_out[..],
+        @mutable domain_homes[..]
+    );
+    require_ok(res.valid == 1u64 && res.domain_count == 4u64);
+    require_ok(domain_cands[0u64] == 6u64 && domain_cands[1u64] == 15u64 && domain_cands[2u64] == 15u64 && domain_cands[3u64] == 15u64);
+    require_ok(interf_out[0u64].left_domain == 0u32 && interf_out[0u64].right_domain == 2u32);
+    require_ok(early_out[0u64].left_domain == 0u32 && early_out[0u64].right_domain == 3u32);
+    require_ok(copies_out[0u64].left_domain == 0u32 && copies_out[0u64].right_domain == 1u32);
+    require_ok(domain_homes[0u64] == 0u32 && domain_homes[1u64] == 1u32 && domain_homes[2u64] == 2u32 && domain_homes[3u64] == 3u32);
+
+    // Pipe projected interference graph directly into `ha_compute_width_mcs_csr_u32`: 1 edge -> chordal, width 1.
+    mutable rank: [u32; 4];
+    mutable selected_neighbors: [u32; 4];
+    let width_res: |es|::WidthCsrResult = |hae|::ha_compute_width_mcs_csr_u32(
+        4u64,
+        @interf_out[..],
+        1u64,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable link_neighbors[..],
+        @mutable rank[..],
+        @mutable selected_neighbors[..]
+    );
+    require_ok(width_res.valid == 1u32 && width_res.chordal == 1u32 && width_res.lower_width == 1u64 && width_res.upper_width == 1u64);
+
+    // 2. Negative twin: conflicting home views within the same equality component fails closed.
+    homes[1u64].view = 3u32;
+    let bad_home: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+        64u64,
+        @legality[..],
+        @links[..],
+        60u64,
+        @interf_in[..],
+        @early_in[..],
+        @copies_in[..],
+        @homes[..],
+        true,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable link_neighbors[..],
+        @mutable vreg_to_domain[..],
+        @mutable dfs_stack[..],
+        @mutable domain_cands[..],
+        @mutable interf_out[..],
+        @mutable early_out[..],
+        @mutable copies_out[..],
+        @mutable domain_homes[..]
+    );
+    require_ok(bad_home.valid == 0u64);
+    homes[1u64].view = 0u32;
+
+    // 3. Negative twin: early-clobber between two tied vregs in the same component fails closed.
+    let same_early: [|es|::SolverEdgeU32; 1] = [|es|::SolverEdgeU32 { left_domain: 0u32, right_domain: 15u32 }];
+    let bad_early: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+        64u64,
+        @legality[..],
+        @links[..],
+        60u64,
+        @interf_in[..],
+        @same_early[..],
+        @copies_in[..],
+        @homes[..],
+        false,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable link_neighbors[..],
+        @mutable vreg_to_domain[..],
+        @mutable dfs_stack[..],
+        @mutable domain_cands[..],
+        @mutable interf_out[..],
+        @mutable early_out[..],
+        @mutable copies_out[..],
+        @mutable domain_homes[..]
+    );
+    require_ok(bad_early.valid == 0u64);
+
+    // 4. Negative twin: empty-span virtual register referenced by a tie fails closed.
+    legality[0u64].has_spans = 0u32;
+    let bad_empty: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+        64u64,
+        @legality[..],
+        @links[..],
+        60u64,
+        @interf_in[..],
+        @early_in[..],
+        @copies_in[..],
+        @homes[..],
+        false,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable link_neighbors[..],
+        @mutable vreg_to_domain[..],
+        @mutable dfs_stack[..],
+        @mutable domain_cands[..],
+        @mutable interf_out[..],
+        @mutable early_out[..],
+        @mutable copies_out[..],
+        @mutable domain_homes[..]
+    );
+    require_ok(bad_empty.valid == 0u64);
+    legality[0u64].has_spans = 1u32;
+
+    // 5. Negative twin: undersized neighbor buffer fails closed.
+    mutable tiny_neighbors: [u32; 4];
+    let bad_buf: |es|::ProjectCsrResult = |hae|::ha_project_equality_components_csr_u32(
+        64u64,
+        @legality[..],
+        @links[..],
+        60u64,
+        @interf_in[..],
+        @early_in[..],
+        @copies_in[..],
+        @homes[..],
+        false,
+        @mutable link_offsets[..],
+        @mutable link_cursor[..],
+        @mutable tiny_neighbors[..],
+        @mutable vreg_to_domain[..],
+        @mutable dfs_stack[..],
+        @mutable domain_cands[..],
+        @mutable interf_out[..],
+        @mutable early_out[..],
+        @mutable copies_out[..],
+        @mutable domain_homes[..]
+    );
+    require_ok(bad_buf.valid == 0u64);
+}

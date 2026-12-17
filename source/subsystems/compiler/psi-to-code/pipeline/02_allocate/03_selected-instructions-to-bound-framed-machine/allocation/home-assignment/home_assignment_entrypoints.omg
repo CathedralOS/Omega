@@ -166,3 +166,60 @@ public machine ha_same_home_has_multiple_members(
 {
     |sh|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
 }
+
+public machine ha_compute_width_mcs_csr_u32(
+    domain_count: u64,
+    edges: @[|es|::SolverEdgeU32],
+    edge_count: u64,
+    adj_offsets: @mutable [u32],
+    adj_cursor: @mutable [u32],
+    adj_neighbors: @mutable [u32],
+    rank: @mutable [u32],
+    selected_neighbors: @mutable [u32]
+) -> |es|::WidthCsrResult {
+    |es|::compute_width_mcs_csr_u32(domain_count, edges, edge_count, adj_offsets, adj_cursor, adj_neighbors, rank, selected_neighbors)
+}
+
+public machine ha_project_equality_components_csr_u32(
+    vreg_extent: u64,
+    legality: @[|es|::ProjectVregLegality],
+    equality_links: @[|es|::SolverEdgeU32],
+    link_count: u64,
+    interference_in: @[|es|::SolverEdgeU32],
+    early_in: @[|es|::SolverEdgeU32],
+    copies_in: @[|es|::SolverEdgeU32],
+    homes_in: @[|es|::ProjectHomeEntry],
+    has_homes: bool,
+    link_offsets: @mutable [u32],
+    link_cursor: @mutable [u32],
+    link_neighbors: @mutable [u32],
+    vreg_to_domain: @mutable [u32],
+    dfs_stack: @mutable [u32],
+    domain_candidates_out: @mutable [u64],
+    interference_out: @mutable [|es|::SolverEdgeU32],
+    early_out: @mutable [|es|::SolverEdgeU32],
+    copies_out: @mutable [|es|::SolverEdgeU32],
+    domain_homes_out: @mutable [u32]
+) -> |es|::ProjectCsrResult {
+    |es|::project_equality_components_csr_u32(
+        vreg_extent,
+        legality,
+        equality_links,
+        link_count,
+        interference_in,
+        early_in,
+        copies_in,
+        homes_in,
+        has_homes,
+        link_offsets,
+        link_cursor,
+        link_neighbors,
+        vreg_to_domain,
+        dfs_stack,
+        domain_candidates_out,
+        interference_out,
+        early_out,
+        copies_out,
+        domain_homes_out
+    )
+}
