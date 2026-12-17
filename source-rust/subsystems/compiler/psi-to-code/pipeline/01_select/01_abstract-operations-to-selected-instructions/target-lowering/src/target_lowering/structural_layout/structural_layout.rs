@@ -1039,6 +1039,17 @@ pub(crate) fn reference_formation_indices(
         Some((StructuralPathSegment::FixedRange { .. }, prefix)) => prefix,
         _ => path,
     };
+    storage_address_indices(structural_type, formal, path, declarations)
+}
+
+/// A typed slice formal transports a descriptor. Its first index selects
+/// from the borrowed elements even when its type also admits owned storage.
+pub(crate) fn storage_address_indices(
+    structural_type: StructuralTypeId,
+    formal: Option<&terminal_psi::StructuralParameterDeclaration>,
+    path: &[StructuralPathSegment],
+    declarations: &StructuralLayouts<'_>,
+) -> Result<Vec<RuntimeIndex>, LoweringError> {
     if let Some(formal) = formal
         && formal.structural_type == structural_type
         && let Some(declaration) = declarations.get(structural_type)
@@ -1057,7 +1068,7 @@ pub(crate) fn reference_formation_indices(
         .ok_or(LoweringError::UnsupportedStructuralReference(
             structural_type,
         ))?;
-        let tail_indices = storage_address_indices(element, first.remaining, declarations)?;
+        let tail_indices = inline_address_indices(element, first.remaining, declarations)?;
         let indices = if let Some((index, obligation, stride)) = first.selector {
             let mut indices = Vec::with_capacity(tail_indices.len() + 1);
             indices.push(RuntimeIndex {
@@ -1073,10 +1084,10 @@ pub(crate) fn reference_formation_indices(
         };
         return Ok(indices);
     }
-    storage_address_indices(structural_type, path, declarations)
+    inline_address_indices(structural_type, path, declarations)
 }
 
-pub(crate) fn storage_address_indices(
+fn inline_address_indices(
     structural_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     declarations: &StructuralLayouts<'_>,

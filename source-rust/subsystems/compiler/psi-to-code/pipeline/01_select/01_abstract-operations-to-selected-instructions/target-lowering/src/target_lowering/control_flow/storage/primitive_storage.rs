@@ -481,22 +481,16 @@ pub(crate) fn lower(
             source,
             path,
         } => {
+            let formal = function.arrival_parameter(*source);
             let identity = live
                 .structural_homes
                 .get(source)
                 .map(|home| home.structural_type())
                 .or_else(|| live.views.get(source).map(|(_, identity)| *identity))
-                .or_else(|| {
-                    function
-                        .structural_parameters
-                        .iter()
-                        .chain(function.block_structural_parameters())
-                        .find(|parameter| parameter.place == *source)
-                        .map(|parameter| parameter.structural_type)
-                })
+                .or_else(|| formal.map(|parameter| parameter.structural_type))
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             let runs = crate::target_lowering::structural_layout::storage_address_indices(
-                identity, path, types,
+                identity, formal, path, types,
             )?;
             let indices = super::scalar_sources::runtime_indices(
                 runs,

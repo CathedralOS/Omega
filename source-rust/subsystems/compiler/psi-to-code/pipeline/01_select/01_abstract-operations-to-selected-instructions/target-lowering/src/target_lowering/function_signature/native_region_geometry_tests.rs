@@ -426,6 +426,84 @@ fn byte_offset(types: &StructuralTypeLookup<'_>) -> u32 {
 }
 
 #[test]
+fn slice_element_addresses_use_the_formals_borrowed_backing() {
+    use crate::target_lowering::LoweringError;
+    use crate::target_lowering::structural_layout::storage_address_indices;
+    use calling_conventions::terminal_layout::TerminalLayoutError;
+    use legalized_operations::structural_inputs::structural_reference_input::{
+        RuntimeElement, storage_address_geometry_at,
+    };
+
+    let catalog = StructuralTypeCatalog::new(
+        vec![
+            declaration(1, StructuralTypeShape::PrimitiveScalar(integer(32))),
+            declaration(
+                2,
+                StructuralTypeShape::ElementView {
+                    element: id(1),
+                    access: None,
+                },
+            ),
+        ],
+        Vec::new(),
+    );
+    let types = StructuralTypeLookup::new(
+        &catalog,
+        target::TargetProfile::MacosArm64
+            .native_realization()
+            .unwrap(),
+        None,
+        &[],
+    )
+    .unwrap();
+    let index = semantic_vocabulary::ValueId::new(1).unwrap();
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let mut parameter = crate::test_support::parameter(id(2));
+    for access in [
+        StructuralAccess::SharedBorrow,
+        StructuralAccess::MutableBorrow,
+    ] {
+        parameter.access = access;
+        for (selector, offset, expected) in [
+            (StructuralPathSegment::FixedIndex(2), 8, vec![]),
+            (
+                StructuralPathSegment::RuntimeIndex { index, obligation },
+                0,
+                vec![RuntimeElement {
+                    index,
+                    obligation,
+                    stride: 4,
+                    extent: None,
+                }],
+            ),
+        ] {
+            let path = &[selector];
+            let indices = storage_address_indices(id(2), Some(&parameter), path, &types).unwrap();
+            let address =
+                storage_address_geometry_at(id(2), Some(&parameter), path, &types.projections)
+                    .unwrap();
+            assert_eq!(indices, expected);
+            assert_eq!(address.elements, indices);
+            assert!(address.uses_borrowed_backing);
+            assert_eq!(address.byte_offset, offset);
+            assert_eq!(address.pointer_slots.len(), 1);
+            assert_eq!(address.pointer_slots[0].byte_offset, 0);
+        }
+    }
+    parameter.access = StructuralAccess::Owned;
+    let path = &[StructuralPathSegment::FixedIndex(2)];
+    assert!(matches!(
+        storage_address_indices(id(2), Some(&parameter), path, &types),
+        Err(LoweringError::NativeStructuralLayout(
+            TerminalLayoutError::UnclosedOwnedSequence(owner)
+        )) if owner == id(2)
+    ));
+    assert!(
+        storage_address_geometry_at(id(2), Some(&parameter), path, &types.projections).is_none()
+    );
+}
+
+#[test]
 fn physical_reference_width_determines_region_alignment() {
     for profile in [
         target::TargetProfile::LinuxX64,

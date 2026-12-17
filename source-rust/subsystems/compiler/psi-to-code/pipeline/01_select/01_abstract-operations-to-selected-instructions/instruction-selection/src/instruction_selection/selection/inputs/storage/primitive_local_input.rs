@@ -5,7 +5,7 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     PointerSlot, RuntimeElement, case_field_read, descriptor_source_geometry,
     element_view_length_geometry, field_read, primitive_read_geometry, projected_byte_field,
     projected_scalar_codec, projected_scalar_fragments, scalar_field_codec, scalar_field_fragments,
-    storage_address_geometry,
+    storage_address_geometry, storage_address_geometry_at,
 };
 
 use calling_conventions::ValueShape;
@@ -281,7 +281,11 @@ pub(crate) fn read_geometry(
             let root = crate::instruction_selection::selection::reference_input::root_type(
                 source, *place,
             )?;
-            let geometry = storage_address_geometry(root, path, source.geometry())?;
+            let formal =
+                crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                    source, *place,
+                );
+            let geometry = storage_address_geometry_at(root, formal, path, source.geometry())?;
             crate::instruction_selection::structural_inputs::runtime_indices_match(
                 indices,
                 &geometry.elements,

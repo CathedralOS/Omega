@@ -218,6 +218,22 @@ pub fn reference_source_geometry(
     )
 }
 
+pub fn storage_address_geometry_at(
+    root: StructuralTypeId,
+    formal: Option<&terminal_psi::StructuralParameterDeclaration>,
+    path: &[StructuralPathSegment],
+    declarations: &NativeGeometry<'_>,
+) -> Option<ReferenceSourceGeometry<()>> {
+    projection_at(
+        root,
+        formal,
+        path,
+        declarations,
+        |_| Some(()),
+        |root, path| storage_address_geometry(root, path, declarations),
+    )
+}
+
 pub fn storage_address_geometry(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
