@@ -403,6 +403,53 @@ public machine test_cleanup_and_arrivals_keep_distinct_place_words()
     require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false).ok);
 }
 
+public machine test_record_availability_at_sibling_returns_and_joins()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.ordered = true;
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    locals.copies = |sets|::single(2);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::single(1)));
+    require_true(|homes|::record_arrival(@mutable locals, 9, |sets|::single(1)));
+    locals.closed = true;
+    require_true(|homes|::enter_branch(@mutable locals, 7));
+    require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    locals.slots[2] = locals.slots[1];
+    locals.copies = |sets|::set(locals.copies, 3, true);
+    require_true(|homes|::readable_record(@locals, 3));
+    require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+
+    require_true(|homes|::enter_branch(@mutable locals, 9));
+    require_true(!|homes|::readable_record(@locals, 3));
+    require_true(!|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_OWNED));
+    require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+
+    require_true(|homes|::enter_branch(@mutable locals, 11));
+    require_true(!|homes|::readable_record(@locals, 1));
+    require_true(|homes|::readable_record(@locals, 2));
+    require_true(!|homes|::readable_record(@locals, 3));
+    locals.copies = |sets|::PlaceSet { .. };
+    require_true(!|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+}
+
 public machine test_block_arrivals_agree_on_the_live_affine_root()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

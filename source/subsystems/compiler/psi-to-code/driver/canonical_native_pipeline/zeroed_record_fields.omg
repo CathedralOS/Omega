@@ -706,7 +706,7 @@ machine move_fields(
         locals.homes[destination - 1].count != 0 -> false,
         _ -> {
             locals.homes[destination - 1] = locals.homes[source - 1];
-            locals.homes[source - 1] = RecordHome { .. };
+            // Wire ownership is path-local. A sibling may still use the source.
             true
         }
     }
@@ -732,7 +732,7 @@ public machine lower(
                 next_dest: dest
             }
         },
-        !in_acyclic_entry && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
+        !in_acyclic_entry && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,

@@ -1361,9 +1361,10 @@ machine record_arguments(
     transition {
         !count.ok -> false,
         count.value == 0 -> op.kind == UNIT_CALL || returns_record(op.kind),
-        count.value > 64 || (!entry && (!locals.ordered || locals.closed)) -> false,
+        count.value > 64 -> false,
         !read(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |sets|::PlaceSet { .. }) -> false,
         _ -> {
+            locals.ordered = locals.ordered || !entry;
             op.kind = match op.kind == UNIT_CALL {
                 true -> UNIT_CALL,
                 false -> SCALAR_CALL
@@ -1438,12 +1439,12 @@ machine read_operands(
         returns_record(op.kind) -> {
             // Arguments cannot observe the destination of this call.
             transition {
-                !entry && (!locals.ordered || locals.closed) -> false,
                 !call_operands(bytes, pos, op, site, records, arguments, locals, entry) -> false,
                 _ -> {
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     let record: |inputs|::RecordResult = record_result(layout, place, home);
+                    locals.ordered = locals.ordered || !entry;
                     op.record_result = record;
                     op.result.scalar_type = result_carrier(layout, record);
                     op.kind = SCALAR_CALL;
@@ -1452,10 +1453,11 @@ machine read_operands(
             }
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
-        locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
+        locals.closed && (case_constructor(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
+            locals.ordered = true;
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable source: |operands|::StructuralArgument;
@@ -1475,7 +1477,7 @@ machine read_operands(
             op.right = home.storage;
             locals.vacant = op.left;
             locals.ordered = true;
-            home.live && home.extent == 0 && (home.case_count > 0 || home.count > 0)
+            home.live && home.extent == 0 && ((!locals.closed && home.case_count > 0) || (home.case_count == 0 && home.count > 0))
         },
         op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
             op.left = locals.vacant;
@@ -1546,7 +1548,7 @@ machine read_operands(
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             op.left = produced.prefix.slot_id;
-            locals.ordered = locals.ordered || (!entry && op.kind == |structural|::OP_ESTABLISH_RECORD);
+            locals.ordered = locals.ordered || (!entry && home.count != 0);
             // The decoded element type identifies an array even when its
             // literal extent and operand count are both zero.
             op.constant = home.count;
@@ -1555,8 +1557,7 @@ machine read_operands(
                 false -> home.storage
             };
             transition {
-                (!entry && !scalar_array_constructor(op) && (op.kind != |structural|::OP_ESTABLISH_RECORD || locals.closed)) || !home.live || home.record_element != 0 || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) ->
-                    false,
+                !home.live || home.record_element != 0 || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) -> false,
                 op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
                 op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -1899,7 +1900,7 @@ machine edge_cleanup(
         !count.ok || successor.edge == 0 -> false,
         _ -> {
             let straight: bool = jump && !locals.closed;
-            let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, straight);
+            let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, jump);
             locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
                 !result.ok -> false,

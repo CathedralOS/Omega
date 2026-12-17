@@ -64,3 +64,17 @@ public machine subset(
     (left.words[0] & right.words[0]) == left.words[0] && (left.words[1] & right.words[1]) == left.words[1] && (left.words[2] & right.words[2]) == left.words[2]
         && (left.words[3] & right.words[3]) == left.words[3]
 }
+
+public machine intersection(
+    left: PlaceSet,
+    right: PlaceSet
+) -> PlaceSet {
+    PlaceSet {
+        words: [
+            left.words[0] & right.words[0],
+            left.words[1] & right.words[1],
+            left.words[2] & right.words[2],
+            left.words[3] & right.words[3]
+        ]
+    }
+}
