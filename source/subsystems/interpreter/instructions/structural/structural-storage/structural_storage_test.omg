@@ -7,6 +7,7 @@ use original_allocation.omg as oa;
 use scalar_array_bindings.omg as sab;
 use retained_regions.omg as rr;
 use storage_contents.omg as sc;
+use structural_storage_entrypoints.omg as ss_ep;
 
 public trait InterpreterStructuralStorageTests {
     machine run()
@@ -727,4 +728,45 @@ public machine test_byte_storage_prefix_matches_only_same_root_and_path()
     assert_true(|ss|::has_place_prefix_in(@rows[..], 8u64, 8u64, 0u64, 0u64, 0u64));
     assert_true(!|ss|::has_place_prefix_in(@rows[..], 8u64, 9u64, 2u64, 2u64, 3u64));
     assert_true(!|ss|::has_place_prefix_in(@rows[..], 8u64, 8u64, 3u64, 2u64, 3u64));
+}
+
+public machine test_wired_all_structural_storage_entrypoints()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+{
+    // 1. aggregate_view_regions
+    let reg_ok: |avr|::AggregateViewRegion = |avr|::AggregateViewRegion { structural_type: 1u64, byte_offset: 8u64, byte_length: 16u64 };
+    assert_true(|ss_ep|::ss_aggregate_view_region_fits(reg_ok, 16u64, 32u64));
+    assert_true(!|ss_ep|::ss_aggregate_view_region_fits(reg_ok, 16u64, 12u64));
+
+    // 2. original_allocation
+    let empty_allocs: [|oa|::FrameAllocationRow; 0] = [];
+    assert_true(|ss_ep|::ss_owned_allocation_at(@empty_allocs[..], 0u64, 1u64, 0u64, 0u64, 0u64).status == |oa|::ALLOC_MISSING);
+
+    // 3. retained_regions
+    mutable ret: |rr|::RetainedRegion;
+    ret.root.opaque_identity = 1u64;
+    ret.root.len = 0u64;
+    ret.proj_len = 0u64;
+    mutable par: |rr|::RuntimePlace;
+    par.opaque_identity = 2u64;
+    par.len = 0u64;
+    assert_true(!|ss_ep|::ss_region_may_retain_field_parent(ret, par));
+
+    // 4. runtime_structural_storage
+    assert_true(|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 9u64));
+    assert_true(!|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 8u64));
+
+    // 5. scalar_array_bindings
+    let empty_binds: [|sab|::BindingRow; 0] = [];
+    let st: |sab|::BindingsState = |sab|::BindingsState {
+        row_len: 0u64,
+        live_count: 0u64,
+        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 16u64 }
+    };
+    assert_true(!|ss_ep|::ss_bindings_get_live(@empty_binds[..], st, 1u64).found);
+
+    // 6. storage_contents
+    assert_true(|ss_ep|::ss_include_atomic_leaf(true, |sc|::ACCESS_SHARED));
+    assert_true(!|ss_ep|::ss_include_atomic_leaf(false, |sc|::ACCESS_SHARED));
 }
