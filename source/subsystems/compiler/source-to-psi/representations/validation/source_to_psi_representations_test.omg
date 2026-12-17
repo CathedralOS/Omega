@@ -32,4 +32,13 @@ public machine test_source_to_psi_representations_envelope()
     let bad_res: |pkg|::EnvelopeResult = |pkg|::validate_envelope(1u64);
     require_ok(bad_res.status == |pkg|::ENVELOPE_ERR_GATE);
     require_ok(!bad_res.gate_ok);
+
+    // Positive & fail-closed negative twins over wired representation helpers.
+    require_ok(|pkg|::representations_provider_app_id_valid(1u32, 1u32));
+    require_ok(!|pkg|::representations_provider_app_id_valid(0u32, 1u32));
+    require_ok(|pkg|::representations_binary_operator_len(6u8) == 2u64);
+    require_ok(|pkg|::representations_binary_operator_len(99u8) == 0u64);
+    require_ok(|pkg|::representations_reuses_direct_supplied_type(false, 0u64));
+    require_ok(!|pkg|::representations_reuses_direct_supplied_type(true, 0u64));
+    require_ok(!|pkg|::representations_reuses_direct_supplied_type(false, 1u64));
 }
