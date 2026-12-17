@@ -169,17 +169,25 @@ public machine branch_discards(
         flow: @mutable ParameterFlow,
         pending: InheritedLocals
     ) -> bool {
+        let index: u64 = target -| 1;
+        let block: u64 = base +| index;
         transition {
-            base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
-            target > flow.joined.length || target > flow.inherited.length || flow.joined[target -1] -> false,
+            target == 0 || block >= program.blocks.length -> false,
             _ -> {
-                let kind: u8 = program.blocks[base + target -1].terminator_kind;
-                transition kind == |ir|::TERM_RETURN || kind == |ir|::TERM_BRANCH {
-                    true -> {
-                        flow.inherited[target -1] = pending;
-                        true
-                    },
-                    false -> false
+                let kind: u8 = program.blocks[block].terminator_kind;
+                transition {
+                    kind != |ir|::TERM_RETURN && kind != |ir|::TERM_BRANCH -> false,
+                    index >= |scalar|::MAX_BLOCKS -> false,
+                    _ -> {
+                        let joined: bool = flow.joined[index];
+                        transition joined {
+                            true -> false,
+                            false -> {
+                                flow.inherited[index] = pending;
+                                true
+                            }
+                        }
+                    }
                 }
             }
         }
