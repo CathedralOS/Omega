@@ -100,7 +100,7 @@ machine completed(
                 receiver_type: receiver,
                 root_id: root,
                 proof: proof,
-                tests_disabled: setting in |tests|::Setting::Disabled,
+                tests_disabled: setting in |tests|::Setting::Set,
                 destination: |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text)
             }
     }

@@ -254,7 +254,17 @@ public machine drive(
     terminates?
 {
     transition step {
-        |engine|::RecordStart::Finished { invocation } -> |engine|::RecordStart::Finished { invocation: |dependencies|::complete(host, invocation) },
+        |engine|::RecordStart::Finished { invocation } -> {
+            let returned: |engine|::RecordInvocation = match {
+                !(invocation.event in |engine|::RunEvent::CompleteUnit) -> invocation,
+                |group_response|::capture(@mutable host.roots, semantic, identities, types, vm) -> invocation,
+                _ -> |engine|::RecordInvocation {
+                        event: |engine|::RunEvent::SynchronizationRefused,
+                        root_id: 0
+                    }
+            };
+            |engine|::RecordStart::Finished { invocation: |dependencies|::complete(host, returned) }
+        },
         |engine|::RecordStart::Requested { call } -> {
             transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
                 true -> {
