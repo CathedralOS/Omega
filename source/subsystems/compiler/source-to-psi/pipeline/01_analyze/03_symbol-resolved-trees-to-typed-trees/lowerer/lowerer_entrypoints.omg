@@ -1,0 +1,44 @@
+// Unified entrypoints for all 4 Stage 03 `lowerer` modules:
+// `cohort_dispatch_and_const_lookup`, `progress_and_ranking`,
+// `seeded_continuation`, and `traits_providers_and_escapes`.
+
+use cohort_dispatch_and_const_lookup.omg as cdcl;
+use progress_and_ranking.omg as pr;
+use seeded_continuation.omg as sc;
+use traits_providers_and_escapes.omg as tpe;
+
+// 1. cohort_dispatch_and_const_lookup.omg
+public machine s03l_lookup_typed_const_by_ordinal(
+    typed_const_symbols: @[u32],
+    ordinal: u64,
+    target_symbol: u32
+) -> |cdcl|::ConstLookupOutcome
+    requires typed_const_symbols.length <= 4096u64
+{
+    |cdcl|::lookup_typed_const_by_ordinal(typed_const_symbols, ordinal, target_symbol)
+}
+
+// 2. progress_and_ranking.omg
+public machine s03l_lookup_sorted_update(
+    updates: @[|pr|::SymbolUpdateRow],
+    symbol: u32
+) -> u64
+    ensures result <= updates.length
+{
+    |pr|::lookup_sorted_update(updates, symbol)
+}
+
+// 3. seeded_continuation.omg
+public machine s03l_validate_unique_selected_machines(
+    selected: @[|sc|::SymbolHandleKey]
+) -> bool {
+    |sc|::validate_unique_selected_machines(selected)
+}
+
+// 4. traits_providers_and_escapes.omg
+public machine s03l_finalize_provider_selections_in_place(
+    occurrences: @[u32],
+    selections: @mutable [u8]
+) -> |tpe|::ProviderFinalizeResult {
+    |tpe|::finalize_provider_selections_in_place(occurrences, selections)
+}

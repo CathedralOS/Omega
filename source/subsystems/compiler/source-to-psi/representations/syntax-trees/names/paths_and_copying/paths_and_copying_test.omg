@@ -6,6 +6,7 @@ use body_copy_rules.omg as bcr;
 use item_copy_and_expressions.omg as ice;
 use statement_paths.omg as sp;
 use static_arg_remap.omg as sar;
+use paths_and_copying_entrypoints.omg as pace;
 
 public trait PathsAndCopyingTests {
     machine run()
@@ -801,4 +802,45 @@ public machine test_copy_match_fields()
             _ -> false
         }
     );
+}
+
+public machine test_wired_all_paths_and_copying_entrypoints()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    // 1. body_copy_rules.omg
+    let reuse_ok: bool = match |pace|::pac_decide_supplied_type_disposition(false, 0u64) {
+        |bcr|::SuppliedTypeDisposition::ReuseActualDirect -> true,
+        _ -> false
+    };
+    let fresh_ok: bool = match |pace|::pac_decide_supplied_type_disposition(true, 0u64) {
+        |bcr|::SuppliedTypeDisposition::FreshOccurrenceAndRetainOrigins -> true,
+        _ -> false
+    };
+    require_true(reuse_ok && fresh_ok);
+
+    // 2. item_copy_and_expressions.omg
+    let sh_none: |ice|::BinderShadowingPlan = |pace|::pac_plan_binder_shadowing(0u64, 0u64, 1u64, 0u64);
+    let sh_some: |ice|::BinderShadowingPlan = |pace|::pac_plan_binder_shadowing(2u64, 0u64, 1u64, 0u64);
+    require_true(!sh_none.filter_scoped_args && sh_some.filter_scoped_args);
+
+    // 3. statement_paths.omg (0u32 empty receiver valid vs 1u32 out-of-range fails closed)
+    let empty_nodes: [|sp|::PathExprNode; 0] = [];
+    let empty_base: [u32; 0] = [];
+    mutable out_ids: [u32; 4];
+    let ok_path: |sp|::PathExtractResult = |pace|::pac_expression_identifier_path(@empty_nodes[..], @empty_base[..], 0u32, @mutable out_ids[..]);
+    let bad_path: |sp|::PathExtractResult = |pace|::pac_expression_identifier_path(@empty_nodes[..], @empty_base[..], 1u32, @mutable out_ids[..]);
+    require_true(ok_path.valid && ok_path.len == 0u64);
+    require_true(!bad_path.valid && bad_path.len == 0u64);
+
+    // 4. static_arg_remap.omg
+    let named_ok: bool = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::Named) {
+        |sar|::StaticArgKind::NamedPath -> true,
+        _ -> false
+    };
+    let const_ok: bool = match |pace|::pac_classify_actual_type_for_static_arg(|sar|::ActualTypeKind::ConstInteger) {
+        |sar|::StaticArgKind::ConstLiteral -> true,
+        _ -> false
+    };
+    require_true(named_ok && const_ok);
 }

@@ -1,0 +1,40 @@
+// Unified entrypoints for all 4 Stage 03 `domain_casts_and_queries` modules:
+// `cast_operand_and_view_accounting`, `domain_cast_accounting`,
+// `owner_and_step_accounting`, and `typing_queries`.
+
+use cast_operand_and_view_accounting.omg as cov;
+use domain_cast_accounting.omg as dca;
+use owner_and_step_accounting.omg as osa;
+use typing_queries.omg as tq;
+
+// 1. cast_operand_and_view_accounting.omg
+public machine dcq_walk_domain_cast_operand(
+    nodes: @[|cov|::CastChainNode],
+    outermost: u32
+) -> |cov|::CastOperandResult {
+    |cov|::walk_domain_cast_operand(nodes, outermost)
+}
+
+// 2. domain_cast_accounting.omg
+public machine dcq_mark_inner_cast_entries(
+    sites: @[|dca|::CastSite],
+    is_inner: @mutable [bool]
+) -> u64 {
+    |dca|::mark_inner_cast_entries(sites, is_inner)
+}
+
+// 3. owner_and_step_accounting.omg
+public machine dcq_has_non_exact_carried_domain(
+    constraint_kinds: @[u8]
+) -> bool
+    requires constraint_kinds.length <= 4096u64
+{
+    |osa|::has_non_exact_carried_domain(constraint_kinds)
+}
+
+// 4. typing_queries.omg
+public machine dcq_join_match_arm_types(
+    arms: @[|tq|::MatchArmType]
+) -> |tq|::TypeJoinResult {
+    |tq|::join_match_arm_types(arms)
+}

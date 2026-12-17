@@ -2,6 +2,7 @@ use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;
 use owner_and_step_accounting.omg as osa;
 use typing_queries.omg;
+use domain_casts_and_queries_entrypoints.omg as dcqe;
 
 public trait DomainCastsAndQueriesTests {
     machine run()
@@ -362,4 +363,30 @@ public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
 
     require_true(!|osa|::domain_label_may_strip_carrier_prefix(false));
     require_true(|osa|::domain_label_may_strip_carrier_prefix(true));
+}
+
+public machine test_wired_all_domain_casts_and_queries_entrypoints()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    // 1. cast_operand_and_view_accounting.omg (empty chain fails closed)
+    let empty_nodes: [|cov|::CastChainNode; 0] = [];
+    let walk: |cov|::CastOperandResult = |dcqe|::dcq_walk_domain_cast_operand(@empty_nodes[..], 0u32);
+    require_true(!walk.found);
+
+    // 2. domain_cast_accounting.omg (empty cast sites marks 0)
+    let empty_sites: [|dca|::CastSite; 0] = [];
+    mutable flags: [bool; 0] = [];
+    require_true(|dcqe|::dcq_mark_inner_cast_entries(@empty_sites[..], @mutable flags[..]) == 0u64);
+
+    // 3. owner_and_step_accounting.omg (exact vs non-exact carried domain)
+    let exact_only: [u8; 1] = [|osa|::CONSTRAINT_EXACT];
+    let with_domain: [u8; 2] = [|osa|::CONSTRAINT_EXACT, |osa|::CONSTRAINT_DOMAIN];
+    require_true(!|dcqe|::dcq_has_non_exact_carried_domain(@exact_only[..]));
+    require_true(|dcqe|::dcq_has_non_exact_carried_domain(@with_domain[..]));
+
+    // 4. typing_queries.omg (empty match arms fails closed)
+    let empty_arms: [|typing_queries|::MatchArmType; 0] = [];
+    let join_res: |typing_queries|::TypeJoinResult = |dcqe|::dcq_join_match_arm_types(@empty_arms[..]);
+    require_true(!join_res.valid);
 }

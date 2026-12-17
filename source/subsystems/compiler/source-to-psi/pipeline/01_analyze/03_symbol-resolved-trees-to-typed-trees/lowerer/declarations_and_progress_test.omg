@@ -2,6 +2,7 @@ use cohort_dispatch_and_const_lookup.omg as cdcl;
 use progress_and_ranking.omg as pr;
 use traits_providers_and_escapes.omg as tpe;
 use seeded_continuation.omg as sc;
+use lowerer_entrypoints.omg as s03le;
 
 public trait Stage03DeclarationsAndProgressTests {
     machine run()
@@ -490,4 +491,37 @@ public machine test_constant_initializer_symbol_kind_and_lazy_type_join()
     elements[4096] = first;
     let inferred: |cdcl|::TypeJoinOutcome = |cdcl|::join_constant_expression_types(@elements[..], false);
     require_true(inferred.agreed && inferred.chosen_type_handle == 5u32 && inferred.identity_queries == 0u64);
+}
+
+public machine test_wired_all_lowerer_entrypoints()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    // 1. cohort_dispatch_and_const_lookup.omg (positive ordinal hit vs fail-closed mismatch)
+    let consts: [u32; 2] = [10u32, 20u32];
+    let hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@consts[..], 1u64, 20u32);
+    let miss: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@consts[..], 1u64, 99u32);
+    require_true(hit.found && !miss.found);
+
+    // 2. progress_and_ranking.omg (empty update list returns 0)
+    let empty_u: [|pr|::SymbolUpdateRow; 0] = [];
+    require_true(|s03le|::s03l_lookup_sorted_update(@empty_u[..], 1u32) == 0u64);
+
+    // 3. seeded_continuation.omg (unique passes, duplicate fails closed)
+    let uniq: [|sc|::SymbolHandleKey; 2] = [
+        |sc|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 },
+        |sc|::SymbolHandleKey { arena_index: 2u32, generation: 0u32 }
+    ];
+    let dup: [|sc|::SymbolHandleKey; 2] = [
+        |sc|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 },
+        |sc|::SymbolHandleKey { arena_index: 1u32, generation: 0u32 }
+    ];
+    require_true(|s03le|::s03l_validate_unique_selected_machines(@uniq[..]));
+    require_true(!|s03le|::s03l_validate_unique_selected_machines(@dup[..]));
+
+    // 4. traits_providers_and_escapes.omg (empty finalize succeeds)
+    let empty_occ: [u32; 0] = [];
+    mutable empty_sel: [u8; 0] = [];
+    let fin: |tpe|::ProviderFinalizeResult = |s03le|::s03l_finalize_provider_selections_in_place(@empty_occ[..], @mutable empty_sel[..]);
+    require_true(fin.status == 0u8 && fin.finalized_count == 0u64);
 }
