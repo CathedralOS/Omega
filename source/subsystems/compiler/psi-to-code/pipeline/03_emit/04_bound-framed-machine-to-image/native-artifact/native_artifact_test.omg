@@ -13,6 +13,7 @@ use package_publication.omg as pkgpub;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
 use native_artifact.omg as na;
+use native_artifact_replay.omg as nar;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
 use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
@@ -2912,4 +2913,579 @@ public machine test_macos_package_publication_plist_tree_and_receipt_binding(
             require_ok(bad_inst_id.status == |pkgpub|::PKG_PUB_ERR_INSTALLED_ID_DISAGREEMENT);
         }
     }
+}
+
+public machine test_mixed_structural_scalar_and_boundary_coverage_digests(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let sc0: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 1u64, scalar_type_tag: 7u64 };
+    let sc_res: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 2u64, scalar_type_tag: 7u64 };
+    let st0: |abi_val|::StructuralParamRow = |abi_val|::StructuralParamRow {
+        position: 0u64,
+        slot_id: 10u64,
+        structural_type: 20u64,
+        multiplicity: 1u64,
+        access: |abi_val|::ACCESS_MUTABLE_BORROW,
+        qualifications_hash: 99u64
+    };
+    let declared_scalars: [|abi_val|::ScalarParamRow; 1] = [sc0];
+    let retained_scalars: [|abi_val|::ScalarParamRow; 1] = [sc0];
+    let declared_structurals: [|abi_val|::StructuralParamRow; 1] = [st0];
+    let retained_structurals: [|abi_val|::StructuralParamRow; 1] = [st0];
+
+    let m1: |nar|::TerminalMachineAbiRecord = |nar|::TerminalMachineAbiRecord {
+        machine_id: 1u64,
+        attachment: 5u64,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        has_scalar_result: true,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+    let m5: |nar|::TerminalMachineAbiRecord = |nar|::TerminalMachineAbiRecord {
+        machine_id: 5u64,
+        attachment: 9u64,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        has_scalar_result: true,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+    let sorted_machines: [|nar|::TerminalMachineAbiRecord; 2] = [m1, m5];
+    let unsorted_machines: [|nar|::TerminalMachineAbiRecord; 2] = [m5, m1];
+    let dup_machines: [|nar|::TerminalMachineAbiRecord; 2] = [m1, m1];
+
+    let f_skip: |nar|::ObjectFunctionAbiRecord = |nar|::ObjectFunctionAbiRecord {
+        machine_id: 99u64,
+        attachment: 0u64,
+        has_mixed_abi: false,
+        scalars_start: 0u64,
+        scalars_len: 0u64,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 0u64
+    };
+    let f1_ok: |nar|::ObjectFunctionAbiRecord = |nar|::ObjectFunctionAbiRecord {
+        machine_id: 1u64,
+        attachment: 5u64,
+        has_mixed_abi: true,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+    let f5_ok: |nar|::ObjectFunctionAbiRecord = |nar|::ObjectFunctionAbiRecord {
+        machine_id: 5u64,
+        attachment: 9u64,
+        has_mixed_abi: true,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+    let f5_bad_attach: |nar|::ObjectFunctionAbiRecord = |nar|::ObjectFunctionAbiRecord {
+        machine_id: 5u64,
+        attachment: 8u64,
+        has_mixed_abi: true,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+    let f_missing: |nar|::ObjectFunctionAbiRecord = |nar|::ObjectFunctionAbiRecord {
+        machine_id: 77u64,
+        attachment: 9u64,
+        has_mixed_abi: true,
+        scalars_start: 0u64,
+        scalars_len: 1u64,
+        scalar_result: sc_res,
+        structurals_start: 0u64,
+        structurals_len: 1u64
+    };
+
+    let funcs_ok: [|nar|::ObjectFunctionAbiRecord; 3] = [f_skip, f1_ok, f5_ok];
+    require_ok(|nar|::validate_mixed_structural_scalar(
+        @sorted_machines[..],
+        @funcs_ok[..],
+        @declared_scalars[..],
+        @retained_scalars[..],
+        @declared_structurals[..],
+        @retained_structurals[..]
+    ) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_mixed_structural_scalar(
+        @unsorted_machines[..],
+        @funcs_ok[..],
+        @declared_scalars[..],
+        @retained_scalars[..],
+        @declared_structurals[..],
+        @retained_structurals[..]
+    ) == |nar|::NAR_OK);
+    let funcs_f1: [|nar|::ObjectFunctionAbiRecord; 1] = [f1_ok];
+    require_ok(|nar|::validate_mixed_structural_scalar(
+        @dup_machines[..],
+        @funcs_f1[..],
+        @declared_scalars[..],
+        @retained_scalars[..],
+        @declared_structurals[..],
+        @retained_structurals[..]
+    ) == |nar|::NAR_ERR_MIXED_ABI_NO_UNIQUE_MACHINE);
+    let funcs_miss: [|nar|::ObjectFunctionAbiRecord; 1] = [f_missing];
+    require_ok(|nar|::validate_mixed_structural_scalar(
+        @sorted_machines[..],
+        @funcs_miss[..],
+        @declared_scalars[..],
+        @retained_scalars[..],
+        @declared_structurals[..],
+        @retained_structurals[..]
+    ) == |nar|::NAR_ERR_MIXED_ABI_NO_UNIQUE_MACHINE);
+    let funcs_bad: [|nar|::ObjectFunctionAbiRecord; 1] = [f5_bad_attach];
+    require_ok(|nar|::validate_mixed_structural_scalar(
+        @sorted_machines[..],
+        @funcs_bad[..],
+        @declared_scalars[..],
+        @retained_scalars[..],
+        @declared_structurals[..],
+        @retained_structurals[..]
+    ) == |nar|::NAR_ERR_MIXED_ABI_DISAGREES);
+
+    // D29 boundary coverage validation + BLAKE3 v3 custody digest + native_supply_identity v1
+    mutable fp1: [u8; 32];
+    mutable fp2: [u8; 32];
+    mutable cov_dig: [u8; 32];
+    mutable app_comm: [u8; 32];
+    mutable bind_dig: [u8; 32];
+    mutable call_comm: [u8; 32];
+    fp1[0u64] = 11u8;
+    fp2[0u64] = 22u8;
+    cov_dig[0u64] = 33u8;
+    app_comm[0u64] = 44u8;
+    bind_dig[0u64] = 55u8;
+    call_comm[0u64] = 66u8;
+
+    let term1: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 4u64, program_fingerprint: fp1 };
+    let term2: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 4u64, program_fingerprint: fp2 };
+    let demand_row: |nar|::BoundaryCoverageDemandRow = |nar|::BoundaryCoverageDemandRow {
+        machine_id: 1u64,
+        operation_id: 100u64,
+        requirement_hash: 777u64
+    };
+    let demands: [|nar|::BoundaryCoverageDemandRow; 1] = [demand_row];
+    let empty_demands: [|nar|::BoundaryCoverageDemandRow; 0] = [];
+    let cov_ref_ok: |nar|::BoundaryCoverageReferenceRow = |nar|::BoundaryCoverageReferenceRow {
+        terminal: term1,
+        terminal_operation: 100u64,
+        coverage_digest: cov_dig
+    };
+    let cov_ref_dup: |nar|::BoundaryCoverageReferenceRow = |nar|::BoundaryCoverageReferenceRow {
+        terminal: term1,
+        terminal_operation: 200u64,
+        coverage_digest: cov_dig
+    };
+    let refs_ok: [|nar|::BoundaryCoverageReferenceRow; 1] = [cov_ref_ok];
+    let refs_bad_op: [|nar|::BoundaryCoverageReferenceRow; 1] = [cov_ref_dup];
+    let mod_ops: [u64; 3] = [100u64, 200u64, 200u64];
+
+    // Absent coverage allowed only when demands empty and scope Unavailable
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        false,
+        term1,
+        @empty_demands[..],
+        @empty_demands[..],
+        @refs_ok[..],
+        @mod_ops[..],
+        |aid|::SCOPE_UNAVAILABLE
+    ) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        false,
+        term1,
+        @empty_demands[..],
+        @empty_demands[..],
+        @refs_ok[..],
+        @mod_ops[..],
+        |aid|::SCOPE_VALIDATED_OPTIMIZED
+    ) == |nar|::NAR_ERR_MISSING_BOUNDARY_COVERAGE);
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        true,
+        term1,
+        @demands[..],
+        @demands[..],
+        @refs_ok[..],
+        @mod_ops[..],
+        |aid|::SCOPE_VALIDATED_OPTIMIZED
+    ) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        true,
+        term2,
+        @demands[..],
+        @demands[..],
+        @refs_ok[..],
+        @mod_ops[..],
+        |aid|::SCOPE_VALIDATED_OPTIMIZED
+    ) == |nar|::NAR_ERR_BOUNDARY_COVERAGE_TERMINAL);
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        true,
+        term1,
+        @demands[..],
+        @empty_demands[..],
+        @refs_ok[..],
+        @mod_ops[..],
+        |aid|::SCOPE_VALIDATED_OPTIMIZED
+    ) == |nar|::NAR_ERR_BOUNDARY_COVERAGE_DEMANDS);
+    require_ok(|nar|::validate_boundary_application_coverage(
+        term1,
+        true,
+        term1,
+        @demands[..],
+        @demands[..],
+        @refs_bad_op[..],
+        @mod_ops[..],
+        |aid|::SCOPE_VALIDATED_OPTIMIZED
+    ) == |nar|::NAR_ERR_BOUNDARY_COVERAGE_OPERATION);
+
+    // D29 custody digest v3 and native supply digest v1 sensitivity
+    let text_pool: [u8; 8] = [114u8, 101u8, 113u8, 97u8, 112u8, 112u8, 111u8, 112u8];
+    let op_row: |nar|::OpaqueApplicationOperandRow = |nar|::OpaqueApplicationOperandRow {
+        ordinal: 0u64,
+        kind: 1u8,
+        identity: |aid|::ByteSliceSpan { start: 6u64, len: 2u64 }
+    };
+    let ops: [|nar|::OpaqueApplicationOperandRow; 1] = [op_row];
+    let app_row: |nar|::OpaqueApplicationRow = |nar|::OpaqueApplicationRow {
+        requirement_identity_id: 7u64,
+        abi_requirement_identity: |aid|::ByteSliceSpan { start: 0u64, len: 3u64 },
+        abi_declaring_application: |aid|::ByteSliceSpan { start: 3u64, len: 3u64 },
+        operands_start: 0u64,
+        operands_len: 1u64,
+        shape_root: 12u64,
+        application_report_fingerprint: 34u64,
+        selected_application_commitment: app_comm
+    };
+    let apps: [|nar|::OpaqueApplicationRow; 1] = [app_row];
+    let empty_apps: [|nar|::OpaqueApplicationRow; 0] = [];
+    let d29_a: [u8; 32] = |nar|::boundary_application_coverage_identity(@mutable bufs.enc, @refs_ok[..], @apps[..], @ops[..], @text_pool[..]);
+    let d29_b: [u8; 32] = |nar|::boundary_application_coverage_identity(@mutable bufs.enc, @refs_ok[..], @empty_apps[..], @ops[..], @text_pool[..]);
+    require_ok(!|pi|::bytes32_eq(d29_a, d29_b));
+
+    let calls1: [[u8; 32]; 1] = [call_comm];
+    let calls0: [[u8; 32]; 0] = [];
+    let sup_a: [u8; 32] = |nar|::native_supply_identity(@mutable bufs.enc, bind_dig, @calls1[..]);
+    let sup_b: [u8; 32] = |nar|::native_supply_identity(@mutable bufs.enc, bind_dig, @calls0[..]);
+    require_ok(!|pi|::bytes32_eq(sup_a, sup_b));
+
+    // IEEE FMA rejection respects execution scope
+    let fma_rows: [|nar|::MachineFmaFlagRow; 2] = [
+        |nar|::MachineFmaFlagRow { machine_id: 1u64, has_nearest_ieee_fma: false },
+        |nar|::MachineFmaFlagRow { machine_id: 2u64, has_nearest_ieee_fma: true }
+    ];
+    let scope_only_1: [u64; 1] = [1u64];
+    let scope_both: [u64; 2] = [1u64, 2u64];
+    require_ok(|nar|::validate_ieee_float_fma_occurrences(@fma_rows[..], true, @scope_only_1[..]) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_ieee_float_fma_occurrences(@fma_rows[..], true, @scope_both[..]) == |nar|::NAR_ERR_UNSUPPORTED_IEEE_FMA);
+    require_ok(|nar|::validate_ieee_float_fma_occurrences(@fma_rows[..], false, @scope_only_1[..]) == |nar|::NAR_ERR_UNSUPPORTED_IEEE_FMA);
+}
+
+public machine test_external_requirement_validation_admission_and_retained_replay(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // Pool: "reqA" (0..4), "reqB" (4..8), "selA" (8..12), "selB" (12..16), "altA" (16..20)
+    let pool: [u8; 20] = [
+        114u8,
+        101u8,
+        113u8,
+        65u8,
+        114u8,
+        101u8,
+        113u8,
+        66u8,
+        115u8,
+        101u8,
+        108u8,
+        65u8,
+        115u8,
+        101u8,
+        108u8,
+        66u8,
+        97u8,
+        108u8,
+        116u8,
+        65u8
+    ];
+    let s_req_a: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 0u64, len: 4u64 };
+    let s_req_b: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 4u64, len: 4u64 };
+    let s_sel_a: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 8u64, len: 4u64 };
+    let s_sel_b: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 12u64, len: 4u64 };
+    let s_alt_a: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 16u64, len: 4u64 };
+    let s_empty: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 0u64, len: 0u64 };
+
+    mutable plan_dig: [u8; 32];
+    plan_dig[0u64] = 9u8;
+    let plan_reqs: [|aid|::ByteSliceSpan; 2] = [s_req_a, s_req_b];
+    let closed_ok: [|nar|::ClosedReqPairRow; 2] = [
+        |nar|::ClosedReqPairRow { closed: s_req_a, selected: s_sel_a },
+        |nar|::ClosedReqPairRow { closed: s_req_b, selected: s_sel_b }
+    ];
+    let closed_conflict: [|nar|::ClosedReqPairRow; 1] = [|nar|::ClosedReqPairRow { closed: s_req_a, selected: s_alt_a }];
+    let ext_ok: [|nar|::ExternalReqAppCheckRow; 1] = [|nar|::ExternalReqAppCheckRow { provider_plan_report_identity: 42u64, provider_plan_digest: plan_dig, requirement: s_req_a, selected: s_sel_a }];
+    let ext_empty: [|nar|::ExternalReqAppCheckRow; 1] = [|nar|::ExternalReqAppCheckRow { provider_plan_report_identity: 42u64, provider_plan_digest: plan_dig, requirement: s_empty, selected: s_sel_a }];
+    let ext_self: [|nar|::ExternalReqAppCheckRow; 1] = [|nar|::ExternalReqAppCheckRow { provider_plan_report_identity: 42u64, provider_plan_digest: plan_dig, requirement: s_req_a, selected: s_req_a }];
+
+    require_ok(|nar|::validate_external_requirement_applications(42u64, plan_dig, @plan_reqs[..], @closed_ok[..], @ext_ok[..], @pool[..]) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_external_requirement_applications(42u64, plan_dig, @plan_reqs[..], @closed_conflict[..], @ext_ok[..], @pool[..]) == |nar|::NAR_ERR_EXT_REQ_PLAN_OR_ROSTER);
+    require_ok(|nar|::validate_external_requirement_applications(42u64, plan_dig, @plan_reqs[..], @closed_ok[..], @ext_empty[..], @pool[..]) == |nar|::NAR_ERR_EXT_REQ_EMPTY_CLOSED);
+    require_ok(|nar|::validate_external_requirement_applications(42u64, plan_dig, @plan_reqs[..], @closed_ok[..], @ext_self[..], @pool[..]) == |nar|::NAR_ERR_EXT_REQ_PLAN_OR_ROSTER);
+
+    // selected_requirement_identity prefers external_apps, then closed_rows, then fallback
+    let resolved_a: |aid|::ByteSliceSpan = |nar|::selected_requirement_identity(@ext_ok[..], @closed_ok[..], @pool[..], s_req_a);
+    let resolved_b: |aid|::ByteSliceSpan = |nar|::selected_requirement_identity(@ext_ok[..], @closed_ok[..], @pool[..], s_req_b);
+    let resolved_c: |aid|::ByteSliceSpan = |nar|::selected_requirement_identity(@ext_ok[..], @closed_ok[..], @pool[..], s_alt_a);
+    require_ok(resolved_a.start == s_sel_a.start && resolved_a.len == s_sel_a.len);
+    require_ok(resolved_b.start == s_sel_b.start && resolved_b.len == s_sel_b.len);
+    require_ok(resolved_c.start == s_alt_a.start && resolved_c.len == s_alt_a.len);
+
+    // ProgramImageInput vs CohortImageInput admission + foreign call custody
+    mutable psi_fp: [u8; 32];
+    mutable closure_dig: [u8; 32];
+    mutable manifest_id: [u8; 32];
+    mutable policy_comm: [u8; 32];
+    mutable review_id: [u8; 32];
+    mutable art_id: [u8; 32];
+    mutable bad_id: [u8; 32];
+    psi_fp[0u64] = 1u8;
+    closure_dig[0u64] = 2u8;
+    manifest_id[0u64] = 3u8;
+    policy_comm[0u64] = 4u8;
+    review_id[0u64] = 5u8;
+    art_id[0u64] = 6u8;
+    bad_id[0u64] = 7u8;
+
+    let psi_id: |nar|::TerminalPsiId = |nar|::TerminalPsiId { vocabulary_marker: 2u64, program_fingerprint: psi_fp };
+    let tgt: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: 1u8,
+        object_format: 1u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let adm_ok: |nar|::ProgramAdmissionInput = |nar|::ProgramAdmissionInput {
+        has_runtime_plan: true,
+        runtime_plan_matches_image: true,
+        component_count: 1u64,
+        terminal_psi: psi_id,
+        provider_psi: psi_id,
+        object_psi: psi_id,
+        provider_entry: 1u64,
+        object_entry: 1u64,
+        target: tgt,
+        object_target: tgt,
+        has_object_profile: true,
+        object_profile_id: 10u64,
+        provider_profile_id: 10u64,
+        has_object_selected_closure: true,
+        object_selected_closure: closure_dig,
+        provider_selected_closure: closure_dig,
+        has_boundary_coverage: true
+    };
+    require_ok(|nar|::validate_image_input_admission(adm_ok, true) == |nar|::NAR_OK);
+
+    let adm_cohort_diff_entry: |nar|::ProgramAdmissionInput = |nar|::ProgramAdmissionInput {
+        has_runtime_plan: true,
+        runtime_plan_matches_image: true,
+        component_count: 1u64,
+        terminal_psi: psi_id,
+        provider_psi: psi_id,
+        object_psi: psi_id,
+        provider_entry: 1u64,
+        object_entry: 2u64,
+        target: tgt,
+        object_target: tgt,
+        has_object_profile: true,
+        object_profile_id: 10u64,
+        provider_profile_id: 10u64,
+        has_object_selected_closure: true,
+        object_selected_closure: closure_dig,
+        provider_selected_closure: closure_dig,
+        has_boundary_coverage: true
+    };
+    require_ok(|nar|::validate_image_input_admission(adm_cohort_diff_entry, true) == |nar|::NAR_ERR_PROVIDER_ADMISSION_MISMATCH);
+    require_ok(|nar|::validate_image_input_admission(adm_cohort_diff_entry, false) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_emitted_parts_foreign_custody(art_id, art_id) == |nar|::NAR_OK);
+    require_ok(|nar|::validate_emitted_parts_foreign_custody(art_id, bad_id) == |nar|::NAR_ERR_FOREIGN_CALL_CUSTODY_MISMATCH);
+
+    // Behavior exclusion sealing + RetainedNativeArtifact full replay validation
+    mutable zero32: [u8; 32];
+    let unbound_excl: |nar|::BehaviorExclusionReceiptRecord = |nar|::BehaviorExclusionReceiptRecord {
+        present: true,
+        artifact_identity: manifest_id,
+        terminal_psi: psi_id,
+        selected_provider_closure: closure_dig,
+        terminal_authority_closure_review: review_id,
+        has_realization_identity: false,
+        realization_identity: zero32
+    };
+    let bound_excl: |nar|::BehaviorExclusionReceiptRecord = |nar|::bind_behavior_exclusion_realization(unbound_excl, art_id);
+    require_ok(bound_excl.has_realization_identity && |pi|::bytes32_eq(bound_excl.realization_identity, art_id));
+
+    let review: |nar|::AuthorityClosureReviewRecord = |nar|::AuthorityClosureReviewRecord {
+        terminal_artifact_identity: manifest_id,
+        target: tgt,
+        selected_provider_closure: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        review_identity: review_id
+    };
+    let header_ok: |nar|::RetainedArtifactReplayHeader = |nar|::RetainedArtifactReplayHeader {
+        manifest_semantic: psi_id,
+        manifest_artifact_identity: manifest_id,
+        object_psi: psi_id,
+        image_psi: psi_id,
+        target: tgt,
+        object_target: tgt,
+        image_target: tgt,
+        selected_provider_closure_report_identity: 99u64,
+        selected_provider_closure_digest: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        closure_review: review,
+        behavior_exclusion: bound_excl,
+        has_boundary_coverage: false,
+        coverage_terminal: psi_id,
+        evidence_scope_kind: |aid|::SCOPE_UNAVAILABLE,
+        has_execution_scope: false,
+        terminal_entry_valid: true,
+        retained_identity: art_id,
+        recomputed_identity: art_id
+    };
+    let no_machines: [|nar|::TerminalMachineAbiRecord; 0] = [];
+    let no_funcs: [|nar|::ObjectFunctionAbiRecord; 0] = [];
+    let no_sc: [|abi_val|::ScalarParamRow; 0] = [];
+    let no_st: [|abi_val|::StructuralParamRow; 0] = [];
+    let no_dem: [|nar|::BoundaryCoverageDemandRow; 0] = [];
+    let no_ref: [|nar|::BoundaryCoverageReferenceRow; 0] = [];
+    let no_ops: [u64; 0] = [];
+    let no_fma: [|nar|::MachineFmaFlagRow; 0] = [];
+
+    require_ok(|nar|::validate_retained_native_artifact_replay(
+        header_ok,
+        @no_machines[..],
+        @no_funcs[..],
+        @no_sc[..],
+        @no_sc[..],
+        @no_st[..],
+        @no_st[..],
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @no_fma[..],
+        @no_ops[..]
+    ) == |nar|::NAR_OK);
+
+    // Negative: tampered retained identity
+    let header_bad_id: |nar|::RetainedArtifactReplayHeader = |nar|::RetainedArtifactReplayHeader {
+        manifest_semantic: psi_id,
+        manifest_artifact_identity: manifest_id,
+        object_psi: psi_id,
+        image_psi: psi_id,
+        target: tgt,
+        object_target: tgt,
+        image_target: tgt,
+        selected_provider_closure_report_identity: 99u64,
+        selected_provider_closure_digest: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        closure_review: review,
+        behavior_exclusion: bound_excl,
+        has_boundary_coverage: false,
+        coverage_terminal: psi_id,
+        evidence_scope_kind: |aid|::SCOPE_UNAVAILABLE,
+        has_execution_scope: false,
+        terminal_entry_valid: true,
+        retained_identity: art_id,
+        recomputed_identity: bad_id
+    };
+    require_ok(|nar|::validate_retained_native_artifact_replay(
+        header_bad_id,
+        @no_machines[..],
+        @no_funcs[..],
+        @no_sc[..],
+        @no_sc[..],
+        @no_st[..],
+        @no_st[..],
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @no_fma[..],
+        @no_ops[..]
+    ) == |nar|::NAR_ERR_RETAINED_IDENTITY_MISMATCH);
+
+    // Negative: zero selected_provider_closure_report_identity
+    let header_zero_rep: |nar|::RetainedArtifactReplayHeader = |nar|::RetainedArtifactReplayHeader {
+        manifest_semantic: psi_id,
+        manifest_artifact_identity: manifest_id,
+        object_psi: psi_id,
+        image_psi: psi_id,
+        target: tgt,
+        object_target: tgt,
+        image_target: tgt,
+        selected_provider_closure_report_identity: 0u64,
+        selected_provider_closure_digest: closure_dig,
+        physical_policy_version: 1u64,
+        physical_policy_commitment: policy_comm,
+        has_permission_policy: false,
+        permission_policy_version: 0u64,
+        permission_policy_commitment: zero32,
+        closure_review: review,
+        behavior_exclusion: bound_excl,
+        has_boundary_coverage: false,
+        coverage_terminal: psi_id,
+        evidence_scope_kind: |aid|::SCOPE_UNAVAILABLE,
+        has_execution_scope: false,
+        terminal_entry_valid: true,
+        retained_identity: art_id,
+        recomputed_identity: art_id
+    };
+    require_ok(|nar|::validate_retained_native_artifact_replay(
+        header_zero_rep,
+        @no_machines[..],
+        @no_funcs[..],
+        @no_sc[..],
+        @no_sc[..],
+        @no_st[..],
+        @no_st[..],
+        @no_dem[..],
+        @no_dem[..],
+        @no_ref[..],
+        @no_ops[..],
+        @no_fma[..],
+        @no_ops[..]
+    ) == |nar|::NAR_ERR_ZERO_PROVIDER_REPORT_ID);
+
+    // Unused bufs borrow sanity check via native_supply_identity
+    let empty_calls: [[u8; 32]; 0] = [];
+    let _s: [u8; 32] = |nar|::native_supply_identity(@mutable bufs.enc, art_id, @empty_calls[..]);
 }

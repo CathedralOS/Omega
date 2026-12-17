@@ -1,0 +1,1316 @@
+// 1:1 Omega port of:
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/mixed_structural_scalar.rs`
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs`
+//
+// Owns mixed structural/scalar ABI machine rejoin, D29 boundary-application
+// coverage validation and BLAKE3 v3 custody digest, native-supply v1 digest,
+// nearest IEEE FMA rejection, selected-provider external requirement checks,
+// ProgramImageInput/CohortImageInput admission checks, behavior-exclusion
+// realization sealing, and RetainedNativeArtifact replay validation.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
+use artifact_identity_v20.omg as aid;
+use hosted_builtins_and_settlement_identity.omg as hbsi;
+use publication_and_identities.omg as pi;
+
+// ---------------------------------------------------------------------------
+// Status codes
+// ---------------------------------------------------------------------------
+
+public const NAR_OK: u64 = 0u64;
+public const NAR_ERR_MIXED_ABI_NO_UNIQUE_MACHINE: u64 = 1u64;
+public const NAR_ERR_MIXED_ABI_DISAGREES: u64 = 2u64;
+public const NAR_ERR_MISSING_BOUNDARY_COVERAGE: u64 = 3u64;
+public const NAR_ERR_BOUNDARY_COVERAGE_TERMINAL: u64 = 4u64;
+public const NAR_ERR_BOUNDARY_COVERAGE_DEMANDS: u64 = 5u64;
+public const NAR_ERR_BOUNDARY_COVERAGE_OPERATION: u64 = 6u64;
+public const NAR_ERR_UNSUPPORTED_IEEE_FMA: u64 = 7u64;
+public const NAR_ERR_EXT_REQ_EMPTY_CLOSED: u64 = 8u64;
+public const NAR_ERR_EXT_REQ_EMPTY_SELECTED: u64 = 9u64;
+public const NAR_ERR_EXT_REQ_PLAN_OR_ROSTER: u64 = 10u64;
+public const NAR_ERR_RUNTIME_PLAN_MISMATCH: u64 = 11u64;
+public const NAR_ERR_COMPONENTS_WITHOUT_RUNTIME: u64 = 12u64;
+public const NAR_ERR_PROVIDER_ADMISSION_MISMATCH: u64 = 13u64;
+public const NAR_ERR_OBJECT_PROVIDER_CLOSURE_MISMATCH: u64 = 14u64;
+public const NAR_ERR_FOREIGN_CALL_CUSTODY_MISMATCH: u64 = 15u64;
+public const NAR_ERR_SEMANTIC_IDENTITY_MISMATCH: u64 = 16u64;
+public const NAR_ERR_TARGET_MISMATCH: u64 = 17u64;
+public const NAR_ERR_AUTHORITY_CLOSURE_DRIFT: u64 = 18u64;
+public const NAR_ERR_BEHAVIOR_EXCLUSION_DRIFT: u64 = 19u64;
+public const NAR_ERR_ZERO_PROVIDER_REPORT_ID: u64 = 20u64;
+public const NAR_ERR_RETAINED_IDENTITY_MISMATCH: u64 = 21u64;
+public const NAR_ERR_TERMINAL_ENTRY_INVALID: u64 = 22u64;
+
+const CMP_LT: u8 = 0u8;
+const CMP_EQ: u8 = 1u8;
+const CMP_GT: u8 = 2u8;
+
+// ---------------------------------------------------------------------------
+// Data records (flat, copyable, zero-allocation)
+// ---------------------------------------------------------------------------
+
+public data TerminalPsiId [copy] {
+    vocabulary_marker: u64;
+    program_fingerprint: [u8; 32];
+}
+
+public data TerminalMachineAbiRecord [copy] {
+    machine_id: u64;
+    attachment: u64;
+    scalars_start: u64;
+    scalars_len: u64;
+    has_scalar_result: bool;
+    scalar_result: |abi_val|::ScalarParamRow;
+    structurals_start: u64;
+    structurals_len: u64;
+}
+
+public data ObjectFunctionAbiRecord [copy] {
+    machine_id: u64;
+    attachment: u64;
+    has_mixed_abi: bool;
+    scalars_start: u64;
+    scalars_len: u64;
+    scalar_result: |abi_val|::ScalarParamRow;
+    structurals_start: u64;
+    structurals_len: u64;
+}
+
+public data BoundaryCoverageDemandRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    requirement_hash: u64;
+}
+
+public data BoundaryCoverageReferenceRow [copy] {
+    terminal: TerminalPsiId;
+    terminal_operation: u64;
+    coverage_digest: [u8; 32];
+}
+
+public data OpaqueApplicationOperandRow [copy] {
+    ordinal: u64;
+    kind: u8;
+    identity: |aid|::ByteSliceSpan;
+}
+
+public data OpaqueApplicationRow [copy] {
+    requirement_identity_id: u64;
+    abi_requirement_identity: |aid|::ByteSliceSpan;
+    abi_declaring_application: |aid|::ByteSliceSpan;
+    operands_start: u64;
+    operands_len: u64;
+    shape_root: u64;
+    application_report_fingerprint: u64;
+    selected_application_commitment: [u8; 32];
+}
+
+public data MachineFmaFlagRow [copy] {
+    machine_id: u64;
+    has_nearest_ieee_fma: bool;
+}
+
+public data ExternalReqAppCheckRow [copy] {
+    provider_plan_report_identity: u64;
+    provider_plan_digest: [u8; 32];
+    requirement: |aid|::ByteSliceSpan;
+    selected: |aid|::ByteSliceSpan;
+}
+
+public data ClosedReqPairRow [copy] {
+    closed: |aid|::ByteSliceSpan;
+    selected: |aid|::ByteSliceSpan;
+}
+
+public data AuthorityClosureReviewRecord [copy] {
+    terminal_artifact_identity: [u8; 32];
+    target: |hbsi|::TargetIdentityDescriptor;
+    selected_provider_closure: [u8; 32];
+    physical_policy_version: u64;
+    physical_policy_commitment: [u8; 32];
+    has_permission_policy: bool;
+    permission_policy_version: u64;
+    permission_policy_commitment: [u8; 32];
+    review_identity: [u8; 32];
+}
+
+public data BehaviorExclusionReceiptRecord [copy] {
+    present: bool;
+    artifact_identity: [u8; 32];
+    terminal_psi: TerminalPsiId;
+    selected_provider_closure: [u8; 32];
+    terminal_authority_closure_review: [u8; 32];
+    has_realization_identity: bool;
+    realization_identity: [u8; 32];
+}
+
+public data ProgramAdmissionInput [copy] {
+    has_runtime_plan: bool;
+    runtime_plan_matches_image: bool;
+    component_count: u64;
+    terminal_psi: TerminalPsiId;
+    provider_psi: TerminalPsiId;
+    object_psi: TerminalPsiId;
+    provider_entry: u64;
+    object_entry: u64;
+    target: |hbsi|::TargetIdentityDescriptor;
+    object_target: |hbsi|::TargetIdentityDescriptor;
+    has_object_profile: bool;
+    object_profile_id: u64;
+    provider_profile_id: u64;
+    has_object_selected_closure: bool;
+    object_selected_closure: [u8; 32];
+    provider_selected_closure: [u8; 32];
+    has_boundary_coverage: bool;
+}
+
+public data RetainedArtifactReplayHeader [copy] {
+    manifest_semantic: TerminalPsiId;
+    manifest_artifact_identity: [u8; 32];
+    object_psi: TerminalPsiId;
+    image_psi: TerminalPsiId;
+    target: |hbsi|::TargetIdentityDescriptor;
+    object_target: |hbsi|::TargetIdentityDescriptor;
+    image_target: |hbsi|::TargetIdentityDescriptor;
+    selected_provider_closure_report_identity: u64;
+    selected_provider_closure_digest: [u8; 32];
+    physical_policy_version: u64;
+    physical_policy_commitment: [u8; 32];
+    has_permission_policy: bool;
+    permission_policy_version: u64;
+    permission_policy_commitment: [u8; 32];
+    closure_review: AuthorityClosureReviewRecord;
+    behavior_exclusion: BehaviorExclusionReceiptRecord;
+    has_boundary_coverage: bool;
+    coverage_terminal: TerminalPsiId;
+    evidence_scope_kind: u8;
+    has_execution_scope: bool;
+    terminal_entry_valid: bool;
+    retained_identity: [u8; 32];
+    recomputed_identity: [u8; 32];
+}
+
+data MachineLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Shared scalar & span helpers
+// ---------------------------------------------------------------------------
+
+public machine terminal_psi_id_eq(
+    a: TerminalPsiId,
+    b: TerminalPsiId
+) -> bool {
+    a.vocabulary_marker == b.vocabulary_marker && |pi|::bytes32_eq(a.program_fingerprint, b.program_fingerprint)
+}
+
+public machine target_descriptor_eq(
+    a: |hbsi|::TargetIdentityDescriptor,
+    b: |hbsi|::TargetIdentityDescriptor
+) -> bool {
+    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+}
+
+machine encode_u64_le(
+    enc: @mutable |de|::DomainDigestEncoder,
+    val: u64
+) {
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
+    |de|::dde_raw(enc, @b[..]);
+}
+
+machine encode_span_string(
+    enc: @mutable |de|::DomainDigestEncoder,
+    pool: @[u8],
+    span: |aid|::ByteSliceSpan
+) {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> |de|::dde_bytes(enc, @pool[span.start..span.start + span.len]),
+        false -> {
+            let empty: [u8; 0] = [];
+            |de|::dde_bytes(enc, @empty[..]);
+        }
+    }
+}
+
+machine cmp_bytes_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64,
+    min_len: u64
+) -> u8
+    requires min_len <= a.length && min_len <= b.length && idx <= min_len
+    terminates by min_len - idx
+{
+    match idx >= min_len {
+        true ->
+            match a.length < b.length {
+                true -> CMP_LT,
+                false ->
+                    match a.length > b.length {
+                        true -> CMP_GT,
+                        false -> CMP_EQ
+                    }
+            },
+        false ->
+            match a[idx] < b[idx] {
+                true -> CMP_LT,
+                false ->
+                    match a[idx] > b[idx] {
+                        true -> CMP_GT,
+                        false -> cmp_bytes_loop(a, b, idx + 1u64, min_len)
+                    }
+            }
+    }
+}
+
+machine cmp_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> u8 {
+    let min_len: u64 = match a.length < b.length {
+        true -> a.length,
+        false -> b.length
+    };
+    cmp_bytes_loop(a, b, 0u64, min_len)
+}
+
+machine cmp_pool_spans(
+    pool_a: @[u8],
+    span_a: |aid|::ByteSliceSpan,
+    pool_b: @[u8],
+    span_b: |aid|::ByteSliceSpan
+) -> u8 {
+    let a_ok: bool = span_a.start <= pool_a.length && span_a.len <= pool_a.length - span_a.start;
+    let b_ok: bool = span_b.start <= pool_b.length && span_b.len <= pool_b.length - span_b.start;
+    match a_ok && b_ok {
+        false -> CMP_LT,
+        true -> cmp_bytes(@pool_a[span_a.start..span_a.start + span_a.len], @pool_b[span_b.start..span_b.start + span_b.len])
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Mixed structural/scalar ABI rejoin (`mixed_structural_scalar.rs`)
+// ---------------------------------------------------------------------------
+
+machine machines_strictly_sorted_loop(
+    machines: @[TerminalMachineAbiRecord],
+    idx: u64
+) -> bool
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx < machines.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < machines.length {
+                false -> true,
+                true ->
+                    match machines[idx].machine_id < machines[next_idx].machine_id {
+                        false -> false,
+                        true -> machines_strictly_sorted_loop(machines, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_machine_loop(
+    machines: @[TerminalMachineAbiRecord],
+    target_id: u64,
+    lo: u64,
+    hi: u64
+) -> MachineLookupResult
+    requires lo <= hi && hi <= machines.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> MachineLookupResult { found: false, index: 0u64 },
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> MachineLookupResult { found: false, index: 0u64 },
+                true -> {
+                    let mid_id: u64 = machines[mid].machine_id;
+                    match mid_id == target_id {
+                        true -> MachineLookupResult { found: true, index: mid },
+                        false ->
+                            match mid_id < target_id {
+                                true -> bsearch_machine_loop(machines, target_id, mid + 1u64, hi),
+                                false -> bsearch_machine_loop(machines, target_id, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_machine_sorted(
+    machines: @[TerminalMachineAbiRecord],
+    target_id: u64
+) -> MachineLookupResult {
+    let slot: u64 = match target_id > 0u64 {
+        true -> target_id - 1u64,
+        false -> 0u64
+    };
+    match slot < machines.length && machines[slot].machine_id == target_id {
+        true -> MachineLookupResult { found: true, index: slot },
+        false -> bsearch_machine_loop(machines, target_id, 0u64, machines.length)
+    }
+}
+
+machine find_machine_unique_linear_loop(
+    machines: @[TerminalMachineAbiRecord],
+    target_id: u64,
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> MachineLookupResult
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx >= machines.length {
+        true ->
+            match found_count == 1u64 {
+                true -> MachineLookupResult { found: true, index: found_index },
+                false -> MachineLookupResult { found: false, index: 0u64 }
+            },
+        false ->
+            match machines[idx].machine_id == target_id {
+                false -> find_machine_unique_linear_loop(machines, target_id, idx + 1u64, found_count, found_index),
+                true ->
+                    match found_count >= 1u64 {
+                        true -> MachineLookupResult { found: false, index: 0u64 },
+                        false -> find_machine_unique_linear_loop(machines, target_id, idx + 1u64, 1u64, idx)
+                    }
+            }
+    }
+}
+
+machine check_machine_abi_pair(
+    machine_rec: TerminalMachineAbiRecord,
+    func_rec: ObjectFunctionAbiRecord,
+    declared_scalars: @[|abi_val|::ScalarParamRow],
+    retained_scalars: @[|abi_val|::ScalarParamRow],
+    declared_structurals: @[|abi_val|::StructuralParamRow],
+    retained_structurals: @[|abi_val|::StructuralParamRow]
+) -> bool {
+    let ds_ok: bool = machine_rec.scalars_start <= declared_scalars.length && machine_rec.scalars_len <= declared_scalars.length - machine_rec.scalars_start;
+    let rs_ok: bool = func_rec.scalars_start <= retained_scalars.length && func_rec.scalars_len <= retained_scalars.length - func_rec.scalars_start;
+    let dst_ok: bool = machine_rec.structurals_start <= declared_structurals.length && machine_rec.structurals_len <= declared_structurals.length - machine_rec.structurals_start;
+    let rst_ok: bool = func_rec.structurals_start <= retained_structurals.length && func_rec.structurals_len <= retained_structurals.length - func_rec.structurals_start;
+    match ds_ok && rs_ok && dst_ok && rst_ok {
+        false -> false,
+        true ->
+            |abi_val|::matches_terminal_machine_abi(
+                machine_rec.attachment,
+                func_rec.attachment,
+                @declared_scalars[machine_rec.scalars_start..machine_rec.scalars_start + machine_rec.scalars_len],
+                @retained_scalars[func_rec.scalars_start..func_rec.scalars_start + func_rec.scalars_len],
+                machine_rec.has_scalar_result,
+                machine_rec.scalar_result,
+                func_rec.scalar_result,
+                @declared_structurals[machine_rec.structurals_start..machine_rec.structurals_start + machine_rec.structurals_len],
+                @retained_structurals[func_rec.structurals_start..func_rec.structurals_start + func_rec.structurals_len]
+            )
+    }
+}
+
+machine validate_mixed_structural_scalar_loop(
+    machines: @[TerminalMachineAbiRecord],
+    strictly_sorted: bool,
+    functions: @[ObjectFunctionAbiRecord],
+    declared_scalars: @[|abi_val|::ScalarParamRow],
+    retained_scalars: @[|abi_val|::ScalarParamRow],
+    declared_structurals: @[|abi_val|::StructuralParamRow],
+    retained_structurals: @[|abi_val|::StructuralParamRow],
+    idx: u64
+) -> u64
+    requires idx <= functions.length
+    terminates by functions.length - idx
+{
+    match idx >= functions.length {
+        true -> NAR_OK,
+        false -> {
+            let func_rec: ObjectFunctionAbiRecord = functions[idx];
+            match func_rec.has_mixed_abi {
+                false ->
+                    validate_mixed_structural_scalar_loop(
+                        machines,
+                        strictly_sorted,
+                        functions,
+                        declared_scalars,
+                        retained_scalars,
+                        declared_structurals,
+                        retained_structurals,
+                        idx + 1u64
+                    ),
+                true -> {
+                    let lookup: MachineLookupResult = match strictly_sorted {
+                        true -> find_machine_sorted(machines, func_rec.machine_id),
+                        false -> find_machine_unique_linear_loop(machines, func_rec.machine_id, 0u64, 0u64, 0u64)
+                    };
+                    match lookup.found && lookup.index < machines.length {
+                        false -> NAR_ERR_MIXED_ABI_NO_UNIQUE_MACHINE,
+                        true -> {
+                            let machine_rec: TerminalMachineAbiRecord = machines[lookup.index];
+                            match check_machine_abi_pair(machine_rec, func_rec, declared_scalars, retained_scalars, declared_structurals, retained_structurals) {
+                                false -> NAR_ERR_MIXED_ABI_DISAGREES,
+                                true ->
+                                    validate_mixed_structural_scalar_loop(
+                                        machines,
+                                        strictly_sorted,
+                                        functions,
+                                        declared_scalars,
+                                        retained_scalars,
+                                        declared_structurals,
+                                        retained_structurals,
+                                        idx + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `mixed_structural_scalar::validate`.
+public machine validate_mixed_structural_scalar(
+    machines: @[TerminalMachineAbiRecord],
+    functions: @[ObjectFunctionAbiRecord],
+    declared_scalars: @[|abi_val|::ScalarParamRow],
+    retained_scalars: @[|abi_val|::ScalarParamRow],
+    declared_structurals: @[|abi_val|::StructuralParamRow],
+    retained_structurals: @[|abi_val|::StructuralParamRow]
+) -> u64 {
+    let strictly_sorted: bool = machines_strictly_sorted_loop(machines, 0u64);
+    validate_mixed_structural_scalar_loop(
+        machines,
+        strictly_sorted,
+        functions,
+        declared_scalars,
+        retained_scalars,
+        declared_structurals,
+        retained_structurals,
+        0u64
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 2. D29 boundary-application coverage validation & BLAKE3 v3 custody digest
+// ---------------------------------------------------------------------------
+
+public machine scope_requires_boundary_coverage(
+    scope_kind: u8
+) -> bool {
+    scope_kind == |aid|::SCOPE_UNOPTIMIZED_COMPLETE || scope_kind == |aid|::SCOPE_VALIDATED_OPTIMIZED
+}
+
+machine demand_rows_eq_loop(
+    a: @[BoundaryCoverageDemandRow],
+    b: @[BoundaryCoverageDemandRow],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    match idx >= a.length {
+        true -> true,
+        false -> {
+            let ra: BoundaryCoverageDemandRow = a[idx];
+            let rb: BoundaryCoverageDemandRow = b[idx];
+            match ra.machine_id == rb.machine_id && ra.operation_id == rb.operation_id && ra.requirement_hash == rb.requirement_hash {
+                false -> false,
+                true -> demand_rows_eq_loop(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine count_op_matches_loop(
+    module_operation_ids: @[u64],
+    target_op: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= module_operation_ids.length
+    terminates by module_operation_ids.length - idx
+{
+    match idx >= module_operation_ids.length || count >= 2u64 {
+        true -> count,
+        false ->
+            match module_operation_ids[idx] == target_op {
+                true -> count_op_matches_loop(module_operation_ids, target_op, idx + 1u64, count + 1u64),
+                false -> count_op_matches_loop(module_operation_ids, target_op, idx + 1u64, count)
+            }
+    }
+}
+
+machine validate_coverage_references_loop(
+    references: @[BoundaryCoverageReferenceRow],
+    module_operation_ids: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= references.length
+    terminates by references.length - idx
+{
+    match idx >= references.length {
+        true -> true,
+        false -> {
+            let target_op: u64 = references[idx].terminal_operation;
+            match count_op_matches_loop(module_operation_ids, target_op, 0u64, 0u64) == 1u64 {
+                false -> false,
+                true -> validate_coverage_references_loop(references, module_operation_ids, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_boundary_application_coverage`.
+public machine validate_boundary_application_coverage(
+    terminal: TerminalPsiId,
+    has_coverage: bool,
+    coverage_terminal: TerminalPsiId,
+    expected_demands: @[BoundaryCoverageDemandRow],
+    coverage_demands: @[BoundaryCoverageDemandRow],
+    coverage_references: @[BoundaryCoverageReferenceRow],
+    module_operation_ids: @[u64],
+    evidence_scope_kind: u8
+) -> u64 {
+    match has_coverage {
+        false ->
+            match expected_demands.length > 0u64 || scope_requires_boundary_coverage(evidence_scope_kind) {
+                true -> NAR_ERR_MISSING_BOUNDARY_COVERAGE,
+                false -> NAR_OK
+            },
+        true ->
+            match terminal_psi_id_eq(coverage_terminal, terminal) {
+                false -> NAR_ERR_BOUNDARY_COVERAGE_TERMINAL,
+                true ->
+                    match coverage_demands.length == expected_demands.length && demand_rows_eq_loop(coverage_demands, expected_demands, 0u64) {
+                        false -> NAR_ERR_BOUNDARY_COVERAGE_DEMANDS,
+                        true ->
+                            match validate_coverage_references_loop(coverage_references, module_operation_ids, 0u64) {
+                                false -> NAR_ERR_BOUNDARY_COVERAGE_OPERATION,
+                                true -> NAR_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine encode_coverage_references_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    references: @[BoundaryCoverageReferenceRow],
+    idx: u64
+)
+    requires idx <= references.length
+    terminates by references.length - idx
+{
+    match idx >= references.length {
+        true -> {},
+        false -> {
+            let r: BoundaryCoverageReferenceRow = references[idx];
+            encode_u64_le(enc, r.terminal.vocabulary_marker);
+            |de|::dde_raw(enc, @r.terminal.program_fingerprint[..]);
+            encode_u64_le(enc, r.terminal_operation);
+            |de|::dde_raw(enc, @r.coverage_digest[..]);
+            encode_coverage_references_loop(enc, references, idx + 1u64)
+        }
+    }
+}
+
+machine encode_opaque_operands_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    operands: @[OpaqueApplicationOperandRow],
+    text_pool: @[u8],
+    idx: u64
+)
+    requires idx <= operands.length
+    terminates by operands.length - idx
+{
+    match idx >= operands.length {
+        true -> {},
+        false -> {
+            let op: OpaqueApplicationOperandRow = operands[idx];
+            encode_u64_le(enc, op.ordinal);
+            |de|::dde_byte(enc, op.kind);
+            encode_span_string(enc, text_pool, op.identity);
+            encode_opaque_operands_loop(enc, operands, text_pool, idx + 1u64)
+        }
+    }
+}
+
+machine encode_opaque_app_operands(
+    enc: @mutable |de|::DomainDigestEncoder,
+    app: OpaqueApplicationRow,
+    operands: @[OpaqueApplicationOperandRow],
+    text_pool: @[u8]
+) {
+    match app.operands_start <= operands.length && app.operands_len <= operands.length - app.operands_start {
+        true -> {
+            |de|::dde_len(enc, app.operands_len);
+            encode_opaque_operands_loop(enc, @operands[app.operands_start..app.operands_start + app.operands_len], text_pool, 0u64)
+        },
+        false -> |de|::dde_len(enc, 0u64)
+    }
+}
+
+machine encode_opaque_applications_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    applications: @[OpaqueApplicationRow],
+    operands: @[OpaqueApplicationOperandRow],
+    text_pool: @[u8],
+    idx: u64
+)
+    requires idx <= applications.length
+    terminates by applications.length - idx
+{
+    match idx >= applications.length {
+        true -> {},
+        false -> {
+            let app: OpaqueApplicationRow = applications[idx];
+            encode_u64_le(enc, app.requirement_identity_id);
+            encode_span_string(enc, text_pool, app.abi_requirement_identity);
+            encode_span_string(enc, text_pool, app.abi_declaring_application);
+            encode_opaque_app_operands(enc, app, operands, text_pool);
+            encode_u64_le(enc, app.shape_root);
+            encode_u64_le(enc, app.application_report_fingerprint);
+            |de|::dde_raw(enc, @app.selected_application_commitment[..]);
+            encode_opaque_applications_loop(enc, applications, operands, text_pool, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `boundary_application_coverage_identity`
+// (`omega.native-artifact.d29-custody.blake3.v3\0`).
+public machine boundary_application_coverage_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    references: @[BoundaryCoverageReferenceRow],
+    applications: @[OpaqueApplicationRow],
+    operands: @[OpaqueApplicationOperandRow],
+    text_pool: @[u8]
+) -> [u8; 32] {
+    let domain: [u8; 44] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        97u8,
+        114u8,
+        116u8,
+        105u8,
+        102u8,
+        97u8,
+        99u8,
+        116u8,
+        46u8,
+        100u8,
+        50u8,
+        57u8,
+        45u8,
+        99u8,
+        117u8,
+        115u8,
+        116u8,
+        111u8,
+        100u8,
+        121u8,
+        46u8,
+        98u8,
+        108u8,
+        97u8,
+        107u8,
+        101u8,
+        51u8,
+        46u8,
+        118u8,
+        51u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_len(enc, references.length);
+    encode_coverage_references_loop(enc, references, 0u64);
+    |de|::dde_len(enc, applications.length);
+    encode_opaque_applications_loop(enc, applications, operands, text_pool, 0u64);
+    |de|::dde_finish(enc)
+}
+
+// ---------------------------------------------------------------------------
+// 3. `native_supply_identity` (`omega.native-artifact.native-supply.v1\0`)
+// ---------------------------------------------------------------------------
+
+machine encode_commitments_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    commitments: @[[u8; 32]],
+    idx: u64
+)
+    requires idx <= commitments.length
+    terminates by commitments.length - idx
+{
+    match idx >= commitments.length {
+        true -> {},
+        false -> {
+            let c: [u8; 32] = commitments[idx];
+            |de|::dde_raw(enc, @c[..]);
+            encode_commitments_loop(enc, commitments, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `native_supply_identity`.
+public machine native_supply_identity(
+    enc: @mutable |de|::DomainDigestEncoder,
+    bindings_identity_digest: [u8; 32],
+    calling_commitments: @[[u8; 32]]
+) -> [u8; 32] {
+    let domain: [u8; 39] = [
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        97u8,
+        114u8,
+        116u8,
+        105u8,
+        102u8,
+        97u8,
+        99u8,
+        116u8,
+        46u8,
+        110u8,
+        97u8,
+        116u8,
+        105u8,
+        118u8,
+        101u8,
+        45u8,
+        115u8,
+        117u8,
+        112u8,
+        112u8,
+        108u8,
+        121u8,
+        46u8,
+        118u8,
+        49u8,
+        0u8
+    ];
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_raw(enc, @bindings_identity_digest[..]);
+    |de|::dde_len(enc, calling_commitments.length);
+    encode_commitments_loop(enc, calling_commitments, 0u64);
+    |de|::dde_finish(enc)
+}
+
+// ---------------------------------------------------------------------------
+// 4. IEEE float FMA occurrence check (`validate_ieee_float_fma_occurrences`)
+// ---------------------------------------------------------------------------
+
+machine u64_slice_contains_loop(
+    values: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx >= values.length {
+        true -> false,
+        false ->
+            match values[idx] == target {
+                true -> true,
+                false -> u64_slice_contains_loop(values, target, idx + 1u64)
+            }
+    }
+}
+
+machine validate_fma_loop(
+    machines: @[MachineFmaFlagRow],
+    has_scope: bool,
+    scope_machines: @[u64],
+    idx: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx >= machines.length {
+        true -> NAR_OK,
+        false -> {
+            let row: MachineFmaFlagRow = machines[idx];
+            let in_scope: bool = match has_scope {
+                false -> true,
+                true -> u64_slice_contains_loop(scope_machines, row.machine_id, 0u64)
+            };
+            match in_scope && row.has_nearest_ieee_fma {
+                true -> NAR_ERR_UNSUPPORTED_IEEE_FMA,
+                false -> validate_fma_loop(machines, has_scope, scope_machines, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_ieee_float_fma_occurrences`.
+public machine validate_ieee_float_fma_occurrences(
+    machines: @[MachineFmaFlagRow],
+    has_execution_scope: bool,
+    scope_machine_ids: @[u64]
+) -> u64 {
+    validate_fma_loop(machines, has_execution_scope, scope_machine_ids, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 5. `NativeSelectedProviderPlan` external requirement checks & lookup
+// ---------------------------------------------------------------------------
+
+machine bsearch_sorted_req_span_loop(
+    plan_reqs: @[|aid|::ByteSliceSpan],
+    text_pool: @[u8],
+    needle: |aid|::ByteSliceSpan,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires lo <= hi && hi <= plan_reqs.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> false,
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> false,
+                true -> {
+                    let ord: u8 = cmp_pool_spans(text_pool, plan_reqs[mid], text_pool, needle);
+                    match ord == CMP_EQ {
+                        true -> true,
+                        false ->
+                            match ord == CMP_LT {
+                                true -> bsearch_sorted_req_span_loop(plan_reqs, text_pool, needle, mid + 1u64, hi),
+                                false -> bsearch_sorted_req_span_loop(plan_reqs, text_pool, needle, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine closed_rows_disagree_loop(
+    closed_rows: @[ClosedReqPairRow],
+    text_pool: @[u8],
+    requirement: |aid|::ByteSliceSpan,
+    selected: |aid|::ByteSliceSpan,
+    idx: u64
+) -> bool
+    requires idx <= closed_rows.length
+    terminates by closed_rows.length - idx
+{
+    match idx >= closed_rows.length {
+        true -> false,
+        false -> {
+            let pair: ClosedReqPairRow = closed_rows[idx];
+            let closed_matches: bool = cmp_pool_spans(text_pool, pair.closed, text_pool, requirement) == CMP_EQ;
+            let selected_matches: bool = cmp_pool_spans(text_pool, pair.selected, text_pool, selected) == CMP_EQ;
+            match closed_matches && !selected_matches {
+                true -> true,
+                false -> closed_rows_disagree_loop(closed_rows, text_pool, requirement, selected, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_ext_req_apps_loop(
+    plan_report_identity: u64,
+    plan_digest: [u8; 32],
+    plan_requirements: @[|aid|::ByteSliceSpan],
+    closed_rows: @[ClosedReqPairRow],
+    external_apps: @[ExternalReqAppCheckRow],
+    text_pool: @[u8],
+    idx: u64,
+    has_prev: bool,
+    prev_req: |aid|::ByteSliceSpan
+) -> u64
+    requires idx <= external_apps.length
+    terminates by external_apps.length - idx
+{
+    match idx >= external_apps.length {
+        true -> NAR_OK,
+        false -> {
+            let row: ExternalReqAppCheckRow = external_apps[idx];
+            let req_valid: bool = row.requirement.len > 0u64 && row.requirement.start <= text_pool.length && row.requirement.len <= text_pool.length - row.requirement.start;
+            match req_valid {
+                false -> NAR_ERR_EXT_REQ_EMPTY_CLOSED,
+                true -> {
+                    let sel_valid: bool = row.selected.len > 0u64 && row.selected.start <= text_pool.length && row.selected.len <= text_pool.length - row.selected.start;
+                    match sel_valid {
+                        false -> NAR_ERR_EXT_REQ_EMPTY_SELECTED,
+                        true -> {
+                            let order_bad: bool = has_prev && cmp_pool_spans(text_pool, prev_req, text_pool, row.requirement) != CMP_LT;
+                            let same_req_sel: bool = cmp_pool_spans(text_pool, row.requirement, text_pool, row.selected) == CMP_EQ;
+                            let plan_id_bad: bool = row.provider_plan_report_identity != plan_report_identity;
+                            let plan_dig_bad: bool = !|pi|::bytes32_eq(row.provider_plan_digest, plan_digest);
+                            let missing_in_plan: bool = !bsearch_sorted_req_span_loop(
+                                plan_requirements,
+                                text_pool,
+                                row.requirement,
+                                0u64,
+                                plan_requirements.length
+                            );
+                            let closed_conflict: bool = closed_rows_disagree_loop(closed_rows, text_pool, row.requirement, row.selected, 0u64);
+                            match order_bad || same_req_sel || plan_id_bad || plan_dig_bad || missing_in_plan || closed_conflict {
+                                true -> NAR_ERR_EXT_REQ_PLAN_OR_ROSTER,
+                                false ->
+                                    validate_ext_req_apps_loop(
+                                        plan_report_identity,
+                                        plan_digest,
+                                        plan_requirements,
+                                        closed_rows,
+                                        external_apps,
+                                        text_pool,
+                                        idx + 1u64,
+                                        true,
+                                        row.requirement
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `NativeSelectedProviderPlan::validate_external_requirement_applications`.
+public machine validate_external_requirement_applications(
+    plan_report_identity: u64,
+    plan_digest: [u8; 32],
+    plan_requirements: @[|aid|::ByteSliceSpan],
+    closed_rows: @[ClosedReqPairRow],
+    external_apps: @[ExternalReqAppCheckRow],
+    text_pool: @[u8]
+) -> u64 {
+    let empty_span: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 0u64, len: 0u64 };
+    validate_ext_req_apps_loop(plan_report_identity, plan_digest, plan_requirements, closed_rows, external_apps, text_pool, 0u64, false, empty_span)
+}
+
+machine find_ext_app_selected_loop(
+    external_apps: @[ExternalReqAppCheckRow],
+    text_pool: @[u8],
+    query_pool: @[u8],
+    query_span: |aid|::ByteSliceSpan,
+    idx: u64
+) -> |aid|::ByteSliceSpan
+    requires idx <= external_apps.length
+    terminates by external_apps.length - idx
+{
+    match idx >= external_apps.length {
+        true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        false -> {
+            let row: ExternalReqAppCheckRow = external_apps[idx];
+            match cmp_pool_spans(text_pool, row.requirement, query_pool, query_span) == CMP_EQ {
+                true -> row.selected,
+                false -> find_ext_app_selected_loop(external_apps, text_pool, query_pool, query_span, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_closed_selected_loop(
+    closed_rows: @[ClosedReqPairRow],
+    text_pool: @[u8],
+    query_pool: @[u8],
+    query_span: |aid|::ByteSliceSpan,
+    idx: u64
+) -> |aid|::ByteSliceSpan
+    requires idx <= closed_rows.length
+    terminates by closed_rows.length - idx
+{
+    match idx >= closed_rows.length {
+        true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
+        false -> {
+            let row: ClosedReqPairRow = closed_rows[idx];
+            match cmp_pool_spans(text_pool, row.closed, query_pool, query_span) == CMP_EQ {
+                true -> row.selected,
+                false -> find_closed_selected_loop(closed_rows, text_pool, query_pool, query_span, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `NativeSelectedProviderPlan::selected_requirement_identity`.
+// Returns a non-empty span in `text_pool` when mapped, or `query_span` (with
+// `found_mapped = false` signaled by caller or fallback). Here returns the
+// resolved span in `text_pool` if found, else `query_span` (assuming caller
+// passes a span from `text_pool`).
+public machine selected_requirement_identity(
+    external_apps: @[ExternalReqAppCheckRow],
+    closed_rows: @[ClosedReqPairRow],
+    text_pool: @[u8],
+    requirement: |aid|::ByteSliceSpan
+) -> |aid|::ByteSliceSpan {
+    let ext_hit: |aid|::ByteSliceSpan = find_ext_app_selected_loop(external_apps, text_pool, text_pool, requirement, 0u64);
+    match ext_hit.len > 0u64 {
+        true -> ext_hit,
+        false -> {
+            let closed_hit: |aid|::ByteSliceSpan = find_closed_selected_loop(closed_rows, text_pool, text_pool, requirement, 0u64);
+            match closed_hit.len > 0u64 {
+                true -> closed_hit,
+                false -> requirement
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Authority closure, behavior exclusion, admission, and full replay
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `NativeArtifactParts::terminal_authority_closure_matches`.
+public machine terminal_authority_closure_matches(
+    review: AuthorityClosureReviewRecord,
+    manifest_artifact_identity: [u8; 32],
+    target: |hbsi|::TargetIdentityDescriptor,
+    selected_provider_closure_digest: [u8; 32],
+    physical_policy_version: u64,
+    physical_policy_commitment: [u8; 32],
+    has_permission_policy: bool,
+    permission_policy_version: u64,
+    permission_policy_commitment: [u8; 32]
+) -> bool {
+    let perm_ok: bool = match review.has_permission_policy == has_permission_policy {
+        false -> false,
+        true ->
+            match has_permission_policy {
+                false -> true,
+                true ->
+                    review.permission_policy_version == permission_policy_version && |pi|::bytes32_eq(
+                        review.permission_policy_commitment,
+                        permission_policy_commitment
+                    )
+            }
+    };
+    |pi|::bytes32_eq(review.terminal_artifact_identity, manifest_artifact_identity) && target_descriptor_eq(review.target, target) && |pi|::bytes32_eq(
+        review.selected_provider_closure,
+        selected_provider_closure_digest
+    ) && review.physical_policy_version == physical_policy_version && |pi|::bytes32_eq(review.physical_policy_commitment, physical_policy_commitment)
+        && perm_ok
+}
+
+// 1:1 port of behavior exclusion receipt binding in `NativeArtifact::seal`.
+public machine bind_behavior_exclusion_realization(
+    receipt: BehaviorExclusionReceiptRecord,
+    sealed_identity: [u8; 32]
+) -> BehaviorExclusionReceiptRecord {
+    match receipt.present && !receipt.has_realization_identity {
+        false -> receipt,
+        true ->
+            BehaviorExclusionReceiptRecord {
+                present: true,
+                artifact_identity: receipt.artifact_identity,
+                terminal_psi: receipt.terminal_psi,
+                selected_provider_closure: receipt.selected_provider_closure,
+                terminal_authority_closure_review: receipt.terminal_authority_closure_review,
+                has_realization_identity: true,
+                realization_identity: sealed_identity
+            }
+    }
+}
+
+// 1:1 port of behavior exclusion check in `RetainedNativeArtifact::validate`.
+public machine behavior_exclusion_receipt_matches(
+    receipt: BehaviorExclusionReceiptRecord,
+    manifest_artifact_identity: [u8; 32],
+    manifest_semantic: TerminalPsiId,
+    selected_provider_closure_digest: [u8; 32],
+    closure_review_identity: [u8; 32],
+    retained_identity: [u8; 32]
+) -> bool {
+    match receipt.present {
+        false -> true,
+        true ->
+            |pi|::bytes32_eq(receipt.artifact_identity, manifest_artifact_identity) && terminal_psi_id_eq(receipt.terminal_psi, manifest_semantic)
+                && |pi|::bytes32_eq(receipt.selected_provider_closure, selected_provider_closure_digest) && |pi|::bytes32_eq(
+                receipt.terminal_authority_closure_review,
+                closure_review_identity
+            ) && receipt.has_realization_identity && |pi|::bytes32_eq(receipt.realization_identity, retained_identity)
+    }
+}
+
+// 1:1 port of `ProgramImageInput::emit` + `RequestedNativeArtifact::emit_admitted`
+// admission checks (when `check_entry_match = true`) and `CohortImageInput::emit_cohort`
+// admission checks (when `check_entry_match = false`).
+public machine validate_image_input_admission(
+    input: ProgramAdmissionInput,
+    check_entry_match: bool
+) -> u64 {
+    match input.has_runtime_plan && !input.runtime_plan_matches_image {
+        true -> NAR_ERR_RUNTIME_PLAN_MISMATCH,
+        false ->
+            match !input.has_runtime_plan && input.component_count > 0u64 {
+                true -> NAR_ERR_COMPONENTS_WITHOUT_RUNTIME,
+                false -> {
+                    let entry_bad: bool = check_entry_match && input.object_entry != input.provider_entry;
+                    let profile_bad: bool = input.has_object_profile && input.object_profile_id != input.provider_profile_id;
+                    let core_bad: bool = !terminal_psi_id_eq(input.terminal_psi, input.provider_psi) || !terminal_psi_id_eq(
+                        input.object_psi,
+                        input.provider_psi
+                    ) || entry_bad || !target_descriptor_eq(input.object_target, input.target) || profile_bad;
+                    match core_bad {
+                        true -> NAR_ERR_PROVIDER_ADMISSION_MISMATCH,
+                        false ->
+                            match !input.has_object_selected_closure || !|pi|::bytes32_eq(input.object_selected_closure, input.provider_selected_closure) {
+                                true -> NAR_ERR_OBJECT_PROVIDER_CLOSURE_MISMATCH,
+                                false ->
+                                    match input.has_boundary_coverage {
+                                        false -> NAR_ERR_MISSING_BOUNDARY_COVERAGE,
+                                        true -> NAR_OK
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `NativeArtifact::from_emitted_parts` foreign-call custody check.
+public machine validate_emitted_parts_foreign_custody(
+    image_foreign_call_custody_digest: [u8; 32],
+    object_foreign_call_custody_digest: [u8; 32]
+) -> u64 {
+    match |pi|::bytes32_eq(image_foreign_call_custody_digest, object_foreign_call_custody_digest) {
+        true -> NAR_OK,
+        false -> NAR_ERR_FOREIGN_CALL_CUSTODY_MISMATCH
+    }
+}
+
+// 1:1 port of `RetainedNativeArtifact::validate` composing semantic/target checks,
+// authority-closure & behavior-exclusion receipt checks, mixed structural/scalar
+// ABI rejoin, D29 boundary coverage validation, IEEE FMA rejection, terminal entry
+// check, non-zero provider report identity, and retained identity equality.
+public machine validate_retained_native_artifact_replay(
+    header: RetainedArtifactReplayHeader,
+    machines: @[TerminalMachineAbiRecord],
+    functions: @[ObjectFunctionAbiRecord],
+    declared_scalars: @[|abi_val|::ScalarParamRow],
+    retained_scalars: @[|abi_val|::ScalarParamRow],
+    declared_structurals: @[|abi_val|::StructuralParamRow],
+    retained_structurals: @[|abi_val|::StructuralParamRow],
+    expected_demands: @[BoundaryCoverageDemandRow],
+    coverage_demands: @[BoundaryCoverageDemandRow],
+    coverage_references: @[BoundaryCoverageReferenceRow],
+    module_operation_ids: @[u64],
+    fma_flags: @[MachineFmaFlagRow],
+    scope_machine_ids: @[u64]
+) -> u64 {
+    match !terminal_psi_id_eq(header.object_psi, header.manifest_semantic) || !terminal_psi_id_eq(header.image_psi, header.manifest_semantic) {
+        true -> NAR_ERR_SEMANTIC_IDENTITY_MISMATCH,
+        false ->
+            match !target_descriptor_eq(header.object_target, header.target) || !target_descriptor_eq(header.image_target, header.target) {
+                true -> NAR_ERR_TARGET_MISMATCH,
+                false ->
+                    match terminal_authority_closure_matches(
+                            header.closure_review,
+                            header.manifest_artifact_identity,
+                            header.target,
+                            header.selected_provider_closure_digest,
+                            header.physical_policy_version,
+                            header.physical_policy_commitment,
+                            header.has_permission_policy,
+                            header.permission_policy_version,
+                            header.permission_policy_commitment
+                        ) {
+                        false -> NAR_ERR_AUTHORITY_CLOSURE_DRIFT,
+                        true ->
+                            match behavior_exclusion_receipt_matches(
+                                    header.behavior_exclusion,
+                                    header.manifest_artifact_identity,
+                                    header.manifest_semantic,
+                                    header.selected_provider_closure_digest,
+                                    header.closure_review.review_identity,
+                                    header.retained_identity
+                                ) {
+                                false -> NAR_ERR_BEHAVIOR_EXCLUSION_DRIFT,
+                                true -> {
+                                    let mixed_err: u64 = validate_mixed_structural_scalar(
+                                        machines,
+                                        functions,
+                                        declared_scalars,
+                                        retained_scalars,
+                                        declared_structurals,
+                                        retained_structurals
+                                    );
+                                    match mixed_err != NAR_OK {
+                                        true -> mixed_err,
+                                        false -> {
+                                            let cov_err: u64 = validate_boundary_application_coverage(
+                                                header.manifest_semantic,
+                                                header.has_boundary_coverage,
+                                                header.coverage_terminal,
+                                                expected_demands,
+                                                coverage_demands,
+                                                coverage_references,
+                                                module_operation_ids,
+                                                header.evidence_scope_kind
+                                            );
+                                            match cov_err != NAR_OK {
+                                                true -> cov_err,
+                                                false -> {
+                                                    let fma_err: u64 = validate_ieee_float_fma_occurrences(
+                                                        fma_flags,
+                                                        header.has_execution_scope,
+                                                        scope_machine_ids
+                                                    );
+                                                    match fma_err != NAR_OK {
+                                                        true -> fma_err,
+                                                        false ->
+                                                            match header.terminal_entry_valid {
+                                                                false -> NAR_ERR_TERMINAL_ENTRY_INVALID,
+                                                                true ->
+                                                                    match header.selected_provider_closure_report_identity == 0u64 {
+                                                                        true -> NAR_ERR_ZERO_PROVIDER_REPORT_ID,
+                                                                        false ->
+                                                                            match |pi|::bytes32_eq(header.retained_identity, header.recomputed_identity) {
+                                                                                true -> NAR_OK,
+                                                                                false -> NAR_ERR_RETAINED_IDENTITY_MISMATCH
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
