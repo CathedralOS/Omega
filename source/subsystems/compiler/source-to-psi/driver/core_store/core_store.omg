@@ -27,6 +27,29 @@ public const CORE_HEADER_REJECT_MISSING_FULL: u64 = 4u64;
 public const CORE_HEADER_REJECT_BAD_BOUNDS: u64 = 5u64;
 public const CORE_HEADER_REJECT_TRAILING_WITHOUT_FULL: u64 = 6u64;
 
+public const PURPOSE_BYTE_BUILD: u8 = 0u8;
+public const PURPOSE_BYTE_PRODUCT: u8 = 1u8;
+
+public const SELECTED_DECL_KEY_OK: u8 = 0u8;
+public const SELECTED_DECL_KEY_ERR_NO_TOOLCHAIN_SOURCES: u8 = 1u8;
+public const SELECTED_DECL_KEY_ERR_NO_TOOLCHAIN_IDENTITY: u8 = 2u8;
+public const SELECTED_DECL_KEY_ERR_INVALID_PURPOSE: u8 = 3u8;
+public const SELECTED_DECL_KEY_ERR_MISSING_PAYLOAD: u8 = 4u8;
+
+public const SELECTED_SOURCES_DOMAIN_HEADER_BYTES: u64 = 57u64;
+public const PRECHECKED_CORE_KEY_PREFIX_BYTES: u64 = 37u64;
+
+public data SelectedDeclarationKeyInputs [copy] {
+    has_toolchain_sources: bool;
+    has_toolchain_identity: bool;
+    purpose: u8;
+    compiler_id_len: u64;
+    toolchain_id_len: u64;
+    demand_bytes_len: u64;
+    encoded_selected_sources_len: u64;
+    has_selection_digest: bool;
+}
+
 public data CoreHeaderValidation [copy] {
     status: u64;
     has_no_pending: bool;
@@ -619,6 +642,110 @@ public machine seal_core_entry_header_in_place(
                     true
                 }
             }
+        }
+    }
+}
+
+machine write_u64_le_at(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    reaches none
+    requires offset <= out.length && 8u64 <= out.length - offset
+{
+    let slice: @mutable [u8] = @mutable out[offset..offset + 8u64];
+    slice[0u64] = (value & 255u64) as u8;
+    slice[1u64] = ((value >> 8u64) & 255u64) as u8;
+    slice[2u64] = ((value >> 16u64) & 255u64) as u8;
+    slice[3u64] = ((value >> 24u64) & 255u64) as u8;
+    slice[4u64] = ((value >> 32u64) & 255u64) as u8;
+    slice[5u64] = ((value >> 40u64) & 255u64) as u8;
+    slice[6u64] = ((value >> 48u64) & 255u64) as u8;
+    slice[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8],
+    src: @[u8],
+    index: u64
+)
+    reaches none
+    requires src.length <= dst.length && index <= src.length
+    terminates by src.length - index
+{
+    transition index < src.length {
+        false -> {},
+        true -> {
+            dst[index] = src[index];
+            copy_bytes_at(dst, src, index + 1u64)
+        }
+    }
+}
+
+// Mirrors `prechecked_selected_declaration_key` (`driver/resolve_and_type/core_store.rs:639-685`, #19457):
+// validates required toolchain sources, toolchain identity, purpose tag, and encoded payloads.
+public machine validate_selected_declaration_key_inputs(
+    inputs: SelectedDeclarationKeyInputs
+) -> u8
+    reaches none
+{
+    match !inputs.has_toolchain_sources {
+        true -> SELECTED_DECL_KEY_ERR_NO_TOOLCHAIN_SOURCES,
+        false ->
+            match !inputs.has_toolchain_identity || inputs.toolchain_id_len == 0u64 {
+                true -> SELECTED_DECL_KEY_ERR_NO_TOOLCHAIN_IDENTITY,
+                false ->
+                    match inputs.purpose > PURPOSE_BYTE_PRODUCT {
+                        true -> SELECTED_DECL_KEY_ERR_INVALID_PURPOSE,
+                        false ->
+                            match inputs.compiler_id_len == 0u64 || inputs.demand_bytes_len == 0u64 || inputs.encoded_selected_sources_len == 0u64
+                                    || !inputs.has_selection_digest {
+                                true -> SELECTED_DECL_KEY_ERR_MISSING_PAYLOAD,
+                                false -> SELECTED_DECL_KEY_OK
+                            }
+                    }
+            }
+    }
+}
+
+// Writes the exact domain tag `b"omega-prechecked-core-selected-sources-v1"` (41 bytes)
+// followed by LE u64 lengths of `encoded_sources` and the 32-byte `selection_digest`
+// mirroring Rust #19457 `files_digest` framing.
+public machine write_selected_sources_domain_header(
+    out: @mutable [u8],
+    encoded_sources_len: u64
+) -> u64
+    reaches none
+{
+    let domain: @[u8] = "omega-prechecked-core-selected-sources-v1";
+    match out.length >= SELECTED_SOURCES_DOMAIN_HEADER_BYTES && domain.length == 41u64 {
+        false -> 0u64,
+        true -> {
+            copy_bytes_at(out, domain, 0u64);
+            write_u64_le_at(out, 41u64, encoded_sources_len);
+            write_u64_le_at(out, 49u64, 32u64);
+            SELECTED_SOURCES_DOMAIN_HEADER_BYTES
+        }
+    }
+}
+
+// Writes the exact `KEY_DOMAIN` (`b"omega-prechecked-core-key-v1"`, 28 bytes),
+// 8-byte LE `CORE_VOCABULARY_VERSION`, and 1-byte dependency purpose tag (`0` Build, `1` Product).
+public machine write_prechecked_core_key_domain_prefix(
+    out: @mutable [u8],
+    purpose: u8
+) -> u64
+    reaches none
+{
+    let domain: @[u8] = "omega-prechecked-core-key-v1";
+    match purpose <= PURPOSE_BYTE_PRODUCT && out.length >= PRECHECKED_CORE_KEY_PREFIX_BYTES && domain.length == 28u64 {
+        false -> 0u64,
+        true -> {
+            copy_bytes_at(out, domain, 0u64);
+            write_u64_le_at(out, 28u64, CORE_VOCABULARY_VERSION);
+            out[36u64] = purpose;
+            PRECHECKED_CORE_KEY_PREFIX_BYTES
         }
     }
 }
