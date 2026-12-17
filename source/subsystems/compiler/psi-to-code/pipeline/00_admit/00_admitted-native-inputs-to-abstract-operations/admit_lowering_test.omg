@@ -937,3 +937,197 @@ public machine test_wired_stage00_remaining_five_subpackages()
     require_ok(|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_MUTABLE_BORROW));
     require_ok(!|ae|::stage00_access_admits_referent(|s0_sl|::ACCESS_MUTABLE_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
 }
+
+public machine test_tail_chain_loop_fusion_and_backward_dce()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 1. Single-loop machine recognition (`recognize_single_loop_machine`).
+    let slm_ok: |lf|::SingleLoopMachineCandidate = |lf|::SingleLoopMachineCandidate {
+        result_is_unit: true,
+        block_entry_claims_empty: true,
+        entry_ops_pure: true,
+        entry_cleanup_empty: true,
+        header_distinct_from_entry: true,
+        header_pred_count: 2u64,
+        header_ops_pure: true,
+        header_cond_is_iv_lt_bound: true,
+        header_cleanups_only_retire_home: true,
+        body_is_header_pred: true,
+        body_distinct_from_entry_and_header: true,
+        body_backedge_targets_header: true,
+        body_backedge_cleanup_only_retire_home: true,
+        body_ops_allowed: true,
+        iv_step_is_plus_one: true,
+        other_scalar_params_invariant: true,
+        structural_params_invariant: true,
+        exit_chain_hops: 1u64,
+        exit_kind: |lf|::MACHINE_EXIT_TAIL_CALL,
+        exit_cleanup_empty: true,
+        tail_call_unit_clean: true
+    };
+    require_ok(|lf|::recognize_single_loop_machine_candidate(slm_ok));
+
+    mutable slm_bad: |lf|::SingleLoopMachineCandidate = slm_ok;
+    slm_bad.exit_chain_hops = 5u64;
+    require_ok(!|lf|::recognize_single_loop_machine_candidate(slm_bad));
+    slm_bad = slm_ok;
+    slm_bad.tail_call_unit_clean = false;
+    require_ok(!|lf|::recognize_single_loop_machine_candidate(slm_bad));
+    slm_bad.exit_kind = |lf|::MACHINE_EXIT_RETURN_UNIT;
+    require_ok(|lf|::recognize_single_loop_machine_candidate(slm_bad));
+    slm_bad.header_pred_count = 3u64;
+    require_ok(!|lf|::recognize_single_loop_machine_candidate(slm_bad));
+
+    // 2. No-op ReturnUnit machine check (`is_noop_return_unit_machine`).
+    require_ok(|lf|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 1u64, 1u64, true));
+    require_ok(!|lf|::is_noop_return_unit_machine_candidate(true, 1u64, 0u64, 0u64, 1u64, 1u64, true));
+    require_ok(!|lf|::is_noop_return_unit_machine_candidate(true, 0u64, 0u64, 0u64, 2u64, 1u64, true));
+
+    // 3. Fail-closed `flat_set_contains`.
+    let sorted_set: [u64; 3] = [2u64, 7u64, 11u64];
+    let unsorted_set: [u64; 2] = [11u64, 2u64];
+    require_ok(|lf|::flat_set_contains(@sorted_set[..], 3u64, 7u64));
+    require_ok(!|lf|::flat_set_contains(@sorted_set[..], 3u64, 5u64));
+    require_ok(!|lf|::flat_set_contains(@unsorted_set[..], 2u64, 11u64));
+
+    // 4. Tail-chain legality, caller-zero proof, and structural non-aliasing.
+    let tc_ok: |lf|::TailChainCandidate = |lf|::TailChainCandidate {
+        f1_machine_id: 2u64,
+        f2_machine_id: 3u64,
+        entry_machine_id: 1u64,
+        f1_address_taken: false,
+        f1_iv_type_tag: 0u8,
+        f1_iv_bits: 64u16,
+        f2_iv_type_tag: 0u8,
+        f2_iv_bits: 64u16,
+        f2_exit_kind: |lf|::MACHINE_EXIT_RETURN_UNIT,
+        f2_tail_call_arg_count: 0u64,
+        f2_tail_call_struct_arg_count: 0u64,
+        f2_tail_callee_is_noop: false,
+        f2_init_arg_is_zero_const: true,
+        f2_bound_arg_equals_f1_bound_header: true,
+        f2_struct_param_count: 2u64
+    };
+    let callers_ok: [bool; 2] = [true, true];
+    let callers_bad: [bool; 2] = [true, false];
+    let callers_empty: [bool; 0] = [];
+    let args_ok: [|lf|::TailCallStructArgRow; 2] = [
+        |lf|::TailCallStructArgRow {
+            path_is_empty: true,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 1u64
+        },
+        |lf|::TailCallStructArgRow {
+            path_is_empty: true,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 0u64
+        }
+    ];
+    let args_aliased: [|lf|::TailCallStructArgRow; 2] = [
+        |lf|::TailCallStructArgRow {
+            path_is_empty: true,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 1u64
+        },
+        |lf|::TailCallStructArgRow {
+            path_is_empty: true,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 1u64
+        }
+    ];
+    let args_nonempty_path: [|lf|::TailCallStructArgRow; 2] = [
+        |lf|::TailCallStructArgRow {
+            path_is_empty: false,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 1u64
+        },
+        |lf|::TailCallStructArgRow {
+            path_is_empty: true,
+            maps_to_f1_struct_param: true,
+            f1_struct_idx: 0u64
+        }
+    ];
+    mutable used_scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_FUSE_OK);
+
+    // F2 exiting via 0-arg tail call to a noop ReturnUnit machine is admitted; non-noop is refused.
+    mutable tc_noop_tail: |lf|::TailChainCandidate = tc_ok;
+    tc_noop_tail.f2_exit_kind = |lf|::MACHINE_EXIT_TAIL_CALL;
+    tc_noop_tail.f2_tail_callee_is_noop = true;
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_noop_tail, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_FUSE_OK);
+    tc_noop_tail.f2_tail_callee_is_noop = false;
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_noop_tail, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
+
+    // Negative twins: entry/address-taken, self tail-call, IV/bound mismatch, non-zero caller, aliased/projected structural args.
+    mutable tc_addr: |lf|::TailChainCandidate = tc_ok;
+    tc_addr.f1_address_taken = true;
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_addr, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN);
+
+    mutable tc_self: |lf|::TailChainCandidate = tc_ok;
+    tc_self.f2_machine_id = 2u64;
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_self, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT);
+
+    mutable tc_bound: |lf|::TailChainCandidate = tc_ok;
+    tc_bound.f2_bound_arg_equals_f1_bound_header = false;
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_bound, @callers_ok[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH);
+
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_ok, @callers_bad[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_ok, @callers_empty[..], @args_ok[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_CALLERS_NOT_ZERO);
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @args_aliased[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
+    require_ok(|lf|::check_tail_chain_fusion_legality(tc_ok, @callers_ok[..], @args_nonempty_path[..], @mutable used_scratch[..]) == |lf|::TAIL_CHAIN_ERR_STRUCT_ALIASING);
+
+    // 5. Backward dead-pure-op elimination (`mark_dead_pure_b2_ops`):
+    // op0: pure const `1` (def 100) only used by already-skipped op3 -> dead!
+    // op1: pure `v101 = v50 + v51` (def 101) used by live write op2 -> kept!
+    // op2: side-effecting write using 101 -> kept!
+    // op3: already-skipped `iv2_next = iv2 + 1` -> stays skipped!
+    let b2_ops: [|lf|::Body2PureOpRow; 4] = [
+        |lf|::Body2PureOpRow {
+            is_pure: true,
+            has_def: true,
+            def_val: 100u64,
+            has_use0: false,
+            use0: 0u64,
+            has_use1: false,
+            use1: 0u64
+        },
+        |lf|::Body2PureOpRow {
+            is_pure: true,
+            has_def: true,
+            def_val: 101u64,
+            has_use0: true,
+            use0: 50u64,
+            has_use1: true,
+            use1: 51u64
+        },
+        |lf|::Body2PureOpRow {
+            is_pure: false,
+            has_def: false,
+            def_val: 0u64,
+            has_use0: true,
+            use0: 101u64,
+            has_use1: false,
+            use1: 0u64
+        },
+        |lf|::Body2PureOpRow {
+            is_pure: true,
+            has_def: true,
+            def_val: 102u64,
+            has_use0: true,
+            use0: 100u64,
+            has_use1: false,
+            use1: 0u64
+        }
+    ];
+    mutable skip_flags: [bool; 4] = [false, false, false, true];
+    mutable live_scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_ok(|lf|::mark_dead_pure_b2_ops(@b2_ops[..], @mutable skip_flags[..], @mutable live_scratch[..]));
+    require_ok(skip_flags[0u64] && !skip_flags[1u64] && !skip_flags[2u64] && skip_flags[3u64]);
+
+    // Fail-closed on tiny live_scratch overflow.
+    mutable skip_small: [bool; 4] = [false, false, false, true];
+    mutable tiny_scratch: [u64; 1] = [0u64];
+    require_ok(!|lf|::mark_dead_pure_b2_ops(@b2_ops[..], @mutable skip_small[..], @mutable tiny_scratch[..]));
+}
