@@ -1,0 +1,61 @@
+// Unified package entrypoint for `interpreter/instructions/structural/record-constructors`:
+// wires owned-value move staging, record establishment, and structural-array
+// establishment behind one surface.
+
+use owned_value_staging.omg as ov;
+use record_establish.omg as rec;
+use structural_array_establish.omg as arr;
+
+public machine check_stage_owned_value(
+    source_access: u64,
+    has_live_loan: bool,
+    multiplicity: u64,
+    has_claims: bool,
+    source_place: u64,
+    frontier: [|ov|::OwnedFrontierRow; 8],
+    frontier_len: u64
+) -> |ov|::StageOwnedOutcome {
+    |ov|::check_stage_owned_value(source_access, has_live_loan, multiplicity, has_claims, source_place, frontier, frontier_len)
+}
+
+public machine validate_record_establishment(
+    dest_occupied: bool,
+    decls: [|rec|::RecordDeclField; 8],
+    decl_count: u64,
+    inits: [|rec|::RecordInitField; 8],
+    init_count: u64
+) -> |rec|::RecordEstablishResult {
+    |rec|::validate_record_establishment(dest_occupied, decls, decl_count, inits, init_count)
+}
+
+public machine validate_immutable_seq_header(
+    has_quals_or_claims: bool,
+    dest_in_use: bool,
+    elem_owns_linear_claim: bool,
+    elem_no_code_affine_cleanup: bool,
+    elem_descriptor_cleanup: bool
+) -> u64 {
+    |arr|::validate_immutable_seq_header(has_quals_or_claims, dest_in_use, elem_owns_linear_claim, elem_no_code_affine_cleanup, elem_descriptor_cleanup)
+}
+
+public machine validate_structural_array_establishment(
+    shape_kind: u64,
+    declared_len: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elems: [|arr|::ArrayElementInput; 8],
+    elem_count: u64
+) -> |arr|::ArrayEstablishOutcome {
+    |arr|::validate_structural_array_establishment(
+        shape_kind,
+        declared_len,
+        dest_place,
+        expected_element_type,
+        required_whole_mask,
+        required_proj_mask,
+        elems,
+        elem_count
+    )
+}

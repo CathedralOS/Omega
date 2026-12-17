@@ -3,6 +3,7 @@
 
 use constructor_claims.omg as cc;
 use operand_frontier.omg as ofr;
+use record_operands_entrypoints.omg as entry;
 
 public trait RecordOperandsTests {
     machine run()
@@ -185,4 +186,28 @@ public machine test_range_scoped_operand_frontier_staging()
     // Oversized frontier_len (> 8) fails closed instead of clamping.
     let oob_len: |ofr|::OperandStageResult = |ofr|::stage_constructor_operand_check(frontier, 9u64, 1u64, true, false, false);
     assert_true(oob_len.status == |ofr|::OP_STAGE_AFFINE_MISMATCH && !oob_len.transfers_custody);
+}
+
+public machine test_unified_record_operands_entrypoints()
+    satisfies RecordOperandsTests::run
+    crashes? Trap
+{
+    // constructor_claims: construction with matching binding succeeds; unconsumed transported claim fails closed.
+    let b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 1u64,
+        path_tag: 0u64,
+        is_active: true,
+        already_live: false
+    };
+    let t: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 99u64, path_tag: 0u64, consumed: false };
+    let bs: [|cc|::ClaimBindingSpec; 8] = [b, b, b, b, b, b, b, b];
+    let ts: [|cc|::TransportedClaim; 8] = [t, t, t, t, t, t, t, t];
+    assert_true(|entry|::bind_constructor_claims(|cc|::ORIGIN_CONSTRUCTION, true, 1u64, bs, 1u64, ts, 0u64).status == |cc|::CLAIM_OK);
+    assert_true(|entry|::bind_constructor_claims(|cc|::ORIGIN_TRANSFER, false, 0u64, bs, 1u64, ts, 1u64).status == |cc|::CLAIM_MISMATCH);
+
+    // operand_frontier: clean unclaimed operand stages; oversized frontier fails closed.
+    let f: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 1u64, overlaps_arg: false };
+    let fr: [|ofr|::OperandFrontierRow; 8] = [f, f, f, f, f, f, f, f];
+    assert_true(|entry|::stage_constructor_operand_check(fr, 0u64, 1u64, true, false, false).status == |ofr|::OP_STAGE_OK);
+    assert_true(|entry|::stage_constructor_operand_check(fr, 9u64, 1u64, true, false, false).status == |ofr|::OP_STAGE_AFFINE_MISMATCH);
 }

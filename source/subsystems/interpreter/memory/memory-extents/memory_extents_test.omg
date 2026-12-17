@@ -4,6 +4,7 @@
 use extent.omg as ext;
 use loans_and_claims.omg as lc;
 use mapping.omg as map;
+use memory_extents_entrypoints.omg as entry;
 
 public trait InterpreterMemoryExtentsTests {
     machine run()
@@ -474,4 +475,52 @@ public machine test_role_set_bitmask_and_detailed_coverage()
     assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64) == |lc|::LC_ERR_MISMATCH);
     assert_true(|lc|::admit_role_coverage_detailed(10u64, 20u64, 30u64, auth, 64u8, @complete[..], 3u64).status == |lc|::LC_ERR_MISMATCH);
     assert_true(|lc|::admit_role_coverage(10u64, 20u64, 30u64, auth, expected_mask, @complete[..], 4u64) == |lc|::LC_ERR_MISMATCH);
+}
+
+public machine test_unified_memory_extents_entrypoints()
+    satisfies InterpreterMemoryExtentsTests::run
+    crashes? Trap
+{
+    // extent: split path push and last query.
+    let p0: |ext|::SplitPath = |entry|::empty_split_path();
+    let p1: |ext|::SplitPath = |entry|::split_path_push(p0, 1u64);
+    assert_true(p1.depth == 1u64 && |entry|::split_path_last(p1) == 1u64);
+    assert_true(p0.depth == 0u64);
+
+    // loans_and_claims: power-of-two positive + fail-closed zero/non-power-of-two.
+    assert_true(|entry|::is_power_of_two_u64(4096u64));
+    assert_true(!|entry|::is_power_of_two_u64(0u64));
+    assert_true(!|entry|::is_power_of_two_u64(6u64));
+
+    // mapping: begin_mapping rejects mismatched source_mode fail-closed.
+    let dest: |ext|::Extent = |ext|::Extent {
+        base: 0x1000u64,
+        length: 0x1000u64,
+        address_space: 2u64,
+        rights_mask: 3u64,
+        provenance: 1u64,
+        era: 1u64,
+        origin_id: 1u64,
+        lineage_root: 1u64,
+        lineage_path: p0,
+        sharing: 0u8
+    };
+    let grant: |map|::MappingGrant = |map|::MappingGrant {
+        identity: 5u64,
+        source_mode: 1u8,
+        source_space: 1u64,
+        destination_space: 2u64,
+        required_source_rights: 1u64,
+        required_destination_rights: 1u64,
+        mapped_rights: 3u64,
+        mapped_provenance: 2u64,
+        mapped_era: 2u64,
+        map_obligations: 1u64,
+        unmap_obligations: 1u64,
+        peer_revocation_obligations: 1u64
+    };
+    let ok_map: |map|::MapStartResult = |entry|::begin_mapping(1u8, 0x2000u64, 0x1000u64, 1u64, 3u64, dest, 9u64, grant);
+    let bad_map: |map|::MapStartResult = |entry|::begin_mapping(2u8, 0x2000u64, 0x1000u64, 1u64, 3u64, dest, 9u64, grant);
+    assert_true(ok_map.status == 0u8);
+    assert_true(bad_map.status != 0u8);
 }

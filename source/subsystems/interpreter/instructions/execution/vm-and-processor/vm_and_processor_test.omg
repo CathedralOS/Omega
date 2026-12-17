@@ -3,6 +3,7 @@
 // processor state / descriptor table / TSS activation.
 
 use processor_state.omg as proc;
+use vm_and_processor_entrypoints.omg as entry;
 use vm_dispatch.omg as vm;
 
 public trait VmAndProcessorTests {
@@ -519,4 +520,24 @@ public machine test_lazy_vm_control_validation()
         @fast_pairs[..],
         8u64
     ));
+}
+
+public machine test_unified_vm_and_processor_entrypoints()
+    satisfies VmAndProcessorTests::run
+    crashes? Trap
+{
+    // processor_state: system register write/read round-trip + fail-closed out-of-range reg.
+    let st0: |proc|::ProcessorState = |entry|::empty_processor_state();
+    let st1: |proc|::ProcessorState = |entry|::write_system_register(st0, |proc|::SYSREG_CR3, 0xdeadbeefu64);
+    let rd_ok: |proc|::ProcessorReadResult = |entry|::read_system_register(st1, |proc|::SYSREG_CR3);
+    let rd_bad: |proc|::ProcessorReadResult = |entry|::read_system_register(st1, |proc|::SYSREG_COUNT);
+    assert_true(rd_ok.status == |proc|::PROC_OK && rd_ok.value == 0xdeadbeefu64);
+    assert_true(rd_bad.status != |proc|::PROC_OK);
+
+    // vm_dispatch: machine registration lookup positive + fail-closed missing ID.
+    let t0: |vm|::MachineIndexTable = |entry|::empty_machine_table();
+    let t1: |vm|::MachineIndexTable = |entry|::register_machine(t0, 3u64, 17u64);
+    assert_true(|entry|::lookup_machine_index(t1, 3u64) == 17u64);
+    assert_true(|entry|::lookup_machine_index(t1, 0u64) == |vm|::MISSING_INDEX);
+    assert_true(|entry|::lookup_machine_index(t1, 4u64) == |vm|::MISSING_INDEX);
 }

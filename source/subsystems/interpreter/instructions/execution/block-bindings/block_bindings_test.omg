@@ -1,4 +1,5 @@
 use arrival_memberships.omg as am;
+use block_bindings_entrypoints.omg as entry;
 use block_cleanup.omg as bc;
 
 public trait BlockBindingsTests {
@@ -201,4 +202,20 @@ public machine test_block_entry_claims_and_cleanup_exit_frontier()
     assert_true(!|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN, 20u64, @empty, @arrived));
     assert_true(!|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN_STRUCTURAL, 30u64, @empty, @arrived));
     assert_true(!|bc|::check_cleanup_exit_settled(|bc|::EXIT_RETURN_STRUCTURAL, 30u64, @ft_ret, @dropped));
+}
+
+public machine test_unified_block_bindings_entrypoints()
+    satisfies BlockBindingsTests::run
+    crashes? Trap
+{
+    // arrival_memberships: access_covers positive + fail-closed weaker borrow.
+    assert_true(|entry|::access_covers(|am|::ACCESS_MUTABLE, |am|::ACCESS_SHARED));
+    assert_true(!|entry|::access_covers(|am|::ACCESS_SHARED, |am|::ACCESS_MUTABLE));
+
+    // block_cleanup: frontier_has_place positive + fail-closed absent place.
+    let e0: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 11u64, path_len: 0u64 };
+    let ez: |bc|::FrontierEntry = |bc|::FrontierEntry { place: 0u64, path_len: 0u64 };
+    let ft: |bc|::FrontierTable = |bc|::FrontierTable { len: 1u64, entries: [e0, ez, ez, ez, ez, ez, ez, ez] };
+    assert_true(|entry|::frontier_has_place(@ft, 11u64));
+    assert_true(!|entry|::frontier_has_place(@ft, 99u64));
 }

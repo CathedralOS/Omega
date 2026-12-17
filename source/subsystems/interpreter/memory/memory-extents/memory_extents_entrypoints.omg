@@ -1,0 +1,62 @@
+// Unified package entrypoint for `interpreter/memory/memory-extents`:
+// wires split-path/extent carriers, activation-claim ledgers, and address-space
+// mapping lifecycle transitions behind one surface.
+
+use extent.omg as ext;
+use loans_and_claims.omg as lc;
+use mapping.omg as map;
+
+public machine empty_split_path(
+) -> |ext|::SplitPath {
+    |ext|::empty_split_path()
+}
+
+public machine split_path_push(
+    path: |ext|::SplitPath,
+    branch: u64
+) -> |ext|::SplitPath {
+    |ext|::split_path_push(path, branch)
+}
+
+public machine split_path_last(
+    path: |ext|::SplitPath
+) -> u64 {
+    |ext|::split_path_last(path)
+}
+
+public machine is_power_of_two_u64(
+    x: u64
+) -> bool {
+    |lc|::is_power_of_two_u64(x)
+}
+
+public machine ledger_find_claim(
+    live: @[|lc|::ActivationClaim],
+    live_len: u64,
+    id: u64
+) -> |lc|::ClaimLookupResult
+    requires live_len <= live.length
+{
+    |lc|::ledger_find_claim(live, live_len, id)
+}
+
+public machine begin_mapping(
+    source_mode: u8,
+    source_base: u64,
+    source_length: u64,
+    source_space: u64,
+    source_rights: u64,
+    destination: |ext|::Extent,
+    identity: u64,
+    grant: |map|::MappingGrant
+) -> |map|::MapStartResult {
+    |map|::begin_mapping(source_mode, source_base, source_length, source_space, source_rights, destination, identity, grant)
+}
+
+public machine verify_transition_receipt(
+    state: |map|::MappingState,
+    obligations: u64,
+    receipt: |map|::MappingTransitionReceipt
+) -> u8 {
+    |map|::verify_transition_receipt(state, obligations, receipt)
+}
