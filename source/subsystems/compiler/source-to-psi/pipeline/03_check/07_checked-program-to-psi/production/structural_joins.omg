@@ -148,7 +148,7 @@ public machine finish(
                     row.inst_count == 0 || at >= program.insts.length || at >= places.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
                         visit(program, first, count, output, layout, places, input, offset + 1),
                     !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id, false) -> false,
-                    !attach(input, output +| (|boolean_edges|::target (layout, offset + 1) -| 1), places[at]) -> false,
+                    !attach(input, output +| (|boolean_edges|::block_id(layout, offset + 1) -| 1), places[at]) -> false,
                     _ -> visit(program, first, count, output, layout, places, input, offset + 1)
                 }
             }

@@ -2475,7 +2475,7 @@ public machine push_boundary_scalar_param(
     let sidx: u64 = input.boundary_scalar_param_count;
     transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
         true -> {
-            input.boundary_scalar_params[sidx] = |scalar|::scalar_type_to_wire(st);
+            input.boundary_scalar_params[sidx] = publication_type(st);
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
@@ -2504,7 +2504,7 @@ public machine boundary_call_result_scalar(
 ) -> |acall|::BoundaryCallResultWire {
     mutable res: |acall|::BoundaryCallResultWire;
     res.tag = |decl_tags|::CALL_RESULT_SCALAR;
-    res.scalar_type = |scalar|::scalar_type_to_wire(st);
+    res.scalar_type = publication_type(st);
     res
 }
 
@@ -2793,7 +2793,8 @@ machine block_requirements(
             };
             transition owes {
                 true -> BlockRequirements { extended: true, obligations: true },
-                false -> block_requirements(input, first_op, count, offset + 1, extended || structural)
+                false ->
+                    block_requirements(input, first_op, count, offset + 1, extended || structural || op.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT)
             }
         }
     }
@@ -4042,6 +4043,57 @@ machine intern_identity(
     }
 }
 
+// The scalar execution reader only handles integer and Boolean values.
+// Publication also owns IEEE declarations in signatures, blocks and calls.
+machine publication_type(
+    carrier: |scalar|::ScalarType
+) -> |places|::ScalarTypeWire {
+    transition {
+        carrier.tag != |places|::SCALAR_IEEE_FLOAT -> |scalar|::scalar_type_to_wire(carrier),
+        carrier.signed || carrier.contract_id != 0 -> |places|::ScalarTypeWire { .. },
+        carrier.width == 32 -> scalar_spec_to_wire(PublishedScalarSpec { kind: SCALAR_KIND_F32,.. }),
+        carrier.width == 64 -> scalar_spec_to_wire(PublishedScalarSpec { kind: SCALAR_KIND_F64,.. }),
+        _ -> |places|::ScalarTypeWire { .. }
+    }
+}
+
+machine write_publication_value(
+    out: @mutable [u8],
+    offset: u64,
+    value: |scalar|::ScalarValue
+) -> |codec_bytes|::WriteResult {
+    let id: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, value.id);
+    transition id.ok {
+        false -> id,
+        true -> {
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
+                offset: id.next_pos,
+                role: |decl_wire|::ROLE_CLOSED_PUBLICATION
+            };
+            let status: u8 = |places|::encode_scalar_type_wire(@mutable writer, out, publication_type(value.scalar_type));
+            transition status == |decl_err|::CODEC_OK {
+                true -> |codec_bytes|::write_u64(out, writer.offset, 0),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            }
+        }
+    }
+}
+
+machine floating_parameters(
+    input: @CanonicalPublishInput,
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    let slot: u64 = first +| (count -| 1);
+    transition {
+        count == 0 || slot >= input.blocks.params.length -> false,
+        input.blocks.params[slot].scalar_type.tag == |places|::SCALAR_IEEE_FLOAT -> true,
+        _ -> floating_parameters(input, first, count - 1)
+    }
+}
+
 machine scalar_spelling(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer,
@@ -4049,7 +4101,9 @@ machine scalar_spelling(
 ) {
     match {
         |scalar|::is_boolean(scalar_type) -> |identity|::append(output, writer, "bool"),
-        scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.width > 0 && scalar_type.width <= 64 -> {
+        scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 32 -> |identity|::append(output, writer, "f32"),
+        scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && scalar_type.width == 64 -> |identity|::append(output, writer, "f64"),
+        scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.width > 0 && (scalar_type.width <= 64 || scalar_type.width == 128) -> {
             match scalar_type.signed {
                 true -> |identity|::append(output, writer, "i"),
                 _ -> |identity|::append(output, writer, "u")
@@ -4210,7 +4264,7 @@ machine fixed_array_type(
     };
     let used: u64 = writer.length;
     transition writer.ok && used <= 64 {
-        true -> intern_storage_type(input, @text[0..used], |scalar|::scalar_type_to_wire(scalar), element, length, 0),
+        true -> intern_storage_type(input, @text[0..used], publication_type(scalar), element, length, 0),
         false -> 0
     }
 }
@@ -9195,7 +9249,7 @@ machine validate_machine_effects_and_ranks(
             first >= input.struct_ids.length || input.struct_ids[first] == 0 -> false,
             _ -> {
                 let actual: |scalar|::ScalarType = element_type(input, input.struct_ids[first], owner.first_param, owner.param_count, first_op, preceding);
-                let wire: |places|::ScalarTypeWire = |scalar|::scalar_type_to_wire(actual);
+                let wire: |places|::ScalarTypeWire = publication_type(actual);
                 transition actual.tag == wire.tag && wire.tag == leaf.tag && wire.sub_tag == leaf.sub_tag && wire.width_bits == leaf.width_bits
                         && wire.contract_id == leaf.contract_id {
                     true -> scalar_elements(input, owner, first_op, preceding, leaf, first + 1, count - 1),
@@ -9329,7 +9383,7 @@ machine validate_machine_effects_and_ranks(
                                 home.place_id == source.place_id && home.structural_type == stored && home.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
                                     && operation_result_home(input, home, local.id, start, count) && same_scalar_wire(
                                     input.structural_types[stored - 1].primitive_scalar,
-                                    |scalar|::scalar_type_to_wire(actual)
+                                    publication_type(actual)
                                 )
                             }
                         }
@@ -13036,7 +13090,7 @@ machine encode_semantic_module(
                     ok: op.result.id == 0u64 && |scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()),
                     next_pos: pref.offset
                 },
-            _ -> |scalar|::write_value_decl(out, pref.offset, op.result)
+            _ -> write_publication_value(out, pref.offset, op.result)
         };
         let w3: |codec_bytes|::WriteResult = match w2.ok {
             true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
@@ -13525,41 +13579,7 @@ machine encode_semantic_module(
                 let after_res: |codec_bytes|::WriteResult = match {
                     pref.code != |bwire|::OK -> fail,
                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT -> |codec_bytes|::WriteResult { ok: true, next_pos: pref.offset },
-                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR ->
-                        match op.result.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT {
-                            false -> |scalar|::write_value_decl(out, pref.offset, op.result),
-                            true -> {
-                                let fmt: u8 = match {
-                                    op.result.scalar_type.width == 32u16 -> |places|::FLOAT_BINARY32,
-                                    op.result.scalar_type.width == 64u16 -> |places|::FLOAT_BINARY64,
-                                    _ -> 0u8
-                                };
-                                let w_id: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, pref.offset, op.result.id);
-                                match w_id.ok && fmt != 0u8 {
-                                    false -> fail,
-                                    true -> {
-                                        mutable wr: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
-                                            offset: w_id.next_pos,
-                                            role: |decl_wire|::ROLE_CLOSED_PUBLICATION
-                                        };
-                                        let fst: u8 = |places|::encode_scalar_type_wire(
-                                            @mutable wr,
-                                            out,
-                                            |places|::ScalarTypeWire {
-                                                tag: |places|::SCALAR_IEEE_FLOAT,
-                                                sub_tag: fmt,
-                                                width_bits: 0u16,
-                                                contract_id: 0u64
-                                            }
-                                        );
-                                        match fst == |decl_err|::CODEC_OK {
-                                            true -> |codec_bytes|::write_u64(out, wr.offset, 0u64),
-                                            false -> fail
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR -> write_publication_value(out, pref.offset, op.result),
                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL -> {
                         let ridx: u64 = sop.result_idx as u64;
                         match ridx < input.struct_op_result_count && ridx < CANONICAL_MAX_STRUCT_OP_RESULTS {
@@ -13710,7 +13730,7 @@ machine encode_semantic_module(
             transition idx == count {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
                 _ -> {
-                    let w: |codec_bytes|::WriteResult = |scalar|::write_value_decl(out, offset, input.blocks.params[first + idx]);
+                    let w: |codec_bytes|::WriteResult = write_publication_value(out, offset, input.blocks.params[first + idx]);
                     transition w.ok {
                         true -> write_block_scalar_params(input, out, w.next_pos, first, count, idx + 1u64),
                         false -> w
@@ -14101,7 +14121,7 @@ machine encode_semantic_module(
                             }
                         };
                         let next: |codec_bytes|::WriteResult = match {
-                            section == BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || block_requirements(input, first, n, 0, false).extended) ->
+                            section == BLOCK_SECTION_BODY && missing_route && (guard.value == 0 || bext_idx < input.block_ext_count || floating_parameters(input, row.first_param, row.param_count) || block_requirements(input, first, n, 0, false).extended) ->
                                 fail,
                             section == BLOCK_SECTION_SUMMARY -> write_summary_calls(input, out, offset, first, n, 0),
                             section == BLOCK_SECTION_BEHAVIOR -> {
@@ -14213,7 +14233,13 @@ machine encode_semantic_module(
                                 }
                             },
                             section == BLOCK_SECTION_BODY ->
-                                match bext_idx < input.block_ext_count || block_requirements(input, first, n, 0, false).extended {
+                                match bext_idx < input.block_ext_count || floating_parameters(input, row.first_param, row.param_count) || block_requirements(
+                                        input,
+                                        first,
+                                        n,
+                                        0,
+                                        false
+                                    ).extended {
                                     true -> write_extended_block(input, out, offset, row, bext_idx, ext_idx),
                                     false -> {
                                         let w_blk: |codec_bytes|::WriteResult = |scalar|::write_block(
@@ -14408,7 +14434,7 @@ machine encode_semantic_module(
         transition param_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
-                let w0: |codec_bytes|::WriteResult = |scalar|::write_value_decl(out, offset, input.params[first_param + param_offset].value);
+                let w0: |codec_bytes|::WriteResult = write_publication_value(out, offset, input.params[first_param + param_offset].value);
                 transition w0.ok {
                     true -> write_sig_params(input, out, w0.next_pos, first_param, count, param_offset + 1u64),
                     _ -> w0
@@ -14767,7 +14793,7 @@ machine encode_semantic_module(
             _ -> {
                 let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_SCALAR);
                 match w0.ok {
-                    true -> |scalar|::write_value_decl(out, w0.next_pos, spec.result),
+                    true -> write_publication_value(out, w0.next_pos, spec.result),
                     _ -> w0
                 }
             }

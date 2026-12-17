@@ -8,7 +8,7 @@ public data Layout {
     starts: [u64; |scalar|::MAX_BLOCKS];
 }
 
-public machine target(
+public machine block_id(
     layout: @Layout,
     local: u64
 ) -> u64 {
@@ -30,11 +30,16 @@ public machine plan(
     count: u64,
     layout: @mutable Layout
 ) -> u64 {
-    blocks (program, first, count, 0, 0, layout)
+    plan_blocks(program, first, count, 0, 0, layout)
 
-    machine
-        blocks (program: @|ir|::LoweredProgram, first: u64, count: u64, offset: u64, emitted: u64, layout: @mutable Layout)
-        -> u64
+    machine plan_blocks(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        count: u64,
+        offset: u64,
+        emitted: u64,
+        layout: @mutable Layout
+    ) -> u64
         requires offset <= count
         terminates by count - offset
     {
@@ -51,7 +56,7 @@ public machine plan(
                     false -> {
                         layout.starts[offset] = emitted + 1;
                         let extra: u64 = continuations(program, start, end, 0);
-                        blocks (program, first, count, offset + 1, emitted +| 1 +| extra, layout)
+                        plan_blocks(program, first, count, offset + 1, emitted +| 1 +| extra, layout)
                     }
                 }
             }

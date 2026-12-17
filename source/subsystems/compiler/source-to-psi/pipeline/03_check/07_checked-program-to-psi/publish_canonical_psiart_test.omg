@@ -448,6 +448,82 @@ public machine test_forwarded_mutable_cell_is_read_after_release(
     }
 }
 
+public machine test_scalar_call_carriers_survive_signatures_and_edges(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::checked_operands
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let symbol: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "identity");
+    let word: u32 = |typed_table|::TYPE_F64;
+    let parameter: u32 = |lowered_ir|::append_local(@mutable program, 101, word, true, false);
+    let literal: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_FLOAT, word, 1, 0, 4607182418800017408u64);
+    require_ok(|lowered_ir|::append_arg(@mutable program, literal));
+    let call: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, word, 2, 0, 1);
+    let join: u32 = |lowered_ir|::append_block(@mutable program);
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, join, |lowered_ir|::OP_BLOCK_PARAM, word, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_JUMP, call, 0, join, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, join, |lowered_ir|::TERM_RETURN, value, 0, 0, 0);
+    program.machines[0].block_count = 2;
+    program.machines[0].return_type = word;
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_PARAM, word, parameter, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: symbol,
+        spec_id: 2,
+        param_count: 1,
+        local_count: 1,
+        entry_block: body,
+        block_start: 2,
+        block_count: 1,
+        return_type: word,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let floats: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, floats);
+    require_ok(bufs.workspace.input.params[0].value.scalar_type.tag == 3 && bufs.workspace.input.params[0].value.scalar_type.width == 64);
+    program.locals[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    let wide: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, 128, 0);
+    program.locals[0].type_id = wide;
+    program.machines[0].return_type = wide;
+    program.machines[1].return_type = wide;
+    program.insts[3].op = |lowered_ir|::OP_CONST_INTEGER128;
+    program.insts[3].type_id = wide;
+    program.insts[4].type_id = wide;
+    program.insts[5].type_id = wide;
+    program.insts[6].type_id = wide;
+    let integers: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, integers);
+    require_ok(bufs.workspace.input.params[0].value.scalar_type.width == 128 && bufs.workspace.input.ops[3].constant_high == 1);
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_boolean_edges_bind_the_selected_operand(
     bufs: @mutable CanonicalPsiartTestBufs
 )

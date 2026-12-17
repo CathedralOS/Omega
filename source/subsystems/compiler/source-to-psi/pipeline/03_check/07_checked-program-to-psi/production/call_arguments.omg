@@ -78,7 +78,7 @@ public machine append(
             let slot: u64 = value -| 1;
             let ty: u32 = parameter_type(typed, program, rows.formals, index);
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
-            let primitive: bool = |scalar|::is_boolean(carrier) || (carrier.tag == |scalar|::unsigned_type(64).tag && carrier.width > 0 && carrier.width <= 64);
+            let primitive: bool = |storage|::value_scalar(carrier);
             transition {
                 value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
                     false,

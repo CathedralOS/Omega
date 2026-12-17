@@ -50,6 +50,15 @@ machine scalar_fields(
     }
 }
 
+// Signatures, locals, block parameters and call arguments share this
+// carrier set. Proof rules can still require a narrower integer width.
+public machine value_scalar(
+    carrier: |scalar_body|::ScalarType
+) -> bool {
+    |scalar_body|::is_boolean(carrier) || (carrier.tag == |scalar_body|::unsigned_type(64).tag && carrier.width > 0 && (carrier.width <= 64 || carrier.width == 128))
+        || (carrier.tag == 3 && (carrier.width == 32 || carrier.width == 64) && !carrier.signed)
+}
+
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
