@@ -1,0 +1,18 @@
+// Unified package entrypoints for Stage 06 storage bindings, entry rules,
+// and call/join/returned access checks.
+
+use bindings_and_entry.omg as base;
+use call_join_and_returned.omg as cjr;
+
+public machine bindings_is_canonical_segment_kind(
+    kind: u64
+) -> bool {
+    |base|::is_canonical_segment_kind(kind)
+}
+
+public machine bindings_structural_access_covers(
+    have: u64,
+    need: u64
+) -> bool {
+    |cjr|::structural_access_covers(have, need)
+}

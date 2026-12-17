@@ -1,0 +1,34 @@
+// Unified package entrypoints for Stage 06 storage establishment and
+// entry-cell observation rules.
+
+use entry_cells.omg as ec;
+use establishment.omg as est;
+
+public machine establishment_remap_subject_root(
+    subject: u64,
+    root: u64
+) -> u64 {
+    |est|::remap_subject_root(subject, root)
+}
+
+public machine establishment_unwritten_entry_observation_allowed(
+    cell_admitted: bool,
+    type_matches: bool,
+    read_block_in_cycle: bool,
+    read_block: u64,
+    read_pos: u64,
+    writes: @[|ec|::WriteDominanceRow],
+    has_interned_entry: bool,
+    entry_type_matches: bool
+) -> bool {
+    |ec|::unwritten_entry_observation_allowed(
+        cell_admitted,
+        type_matches,
+        read_block_in_cycle,
+        read_block,
+        read_pos,
+        writes,
+        has_interned_entry,
+        entry_type_matches
+    )
+}

@@ -3,6 +3,7 @@
 // entry-reads & snapshot rebinding, AtCall, TheoremSubjects, and Returned).
 
 use bindings_and_entry.omg as base;
+use bindings_entrypoints.omg as ep;
 use call_join_and_returned.omg as cjr;
 
 public trait StorageBindingsTests {
@@ -458,4 +459,14 @@ public machine test_call_theorem_subjects_and_returned_access_policies()
     assert_true(|cjr|::returned_structural_read_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
     assert_true(|cjr|::returned_byte_predicate_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
     assert_true(|cjr|::returned_extent_or_case_policy(false, true, 99u64) == |cjr|::RET_ROUTE_REFUSED);
+}
+
+public machine test_wired_bindings_entrypoints()
+    satisfies StorageBindingsTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::bindings_is_canonical_segment_kind(|base|::SEG_FIELD));
+    assert_true(!|ep|::bindings_is_canonical_segment_kind(|base|::SEG_RUNTIME_INDEX));
+    assert_true(|ep|::bindings_structural_access_covers(|base|::ACCESS_MUTABLE, |base|::ACCESS_SHARED));
+    assert_true(!|ep|::bindings_structural_access_covers(|base|::ACCESS_SHARED, |base|::ACCESS_MUTABLE));
 }

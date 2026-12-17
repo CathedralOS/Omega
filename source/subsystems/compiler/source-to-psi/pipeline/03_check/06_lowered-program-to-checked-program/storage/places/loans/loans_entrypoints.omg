@@ -1,0 +1,28 @@
+// Unified package entrypoints for Stage 06 storage loans ancestry, conflicts,
+// sources/formation, and verification modules.
+
+use ancestry.omg as anc;
+use conflicts.omg as conf;
+use loans_verification.omg as lv;
+use sources_and_formation.omg as sf;
+
+public machine loans_empty_dfs_frame(
+) -> |anc|::DfsFrame {
+    |anc|::empty_dfs_frame()
+}
+
+public machine loans_access_is_exclusive(
+    ref_access: u64
+) -> bool {
+    |conf|::access_is_exclusive(ref_access)
+}
+
+public machine loans_empty_index_selector(
+) -> |lv|::IndexSelectorSpec {
+    |lv|::empty_index_selector()
+}
+
+public machine loans_empty_formed_loan_record(
+) -> |sf|::FormedLoanRecord {
+    |sf|::empty_formed_loan_record()
+}

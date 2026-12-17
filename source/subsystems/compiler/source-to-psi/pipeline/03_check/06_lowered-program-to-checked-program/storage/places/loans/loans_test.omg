@@ -1,8 +1,11 @@
 // Tests for Stage 06 storage loan occurrences, competing-borrow conflicts,
 // iterative DAG ancestry, selected-parent attenuation, and release checks.
 
-use conflicts.omg as conf;
 use ancestry.omg as anc;
+use conflicts.omg as conf;
+use loans_entrypoints.omg as ep;
+use loans_verification.omg as lv;
+use sources_and_formation.omg as sf;
 
 public trait StorageLoansTests {
     machine run()
@@ -582,4 +585,18 @@ public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
     assert_true(|anc|::check_loan_ancestry(1u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_ERR_MISSING_PARENT);
     // LENDER_OWNER with stale selected_count=1 must still be treated as root (ANC_OK_FALSE), not selected.
     assert_true(|anc|::check_loan_ancestry(2u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_OK_FALSE);
+}
+
+public machine test_wired_loans_entrypoints()
+    satisfies StorageLoansTests::run
+    crashes? Trap
+{
+    let frame: |anc|::DfsFrame = |ep|::loans_empty_dfs_frame();
+    assert_true(frame.loan_idx == 0u64 && frame.next_edge == 0u64);
+    assert_true(|ep|::loans_access_is_exclusive(|conf|::REF_MUTABLE));
+    assert_true(!|ep|::loans_access_is_exclusive(|conf|::REF_SHARED));
+    let sel: |lv|::IndexSelectorSpec = |ep|::loans_empty_index_selector();
+    assert_true(sel.selector_kind == |lv|::SELECTOR_FIXED && sel.selector_value == 0u64);
+    let rec: |sf|::FormedLoanRecord = |ep|::loans_empty_formed_loan_record();
+    assert_true(rec.obligation == 0u64 && !rec.has_invocation);
 }

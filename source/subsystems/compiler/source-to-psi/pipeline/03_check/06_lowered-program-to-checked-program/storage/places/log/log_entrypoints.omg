@@ -1,0 +1,34 @@
+// Unified package entrypoints for Stage 06 storage log interning/indexing and
+// call-identity/package transfers.
+
+use interning_and_index.omg as idx;
+use transfers_and_packages.omg as tp;
+
+public machine log_sorted_contains_u64(
+    sorted: @[u64],
+    needle: u64
+) -> bool {
+    |idx|::sorted_contains_u64(sorted, needle)
+}
+
+public machine log_call_identity_transfer_eligible(
+    is_float_meaning: bool,
+    identity_valid: bool,
+    left_root: u64,
+    right_root: u64,
+    result_formal_place: u64,
+    arg_formal_access: u64,
+    dest_pure: bool,
+    source_pure: bool
+) -> bool {
+    |tp|::call_identity_transfer_eligible(
+        is_float_meaning,
+        identity_valid,
+        left_root,
+        right_root,
+        result_formal_place,
+        arg_formal_access,
+        dest_pure,
+        source_pure
+    )
+}
