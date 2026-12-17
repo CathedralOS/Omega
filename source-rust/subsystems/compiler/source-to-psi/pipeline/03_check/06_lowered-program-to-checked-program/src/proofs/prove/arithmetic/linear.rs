@@ -21,12 +21,14 @@ const MAX_EQUATIONS: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct AtomId(u32);
 
+const EMPTY_ATOM_SLOT: u32 = u32::MAX;
+
 /// Interner mapping mathematical integer atoms to dense `Copy` handles so
 /// `Form` arithmetic and Gaussian elimination never clone `IntegerMathTerm`s.
 #[derive(Default)]
 struct AtomInterner {
     atoms: Vec<IntegerMathTerm>,
-    slots: Vec<Option<AtomId>>,
+    slots: Vec<u32>,
 }
 
 impl AtomInterner {
@@ -37,34 +39,39 @@ impl AtomInterner {
     fn grow(&mut self) {
         let new_len = (self.slots.len() * 2).max(16);
         self.slots.clear();
-        self.slots.resize(new_len, None);
+        self.slots.resize(new_len, EMPTY_ATOM_SLOT);
         let mask = new_len - 1;
         for (index, atom) in self.atoms.iter().enumerate() {
             let mut slot = Self::hash_term(atom) & mask;
-            while self.slots[slot].is_some() {
+            while self.slots[slot] != EMPTY_ATOM_SLOT {
                 slot = (slot + 1) & mask;
             }
-            self.slots[slot] = Some(AtomId(index as u32));
+            self.slots[slot] = index as u32;
         }
     }
 
     fn insert_slot(&mut self, id: AtomId) {
+        debug_assert_ne!(id.0, EMPTY_ATOM_SLOT);
         if self.slots.is_empty() || self.atoms.len() * 10 >= self.slots.len() * 7 {
             self.grow();
             return;
         }
         let mask = self.slots.len() - 1;
         let mut slot = Self::hash_term(&self.atoms[id.0 as usize]) & mask;
-        while self.slots[slot].is_some() {
+        while self.slots[slot] != EMPTY_ATOM_SLOT {
             slot = (slot + 1) & mask;
         }
-        self.slots[slot] = Some(id);
+        self.slots[slot] = id.0;
     }
 
     fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
         if let Some(id) = self.lookup(term) {
             return id;
         }
+        assert!(
+            self.atoms.len() < EMPTY_ATOM_SLOT as usize,
+            "linear atom interner exceeded u32 capacity"
+        );
         let id = AtomId(self.atoms.len() as u32);
         self.atoms.push(term.clone());
         self.insert_slot(id);
@@ -75,6 +82,10 @@ impl AtomInterner {
         if let Some(id) = self.lookup(&term) {
             return id;
         }
+        assert!(
+            self.atoms.len() < EMPTY_ATOM_SLOT as usize,
+            "linear atom interner exceeded u32 capacity"
+        );
         let id = AtomId(self.atoms.len() as u32);
         self.atoms.push(term);
         self.insert_slot(id);
@@ -87,13 +98,16 @@ impl AtomInterner {
         }
         let mask = self.slots.len() - 1;
         let mut slot = Self::hash_term(term) & mask;
-        while let Some(id) = self.slots[slot] {
-            if &self.atoms[id.0 as usize] == term {
-                return Some(id);
+        loop {
+            let raw = self.slots[slot];
+            if raw == EMPTY_ATOM_SLOT {
+                return None;
+            }
+            if &self.atoms[raw as usize] == term {
+                return Some(AtomId(raw));
             }
             slot = (slot + 1) & mask;
         }
-        None
     }
 
     fn term(&self, id: AtomId) -> &IntegerMathTerm {

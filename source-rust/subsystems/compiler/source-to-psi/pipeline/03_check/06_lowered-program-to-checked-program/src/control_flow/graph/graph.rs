@@ -18,11 +18,37 @@ mod roots;
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Copy)]
+struct OperationLocation {
+    block_raw: u32,
+    position: u32,
+}
+
+impl OperationLocation {
+    const EMPTY: Self = Self {
+        block_raw: 0,
+        position: 0,
+    };
+
+    #[inline]
+    fn is_occupied(self) -> bool {
+        self.block_raw != 0
+    }
+
+    #[inline]
+    fn get(self) -> Option<(BlockId, usize)> {
+        let block = BlockId::new(u64::from(self.block_raw))?;
+        Some((block, self.position as usize))
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<OperationLocation>() == 8);
+
 pub(crate) struct Graph {
     machine: MachineId,
     dominance: Vec<DominanceInterval>,
     /// Block and index of each operation, indexed by `OperationId - 1`.
-    operations: Vec<Option<(BlockId, usize)>>,
+    operations: Vec<OperationLocation>,
     /// CSR offsets for both `predecessor_blocks` and `incoming_edges` (length `block_count + 1`).
     incoming_offsets: Vec<usize>,
     /// Every incoming source block in table order, including repeated sources.
@@ -32,8 +58,8 @@ pub(crate) struct Graph {
     ordered: Vec<BlockId>,
     entry: BlockId,
     tables_edges: Vec<(BlockId, Destination)>,
-    cleanup_counts: Vec<usize>,
-    block_ends: Vec<usize>,
+    cleanup_counts: Vec<u32>,
+    block_ends: Vec<u32>,
     cyclic_blocks: InlineBitset,
 }
 
@@ -55,6 +81,9 @@ impl Graph {
             obligation: None,
         };
         let count = lowered.blocks.len();
+        if u32::try_from(count).is_err() {
+            return Err(refuse("block count exceeds u32 capacity"));
+        }
         let mut block_ends = Vec::with_capacity(count);
         let mut total_operations = 0usize;
         for (position, block) in lowered.blocks.iter().enumerate() {
@@ -62,22 +91,31 @@ impl Graph {
                 return Err(refuse("blocks are not dense in identity order"));
             }
             let op_len = block.operations.len();
-            block_ends.push(op_len);
+            let op_len_u32 =
+                u32::try_from(op_len).map_err(|_| refuse("block operation count exceeds u32"))?;
+            block_ends.push(op_len_u32);
             total_operations += op_len;
         }
         if index(lowered.entry.get()) >= count {
             return Err(refuse("entry block is past the end"));
         }
-        let mut operations: Vec<Option<(BlockId, usize)>> = vec![None; total_operations];
+        let mut operations: Vec<OperationLocation> =
+            vec![OperationLocation::EMPTY; total_operations];
         for block in &lowered.blocks {
+            let block_raw =
+                u32::try_from(block.id.get()).map_err(|_| refuse("block identity exceeds u32"))?;
             for (position, operation) in block.operations.iter().enumerate() {
                 let slot = index(operation.id.get());
                 if operations.len() <= slot {
-                    operations.resize(slot + 1, None);
+                    operations.resize(slot + 1, OperationLocation::EMPTY);
                 }
-                if operations[slot].replace((block.id, position)).is_some() {
+                if operations[slot].is_occupied() {
                     return Err(refuse("an operation appears twice"));
                 }
+                operations[slot] = OperationLocation {
+                    block_raw,
+                    position: position as u32,
+                };
             }
         }
         // Pass 1: validate edge endpoints and count CSR degrees for both incoming and outgoing block edges.
@@ -126,7 +164,7 @@ impl Graph {
             }
             (predecessor_blocks, incoming_edges, succ_targets)
         };
-        let mut cleanup_counts = vec![0; tables_edges.len()];
+        let mut cleanup_counts = vec![0u32; tables_edges.len()];
         for block in &lowered.blocks {
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 if actions.is_empty() {
@@ -138,7 +176,8 @@ impl Graph {
                 if tables_edges[index(edge.get())].0 != block.id {
                     return Err(refuse("cleanup edge belongs to another block"));
                 }
-                *count = actions.len();
+                *count = u32::try_from(actions.len())
+                    .map_err(|_| refuse("cleanup roster exceeds u32 capacity"))?;
             }
         }
         let ordered = ordered_blocks(
@@ -285,7 +324,7 @@ impl Graph {
                 .operations
                 .get(index(operation.get()))
                 .copied()
-                .flatten()
+                .and_then(OperationLocation::get)
                 .map(|(block, position)| (block, position + 1))
                 .ok_or_else(|| self.refuse(Construct::Operation(operation)))?,
             ProgramPoint::BeforeCleanup {
@@ -296,11 +335,11 @@ impl Graph {
                 edge,
                 action_ordinal,
             } => {
-                if usize::try_from(action_ordinal).ok().is_none_or(|ordinal| {
-                    self.cleanup_counts
-                        .get(index(edge.get()))
-                        .is_none_or(|count| ordinal >= *count)
-                }) {
+                if self
+                    .cleanup_counts
+                    .get(index(edge.get()))
+                    .is_none_or(|count| action_ordinal >= *count)
+                {
                     return Err(self.refuse(Construct::Edge(edge)));
                 }
                 let source = self
@@ -308,7 +347,7 @@ impl Graph {
                     .get(index(edge.get()))
                     .ok_or_else(|| self.refuse(Construct::Edge(edge)))?
                     .0;
-                (source, self.block_ends[index(source.get())])
+                (source, self.block_ends[index(source.get())] as usize)
             }
             ProgramPoint::Edge(edge) => self
                 .tables_edges
