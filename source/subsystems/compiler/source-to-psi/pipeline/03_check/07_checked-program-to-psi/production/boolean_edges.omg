@@ -1,0 +1,81 @@
+// A checked Boolean binary instruction already has both values. Psi v4
+// selects one on a conditional edge and binds it at the continuation.
+// Account for those continuations before resolving forward branch targets.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+
+public data Layout {
+    starts: [u64; |scalar|::MAX_BLOCKS];
+}
+
+public machine block_id(
+    layout: @Layout,
+    local: u64
+) -> u64 {
+    transition {
+        local == 0 || local > layout.starts.length -> 0,
+        _ -> layout.starts[local - 1]
+    }
+}
+
+public machine logical(
+    opcode: u8
+) -> bool {
+    opcode == |ir|::OP_LOG_AND || opcode == |ir|::OP_LOG_OR
+}
+
+public machine plan(
+    program: @|ir|::LoweredProgram,
+    first: u64,
+    count: u64,
+    layout: @mutable Layout
+) -> u64 {
+    plan_blocks(program, first, count, 0, 0, layout)
+
+    machine plan_blocks(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        count: u64,
+        offset: u64,
+        emitted: u64,
+        layout: @mutable Layout
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset
+    {
+        let slot: u64 = first +| offset;
+        transition {
+            offset == count -> emitted,
+            slot >= program.blocks.length || offset >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
+            _ -> {
+                let block: |ir|::LoweredBlock = program.blocks[slot];
+                let start: u64 = block.inst_start as u64;
+                let end: u64 = start + block.inst_count as u64;
+                transition end > program.insts.length || end > program.inst_count as u64 {
+                    true -> 0,
+                    false -> {
+                        layout.starts[offset] = emitted + 1;
+                        let extra: u64 = continuations(program, start, end, 0);
+                        plan_blocks(program, first, count, offset + 1, emitted +| 1 +| extra, layout)
+                    }
+                }
+            }
+        }
+    }
+
+    machine continuations(
+        program: @|ir|::LoweredProgram,
+        start: u64,
+        end: u64,
+        count: u64
+    ) -> u64
+        requires end <= program.insts.length
+        terminates by end
+    {
+        transition {
+            end <= start -> count,
+            logical(program.insts[end - 1].op) -> continuations(program, start, end - 1, count +| 1),
+            _ -> continuations(program, start, end - 1, count)
+        }
+    }
+}

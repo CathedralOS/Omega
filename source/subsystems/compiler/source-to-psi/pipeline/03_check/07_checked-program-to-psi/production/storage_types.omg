@@ -50,6 +50,15 @@ machine scalar_fields(
     }
 }
 
+// Signatures, locals, block parameters and call arguments share this
+// carrier set. Proof rules can still require a narrower integer width.
+public machine value_scalar(
+    carrier: |scalar_body|::ScalarType
+) -> bool {
+    |scalar_body|::is_boolean(carrier) || (carrier.tag == |scalar_body|::unsigned_type(64).tag && carrier.width > 0 && (carrier.width <= 64 || carrier.width == 128))
+        || (carrier.tag == 3 && (carrier.width == 32 || carrier.width == 64) && !carrier.signed)
+}
+
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
     type_id: u32
@@ -118,6 +127,17 @@ public machine fixed_storage_scalar(
             element,
         _ -> |typed_table|::TYPE_NONE
     }
+}
+
+// Record fields carry a scalar wire declaration directly. References
+// and sequences have separate storage identity and access requirements.
+public machine scalar_field(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
+    fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || (kind == |typed_table|::TY_KIND_INT
+        && |typed_table|::type_data_b(@typed.pool, ty) == 128 && value_scalar(scalar_type_for_type_id(typed, ty)))
 }
 
 public machine fixed_cast_scalar(
@@ -613,7 +633,7 @@ machine visit(
                     let key: u64 = (child as u64) -| 1;
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
-                        map.ids[key] != 0 || fixed_storage_scalar(child) != |typed_table|::TYPE_NONE -> {
+                        map.ids[key] != 0 || scalar_field(typed, child) -> {
                             pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                         },
@@ -914,7 +934,7 @@ machine members(
                     transition {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
-                        child == 0 && fixed_storage_scalar(applied) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
+                        child == 0 && !scalar_field(typed, applied) -> Declaration::Unsupported,
                         domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
                             Declaration::Unsupported,
                         _ -> {
@@ -948,8 +968,9 @@ machine members(
                                         _ -> |field_wire|::FieldType::Structural { type_id: child }
                                     }
                                 },
-                                false -> |field_wire|::FieldType::Scalar {
-                                        value: |scalar_body|::scalar_type_to_wire(scalar_type_for_type_id(typed, applied))
+                                false ->
+                                    |field_wire|::FieldType::Scalar {
+                                        value: |canonical_publish|::publication_type(scalar_type_for_type_id(typed, applied))
                                     }
                             };
                             input.structural_fields[at] = |canonical_publish|::PublishedStructuralField {

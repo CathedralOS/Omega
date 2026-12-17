@@ -448,6 +448,132 @@ public machine test_forwarded_mutable_cell_is_read_after_release(
     }
 }
 
+public machine test_scalar_call_carriers_survive_signatures_and_edges(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::checked_operands
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let symbol: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "identity");
+    let word: u32 = |typed_table|::TYPE_F64;
+    let parameter: u32 = |lowered_ir|::append_local(@mutable program, 101, word, true, false);
+    let literal: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_FLOAT, word, 1, 0, 4607182418800017408u64);
+    require_ok(|lowered_ir|::append_arg(@mutable program, literal));
+    let call: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, word, 2, 0, 1);
+    let join: u32 = |lowered_ir|::append_block(@mutable program);
+    let value: u32 = |lowered_ir|::append_inst(@mutable program, join, |lowered_ir|::OP_BLOCK_PARAM, word, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_JUMP, call, 0, join, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, join, |lowered_ir|::TERM_RETURN, value, 0, 0, 0);
+    program.machines[0].block_count = 2;
+    program.machines[0].return_type = word;
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_PARAM, word, parameter, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: symbol,
+        spec_id: 2,
+        param_count: 1,
+        local_count: 1,
+        entry_block: body,
+        block_start: 2,
+        block_count: 1,
+        return_type: word,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let floats: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, floats);
+    require_ok(bufs.workspace.input.params[0].value.scalar_type.tag == 3 && bufs.workspace.input.params[0].value.scalar_type.width == 64);
+    program.locals[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    let wide: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, 128, 0);
+    program.locals[0].type_id = wide;
+    program.machines[0].return_type = wide;
+    program.machines[1].return_type = wide;
+    program.insts[3].op = |lowered_ir|::OP_CONST_INTEGER128;
+    program.insts[3].type_id = wide;
+    program.insts[4].type_id = wide;
+    program.insts[5].type_id = wide;
+    program.insts[6].type_id = wide;
+    let integers: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, integers);
+    require_ok(bufs.workspace.input.params[0].value.scalar_type.width == 128 && bufs.workspace.input.ops[3].constant_high == 1);
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_boolean_edges_bind_the_selected_operand(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::checked_operands
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    program.machines[0].return_type = |typed_table|::TYPE_BOOL;
+    program.insts[0].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[0].type_id = |typed_table|::TYPE_BOOL;
+    program.insts[0].imm_u64 = 1;
+    program.insts[1].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[1].type_id = |typed_table|::TYPE_BOOL;
+    program.insts[1].imm_u64 = 0;
+    program.insts[2].op = |lowered_ir|::OP_LOG_AND;
+    program.insts[2].type_id = |typed_table|::TYPE_BOOL;
+    program.insts[2].imm_u64 = 0;
+    let either: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOG_OR, |typed_table|::TYPE_BOOL, 3, 1, 0);
+    let join: u32 = |lowered_ir|::append_block(@mutable program);
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, join, |lowered_ir|::OP_BLOCK_PARAM, |typed_table|::TYPE_BOOL, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_JUMP, either, 0, join, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, join, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    program.machines[0].block_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, published);
+    require_ok(bufs.workspace.input.machines[0].block_count == 4);
+    require_ok(bufs.workspace.input.args[0] == bufs.workspace.val_remap[1] && bufs.workspace.input.args[1] == bufs.workspace.val_remap[0]);
+    require_ok(bufs.workspace.input.args[2] == bufs.workspace.val_remap[2] && bufs.workspace.input.args[3] == bufs.workspace.val_remap[0]);
+    require_ok(bufs.workspace.input.args[4] == bufs.workspace.val_remap[3]);
+    program.insts[2].arg_b = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[2].arg_b = 2;
+    program.insts[1].op = |lowered_ir|::OP_CONST_UINT;
+    program.insts[1].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_layout_queries_require_checked_fixed_layouts(
     bufs: @mutable CanonicalPsiartTestBufs
 )
@@ -1726,6 +1852,30 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     program.blocks[1].term_val_a = zero;
     program.machines[1].return_type = |typed_table|::TYPE_UNIT;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // The producer, record member and projected result must retain the same IEEE format.
+    program.machines[1].return_type = ty;
+    program.machines[0].return_type = |typed_table|::TYPE_F32;
+    program.insts[4].type_id = |typed_table|::TYPE_F32;
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_F32;
+    program.fields[0].type_id = |typed_table|::TYPE_F32;
+    let projected: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, projected);
+    require_ok(bufs.workspace.input.structural_fields[0].field_type in |field_wire|::FieldType::Scalar);
+    let projected_type: |scalar_body|::ScalarType = bufs.workspace.input.ops[4].result.scalar_type;
+    require_ok(projected_type.tag == 3 && projected_type.width == 32 && !projected_type.signed);
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
+    program.insts[4].type_id = |typed_table|::TYPE_U64;
+    program.machines[0].return_type = |typed_table|::TYPE_U64;
 
     // An unsupported input prevents result allocation for either return shape.
     program.machines[1].return_type = ty;
