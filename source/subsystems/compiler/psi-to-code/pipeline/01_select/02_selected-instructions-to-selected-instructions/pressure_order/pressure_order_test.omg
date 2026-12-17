@@ -5,6 +5,7 @@ use interactions.omg as inter;
 use predicates.omg as pred;
 use discovery.omg as disc;
 use feedback.omg as fb;
+use latency.omg as lat;
 
 public trait PressureOrderTests {
     machine run()
@@ -1069,4 +1070,226 @@ public machine test_feedback_xor_exchange()
         12u64
     );
     require_true(!plan2.found);
+}
+
+machine build_latency_arithmetic_window(
+    out_rows: @mutable [|lat|::LatencyRow]
+)
+    requires out_rows.length >= 5u64
+{
+    // 5-instruction arithmetic window mirroring Rust `latency::tests::arithmetic`:
+    //   0: r2 = mul(r0, r1)  (lat 3)
+    //   1: r3 = add(r2, r1)  (lat 1, depends on 0)
+    //   2: r4 = mul(r0, r1)  (lat 3, independent of 0..1)
+    //   3: r5 = add(r4, r1)  (lat 1, depends on 2)
+    //   4: r6 = mul(r0, r1)  (lat 3, independent of 0..3)
+    out_rows[0u64] = |lat|::LatencyRow {
+        instruction_id: 5u32,
+        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        left_use: 0u32,
+        right_use: 1u32,
+        defined_register: 2u32,
+        output_is_def: true,
+        inputs_are_uses: true,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: true,
+        clobber_mask: 1u64
+    };
+    out_rows[1u64] = |lat|::LatencyRow {
+        instruction_id: 6u32,
+        kind: |po|::KIND_WRAPPING_ADD_I64,
+        left_use: 2u32,
+        right_use: 1u32,
+        defined_register: 3u32,
+        output_is_def: true,
+        inputs_are_uses: true,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: true,
+        clobber_mask: 1u64
+    };
+    out_rows[2u64] = |lat|::LatencyRow {
+        instruction_id: 7u32,
+        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        left_use: 0u32,
+        right_use: 1u32,
+        defined_register: 4u32,
+        output_is_def: true,
+        inputs_are_uses: true,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: true,
+        clobber_mask: 1u64
+    };
+    out_rows[3u64] = |lat|::LatencyRow {
+        instruction_id: 8u32,
+        kind: |po|::KIND_WRAPPING_ADD_I64,
+        left_use: 4u32,
+        right_use: 1u32,
+        defined_register: 5u32,
+        output_is_def: true,
+        inputs_are_uses: true,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: true,
+        clobber_mask: 1u64
+    };
+    out_rows[4u64] = |lat|::LatencyRow {
+        instruction_id: 9u32,
+        kind: |po|::KIND_WRAPPING_MULTIPLY_I64,
+        left_use: 0u32,
+        right_use: 1u32,
+        defined_register: 6u32,
+        output_is_def: true,
+        inputs_are_uses: true,
+        has_operand_constraint: false,
+        implicit_use_mask: 0u64,
+        implicit_def_mask: 0u64,
+        provenance_clean: true,
+        clobber_mask: 1u64
+    };
+}
+
+public machine test_latency_list_scheduling_and_validation()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    mutable rows: [|lat|::LatencyRow; 5] = [
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row()
+    ];
+    build_latency_arithmetic_window(@mutable rows[..]);
+    require_true(|lat|::row_is_pure(rows[0u64]) && |lat|::row_is_pure(rows[1u64]) && |lat|::row_is_pure(rows[4u64]));
+    require_true(|lat|::row_latency(rows[0u64]) == 3u64 && |lat|::row_latency(rows[1u64]) == 1u64);
+
+    // 1. Original distance (0) makes no changes; near distance (4) schedules [0, 2, 4, 1, 3].
+    mutable order: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let p_orig: |lat|::LatencyPlanOutcome = |lat|::plan_latency_window(@rows[..], 0u64, 5u64, |lat|::SCHEDULE_DISTANCE_ORIGINAL, @mutable order[..]);
+    require_true(!p_orig.changed);
+    let p_near: |lat|::LatencyPlanOutcome = |lat|::plan_latency_window(@rows[..], 0u64, 5u64, |lat|::SCHEDULE_DISTANCE_NEAR, @mutable order[..]);
+    require_true(p_near.changed && p_near.order_len == 5u64);
+    require_true(order[0u64] == 0u64 && order[1u64] == 2u64 && order[2u64] == 4u64 && order[3u64] == 1u64 && order[4u64] == 3u64);
+    require_true(|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @order[..], 5u64));
+
+    // 2. Invalid permutations: RAW inversion, duplicate entry, out-of-range index.
+    let bad_raw: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
+    let bad_dup: [u64; 5] = [0u64, 2u64, 2u64, 1u64, 3u64];
+    let bad_oob: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 5u64];
+    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_raw[..], 5u64));
+    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_dup[..], 5u64));
+    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @bad_oob[..], 5u64));
+
+    // 3. Reversed WAR (write to r0) and WAW (write to r2) conflicts must be rejected.
+    let rev_20: [u64; 5] = [2u64, 0u64, 1u64, 3u64, 4u64];
+    rows[2u64].defined_register = 0u32;
+    require_true(|lat|::rows_conflict(rows[0u64], rows[2u64]));
+    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
+    rows[2u64].defined_register = 2u32;
+    require_true(|lat|::rows_conflict(rows[0u64], rows[2u64]));
+    require_true(!|lat|::validate_latency_order(@rows[..], 0u64, 5u64, @rev_20[..], 5u64));
+
+    // 4. Constrained operand (tied_to) and CopyI64 are rejected by row_is_pure.
+    rows[0u64].has_operand_constraint = true;
+    require_true(!|lat|::row_is_pure(rows[0u64]));
+    rows[1u64].kind = |po|::KIND_COPY_I64;
+    require_true(!|lat|::row_is_pure(rows[1u64]));
+}
+
+public machine test_latency_prefix_and_budgeted_apply()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Preserve last writer across flag-neutral adds (mirrors Rust `preserves_the_last_writer_across_flag_neutral_adds`).
+    mutable rows: [|lat|::LatencyRow; 5] = [
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row()
+    ];
+    build_latency_arithmetic_window(@mutable rows[..]);
+    rows[0u64].clobber_mask = 1u64;
+    rows[1u64].clobber_mask = 0u64;
+    rows[2u64].clobber_mask = 1u64;
+    rows[3u64].clobber_mask = 0u64;
+    rows[4u64].clobber_mask = 0u64;
+    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
+    rows[4u64].clobber_mask = 2u64;
+    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 2u64);
+    rows[4u64].clobber_mask = 3u64;
+    require_true(|lat|::schedulable_prefix_len(@rows[..], 0u64, 5u64) == 4u64);
+
+    // 2. Budget & machine-filter gating + retaining the boundary clobber row on apply.
+    mutable block: [|lat|::LatencyRow; 7] = [
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row(),
+        |lat|::empty_latency_row()
+    ];
+    // Row 0 is a non-pure boundary (CopyI64); rows 1..6 are the 5-row arithmetic window; row 6 is a trailing pure mul preserving clobbers.
+    block[0u64].kind = |po|::KIND_COPY_I64;
+    build_latency_arithmetic_window(@mutable block[1u64..6u64]);
+    block[6u64] = block[1u64];
+    block[6u64].instruction_id = 10u32;
+    block[6u64].defined_register = 7u32;
+
+    let small_budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(1u64, 1u64, 1u64, 1u64);
+    let r_small: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+        42u64,
+        1u64,
+        @mutable block[..],
+        7u64,
+        small_budget,
+        |lat|::LatencyTrial {
+            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+            has_machine_filter: false,
+            machine_id: 0u64
+        }
+    );
+    require_true(r_small.windows_changed == 0u64 && block[2u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+
+    let full_budget: |lat|::LatencyBudget = |lat|::clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
+    let r_wrong_machine: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+        42u64,
+        1u64,
+        @mutable block[..],
+        7u64,
+        full_budget,
+        |lat|::LatencyTrial {
+            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+            has_machine_filter: true,
+            machine_id: 0u64
+        }
+    );
+    require_true(r_wrong_machine.windows_changed == 0u64 && block[2u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+
+    let r_applied: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(
+        42u64,
+        1u64,
+        @mutable block[..],
+        7u64,
+        full_budget,
+        |lat|::LatencyTrial {
+            distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+            has_machine_filter: true,
+            machine_id: 42u64
+        }
+    );
+    require_true(r_applied.windows_changed == 1u64 && r_applied.next_budget.remaining_commits == 7u64);
+    // Window [1..6] scheduled to [0, 2, 4, 1, 3] -> index 2 is now the second multiply, and boundary row 6 stays untouched!
+    require_true(block[2u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[2u64].defined_register == 4u32);
+    require_true(block[6u64].defined_register == 7u32 && block[6u64].instruction_id == 6u32);
+    // All rows renumbered to exact positions.
+    require_true(block[0u64].instruction_id == 0u32 && block[1u64].instruction_id == 1u32 && block[2u64].instruction_id == 2u32);
 }

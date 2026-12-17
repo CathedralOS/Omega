@@ -93,17 +93,53 @@ fn prefix(rows: &[SelectedInstruction]) -> &[SelectedInstruction] {
     &rows[..limit]
 }
 
-fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<Vec<usize>> {
+#[derive(Clone, Copy, Debug)]
+struct WindowOrder {
+    slots: [usize; WIDTH],
+    len: usize,
+}
+
+impl WindowOrder {
+    fn as_slice(&self) -> &[usize] {
+        &self.slots[..self.len]
+    }
+}
+
+impl std::ops::Deref for WindowOrder {
+    type Target = [usize];
+
+    fn deref(&self) -> &[usize] {
+        self.as_slice()
+    }
+}
+
+impl<const N: usize> PartialEq<[usize; N]> for WindowOrder {
+    fn eq(&self, other: &[usize; N]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialEq for WindowOrder {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for WindowOrder {}
+
+fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<WindowOrder> {
     if rows.len() < 4 || rows.len() > WIDTH || !rows.iter().any(|row| latency(row) > 1) {
         return None;
     }
     let mut predecessors = [0u32; WIDTH];
+    let mut successors = [0u32; WIDTH];
     let mut heights = [0usize; WIDTH];
     for (position, row) in rows.iter().enumerate().rev() {
         let mut tail = 0;
         for successor in position + 1..rows.len() {
             if conflict(row, &rows[successor]) {
                 predecessors[successor] |= 1 << position;
+                successors[position] |= 1 << successor;
                 tail = tail.max(heights[successor]);
             }
         }
@@ -112,7 +148,8 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<Vec<usize>> {
     let mut pending = u32::MAX >> (WIDTH - rows.len());
     let mut ready = [0usize; WIDTH];
     let mut cycle = 0;
-    let mut order = Vec::with_capacity(rows.len());
+    let mut order = [0usize; WIDTH];
+    let mut order_len = 0;
     while pending != 0 {
         let first = pending.trailing_zeros() as usize;
         let next = (first..rows.len().min(first + distance + 1))
@@ -128,15 +165,25 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<Vec<usize>> {
             })?;
         cycle = cycle.max(ready[next]);
         pending &= !(1 << next);
-        order.push(next);
-        for successor in next + 1..rows.len() {
-            if predecessors[successor] & (1 << next) != 0 {
-                ready[successor] = ready[successor].max(cycle + latency(&rows[next]));
-            }
+        order[order_len] = next;
+        order_len += 1;
+        let ready_at = cycle + latency(&rows[next]);
+        let mut rem = successors[next];
+        while rem != 0 {
+            let successor = rem.trailing_zeros() as usize;
+            rem &= rem - 1;
+            ready[successor] = ready[successor].max(ready_at);
         }
         cycle += 1;
     }
-    order.iter().copied().ne(0..rows.len()).then_some(order)
+    order[..order_len]
+        .iter()
+        .copied()
+        .ne(0..rows.len())
+        .then_some(WindowOrder {
+            slots: order,
+            len: order_len,
+        })
 }
 
 // Independently check each inversion by walking register uses and definitions.
@@ -180,6 +227,8 @@ pub(crate) fn apply(
     let mut checks = budget.validation_steps().min(65_536);
     let mut candidates = budget.candidates().min(256);
     let mut commits = budget.commits().min(64);
+    let mut changes: Vec<(usize, WindowOrder)> = Vec::new();
+    let mut original: Vec<SelectedInstruction> = Vec::new();
     for function in functions {
         if commits == 0 || candidates == 0 || visits == 0 {
             break;
@@ -200,7 +249,7 @@ pub(crate) fn apply(
         }
         visits -= rows.len() as u64;
         let mut start = 0;
-        let mut changes = Vec::new();
+        changes.clear();
         while start < rows.len() && candidates > 0 {
             if !pure(&rows[start]) {
                 start += 1;
@@ -233,9 +282,10 @@ pub(crate) fn apply(
                 format_args!("schedule arithmetic windows={}", changes.len()),
             );
             let instructions = &mut function.blocks[0].instructions;
-            for (start, order) in changes {
-                let original = instructions[start..start + order.len()].to_vec();
-                for (index, source) in order.into_iter().enumerate() {
+            for &(start, order) in &changes {
+                original.clear();
+                original.extend_from_slice(&instructions[start..start + order.len]);
+                for (index, &source) in order.as_slice().iter().enumerate() {
                     instructions[start + index].clone_from(&original[source]);
                 }
             }

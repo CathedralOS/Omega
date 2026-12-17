@@ -34,7 +34,11 @@ use {load_forwarding_and_dead_compare}/dead_compare_admission.omg as s2_lfdc;
 use {packed_inst_promotion}/aarch64_bitops_pack.omg as s2_pip;
 use {selected_pair_memory}/pair_model.omg as s2_pm;
 use {pair_memory_and_cleanup}/cleanup.omg as s2_pmc;
+use {pressure_order}/pressure_order.omg as s2_po_core;
 use {pressure_order}/interactions.omg as s2_po;
+use {pressure_order}/discovery.omg as s2_po_disc;
+use {pressure_order}/feedback.omg as s2_po_fb;
+use {pressure_order}/latency.omg as s2_po_lat;
 use {scalar_float_promotion}/block_params_and_dead_pruning.omg as s2_sfp;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as s2_si;
 use {slot_analysis}/slot_analysis.omg as s2_sa;
@@ -187,6 +191,34 @@ public machine validate_stage02_rewrite_envelope(
                                         |s2_po|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 },
                                         |s2_po|::SignedDelta128 { negative: false, magnitude_hi: 0u64, magnitude_lo: 0u64 }
                                     );
+                                    let empty_disc_blocks: [|s2_po_disc|::DiscoveryBlockSpan; 0] = [];
+                                    let empty_disc_rows: [|s2_po_core|::SelectedRow; 0] = [];
+                                    let empty_disc_edges: [|s2_po_disc|::EdgeUse; 0] = [];
+                                    mutable empty_disc_sites: [|s2_po_disc|::ReductionSite; 0] = [];
+                                    _ = |s2_po_disc|::scan_function_reductions(
+                                        @empty_disc_blocks[..],
+                                        0u64,
+                                        @empty_disc_rows[..],
+                                        @empty_disc_edges[..],
+                                        0u64,
+                                        0u64,
+                                        |s2_po_disc|::DISCOVERY_EXTENT_LIMIT,
+                                        |s2_po_disc|::DISCOVERY_SITE_LIMIT,
+                                        @mutable empty_disc_sites[..],
+                                        0u64
+                                    );
+                                    _ = |s2_po_fb|::feedback_extent(|s2_po_fb|::FeedbackExtentInput {
+                                        block_count: 1u64,
+                                        register_count: 4u64,
+                                        call_count: 0u64,
+                                        has_memory_accesses: false,
+                                        has_foreign_calls: false,
+                                        has_boundary_settlements: false,
+                                        ids_are_positions: true,
+                                        total_rows_with_terminators: 4u64,
+                                        xor_count: 0u64
+                                    });
+                                    _ = |s2_po_lat|::row_is_pure(|s2_po_lat|::empty_latency_row());
                                     _ = |s2_sfp|::needs_float_edge_argument_copy(|s2_sfp|::FloatEdgeArgCopyQuery {
                                         already_seen_on_edge: false,
                                         defined_in_block: true,
