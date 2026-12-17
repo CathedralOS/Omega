@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/precolored/fixed_precolored_split_requirements/` 1:1.
 
 use fixed_precolored_intervals.omg as fpi;
+use {precolored_split_requirements}/split_requirements.omg as sr;
 
 public const SPLIT_OK: u8 = 0u8;
 public const SPLIT_ERR_UNAUTHENTICATED_BREAK: u8 = 1u8;
@@ -616,4 +617,26 @@ machine partition_spans_loop(
             }
         }
     }
+}
+
+public machine validate_precolored_single_block_topology(
+    block_id: u32,
+    frag_start: u32,
+    frag_end: u32,
+    span_start: u32,
+    span_end: u32,
+    candidates_mask: u64,
+    frag_count: u64
+) -> u8 {
+    let frags: [|sr|::FragmentSpec; 1] = [|sr|::FragmentSpec { block_id: block_id, start_point: frag_start, end_point: frag_end }];
+    let conns: [|sr|::EdgeConnectorSpec; 1] = [|sr|::EdgeConnectorSpec { source_block: 0u32, target_block: 0u32 }];
+    let spans: [|sr|::LegalitySpanSpec; 1] = [|sr|::LegalitySpanSpec { block_id: block_id, start_point: span_start, end_point: span_end, candidates_mask: candidates_mask }];
+    mutable slices: [|sr|::FragmentSpanSlice; 1];
+    |sr|::validate_tree_topology(@frags[..], frag_count, @conns[..], 0u64, @spans[..], 1u64, @mutable slices[..])
+}
+
+public machine precolored_split_view_bit(
+    view_id: u16
+) -> u64 {
+    |sr|::view_bit(view_id)
 }

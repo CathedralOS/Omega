@@ -3,6 +3,7 @@ use tied_registers.omg as tr;
 use register_writes.omg as rw;
 use liveness_flow.omg as lf;
 use machine_effects.omg as me;
+use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
     tr_edges: [|tr|::TiedEdge; 8];
@@ -1012,4 +1013,49 @@ public machine test_liveness_edge_order_and_predecessor_mask(
     require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 3, @mutable bufs.lf_states[..]) == |lf|::LIVE_OK);
     require_true(bufs.lf_states[0].virtual_entry == 11 && bufs.lf_states[1].virtual_exit == 2);
     require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 1, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+}
+
+public machine test_wired_selected_analyses_subpackages(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    bufs.tr_early[0u64] = 0u32;
+
+    // 1. admission (`selected_analyses_admission`)
+    let units: [u16; 3] = [1u16, 4u16, 70u16];
+    require_true(|ae|::admission_unit_is_present(@units[..], 3u64, 70u16));
+    require_true(!|ae|::admission_unit_is_present(@units[..], 3u64, 5u16));
+
+    // 2. live-ranges (`selected_analyses_live_ranges`)
+    let copy_ops: [u32; 2] = [3u32, 7u32];
+    let self_ops: [u32; 2] = [3u32, 3u32];
+    require_true(|ae|::live_range_copy_affinity_present(1u8, 0u32, 2u32, @copy_ops[..], 2u64));
+    require_true(!|ae|::live_range_copy_affinity_present(1u8, 0u32, 2u32, @self_ops[..], 2u64));
+
+    // 3. liveness-flow (`selected_liveness_flow`)
+    let exit_u: [u16; 2] = [1u16, 3u16];
+    let kill_u: [u16; 1] = [1u16];
+    let use_u: [u16; 1] = [5u16];
+    let bad_exit: [u16; 2] = [3u16, 1u16];
+    mutable out_u: [u16; 4];
+    require_true(|ae|::liveness_sorted_unit_union_diff_len(@exit_u[..], 2u64, @kill_u[..], 1u64, @use_u[..], 1u64, @mutable out_u[..]) == 2u64);
+    require_true(out_u[0u64] == 3u16 && out_u[1u64] == 5u16);
+    // Unsorted exit_units fails closed with sentinel U64_MAX.
+    require_true(|ae|::liveness_sorted_unit_union_diff_len(@bad_exit[..], 2u64, @kill_u[..], 1u64, @use_u[..], 1u64, @mutable out_u[..]) == 18446744073709551615u64);
+
+    // 4. precolored (`selected_analyses_precolored` -> `segment-placement` & `split-requirements`)
+    let masks: [u64; 2] = [2u64, 1u64];
+    require_true(|ae|::precolored_segment_domains_conflict(@masks[..], 0u32, 1u32));
+    require_true(!|ae|::precolored_segment_domains_conflict(@masks[..], 0u32, 0u32));
+    require_true(|ae|::precolored_single_block_topology_status(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 1u64) == 0u8);
+    require_true(|ae|::precolored_single_block_topology_status(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 0u64) != 0u8);
+
+    // 5. recovery (`selected_analyses_recovery`)
+    let sel_ok: [u16; 1] = [1u16];
+    require_true(|ae|::recovery_catalog_select_status(2u8, @sel_ok[..], 1u64) == 1u8);
+    require_true(|ae|::recovery_catalog_select_status(0u8, @sel_ok[..], 1u64) == 2u8);
+    require_true(|ae|::recovery_victim_role_code(5u32, 5u32, false, 0u16, false, 0u16) == 1u8);
+    require_true(|ae|::recovery_victim_role_code(5u32, 5u32, true, 2u16, false, 0u16) == 0u8);
 }

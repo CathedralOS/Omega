@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use precolored_test.omg as pt;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_analyses_precolored" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "segment-placement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "split-requirements" }));
     _ = builder.tests.group::<|pt|::PrecoloredTests::run, |pt|::with_precolored_bufs>();
 }
