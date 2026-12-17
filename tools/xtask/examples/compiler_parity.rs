@@ -131,21 +131,72 @@ fn main() {
         reason: &str,
     ) -> usize {
         let reference = run(dir, &compilers[0], args);
-        assert_eq!(
-            reference.status.code(),
-            Some(status),
-            "{args:?}: {reference:?}"
-        );
-        assert!(
-            message(&reference).contains(reason),
-            "{args:?}: {reference:?}"
-        );
         let hosted = run(dir, &compilers[1], args);
-        if hosted == reference {
+        // An unexpected Rust result is itself a failure, even if both
+        // compilers agree. Finish the other independent comparisons.
+        if reference.status.code() == Some(status)
+            && message(&reference).contains(reason)
+            && hosted == reference
+        {
             return 0;
         }
-        eprintln!("{args:?} {reason:?} expected {reference:?}, got {hosted:?}");
+        eprintln!(
+            "{dir:?} {args:?} expected exit {status} with {reason:?}\nRust {reference:?}\nhosted {hosted:?}"
+        );
         1
+    }
+
+    // Successful checks can report different file counts and warnings.
+    fn compare_acceptance(dir: &Path, compilers: &[PathBuf], entry: &str) -> usize {
+        let mut failed = false;
+        for cli in compilers {
+            let output = run(dir, cli, &["--check", entry]);
+            if !output.status.success() {
+                eprintln!("{dir:?} {cli:?} expected --check {entry} to succeed, got {output:?}");
+                failed = true;
+            }
+        }
+        usize::from(failed)
+    }
+
+    fn declaration_checks(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let cases = [
+            (
+                "result-domain",
+                "data Token { id: u64; } domain Token::Granted;
+boundary trait Issue { machine grant(root: Token) -> Token reaches none
+    ensures result in Token::Granted; }",
+            ),
+            (
+                "mixed-result",
+                "data Token { id: u64; } domain Token::Granted;
+boundary trait Issue { machine grant(root: Token) -> Token reaches none
+    ensures result in Token::Granted, result.id == root.id; }",
+            ),
+            (
+                "installed-layout",
+                "use {omega}/language/core/memory/c_layout.omg;
+public data Probe { x: u64; } public data View = |c_layout|::CLayout<Probe>;",
+            ),
+            (
+                "installed-reflection",
+                "use {omega}/language/core/types/reflect.omg;
+public data View = |reflect|::FieldInfo;",
+            ),
+        ];
+        let mut failures = 0;
+        for (name, source) in cases {
+            let case = dir.join(name);
+            fs::create_dir(&case).unwrap();
+            fs::write(case.join("main.omg"), source).unwrap();
+            failures += compare_acceptance(&case, compilers, "main.omg");
+        }
+        println!(
+            "{}/{} declaration checks passed",
+            cases.len() - failures,
+            cases.len()
+        );
+        failures
     }
 
     fn run_inputs(dir: &Path, compilers: &[PathBuf]) -> usize {
@@ -514,14 +565,7 @@ machine build(builder: @mutable BuildPlan) {{
                         "has no unique checked entry contract",
                     );
                 } else {
-                    // The hosted CLI does not yet report checked file counts or unused machines.
-                    let reference = run(dir, &compilers[0], &args);
-                    assert!(reference.status.success(), "{args:?}: {reference:?}");
-                    let hosted = run(dir, &compilers[1], &args);
-                    if !hosted.status.success() {
-                        failures += 1;
-                        eprintln!("{args:?} expected Package check success, got {hosted:?}");
-                    }
+                    failures += compare_acceptance(dir, compilers, entry);
                 }
             }
         }
@@ -1049,6 +1093,7 @@ machine build(builder: @mutable BuildPlan) {{
         fs::create_dir(&dir).unwrap();
         failures += source_diagnostics(&dir, &args);
         failures += preconditions(&dir, &args);
+        failures += declaration_checks(&dir, &args);
         let dir = root.0.join("check-entry");
         fs::create_dir(&dir).unwrap();
         failures += check_entry_diagnostics(&dir, &args);
