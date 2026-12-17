@@ -396,15 +396,12 @@ impl Lowering<'_> {
         owner: semantic_vocabulary::StructuralTypeId,
         field: usize,
     ) -> Checked<terminal_psi::TerminalIdentityIndex> {
-        terminal_check_tables::row(
-            &self.records.field_identities,
-            owner,
-            self.id,
-            Construct::Machine,
-        )?
-        .get(field)
-        .copied()
-        .ok_or_else(|| self.internal("ranking field has no declared identity"))
+        self.records
+            .field_identities
+            .row(owner, self.id)?
+            .get(field)
+            .copied()
+            .ok_or_else(|| self.internal("ranking field has no declared identity"))
     }
 
     fn resolve_rank_place(
