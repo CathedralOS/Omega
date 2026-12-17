@@ -243,23 +243,27 @@ pub(super) fn eliminate_redundant_spill_reloads(
 
     let escape = StackEscapeInfo::build(fragment, architecture, frame_layout);
     let block_count = fragment.blocks.len();
-    let succs = build_successors(fragment);
+    let Some(succs) = build_successors(fragment) else {
+        return false;
+    };
 
     // Forward dataflow fixed point over `SlotState`.
     let mut in_state: Vec<Option<SlotState>> = vec![None; block_count];
     in_state[0] = Some(SlotState::EMPTY);
-    let mut queue = VecDeque::with_capacity(block_count);
+    let mut queue: VecDeque<u32> = VecDeque::with_capacity(block_count);
     let mut in_queue = vec![false; block_count];
     queue.push_back(0);
     in_queue[0] = true;
 
-    while let Some(block_idx) = queue.pop_front() {
+    while let Some(block_u32) = queue.pop_front() {
+        let block_idx = block_u32 as usize;
         in_queue[block_idx] = false;
         let mut state = in_state[block_idx].unwrap_or(SlotState::EMPTY);
         for row in &fragment.blocks[block_idx].instructions {
             step_row_analyze(row, &mut state, architecture, &escape);
         }
-        for &succ in succs.of(block_idx) {
+        for &succ_u32 in succs.of(block_idx) {
+            let succ = succ_u32 as usize;
             let merged = match in_state[succ] {
                 None => state,
                 Some(existing) => existing.intersect(&state, reg_count),
@@ -268,7 +272,7 @@ pub(super) fn eliminate_redundant_spill_reloads(
                 in_state[succ] = Some(merged);
                 if !in_queue[succ] {
                     in_queue[succ] = true;
-                    queue.push_back(succ);
+                    queue.push_back(succ_u32);
                 }
             }
         }
@@ -296,33 +300,38 @@ pub(super) fn eliminate_redundant_spill_reloads(
 }
 
 pub(super) struct SuccessorGraph {
-    offsets: Vec<usize>,
-    targets: Vec<usize>,
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
 }
 
 impl SuccessorGraph {
     #[inline]
-    fn of(&self, block: usize) -> &[usize] {
-        &self.targets[self.offsets[block]..self.offsets[block + 1]]
+    fn of(&self, block: usize) -> &[u32] {
+        let start = self.offsets[block] as usize;
+        let end = self.offsets[block + 1] as usize;
+        &self.targets[start..end]
     }
 }
 
-pub(super) fn build_successors(fragment: &FunctionFragment) -> SuccessorGraph {
+pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorGraph> {
     let n = fragment.blocks.len();
+    if n >= u32::MAX as usize {
+        return None;
+    }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
+    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
         Vec::new()
     } else {
-        let mut positions: Vec<(SelectedBlockId, usize)> = fragment
+        let mut positions: Vec<(SelectedBlockId, u32)> = fragment
             .blocks
             .iter()
             .enumerate()
-            .map(|(block_pos, block)| (block.block, block_pos))
+            .map(|(block_pos, block)| (block.block, block_pos as u32))
             .collect();
         positions.sort_unstable_by_key(|&(id, _)| id);
         positions
     };
-    let index_of = |id: SelectedBlockId| -> Option<usize> {
+    let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
             if fragment
@@ -330,12 +339,13 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> SuccessorGraph {
                 .get(direct)
                 .is_some_and(|block| block.block == id)
             {
-                return Some(direct);
+                return Some(id.0);
             }
             fragment
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
+                .map(|pos| pos as u32)
         } else {
             id_to_idx
                 .binary_search_by_key(&id, |&(bid, _)| bid)
@@ -344,8 +354,8 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> SuccessorGraph {
         }
     };
 
-    let mut offsets = Vec::with_capacity(n + 1);
-    let mut targets = Vec::with_capacity(n.saturating_mul(2));
+    let mut offsets: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
     offsets.push(0);
     for (src, block) in fragment.blocks.iter().enumerate() {
         let start = targets.len();
@@ -393,12 +403,16 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> SuccessorGraph {
                 terminated = true;
             }
         }
-        if !terminated && src + 1 < n && !targets[start..].contains(&(src + 1)) {
-            targets.push(src + 1);
+        if !terminated && src + 1 < n {
+            let next_block = (src + 1) as u32;
+            if !targets[start..].contains(&next_block) {
+                targets.push(next_block);
+            }
         }
-        offsets.push(targets.len());
+        let edge_end = u32::try_from(targets.len()).ok()?;
+        offsets.push(edge_end);
     }
-    SuccessorGraph { offsets, targets }
+    Some(SuccessorGraph { offsets, targets })
 }
 
 /// Per-function stack-escape classification distinguishing non-escaping compiler

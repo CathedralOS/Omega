@@ -185,25 +185,37 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
             return vec![exit_mask];
         }
     }
+    if n >= u32::MAX as usize {
+        return vec![LIVE_ALL_MASK; n];
+    }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
+    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
         Vec::new()
     } else {
-        let mut pairs: Vec<(SelectedBlockId, usize)> = fragment
+        let mut pairs: Vec<(SelectedBlockId, u32)> = fragment
             .blocks
             .iter()
             .enumerate()
-            .map(|(idx, block)| (block.block, idx))
+            .map(|(idx, block)| (block.block, idx as u32))
             .collect();
         pairs.sort_unstable_by_key(|&(id, _)| id);
         pairs
     };
-    let index_of = |id: SelectedBlockId| -> Option<usize> {
+    let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
+            let direct = id.0 as usize;
+            if fragment
+                .blocks
+                .get(direct)
+                .is_some_and(|block| block.block == id)
+            {
+                return Some(id.0);
+            }
             fragment
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
+                .map(|pos| pos as u32)
         } else {
             id_to_idx
                 .binary_search_by_key(&id, |&(bid, _)| bid)
@@ -215,8 +227,8 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
     // Flat CSR successor storage avoids N per-block Vec allocations, and
     // per-block affine `(pass, gen)` summaries decode each instruction once
     // instead of once per fixpoint iteration.
-    let mut succ_offsets: Vec<usize> = Vec::with_capacity(n + 1);
-    let mut succ_targets: Vec<usize> = Vec::with_capacity(n.saturating_mul(2));
+    let mut succ_offsets: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut succ_targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
     let mut succ_seen_stamp: Vec<u32> = vec![0; n];
     let mut succ_stamp: u32 = 0;
     let mut exit_live: Vec<u32> = vec![0; n];
@@ -230,8 +242,9 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
-                            if succ_seen_stamp[dst] != succ_stamp {
-                                succ_seen_stamp[dst] = succ_stamp;
+                            let dst_idx = dst as usize;
+                            if succ_seen_stamp[dst_idx] != succ_stamp {
+                                succ_seen_stamp[dst_idx] = succ_stamp;
                                 succ_targets.push(dst);
                             }
                         } else {
@@ -241,16 +254,18 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
-                            if succ_seen_stamp[t] != succ_stamp {
-                                succ_seen_stamp[t] = succ_stamp;
+                            let t_idx = t as usize;
+                            if succ_seen_stamp[t_idx] != succ_stamp {
+                                succ_seen_stamp[t_idx] = succ_stamp;
                                 succ_targets.push(t);
                             }
                         } else {
                             exit_live[src] = LIVE_ALL_MASK;
                         }
                         if let Some(f) = index_of(cond.when_fallthrough_block) {
-                            if succ_seen_stamp[f] != succ_stamp {
-                                succ_seen_stamp[f] = succ_stamp;
+                            let f_idx = f as usize;
+                            if succ_seen_stamp[f_idx] != succ_stamp {
+                                succ_seen_stamp[f_idx] = succ_stamp;
                                 succ_targets.push(f);
                             }
                         } else {
@@ -283,13 +298,16 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
             if src + 1 < n {
                 if succ_seen_stamp[src + 1] != succ_stamp {
                     succ_seen_stamp[src + 1] = succ_stamp;
-                    succ_targets.push(src + 1);
+                    succ_targets.push((src + 1) as u32);
                 }
             } else {
                 exit_live[src] = LIVE_ALL_MASK;
             }
         }
-        succ_offsets.push(succ_targets.len());
+        let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
+            return vec![LIVE_ALL_MASK; n];
+        };
+        succ_offsets.push(edge_end);
 
         let mut pass = u32::MAX;
         let mut gen_mask = 0u32;
@@ -306,51 +324,61 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
 
 fn solve_x86_64_liveness_worklist(
     n: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
+    succ_offsets: &[u32],
+    succ_targets: &[u32],
     exit_live: &[u32],
     block_transfer: &[(u32, u32)],
 ) -> Vec<u32> {
     if n == 0 {
         return Vec::new();
     }
-    let mut pred_offsets = vec![0usize; n + 1];
+    let mut pred_offsets = vec![0u32; n + 1];
     for &dst in succ_targets {
-        pred_offsets[dst + 1] += 1;
+        pred_offsets[dst as usize + 1] += 1;
     }
     for block_index in 0..n {
         pred_offsets[block_index + 1] += pred_offsets[block_index];
     }
-    let mut pred_targets = vec![0usize; succ_targets.len()];
+    let mut pred_targets = vec![0u32; succ_targets.len()];
     let mut pred_cursors = pred_offsets[..n].to_vec();
     for src in 0..n {
-        for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
-            let slot = pred_cursors[dst];
-            pred_targets[slot] = src;
-            pred_cursors[dst] = slot + 1;
+        let src_u32 = src as u32;
+        let start = succ_offsets[src] as usize;
+        let end = succ_offsets[src + 1] as usize;
+        for &dst in &succ_targets[start..end] {
+            let dst_idx = dst as usize;
+            let slot = pred_cursors[dst_idx] as usize;
+            pred_targets[slot] = src_u32;
+            pred_cursors[dst_idx] += 1;
         }
     }
 
     let mut live_in = vec![0u32; n];
     let mut live_out = vec![0u32; n];
     // Seed LIFO stack `0..n` so blocks pop in reverse order `n-1..0` (1-pass on DAGs).
-    let mut worklist: Vec<usize> = (0..n).collect();
+    let mut worklist: Vec<u32> = (0..n as u32).collect();
     let mut in_worklist = vec![true; n];
-    while let Some(b) = worklist.pop() {
+    while let Some(b_u32) = worklist.pop() {
+        let b = b_u32 as usize;
         in_worklist[b] = false;
         let mut out = exit_live[b];
-        for &s in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
-            out |= live_in[s];
+        let succ_start = succ_offsets[b] as usize;
+        let succ_end = succ_offsets[b + 1] as usize;
+        for &s in &succ_targets[succ_start..succ_end] {
+            out |= live_in[s as usize];
         }
         live_out[b] = out;
         let (pass, gen_mask) = block_transfer[b];
         let live = (out & pass) | gen_mask;
         if live != live_in[b] {
             live_in[b] = live;
-            for &pred in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
+            let pred_start = pred_offsets[b] as usize;
+            let pred_end = pred_offsets[b + 1] as usize;
+            for &pred_u32 in &pred_targets[pred_start..pred_end] {
+                let pred = pred_u32 as usize;
                 if !in_worklist[pred] {
                     in_worklist[pred] = true;
-                    worklist.push(pred);
+                    worklist.push(pred_u32);
                 }
             }
         }
