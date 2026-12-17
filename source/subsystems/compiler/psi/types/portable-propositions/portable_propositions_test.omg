@@ -544,7 +544,8 @@ public machine unsigned_contract_propositions()
         width: 8,
         literal: 5,
         strict: true,
-        literal_first: false
+        literal_first: false,
+        equal: false
     };
     // Rust declarations for requires x < 5u8 and ensures result <= 4u8.
     compare(bound, "4aa8e653d3cd28bd302f3cec0f589ce9cb63fc9b031af4e3ea855370d7c8b198");
@@ -561,6 +562,17 @@ public machine unsigned_contract_propositions()
     bound.strict = false;
     bound.literal = 4;
     compare(bound, "b836e3dc9ac90ba0531eb783a7c8b418f8eadcc4c9ff4e60461091ed0c9a6f95");
+    bound.equal = true;
+    compare(bound, "9decf899c0432b79f2e172c71fae9ed541ed0315782fdde9b3c8ec347311ad22");
+    bound.value_id = 1;
+    compare(bound, "922956cfd3db977d52860fa4e516cd9b0fef2291e757652c1d4308555c0de86b");
+    bound.strict = true;
+    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.strict = false;
+    bound.literal_first = true;
+    expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
+    bound.literal_first = false;
+    bound.equal = false;
     bound.literal = 256;
     expect(!|bounds|::hash_proposition_for_commitment(@mutable outer, bound));
     bound.width = 0;

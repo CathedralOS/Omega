@@ -1962,7 +1962,8 @@ public machine write_guarantee(
     result: |scalar|::ScalarValue,
     literal: u64,
     upper: bool,
-    strict: bool
+    strict: bool,
+    equal: bool
 ) -> |bytes|::WriteResult {
     mutable w: Payload;
     w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
@@ -1971,10 +1972,18 @@ public machine write_guarantee(
     count(@mutable w, 1);
     word(@mutable w, 1);
     count(@mutable w, 1);
-    relation(@mutable w, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0);
+    match equal {
+        true -> {
+            // canonical::equal orders Value before IntegerLiteral by wire key.
+            tag(@mutable w, 4);
+            term(@mutable w, result.id, 0);
+            term(@mutable w, 0, literal as i128);
+        },
+        false -> relation(@mutable w, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0)
+    };
     count(@mutable w, 0);
     let size: u64 = w.cursor.next_pos;
-    transition w.cursor.ok && size <= w.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
+    transition (!equal || (upper && !strict)) && w.cursor.ok && size <= w.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
         true -> |bytes|::write_bytes(out, offset, @w.bytes[..size]),
         false -> |bytes|::WriteResult { ok: false, next_pos: offset }
     }
