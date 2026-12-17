@@ -820,16 +820,6 @@ impl ResolvedSideTable {
         Some(self.intrinsics[index].1)
     }
 
-    /// Select an installed result declaration only when its identity is unique.
-    pub fn unique_intrinsic(&self, expected: IntrinsicDeclaration) -> Option<SymbolId> {
-        let mut matches = self
-            .intrinsics
-            .iter()
-            .filter_map(|&(symbol, kind)| (kind == expected).then_some(symbol));
-        let symbol = matches.next()?;
-        matches.next().is_none().then_some(symbol)
-    }
-
     pub fn is_strict_type(&self, dense: &DenseSyntaxIndex, reference: TypeReferenceHandle) -> bool {
         self.type_symbol(dense, reference)
             .and_then(|symbol| self.intrinsic(symbol.raw()))

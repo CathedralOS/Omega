@@ -1541,6 +1541,33 @@ impl<'input> SideTableTyper<'input> {
         selected
     }
 
+    /// Build and Product captures can each supply an authenticated copy of
+    /// layout.omg. Select in the caller's dependency scope even if no type
+    /// annotation keeps an explicit import live.
+    fn installed_data(
+        &self,
+        kind: IntrinsicDeclaration,
+        caller: Option<SourceId>,
+    ) -> Option<SymbolId> {
+        let build = caller.map(|source| self.resolved.build_sources.contains(&source));
+        let mut matching = self
+            .resolved
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, found)| {
+                (found == kind
+                    && build.is_none_or(|scope| {
+                        self.data_sources.iter().any(|&(id, source)| {
+                            id == symbol.raw()
+                                && self.resolved.build_sources.contains(&source) == scope
+                        })
+                    }))
+                .then_some(symbol)
+            });
+        let symbol = matching.next()?;
+        matching.next().is_none().then_some(symbol)
+    }
+
     fn atomic_element_type(&self, carrier: TypeId) -> Option<TypeId> {
         let row = self.typed.type_pool.row(carrier)?;
         if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
@@ -1787,8 +1814,7 @@ impl<'input> SideTableTyper<'input> {
         };
         let method = facet.method(method_name)?;
         let installed = |expected| {
-            self.resolved
-                .unique_intrinsic(BuildFacet(expected))
+            self.installed_data(BuildFacet(expected), None)
                 .map(SymbolId::raw)
         };
         let result = match method {
@@ -8167,10 +8193,10 @@ impl<'input> SideTableTyper<'input> {
                     name => Outcome::from_member(name),
                 };
                 if let Some(outcome) = outcome {
-                    let Some(symbol) = self
-                        .resolved
-                        .unique_intrinsic(IntrinsicDeclaration::AtomicOutcome(outcome))
-                    else {
+                    let Some(symbol) = self.installed_data(
+                        IntrinsicDeclaration::AtomicOutcome(outcome),
+                        Some(span.source_id),
+                    ) else {
                         self.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
                         return None;
                     };
