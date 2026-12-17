@@ -140,6 +140,150 @@ struct SelectedIncomingEdge {
     source_target: BlockId,
 }
 
+struct BlockParameterIncomingCsr {
+    offsets: Vec<u32>,
+    arguments: Vec<VirtualRegisterId>,
+}
+
+impl BlockParameterIncomingCsr {
+    fn build(selected: &SelectedFunction, register_count: usize) -> Option<Self> {
+        let mut offsets = vec![0u32; register_count + 1];
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                        let slot = parameter.0 as usize;
+                        if slot < register_count {
+                            offsets[slot + 1] = offsets[slot + 1].checked_add(1)?;
+                        }
+                    }
+                }
+                if let Some(structural_case) = &successor.structural_case {
+                    for payload in &structural_case.payloads {
+                        if let SelectedCasePayloadTransport::Registers { parameter, .. } =
+                            payload.transport
+                        {
+                            let slot = parameter.0 as usize;
+                            if slot < register_count {
+                                offsets[slot + 1] = offsets[slot + 1].checked_add(1)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut running = 0u32;
+        for offset in &mut offsets[1..] {
+            running = running.checked_add(*offset)?;
+            *offset = running;
+        }
+        let mut cursors = offsets[..register_count].to_vec();
+        let mut arguments = vec![VirtualRegisterId(0); running as usize];
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                for binding in &successor.bindings {
+                    if let SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } = binding.transport
+                    {
+                        let slot = parameter.0 as usize;
+                        if slot < register_count {
+                            let cursor = cursors[slot] as usize;
+                            arguments[cursor] = argument;
+                            cursors[slot] += 1;
+                        }
+                    }
+                }
+                if let Some(structural_case) = &successor.structural_case {
+                    for payload in &structural_case.payloads {
+                        if let SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } = payload.transport
+                        {
+                            let slot = parameter.0 as usize;
+                            if slot < register_count {
+                                let cursor = cursors[slot] as usize;
+                                arguments[cursor] = argument;
+                                cursors[slot] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(Self { offsets, arguments })
+    }
+
+    fn for_slot(&self, slot: usize) -> &[VirtualRegisterId] {
+        let start = self.offsets[slot] as usize;
+        let end = self.offsets[slot + 1] as usize;
+        &self.arguments[start..end]
+    }
+}
+
+struct SelectedPredecessorsCsr {
+    offsets: Vec<u32>,
+    edges: Vec<SelectedIncomingEdge>,
+}
+
+impl SelectedPredecessorsCsr {
+    fn build(selected: &SelectedFunction, fallback_source_block: BlockId) -> Option<Self> {
+        let block_count = selected.blocks.len();
+        let mut offsets = vec![0u32; block_count + 1];
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                let target = successor.block.0 as usize;
+                if target < block_count {
+                    offsets[target + 1] = offsets[target + 1].checked_add(1)?;
+                }
+            }
+        }
+        let mut running = 0u32;
+        for offset in &mut offsets[1..] {
+            running = running.checked_add(*offset)?;
+            *offset = running;
+        }
+        if running == 0 {
+            return Some(Self {
+                offsets,
+                edges: Vec::new(),
+            });
+        }
+        let mut cursors = offsets[..block_count].to_vec();
+        let placeholder = SelectedIncomingEdge {
+            predecessor: SelectedBlockId(0),
+            psi_edge: None,
+            role: SelectedSuccessorRole::Semantic,
+            source_target: fallback_source_block,
+        };
+        let mut edges = vec![placeholder; running as usize];
+        for block in &selected.blocks {
+            for successor in terminator_successors(&block.terminator) {
+                let target = successor.block.0 as usize;
+                if target < block_count {
+                    let cursor = cursors[target] as usize;
+                    edges[cursor] = SelectedIncomingEdge {
+                        predecessor: block.id,
+                        psi_edge: successor.psi_edge,
+                        role: successor.role,
+                        source_target: successor.source_target,
+                    };
+                    cursors[target] += 1;
+                }
+            }
+        }
+        Some(Self { offsets, edges })
+    }
+
+    fn get(&self, block_index: usize) -> Option<&[SelectedIncomingEdge]> {
+        let start = *self.offsets.get(block_index)? as usize;
+        let end = *self.offsets.get(block_index + 1)? as usize;
+        Some(&self.edges[start..end])
+    }
+}
+
 pub(crate) fn project_function_selection_transport(
     selected: &SelectedFunction,
     source: &LegalizedScalarFunction,
@@ -456,44 +600,11 @@ fn propagate_canonical_registers(
                 VirtualRegisterOrigin::BlockParameter { .. }
             )
     });
-    let mut block_parameter_incoming: Vec<Vec<VirtualRegisterId>> =
-        if has_non_canonical_block_parameter {
-            vec![Vec::new(); register_count]
-        } else {
-            Vec::new()
-        };
-    if has_non_canonical_block_parameter {
-        for block in &selected.blocks {
-            for successor in terminator_successors(&block.terminator) {
-                for binding in &successor.bindings {
-                    if let SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } = binding.transport
-                    {
-                        let slot = parameter.0 as usize;
-                        if slot < register_count {
-                            block_parameter_incoming[slot].push(argument);
-                        }
-                    }
-                }
-                if let Some(structural_case) = &successor.structural_case {
-                    for payload in &structural_case.payloads {
-                        if let SelectedCasePayloadTransport::Registers {
-                            argument,
-                            parameter,
-                        } = payload.transport
-                        {
-                            let slot = parameter.0 as usize;
-                            if slot < register_count {
-                                block_parameter_incoming[slot].push(argument);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let block_parameter_incoming = if has_non_canonical_block_parameter {
+        BlockParameterIncomingCsr::build(selected, register_count)
+    } else {
+        None
+    };
 
     loop {
         let mut changed = false;
@@ -548,7 +659,7 @@ fn propagate_canonical_registers(
             }
         }
 
-        if has_non_canonical_block_parameter {
+        if let Some(incoming_csr) = &block_parameter_incoming {
             for register in &selected.virtual_registers {
                 let slot = register.id.0 as usize;
                 if slot >= register_count || canonical[slot] {
@@ -562,7 +673,7 @@ fn propagate_canonical_registers(
                 {
                     continue;
                 }
-                let incoming = &block_parameter_incoming[slot];
+                let incoming = incoming_csr.for_slot(slot);
                 if incoming.is_empty() {
                     continue;
                 }
@@ -777,7 +888,7 @@ fn block_refinement_cfg_is_sound(
     source_block_counts: &[(BlockId, u32)],
     disqualified_blocks: &[BlockId],
     source_edges: &[(BlockId, EdgeId, BlockId)],
-    selected_predecessors: &[Vec<SelectedIncomingEdge>],
+    selected_predecessors: &SelectedPredecessorsCsr,
 ) -> bool {
     if !source_block_is_unique_and_undisqualified(
         source_block_id,
@@ -837,7 +948,7 @@ fn block_refinement_cfg_is_sound(
                 else {
                     return false;
                 };
-                let [grandparent_incoming] = transfer_predecessors.as_slice() else {
+                let [grandparent_incoming] = transfer_predecessors else {
                     return false;
                 };
                 if grandparent_incoming.role != SelectedSuccessorRole::Semantic
@@ -890,21 +1001,29 @@ fn build_selected_value_ranges(
     let mut block_offsets = Vec::new();
     let mut block_entries = Vec::new();
 
-    if scoped_ranges.has_block_refinements() && !single_def_registers.is_empty() {
+    if scoped_ranges.has_block_refinements()
+        && !single_def_registers.is_empty()
+        && let Some(selected_predecessors) =
+            SelectedPredecessorsCsr::build(selected, source.entry_block)
+    {
+        let mut source_blocks: Vec<BlockId> = selected
+            .blocks
+            .iter()
+            .filter_map(|block| match block.origin {
+                SelectedBlockOrigin::Source(source_block_id) => Some(source_block_id),
+                _ => None,
+            })
+            .collect();
+        source_blocks.sort_unstable();
         let mut source_block_counts: Vec<(BlockId, u32)> = Vec::new();
-        for block in &selected.blocks {
-            if let SelectedBlockOrigin::Source(source_block_id) = block.origin {
-                match source_block_counts
-                    .binary_search_by_key(&source_block_id, |(candidate, _)| *candidate)
-                {
-                    Ok(position) => {
-                        source_block_counts[position].1 =
-                            source_block_counts[position].1.saturating_add(1);
-                    }
-                    Err(insert_at) => {
-                        source_block_counts.insert(insert_at, (source_block_id, 1));
-                    }
-                }
+        for source_block_id in source_blocks {
+            if let Some(last) = source_block_counts
+                .last_mut()
+                .filter(|(candidate, _)| *candidate == source_block_id)
+            {
+                last.1 = last.1.saturating_add(1);
+            } else {
+                source_block_counts.push((source_block_id, 1));
             }
         }
 
@@ -914,22 +1033,6 @@ fn build_selected_value_ranges(
             disqualified_blocks.dedup();
         }
         let source_edges = collect_sorted_source_edges(source);
-        let mut selected_predecessors: Vec<Vec<SelectedIncomingEdge>> =
-            vec![Vec::new(); selected.blocks.len()];
-        for block in &selected.blocks {
-            for successor in terminator_successors(&block.terminator) {
-                if let Some(target_predecessors) =
-                    selected_predecessors.get_mut(successor.block.0 as usize)
-                {
-                    target_predecessors.push(SelectedIncomingEdge {
-                        predecessor: block.id,
-                        psi_edge: successor.psi_edge,
-                        role: successor.role,
-                        source_target: successor.source_target,
-                    });
-                }
-            }
-        }
 
         let mut registers_by_value: Vec<(ValueId, VirtualRegisterId)> = single_def_registers
             .iter()
