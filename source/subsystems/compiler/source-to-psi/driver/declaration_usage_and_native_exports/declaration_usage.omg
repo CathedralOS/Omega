@@ -25,6 +25,28 @@ public const CMP_GREATER: u8 = 2u8;
 
 public const MAX_ADVISORY_ROWS: u64 = 32u64;
 
+// Advisory subject scopes mirroring `declaration_usage.rs::AdvisoryRoots` (`#20054`).
+public const ADVISORY_SCOPE_BUILD: u8 = 0u8;
+public const ADVISORY_SCOPE_PRODUCT: u8 = 1u8;
+
+// Side-table declaration observation outcomes (`observe_side_table_declaration_advisory`, `#20054`).
+public const OBSERVE_IGNORED: u8 = 0u8;
+public const OBSERVE_SEEN: u8 = 1u8;
+public const OBSERVE_UNUSED_WARNING: u8 = 2u8;
+
+const BUILD_ENTRY_NAME: [u8; 5] = "build";
+const BUILD_PROFILE_PREFIX: [u8; 14] = "build_profile_";
+const DEFAULT_PRODUCT_ENTRY_NAME: [u8; 4] = "main";
+
+// Mirrors `declaration_usage.rs::AdvisoryRoots<'_>` (`#20054`):
+// Product typing can retain Build files, but each pass owns warnings only in
+// its own scope and recognizes Build vs Product entry roots distinctly.
+public data AdvisoryRootsSpec [copy] {
+    scope: u8;
+    build_entry_source_id: u64;
+    has_selected_product_entry: bool;
+}
+
 public data AdvisoryIdentityKey [copy] {
     path_id: u64;
     byte_offset: u64;
@@ -245,6 +267,137 @@ public machine count_unused_warnings(
                     false -> warning_count
                 };
                 scan(table, row_index, next_warnings)
+            }
+        }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    match left.length != right.length {
+        true -> false,
+        false -> walk(left, right, 0u64)
+    }
+
+    machine walk(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        reaches none
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            false -> true,
+            true ->
+                match left[byte_index] != right[byte_index] {
+                    true -> false,
+                    false -> walk(left, right, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+machine bytes_starts_with(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool
+    reaches none
+{
+    match text.length < prefix.length {
+        true -> false,
+        false -> bytes_equal(@text[0u64..prefix.length], prefix)
+    }
+}
+
+// Mirrors `declaration_usage.rs::observe_side_tables` scope filter (`#20054`):
+// only authored User files in the active Build or Product dependency scope
+// participate in unused-declaration warnings. Fails closed on unknown scope tags.
+public machine source_matches_advisory_scope(
+    is_user_origin: bool,
+    file_dependency_scope: u8,
+    roots: AdvisoryRootsSpec
+) -> bool
+    reaches none
+{
+    match !is_user_origin {
+        true -> false,
+        false ->
+            match roots.scope {
+                0u8 -> file_dependency_scope == ADVISORY_SCOPE_BUILD,
+                1u8 -> file_dependency_scope == ADVISORY_SCOPE_PRODUCT,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `BuildStageSource` Build entry recognition (`#20054`):
+// recognizes `build` and `build_profile_*` entry names.
+public machine is_build_entry_machine_name(
+    declaration_name: @[u8]
+) -> bool
+    reaches none
+{
+    bytes_equal(declaration_name, @BUILD_ENTRY_NAME[..]) || bytes_starts_with(declaration_name, @BUILD_PROFILE_PREFIX[..])
+}
+
+// Mirrors `declaration_usage.rs::observe_side_tables` `is_entry` match (`#20054`):
+// - `AdvisoryRoots::Build(entry)`: only free (unattached) `build` or
+//   `build_profile_*` machines in `entry` are roots; a private `main` in the
+//   Build file or `build` in an unselected file remains eligible for warnings.
+// - `AdvisoryRoots::Product(selected)`: matches `selected.unwrap_or("main")`.
+public machine is_advisory_entry_root(
+    declaration_kind: u8,
+    source_id: u64,
+    has_attached_data: bool,
+    declaration_name: @[u8],
+    roots: AdvisoryRootsSpec,
+    selected_product_entry_name: @[u8]
+) -> bool
+    reaches none
+{
+    match declaration_kind != DECL_KIND_MACHINE {
+        true -> false,
+        false ->
+            match roots.scope {
+                0u8 -> source_id == roots.build_entry_source_id && !has_attached_data && is_build_entry_machine_name(declaration_name),
+                1u8 ->
+                    match roots.has_selected_product_entry {
+                        true -> bytes_equal(declaration_name, selected_product_entry_name),
+                        false -> bytes_equal(declaration_name, @DEFAULT_PRODUCT_ENTRY_NAME[..])
+                    },
+                _ -> false
+            }
+    }
+}
+
+// Combines `#20054` scope filtering, distinct Build/Product entry-root
+// recognition, and slot/symbol usage into a single declaration observation verdict.
+public machine observe_side_table_declaration_advisory(
+    is_user_origin: bool,
+    file_dependency_scope: u8,
+    declaration_kind: u8,
+    source_id: u64,
+    has_attached_data: bool,
+    declaration_name: @[u8],
+    roots: AdvisoryRootsSpec,
+    selected_product_entry_name: @[u8],
+    used_by_slot_or_symbol: bool
+) -> u8
+    reaches none
+{
+    match !source_matches_advisory_scope(is_user_origin, file_dependency_scope, roots) {
+        true -> OBSERVE_IGNORED,
+        false -> {
+            let is_entry: bool = is_advisory_entry_root(declaration_kind, source_id, has_attached_data, declaration_name, roots, selected_product_entry_name);
+            match is_entry || used_by_slot_or_symbol {
+                true -> OBSERVE_SEEN,
+                false -> OBSERVE_UNUSED_WARNING
             }
         }
     }
