@@ -241,3 +241,45 @@ public machine test_all_seven_rejection_invariants(
     bufs.input.execution_entry = 42u64;
     require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_ERR_EXECUTION_ENTRY_MISSING);
 }
+
+public machine test_contracts_record_inlined_callees_sorted_and_deduped(
+    bufs: @mutable ProgramContractsTestBufs
+)
+    satisfies ProgramContractsTests::run
+    crashes? Trap
+{
+    fill_two_function_input(@mutable bufs.input);
+    require_true(|pc|::contracts_seal(@bufs.input, @mutable bufs.contracts) == |pc|::CONTRACT_OK);
+    let baseline_identity: u64 = |pc|::contracts_identity(@bufs.contracts);
+    require_true(bufs.contracts.inlined_callee_count == 0u64);
+
+    let leaf_rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+        callee_machine_id: 20u64,
+        caller_machine_id: 10u64,
+        call_operation_id: 7u64
+    };
+    let earlier_rec: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
+        callee_machine_id: 15u64,
+        caller_machine_id: 10u64,
+        call_operation_id: 3u64
+    };
+    // Insert out of order and verify canonical sorted order + dedup.
+    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, leaf_rec));
+    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, earlier_rec));
+    require_true(|pc|::contracts_record_inlined_callee(@mutable bufs.contracts, leaf_rec));
+    require_true(bufs.contracts.inlined_callee_count == 2u64);
+    require_true(bufs.contracts.inlined_callees[0u64].callee_machine_id == 15u64);
+    require_true(bufs.contracts.inlined_callees[1u64].callee_machine_id == 20u64);
+    require_true(|pc|::contracts_contains_inlined_callee(@bufs.contracts, earlier_rec));
+    require_true(|pc|::contracts_contains_inlined_callee(@bufs.contracts, leaf_rec));
+    require_true(!|pc|::contracts_contains_inlined_callee(
+        @bufs.contracts,
+        |pc|::InlinedCalleeRecord {
+            callee_machine_id: 20u64,
+            caller_machine_id: 10u64,
+            call_operation_id: 99u64
+        }
+    ));
+    // Publication metadata identity remains fixed across post-selection inlining records.
+    require_true(|pc|::contracts_identity(@bufs.contracts) == baseline_identity);
+}

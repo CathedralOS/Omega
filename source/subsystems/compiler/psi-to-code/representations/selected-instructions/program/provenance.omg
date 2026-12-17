@@ -8,6 +8,7 @@ public const PROV_MAX_VALS: u64 = 64u64;
 public const PROV_MAX_EDGES: u64 = 64u64;
 public const PROV_MAX_OBLIGATIONS: u64 = 64u64;
 public const PROV_MAX_WORK: u64 = 64u64;
+public const PROV_MAX_INLINED_OBLIGATIONS: u64 = 64u64;
 
 public const SITE_KIND_OPERATION: u8 = 0u8;
 public const SITE_KIND_EDGE: u8 = 1u8;
@@ -22,6 +23,11 @@ public data WorkSettlement [copy] {
     units: u64;
 }
 
+public data InlinedObligation [copy] {
+    machine_id: u64;
+    obligation_id: u32;
+}
+
 public data SelectedInstructionProvenance {
     operation_count: u64;
     operations: [u32; 64];
@@ -33,6 +39,10 @@ public data SelectedInstructionProvenance {
     obligations: [u32; 64];
     work_count: u64;
     work: [WorkSettlement; 64];
+    has_inlined_machine: bool;
+    inlined_machine_id: u64;
+    inlined_obligation_count: u64;
+    inlined_obligations: [InlinedObligation; 64];
 }
 
 public machine prov_init(
@@ -43,12 +53,16 @@ public machine prov_init(
     p.edge_count = 0u64;
     p.obligation_count = 0u64;
     p.work_count = 0u64;
+    p.has_inlined_machine = false;
+    p.inlined_machine_id = 0u64;
+    p.inlined_obligation_count = 0u64;
 }
 
 public machine prov_is_empty(
     p: @SelectedInstructionProvenance
 ) -> bool {
-    p.operation_count == 0u64 && p.value_count == 0u64 && p.edge_count == 0u64 && p.obligation_count == 0u64 && p.work_count == 0u64
+    p.operation_count == 0u64 && p.value_count == 0u64 && p.edge_count == 0u64 && p.obligation_count == 0u64 && p.work_count == 0u64 && !p.has_inlined_machine
+        && p.inlined_obligation_count == 0u64
 }
 
 public machine prov_clear_work(
@@ -129,6 +143,145 @@ public machine prov_push_work(
             true
         },
         _ -> false
+    }
+}
+
+public machine prov_set_inlined_machine(
+    p: @mutable SelectedInstructionProvenance,
+    machine_id: u64
+) {
+    p.has_inlined_machine = true;
+    p.inlined_machine_id = machine_id;
+}
+
+public machine prov_has_any_obligations(
+    p: @SelectedInstructionProvenance
+) -> bool {
+    p.obligation_count > 0u64 || p.inlined_obligation_count > 0u64
+}
+
+machine contains_inlined_obligation(
+    buf: @[InlinedObligation],
+    index: u64,
+    count: u64,
+    machine_id: u64,
+    obligation_id: u32
+) -> bool
+    requires index <= count && count <= buf.length
+    terminates by count - index
+{
+    transition index < count {
+        false -> false,
+        true ->
+            match buf[index].machine_id == machine_id && buf[index].obligation_id == obligation_id {
+                true -> true,
+                false -> contains_inlined_obligation(buf, index + 1u64, count, machine_id, obligation_id)
+            }
+    }
+}
+
+public machine prov_contains_inlined_obligation(
+    p: @SelectedInstructionProvenance,
+    machine_id: u64,
+    obligation_id: u32
+) -> bool {
+    let count: u64 = p.inlined_obligation_count;
+    match count <= PROV_MAX_INLINED_OBLIGATIONS {
+        true -> contains_inlined_obligation(@p.inlined_obligations[..], 0u64, count, machine_id, obligation_id),
+        false -> false
+    }
+}
+
+// Appends `(machine_id, obligation_id)` to `p.inlined_obligations` if not
+// already present. Mirrors `SelectedInstructionProvenance::push_inlined_obligation` (#20016).
+public machine prov_push_inlined_obligation(
+    p: @mutable SelectedInstructionProvenance,
+    machine_id: u64,
+    obligation_id: u32
+) -> bool {
+    let count: u64 = p.inlined_obligation_count;
+    match count <= PROV_MAX_INLINED_OBLIGATIONS {
+        false -> false,
+        true ->
+            match contains_inlined_obligation(@p.inlined_obligations[..], 0u64, count, machine_id, obligation_id) {
+                true -> true,
+                false ->
+                    match count < PROV_MAX_INLINED_OBLIGATIONS {
+                        true -> {
+                            p.inlined_obligations[count] = InlinedObligation { machine_id: machine_id, obligation_id: obligation_id };
+                            p.inlined_obligation_count = count + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine attach_callee_obligations_loop(
+    target: @mutable SelectedInstructionProvenance,
+    callee_obligations: @[u32],
+    index: u64,
+    count: u64,
+    callee_machine_id: u64
+) -> bool
+    requires index <= count && count <= callee_obligations.length
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true ->
+            match prov_push_inlined_obligation(target, callee_machine_id, callee_obligations[index]) {
+                true -> attach_callee_obligations_loop(target, callee_obligations, index + 1u64, count, callee_machine_id),
+                false -> false
+            }
+    }
+}
+
+machine attach_inlined_obligations_loop(
+    target: @mutable SelectedInstructionProvenance,
+    nested_obligations: @[InlinedObligation],
+    index: u64,
+    count: u64
+) -> bool
+    requires index <= count && count <= nested_obligations.length
+    terminates by count - index
+{
+    transition index < count {
+        false -> true,
+        true -> {
+            let entry: InlinedObligation = nested_obligations[index];
+            match prov_push_inlined_obligation(target, entry.machine_id, entry.obligation_id) {
+                true -> attach_inlined_obligations_loop(target, nested_obligations, index + 1u64, count),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `call_inlining.rs::attach_inlined_provenance` (#20016):
+// sets `target`'s originating inlined machine (preserving any already-nested
+// origin for transitive inlining) and carries both `callee_prov.obligations`
+// (attributed to `callee_machine_id`) and `callee_prov.inlined_obligations`.
+public machine prov_attach_inlined(
+    target: @mutable SelectedInstructionProvenance,
+    callee_prov: @SelectedInstructionProvenance,
+    callee_machine_id: u64
+) -> bool {
+    let origin_machine_id: u64 = match callee_prov.has_inlined_machine {
+        true -> callee_prov.inlined_machine_id,
+        false -> callee_machine_id
+    };
+    prov_set_inlined_machine(target, origin_machine_id);
+    let own_count: u64 = callee_prov.obligation_count;
+    let nested_count: u64 = callee_prov.inlined_obligation_count;
+    match own_count <= PROV_MAX_OBLIGATIONS && nested_count <= PROV_MAX_INLINED_OBLIGATIONS {
+        false -> false,
+        true ->
+            match attach_callee_obligations_loop(target, @callee_prov.obligations[..], 0u64, own_count, callee_machine_id) {
+                true -> attach_inlined_obligations_loop(target, @callee_prov.inlined_obligations[..], 0u64, nested_count),
+                false -> false
+            }
     }
 }
 
