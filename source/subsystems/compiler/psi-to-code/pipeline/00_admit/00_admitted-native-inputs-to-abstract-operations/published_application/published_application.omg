@@ -14,6 +14,11 @@ public const EXPORT_OK_DATA: u64 = 0u64;
 public const EXPORT_OK_FUNCTION: u64 = 1u64;
 public const EXPORT_ERR_AMBIGUOUS_BOTH: u64 = 2u64;
 public const EXPORT_ERR_UNRESOLVED: u64 = 3u64;
+public const EXPORT_ERR_NO_EXPORTS: u64 = 4u64;
+public const EXPORT_ERR_MISSING_DECLARATION: u64 = 5u64;
+public const EXPORT_ERR_CAPACITY_EXCEEDED: u64 = 6u64;
+public const EXPORT_ERR_INVALID_RELOCATION_RANGE: u64 = 7u64;
+public const EXPORT_COLLECTION_OK: u64 = 0u64;
 
 public const ENTRY_OK: u64 = 0u64;
 public const ENTRY_ERR_PROGRAM_MISMATCH: u64 = 1u64;
@@ -24,6 +29,14 @@ public const CALLBACK_SKIP: u64 = 0u64;
 public const CALLBACK_ADMIT_INTERRUPT_HELPER: u64 = 1u64;
 public const CALLBACK_ADMIT_BOUNDARY_ENTRY: u64 = 2u64;
 public const CALLBACK_ERR_MISSING_COMPOSITION_ROOT: u64 = 3u64;
+public const CALLBACK_ERR_CAPACITY_EXCEEDED: u64 = 4u64;
+public const CALLBACK_COLLECTION_OK: u64 = 0u64;
+
+public const CALLING_MERGE_OK: u64 = 0u64;
+public const CALLING_MERGE_ERR_CAPACITY_EXCEEDED: u64 = 1u64;
+
+public const PROVENANCE_OK: u64 = 0u64;
+public const PROVENANCE_ERR_CAPACITY_EXCEEDED: u64 = 1u64;
 
 public const COMPONENT_OK: u64 = 0u64;
 public const COMPONENT_ERR_PROVIDER_MISMATCH: u64 = 1u64;
@@ -321,5 +334,1496 @@ public machine classify_artifact_authorization(
                 true -> AUTH_CONTAINED_FOLDED,
                 false -> AUTH_HOST_FOLDED
             }
+    }
+}
+
+public data SharedLibraryExportRequest [copy] {
+    path_hash: u64;
+    lookup_path_hash: u64;
+    leaf_hash: u64;
+    path_is_unqualified: bool;
+    lookup_is_unqualified: bool;
+}
+
+public data DataExportRelocationRange [copy] {
+    data_id: u64;
+    relocation_start: u64;
+    relocation_count: u64;
+}
+
+public data MachineDeclarationBinding [copy] {
+    machine_id: u64;
+    proof_declaration_id: u64;
+}
+
+public data SharedLibraryExportCollection [copy] {
+    status: u64;
+    entry_machine_id: u64;
+    export_machine_count: u64;
+    root_count: u64;
+}
+
+public data OperationSiteKey [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data CallbackApplicationEntry [copy] {
+    registrar_machine: u64;
+    registrar_operation: u64;
+    body_id: u64;
+    entry_admitted: bool;
+    has_boundary: bool;
+}
+
+public data InterruptRegistrationCallbackEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    body_id: u64;
+    entry_admitted: bool;
+    has_boundary: bool;
+}
+
+public data ActiveCallbackCollection [copy] {
+    status: u64;
+    active_count: u64;
+}
+
+public data CallingApplicationEntry [copy] {
+    commitment_lo: u64;
+    commitment_hi: u64;
+    application_identity_hash: u64;
+}
+
+public data InboundCallbackCallingEntry [copy] {
+    entry_admitted: bool;
+    has_boundary: bool;
+    commitment_lo: u64;
+    commitment_hi: u64;
+    application_identity_hash: u64;
+}
+
+public data CommitmentPosition [copy] {
+    commitment_lo: u64;
+    commitment_hi: u64;
+    position: u64;
+}
+
+public data CallingMergeResult [copy] {
+    status: u64;
+    calling_count: u64;
+}
+
+public data ProviderDeclarationEntry [copy] {
+    name_hash: u64;
+    plan_identity_hash: u64;
+    default_schema_hash: u64;
+}
+
+public data DirectBoundaryLeafEntry [copy] {
+    name_hash: u64;
+    plan_identity_hash: u64;
+    satisfied_schema_hash: u64;
+}
+
+public data NamePosition [copy] {
+    name_hash: u64;
+    position: u64;
+}
+
+data MachineDeclarationLookup [copy] {
+    found: bool;
+    proof_declaration_id: u64;
+}
+
+data RegisterMachineResult [copy] {
+    status: u64;
+    export_machine_count: u64;
+    root_count: u64;
+}
+
+data RelocationRangeLookup [copy] {
+    found: bool;
+    relocation_start: u64;
+    relocation_count: u64;
+}
+
+machine find_machine_declaration(
+    bindings: @[MachineDeclarationBinding],
+    binding_count: u64,
+    machine_id: u64,
+    index: u64
+) -> MachineDeclarationLookup
+    requires binding_count <= bindings.length && index <= binding_count
+    terminates by binding_count - index
+{
+    transition index < binding_count {
+        false -> MachineDeclarationLookup { found: false, proof_declaration_id: 0u64 },
+        true -> {
+            let entry: MachineDeclarationBinding = bindings[index];
+            match entry.machine_id == machine_id {
+                true -> MachineDeclarationLookup {
+                        found: true,
+                        proof_declaration_id: entry.proof_declaration_id
+                    },
+                false -> find_machine_declaration(bindings, binding_count, machine_id, index + 1u64)
+            }
+        }
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    count: u64,
+    needle: u64,
+    index: u64
+) -> bool
+    requires count <= items.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> false,
+        true ->
+            match items[index] == needle {
+                true -> true,
+                false -> contains_u64(items, count, needle, index + 1u64)
+            }
+    }
+}
+
+machine find_relocation_range(
+    ranges: @[DataExportRelocationRange],
+    range_count: u64,
+    data_id: u64,
+    index: u64
+) -> RelocationRangeLookup
+    requires range_count <= ranges.length && index <= range_count
+    terminates by range_count - index
+{
+    transition index < range_count {
+        false -> RelocationRangeLookup { found: false, relocation_start: 0u64, relocation_count: 0u64 },
+        true -> {
+            let entry: DataExportRelocationRange = ranges[index];
+            match entry.data_id == data_id {
+                true -> RelocationRangeLookup {
+                        found: true,
+                        relocation_start: entry.relocation_start,
+                        relocation_count: entry.relocation_count
+                    },
+                false -> find_relocation_range(ranges, range_count, data_id, index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 with `register_machine` closure in `prepare_published_application`.
+machine register_shared_library_machine(
+    machine_id: u64,
+    declaration_bindings: @[MachineDeclarationBinding],
+    binding_count: u64,
+    out_export_machines: @mutable [u64],
+    export_machine_count: u64,
+    out_roots: @mutable [u64],
+    root_count: u64
+) -> RegisterMachineResult
+    requires binding_count <= declaration_bindings.length && export_machine_count <= out_export_machines.length && root_count <= out_roots.length
+{
+    let already_present: bool = contains_u64(out_export_machines, export_machine_count, machine_id, 0u64);
+    let next_export_machines: u64 = match already_present {
+        true -> export_machine_count,
+        false ->
+            match export_machine_count < out_export_machines.length {
+                true -> {
+                    out_export_machines[export_machine_count] = machine_id;
+                    export_machine_count + 1u64
+                },
+                false -> out_export_machines.length +| 1u64
+            }
+    };
+    match !already_present && export_machine_count == out_export_machines.length {
+        true -> RegisterMachineResult {
+                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                export_machine_count: export_machine_count,
+                root_count: root_count
+            },
+        false -> {
+            let decl: MachineDeclarationLookup = find_machine_declaration(declaration_bindings, binding_count, machine_id, 0u64);
+            match !decl.found {
+                true -> RegisterMachineResult {
+                        status: EXPORT_ERR_MISSING_DECLARATION,
+                        export_machine_count: next_export_machines,
+                        root_count: root_count
+                    },
+                false ->
+                    match root_count < out_roots.length {
+                        false ->
+                            RegisterMachineResult {
+                                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                export_machine_count: next_export_machines,
+                                root_count: root_count
+                            },
+                        true -> {
+                            out_roots[root_count] = decl.proof_declaration_id;
+                            RegisterMachineResult {
+                                status: EXPORT_COLLECTION_OK,
+                                export_machine_count: next_export_machines,
+                                root_count: root_count + 1u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine sort_u64_slice(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> sort_step(values, count, 1u64)
+    }
+
+    machine insert_down(
+        values: @mutable [u64],
+        cursor: u64,
+        key: u64
+    )
+        requires cursor < values.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            false -> {
+                values[0u64] = key;
+            },
+            true -> {
+                let prev: u64 = values[cursor - 1u64];
+                match prev > key {
+                    true -> {
+                        values[cursor] = prev;
+                        insert_down(values, cursor - 1u64, key)
+                    },
+                    false -> {
+                        values[cursor] = key;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_step(
+        values: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires count <= values.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let key: u64 = values[index];
+                insert_down(values, index, key);
+                sort_step(values, count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine dedup_sorted_u64_slice(
+    values: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> dedup_loop(values, count, 1u64, 1u64)
+    }
+
+    machine dedup_loop(
+        values: @mutable [u64],
+        count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires count <= values.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
+        terminates by count - read_index
+    {
+        transition read_index < count {
+            false -> write_index,
+            true -> {
+                let current: u64 = values[read_index];
+                let prev: u64 = values[write_index - 1u64];
+                match current == prev {
+                    true -> dedup_loop(values, count, read_index + 1u64, write_index),
+                    false -> {
+                        values[write_index] = current;
+                        dedup_loop(values, count, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with the full foreign shared-library export resolution, relocation registration,
+// data-only anchor fallback, and sorted/deduped root collection in
+// `prepare_published_application` (`published_application.rs:51-208`).
+public machine collect_shared_library_exports(
+    target_hash: u64,
+    export_requests: @[SharedLibraryExportRequest],
+    export_count: u64,
+    data_rows: @[ExportedDataCandidate],
+    data_count: u64,
+    data_relocation_ranges: @[DataExportRelocationRange],
+    relocation_range_count: u64,
+    relocation_target_machines: @[u64],
+    relocation_target_count: u64,
+    machines: @[MachineExportCandidate],
+    machine_count: u64,
+    declaration_bindings: @[MachineDeclarationBinding],
+    binding_count: u64,
+    out_resolutions: @mutable [ExportResolution],
+    out_export_machines: @mutable [u64],
+    out_roots: @mutable [u64]
+) -> SharedLibraryExportCollection
+    requires export_count <= export_requests.length
+        && data_count <= data_rows.length
+        && relocation_range_count <= data_relocation_ranges.length
+        && relocation_target_count <= relocation_target_machines.length
+        && machine_count <= machines.length
+        && binding_count <= declaration_bindings.length
+{
+    match export_count > out_resolutions.length {
+        true -> SharedLibraryExportCollection {
+                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                entry_machine_id: 0u64,
+                export_machine_count: 0u64,
+                root_count: 0u64
+            },
+        false -> {
+            let collected: RegisterMachineResult = process_exports(
+                target_hash,
+                export_requests,
+                export_count,
+                0u64,
+                data_rows,
+                data_count,
+                data_relocation_ranges,
+                relocation_range_count,
+                relocation_target_machines,
+                relocation_target_count,
+                machines,
+                machine_count,
+                declaration_bindings,
+                binding_count,
+                out_resolutions,
+                out_export_machines,
+                0u64,
+                out_roots,
+                0u64
+            );
+            match collected.status != EXPORT_COLLECTION_OK {
+                true -> SharedLibraryExportCollection {
+                        status: collected.status,
+                        entry_machine_id: 0u64,
+                        export_machine_count: 0u64,
+                        root_count: 0u64
+                    },
+                false -> {
+                    let after_anchor: RegisterMachineResult = match collected.export_machine_count == 0u64 && export_count > 0u64 {
+                        true -> {
+                            let anchor: AnchorSelection = select_data_only_library_anchor(machines, machine_count);
+                            match anchor.found {
+                                true ->
+                                    match collected.export_machine_count <= out_export_machines.length && collected.root_count <= out_roots.length {
+                                        true ->
+                                            register_shared_library_machine(
+                                                anchor.machine_id,
+                                                declaration_bindings,
+                                                binding_count,
+                                                out_export_machines,
+                                                collected.export_machine_count,
+                                                out_roots,
+                                                collected.root_count
+                                            ),
+                                        false -> RegisterMachineResult {
+                                                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                                export_machine_count: 0u64,
+                                                root_count: 0u64
+                                            }
+                                    },
+                                false -> collected
+                            }
+                        },
+                        false -> collected
+                    };
+                    match after_anchor.status != EXPORT_COLLECTION_OK {
+                        true ->
+                            SharedLibraryExportCollection {
+                                status: after_anchor.status,
+                                entry_machine_id: 0u64,
+                                export_machine_count: 0u64,
+                                root_count: 0u64
+                            },
+                        false ->
+                            match after_anchor.export_machine_count == 0u64 {
+                                true ->
+                                    SharedLibraryExportCollection {
+                                        status: EXPORT_ERR_NO_EXPORTS,
+                                        entry_machine_id: 0u64,
+                                        export_machine_count: 0u64,
+                                        root_count: 0u64
+                                    },
+                                false ->
+                                    match after_anchor.export_machine_count <= out_export_machines.length && after_anchor.root_count <= out_roots.length {
+                                        false ->
+                                            SharedLibraryExportCollection {
+                                                status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                                entry_machine_id: 0u64,
+                                                export_machine_count: 0u64,
+                                                root_count: 0u64
+                                            },
+                                        true -> {
+                                            sort_u64_slice(out_roots, after_anchor.root_count);
+                                            let deduped_roots: u64 = dedup_sorted_u64_slice(out_roots, after_anchor.root_count);
+                                            SharedLibraryExportCollection {
+                                                status: EXPORT_COLLECTION_OK,
+                                                entry_machine_id: out_export_machines[0u64],
+                                                export_machine_count: after_anchor.export_machine_count,
+                                                root_count: deduped_roots
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine register_data_relocations(
+        relocation_target_machines: @[u64],
+        relocation_end: u64,
+        cursor: u64,
+        declaration_bindings: @[MachineDeclarationBinding],
+        binding_count: u64,
+        out_export_machines: @mutable [u64],
+        export_machine_count: u64,
+        out_roots: @mutable [u64],
+        root_count: u64
+    ) -> RegisterMachineResult
+        requires relocation_end <= relocation_target_machines.length
+            && cursor <= relocation_end
+            && binding_count <= declaration_bindings.length
+            && export_machine_count <= out_export_machines.length
+            && root_count <= out_roots.length
+        terminates by relocation_end - cursor
+    {
+        transition cursor < relocation_end {
+            false -> RegisterMachineResult {
+                    status: EXPORT_COLLECTION_OK,
+                    export_machine_count: export_machine_count,
+                    root_count: root_count
+                },
+            true -> {
+                let target_machine: u64 = relocation_target_machines[cursor];
+                let step: RegisterMachineResult = register_shared_library_machine(
+                    target_machine,
+                    declaration_bindings,
+                    binding_count,
+                    out_export_machines,
+                    export_machine_count,
+                    out_roots,
+                    root_count
+                );
+                match step.status != EXPORT_COLLECTION_OK {
+                    true -> step,
+                    false ->
+                        match step.export_machine_count <= out_export_machines.length && step.root_count <= out_roots.length {
+                            true ->
+                                register_data_relocations(
+                                    relocation_target_machines,
+                                    relocation_end,
+                                    cursor + 1u64,
+                                    declaration_bindings,
+                                    binding_count,
+                                    out_export_machines,
+                                    step.export_machine_count,
+                                    out_roots,
+                                    step.root_count
+                                ),
+                            false -> RegisterMachineResult {
+                                    status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                    export_machine_count: 0u64,
+                                    root_count: 0u64
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine process_exports(
+        target_hash: u64,
+        export_requests: @[SharedLibraryExportRequest],
+        export_count: u64,
+        index: u64,
+        data_rows: @[ExportedDataCandidate],
+        data_count: u64,
+        data_relocation_ranges: @[DataExportRelocationRange],
+        relocation_range_count: u64,
+        relocation_target_machines: @[u64],
+        relocation_target_count: u64,
+        machines: @[MachineExportCandidate],
+        machine_count: u64,
+        declaration_bindings: @[MachineDeclarationBinding],
+        binding_count: u64,
+        out_resolutions: @mutable [ExportResolution],
+        out_export_machines: @mutable [u64],
+        export_machine_count: u64,
+        out_roots: @mutable [u64],
+        root_count: u64
+    ) -> RegisterMachineResult
+        requires export_count <= export_requests.length
+            && export_count <= out_resolutions.length
+            && index <= export_count
+            && data_count <= data_rows.length
+            && relocation_range_count <= data_relocation_ranges.length
+            && relocation_target_count <= relocation_target_machines.length
+            && machine_count <= machines.length
+            && binding_count <= declaration_bindings.length
+            && export_machine_count <= out_export_machines.length
+            && root_count <= out_roots.length
+        terminates by export_count - index
+    {
+        transition index < export_count {
+            false -> RegisterMachineResult {
+                    status: EXPORT_COLLECTION_OK,
+                    export_machine_count: export_machine_count,
+                    root_count: root_count
+                },
+            true -> {
+                let req: SharedLibraryExportRequest = export_requests[index];
+                let resolved: ExportResolution = resolve_shared_library_export(
+                    target_hash,
+                    req.path_hash,
+                    req.lookup_path_hash,
+                    req.leaf_hash,
+                    req.path_is_unqualified,
+                    req.lookup_is_unqualified,
+                    data_rows,
+                    data_count,
+                    machines,
+                    machine_count
+                );
+                out_resolutions[index] = resolved;
+                match resolved.status == EXPORT_OK_DATA {
+                    true -> {
+                        let range: RelocationRangeLookup = find_relocation_range(data_relocation_ranges, relocation_range_count, resolved.resolved_id, 0u64);
+                        let step: RegisterMachineResult = match !range.found {
+                            true -> RegisterMachineResult {
+                                    status: EXPORT_COLLECTION_OK,
+                                    export_machine_count: export_machine_count,
+                                    root_count: root_count
+                                },
+                            false ->
+                                match range.relocation_start <= relocation_target_count && range.relocation_count <= relocation_target_count - range.relocation_start {
+                                    false -> RegisterMachineResult {
+                                            status: EXPORT_ERR_INVALID_RELOCATION_RANGE,
+                                            export_machine_count: 0u64,
+                                            root_count: 0u64
+                                        },
+                                    true ->
+                                        register_data_relocations(
+                                            relocation_target_machines,
+                                            range.relocation_start + range.relocation_count,
+                                            range.relocation_start,
+                                            declaration_bindings,
+                                            binding_count,
+                                            out_export_machines,
+                                            export_machine_count,
+                                            out_roots,
+                                            root_count
+                                        )
+                                }
+                        };
+                        match step.status != EXPORT_COLLECTION_OK {
+                            true -> step,
+                            false ->
+                                match step.export_machine_count <= out_export_machines.length && step.root_count <= out_roots.length {
+                                    true ->
+                                        process_exports(
+                                            target_hash,
+                                            export_requests,
+                                            export_count,
+                                            index + 1u64,
+                                            data_rows,
+                                            data_count,
+                                            data_relocation_ranges,
+                                            relocation_range_count,
+                                            relocation_target_machines,
+                                            relocation_target_count,
+                                            machines,
+                                            machine_count,
+                                            declaration_bindings,
+                                            binding_count,
+                                            out_resolutions,
+                                            out_export_machines,
+                                            step.export_machine_count,
+                                            out_roots,
+                                            step.root_count
+                                        ),
+                                    false -> RegisterMachineResult {
+                                            status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                            export_machine_count: 0u64,
+                                            root_count: 0u64
+                                        }
+                                }
+                        }
+                    },
+                    false ->
+                        match resolved.status == EXPORT_OK_FUNCTION {
+                            true -> {
+                                let step: RegisterMachineResult = register_shared_library_machine(
+                                    resolved.resolved_id,
+                                    declaration_bindings,
+                                    binding_count,
+                                    out_export_machines,
+                                    export_machine_count,
+                                    out_roots,
+                                    root_count
+                                );
+                                match step.status != EXPORT_COLLECTION_OK {
+                                    true -> step,
+                                    false ->
+                                        match step.export_machine_count <= out_export_machines.length && step.root_count <= out_roots.length {
+                                            true ->
+                                                process_exports(
+                                                    target_hash,
+                                                    export_requests,
+                                                    export_count,
+                                                    index + 1u64,
+                                                    data_rows,
+                                                    data_count,
+                                                    data_relocation_ranges,
+                                                    relocation_range_count,
+                                                    relocation_target_machines,
+                                                    relocation_target_count,
+                                                    machines,
+                                                    machine_count,
+                                                    declaration_bindings,
+                                                    binding_count,
+                                                    out_resolutions,
+                                                    out_export_machines,
+                                                    step.export_machine_count,
+                                                    out_roots,
+                                                    step.root_count
+                                                ),
+                                            false ->
+                                                RegisterMachineResult {
+                                                    status: EXPORT_ERR_CAPACITY_EXCEEDED,
+                                                    export_machine_count: 0u64,
+                                                    root_count: 0u64
+                                                }
+                                        }
+                                }
+                            },
+                            false -> RegisterMachineResult {
+                                    status: resolved.status,
+                                    export_machine_count: 0u64,
+                                    root_count: 0u64
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine operation_site_less(
+    lhs_machine: u64,
+    lhs_operation: u64,
+    rhs_machine: u64,
+    rhs_operation: u64
+) -> bool {
+    lhs_machine < rhs_machine || (lhs_machine == rhs_machine && lhs_operation < rhs_operation)
+}
+
+// Binary search over strictly/weakly sorted `(machine_id, operation_id)` keys.
+public machine operation_site_present_sorted(
+    sites: @[OperationSiteKey],
+    count: u64,
+    machine_id: u64,
+    operation_id: u64
+) -> bool
+    requires count <= sites.length
+{
+    let idx: u64 = lower_bound(sites, count, machine_id, operation_id, 0u64, count, count);
+    match idx < count {
+        false -> false,
+        true -> {
+            let found: OperationSiteKey = sites[idx];
+            found.machine_id == machine_id && found.operation_id == operation_id
+        }
+    }
+
+    machine lower_bound(
+        sites: @[OperationSiteKey],
+        count: u64,
+        machine_id: u64,
+        operation_id: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires count <= sites.length && lo <= hi && hi <= count
+        ensures result <= count
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let entry: OperationSiteKey = sites[mid];
+                match operation_site_less(entry.machine_id, entry.operation_id, machine_id, operation_id) {
+                    true -> lower_bound(sites, count, machine_id, operation_id, mid + 1u64, hi, remaining - 1u64),
+                    false -> lower_bound(sites, count, machine_id, operation_id, lo, mid, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with active callback and installed-interrupt root collection in
+// `prepare_published_application` (`published_application.rs:250-356`).
+public machine collect_active_callback_roots(
+    reached_operations: @[OperationSiteKey],
+    reached_count: u64,
+    installed_interrupt_sites: @[OperationSiteKey],
+    interrupt_site_count: u64,
+    callback_applications: @[CallbackApplicationEntry],
+    callback_count: u64,
+    interrupt_callbacks: @[InterruptRegistrationCallbackEntry],
+    interrupt_callback_count: u64,
+    out_active_bodies: @mutable [u64]
+) -> ActiveCallbackCollection
+    requires reached_count <= reached_operations.length
+        && interrupt_site_count <= installed_interrupt_sites.length
+        && callback_count <= callback_applications.length
+        && interrupt_callback_count <= interrupt_callbacks.length
+{
+    let after_callbacks: ActiveCallbackCollection = scan_callbacks(
+        reached_operations,
+        reached_count,
+        installed_interrupt_sites,
+        interrupt_site_count,
+        callback_applications,
+        callback_count,
+        0u64,
+        out_active_bodies,
+        0u64
+    );
+    match after_callbacks.status != CALLBACK_COLLECTION_OK {
+        true -> after_callbacks,
+        false ->
+            match after_callbacks.active_count <= out_active_bodies.length {
+                true ->
+                    scan_interrupt_callbacks(
+                        reached_operations,
+                        reached_count,
+                        interrupt_callbacks,
+                        interrupt_callback_count,
+                        0u64,
+                        out_active_bodies,
+                        after_callbacks.active_count
+                    ),
+                false -> ActiveCallbackCollection { status: CALLBACK_ERR_CAPACITY_EXCEEDED, active_count: 0u64 }
+            }
+    }
+
+    machine scan_callbacks(
+        reached_operations: @[OperationSiteKey],
+        reached_count: u64,
+        installed_interrupt_sites: @[OperationSiteKey],
+        interrupt_site_count: u64,
+        callbacks: @[CallbackApplicationEntry],
+        callback_count: u64,
+        index: u64,
+        out_active_bodies: @mutable [u64],
+        active_count: u64
+    ) -> ActiveCallbackCollection
+        requires reached_count <= reached_operations.length
+            && interrupt_site_count <= installed_interrupt_sites.length
+            && callback_count <= callbacks.length
+            && index <= callback_count
+            && active_count <= out_active_bodies.length
+        terminates by callback_count - index
+    {
+        transition index < callback_count {
+            false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
+            true -> {
+                let cb: CallbackApplicationEntry = callbacks[index];
+                let reached: bool = operation_site_present_sorted(reached_operations, reached_count, cb.registrar_machine, cb.registrar_operation);
+                let is_interrupt: bool = operation_site_present_sorted(
+                    installed_interrupt_sites,
+                    interrupt_site_count,
+                    cb.registrar_machine,
+                    cb.registrar_operation
+                );
+                let action: u64 = classify_callback_activation(CallbackActivationInput {
+                    operation_reached: reached,
+                    is_installed_interrupt_registrar: is_interrupt,
+                    entry_admitted: cb.entry_admitted,
+                    has_boundary: cb.has_boundary
+                });
+                match action == CALLBACK_SKIP {
+                    true ->
+                        scan_callbacks(
+                            reached_operations,
+                            reached_count,
+                            installed_interrupt_sites,
+                            interrupt_site_count,
+                            callbacks,
+                            callback_count,
+                            index + 1u64,
+                            out_active_bodies,
+                            active_count
+                        ),
+                    false ->
+                        match action == CALLBACK_ERR_MISSING_COMPOSITION_ROOT {
+                            true -> ActiveCallbackCollection {
+                                    status: CALLBACK_ERR_MISSING_COMPOSITION_ROOT,
+                                    active_count: 0u64
+                                },
+                            false ->
+                                match active_count < out_active_bodies.length {
+                                    false -> ActiveCallbackCollection { status: CALLBACK_ERR_CAPACITY_EXCEEDED, active_count: 0u64 },
+                                    true -> {
+                                        out_active_bodies[active_count] = cb.body_id;
+                                        scan_callbacks(
+                                            reached_operations,
+                                            reached_count,
+                                            installed_interrupt_sites,
+                                            interrupt_site_count,
+                                            callbacks,
+                                            callback_count,
+                                            index + 1u64,
+                                            out_active_bodies,
+                                            active_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_interrupt_callbacks(
+        reached_operations: @[OperationSiteKey],
+        reached_count: u64,
+        interrupt_callbacks: @[InterruptRegistrationCallbackEntry],
+        interrupt_callback_count: u64,
+        index: u64,
+        out_active_bodies: @mutable [u64],
+        active_count: u64
+    ) -> ActiveCallbackCollection
+        requires reached_count <= reached_operations.length
+            && interrupt_callback_count <= interrupt_callbacks.length
+            && index <= interrupt_callback_count
+            && active_count <= out_active_bodies.length
+        terminates by interrupt_callback_count - index
+    {
+        transition index < interrupt_callback_count {
+            false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
+            true -> {
+                let entry: InterruptRegistrationCallbackEntry = interrupt_callbacks[index];
+                let reached: bool = operation_site_present_sorted(reached_operations, reached_count, entry.machine_id, entry.operation_id);
+                match !reached {
+                    true ->
+                        scan_interrupt_callbacks(
+                            reached_operations,
+                            reached_count,
+                            interrupt_callbacks,
+                            interrupt_callback_count,
+                            index + 1u64,
+                            out_active_bodies,
+                            active_count
+                        ),
+                    false ->
+                        match !entry.entry_admitted || !entry.has_boundary {
+                            true -> ActiveCallbackCollection {
+                                    status: CALLBACK_ERR_MISSING_COMPOSITION_ROOT,
+                                    active_count: 0u64
+                                },
+                            false ->
+                                match active_count < out_active_bodies.length {
+                                    false -> ActiveCallbackCollection { status: CALLBACK_ERR_CAPACITY_EXCEEDED, active_count: 0u64 },
+                                    true -> {
+                                        out_active_bodies[active_count] = entry.body_id;
+                                        scan_interrupt_callbacks(
+                                            reached_operations,
+                                            reached_count,
+                                            interrupt_callbacks,
+                                            interrupt_callback_count,
+                                            index + 1u64,
+                                            out_active_bodies,
+                                            active_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine commitment_less(
+    lhs_lo: u64,
+    lhs_hi: u64,
+    rhs_lo: u64,
+    rhs_hi: u64
+) -> bool {
+    lhs_hi < rhs_hi || (lhs_hi == rhs_hi && lhs_lo < rhs_lo)
+}
+
+// 1:1 with commitment-indexed inbound callback calling application deduplication in
+// `project_root` (`published_application.rs:548-606`).
+public machine merge_inbound_calling_applications(
+    initial_calling: @[CallingApplicationEntry],
+    initial_count: u64,
+    inbound_callbacks: @[InboundCallbackCallingEntry],
+    inbound_count: u64,
+    out_calling: @mutable [CallingApplicationEntry],
+    scratch_positions: @mutable [CommitmentPosition]
+) -> CallingMergeResult
+    requires initial_count <= initial_calling.length && inbound_count <= inbound_callbacks.length
+{
+    match initial_count > out_calling.length || initial_count > scratch_positions.length {
+        true -> CallingMergeResult {
+                status: CALLING_MERGE_ERR_CAPACITY_EXCEEDED,
+                calling_count: 0u64
+            },
+        false -> {
+            copy_initial(initial_calling, initial_count, 0u64, out_calling);
+            merge_callbacks(inbound_callbacks, inbound_count, 0u64, out_calling, initial_count, scratch_positions, false)
+        }
+    }
+
+    machine copy_initial(
+        src: @[CallingApplicationEntry],
+        count: u64,
+        index: u64,
+        dst: @mutable [CallingApplicationEntry]
+    )
+        requires count <= src.length && count <= dst.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                dst[index] = src[index];
+                copy_initial(src, count, index + 1u64, dst)
+            }
+        }
+    }
+
+    machine init_positions(
+        calling: @[CallingApplicationEntry],
+        count: u64,
+        index: u64,
+        positions: @mutable [CommitmentPosition]
+    )
+        requires count <= calling.length && count <= positions.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let entry: CallingApplicationEntry = calling[index];
+                positions[index] = CommitmentPosition {
+                    commitment_lo: entry.commitment_lo,
+                    commitment_hi: entry.commitment_hi,
+                    position: index
+                };
+                init_positions(calling, count, index + 1u64, positions)
+            }
+        }
+    }
+
+    machine positions_are_sorted(
+        positions: @[CommitmentPosition],
+        count: u64
+    ) -> bool
+        requires count <= positions.length
+    {
+        match count <= 1u64 {
+            true -> true,
+            false -> scan(positions, count, 1u64)
+        }
+
+        machine scan(
+            positions: @[CommitmentPosition],
+            count: u64,
+            index: u64
+        ) -> bool
+            requires count <= positions.length && index >= 1u64 && index <= count
+            terminates by count - index
+        {
+            transition index < count {
+                false -> true,
+                true -> {
+                    let prev: CommitmentPosition = positions[index - 1u64];
+                    let curr: CommitmentPosition = positions[index];
+                    match commitment_less(curr.commitment_lo, curr.commitment_hi, prev.commitment_lo, prev.commitment_hi) {
+                        true -> false,
+                        false -> scan(positions, count, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_positions(
+        positions: @mutable [CommitmentPosition],
+        count: u64
+    )
+        requires count <= positions.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> sort_step(positions, count, 1u64)
+        }
+
+        machine insert_down(
+            positions: @mutable [CommitmentPosition],
+            cursor: u64,
+            key: CommitmentPosition
+        )
+            requires cursor < positions.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    positions[0u64] = key;
+                },
+                true -> {
+                    let prev: CommitmentPosition = positions[cursor - 1u64];
+                    match commitment_less(key.commitment_lo, key.commitment_hi, prev.commitment_lo, prev.commitment_hi) {
+                        true -> {
+                            positions[cursor] = prev;
+                            insert_down(positions, cursor - 1u64, key)
+                        },
+                        false -> {
+                            positions[cursor] = key;
+                        }
+                    }
+                }
+            }
+        }
+
+        machine sort_step(
+            positions: @mutable [CommitmentPosition],
+            count: u64,
+            index: u64
+        )
+            requires count <= positions.length && index <= count
+            terminates by count - index
+        {
+            transition index < count {
+                false -> {},
+                true -> {
+                    let key: CommitmentPosition = positions[index];
+                    insert_down(positions, index, key);
+                    sort_step(positions, count, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine commitment_lower_bound(
+        positions: @[CommitmentPosition],
+        count: u64,
+        commitment_lo: u64,
+        commitment_hi: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires count <= positions.length && lo <= hi && hi <= count
+        ensures result <= count
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let entry: CommitmentPosition = positions[mid];
+                match commitment_less(entry.commitment_lo, entry.commitment_hi, commitment_lo, commitment_hi) {
+                    true -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, mid + 1u64, hi, remaining - 1u64),
+                    false -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, lo, mid, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine bucket_contains_identity(
+        positions: @[CommitmentPosition],
+        count: u64,
+        calling: @[CallingApplicationEntry],
+        calling_count: u64,
+        commitment_lo: u64,
+        commitment_hi: u64,
+        application_identity_hash: u64,
+        cursor: u64
+    ) -> bool
+        requires count <= positions.length && calling_count <= calling.length && cursor <= count
+        terminates by count - cursor
+    {
+        transition cursor < count {
+            false -> false,
+            true -> {
+                let entry: CommitmentPosition = positions[cursor];
+                match entry.commitment_lo == commitment_lo && entry.commitment_hi == commitment_hi {
+                    false -> false,
+                    true ->
+                        match entry.position < calling_count && calling[entry.position].application_identity_hash == application_identity_hash {
+                            true -> true,
+                            false ->
+                                bucket_contains_identity(
+                                    positions,
+                                    count,
+                                    calling,
+                                    calling_count,
+                                    commitment_lo,
+                                    commitment_hi,
+                                    application_identity_hash,
+                                    cursor + 1u64
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_positions_right(
+        positions: @mutable [CommitmentPosition],
+        insert_at: u64,
+        cursor: u64
+    )
+        requires insert_at <= cursor && cursor < positions.length
+        terminates by cursor - insert_at
+    {
+        transition cursor > insert_at {
+            false -> {},
+            true -> {
+                positions[cursor] = positions[cursor - 1u64];
+                shift_positions_right(positions, insert_at, cursor - 1u64)
+            }
+        }
+    }
+
+    machine merge_callbacks(
+        callbacks: @[InboundCallbackCallingEntry],
+        inbound_count: u64,
+        index: u64,
+        out_calling: @mutable [CallingApplicationEntry],
+        calling_count: u64,
+        positions: @mutable [CommitmentPosition],
+        positions_ready: bool
+    ) -> CallingMergeResult
+        requires inbound_count <= callbacks.length && index <= inbound_count && calling_count <= out_calling.length && calling_count <= positions.length
+        terminates by inbound_count - index
+    {
+        transition index < inbound_count {
+            false -> CallingMergeResult { status: CALLING_MERGE_OK, calling_count: calling_count },
+            true -> {
+                let cb: InboundCallbackCallingEntry = callbacks[index];
+                match cb.entry_admitted && cb.has_boundary {
+                    false -> merge_callbacks(callbacks, inbound_count, index + 1u64, out_calling, calling_count, positions, positions_ready),
+                    true -> {
+                        match !positions_ready {
+                            true -> {
+                                init_positions(out_calling, calling_count, 0u64, positions);
+                                match !positions_are_sorted(positions, calling_count) {
+                                    true -> {
+                                        sort_positions(positions, calling_count);
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        let first: u64 = commitment_lower_bound(
+                            positions,
+                            calling_count,
+                            cb.commitment_lo,
+                            cb.commitment_hi,
+                            0u64,
+                            calling_count,
+                            calling_count
+                        );
+                        let exists: bool = match first < calling_count {
+                            false -> false,
+                            true ->
+                                bucket_contains_identity(
+                                    positions,
+                                    calling_count,
+                                    out_calling,
+                                    calling_count,
+                                    cb.commitment_lo,
+                                    cb.commitment_hi,
+                                    cb.application_identity_hash,
+                                    first
+                                )
+                        };
+                        match exists {
+                            true -> merge_callbacks(callbacks, inbound_count, index + 1u64, out_calling, calling_count, positions, true),
+                            false ->
+                                match calling_count < out_calling.length && calling_count < positions.length {
+                                    false -> CallingMergeResult {
+                                            status: CALLING_MERGE_ERR_CAPACITY_EXCEEDED,
+                                            calling_count: 0u64
+                                        },
+                                    true -> {
+                                        out_calling[calling_count] = CallingApplicationEntry {
+                                            commitment_lo: cb.commitment_lo,
+                                            commitment_hi: cb.commitment_hi,
+                                            application_identity_hash: cb.application_identity_hash
+                                        };
+                                        shift_positions_right(positions, first, calling_count);
+                                        positions[first] = CommitmentPosition {
+                                            commitment_lo: cb.commitment_lo,
+                                            commitment_hi: cb.commitment_hi,
+                                            position: calling_count
+                                        };
+                                        merge_callbacks(callbacks, inbound_count, index + 1u64, out_calling, calling_count + 1u64, positions, true)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `direct_leaf_order` provenance schema lookup in
+// `project_root` (`published_application.rs:611-638`).
+public machine resolve_provider_provenance_schemas(
+    declarations: @[ProviderDeclarationEntry],
+    declaration_count: u64,
+    direct_leaves: @[DirectBoundaryLeafEntry],
+    leaf_count: u64,
+    scratch_leaf_order: @mutable [NamePosition],
+    out_schema_hashes: @mutable [u64]
+) -> u64
+    requires declaration_count <= declarations.length && leaf_count <= direct_leaves.length
+{
+    match declaration_count > out_schema_hashes.length || leaf_count > scratch_leaf_order.length {
+        true -> PROVENANCE_ERR_CAPACITY_EXCEEDED,
+        false -> {
+            init_leaf_order(direct_leaves, leaf_count, 0u64, scratch_leaf_order);
+            match !leaf_order_is_sorted(scratch_leaf_order, leaf_count) {
+                true -> {
+                    sort_leaf_order(scratch_leaf_order, leaf_count);
+                },
+                false -> {}
+            };
+            resolve_loop(declarations, declaration_count, 0u64, direct_leaves, leaf_count, scratch_leaf_order, out_schema_hashes);
+            PROVENANCE_OK
+        }
+    }
+
+    machine init_leaf_order(
+        leaves: @[DirectBoundaryLeafEntry],
+        count: u64,
+        index: u64,
+        order: @mutable [NamePosition]
+    )
+        requires count <= leaves.length && count <= order.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                order[index] = NamePosition { name_hash: leaves[index].name_hash, position: index };
+                init_leaf_order(leaves, count, index + 1u64, order)
+            }
+        }
+    }
+
+    machine leaf_order_is_sorted(
+        order: @[NamePosition],
+        count: u64
+    ) -> bool
+        requires count <= order.length
+    {
+        match count <= 1u64 {
+            true -> true,
+            false -> scan(order, count, 1u64)
+        }
+
+        machine scan(
+            order: @[NamePosition],
+            count: u64,
+            index: u64
+        ) -> bool
+            requires count <= order.length && index >= 1u64 && index <= count
+            terminates by count - index
+        {
+            transition index < count {
+                false -> true,
+                true ->
+                    match order[index].name_hash < order[index - 1u64].name_hash {
+                        true -> false,
+                        false -> scan(order, count, index + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine sort_leaf_order(
+        order: @mutable [NamePosition],
+        count: u64
+    )
+        requires count <= order.length
+    {
+        match count <= 1u64 {
+            true -> {},
+            false -> sort_step(order, count, 1u64)
+        }
+
+        machine insert_down(
+            order: @mutable [NamePosition],
+            cursor: u64,
+            key: NamePosition
+        )
+            requires cursor < order.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                false -> {
+                    order[0u64] = key;
+                },
+                true -> {
+                    let prev: NamePosition = order[cursor - 1u64];
+                    match key.name_hash < prev.name_hash {
+                        true -> {
+                            order[cursor] = prev;
+                            insert_down(order, cursor - 1u64, key)
+                        },
+                        false -> {
+                            order[cursor] = key;
+                        }
+                    }
+                }
+            }
+        }
+
+        machine sort_step(
+            order: @mutable [NamePosition],
+            count: u64,
+            index: u64
+        )
+            requires count <= order.length && index <= count
+            terminates by count - index
+        {
+            transition index < count {
+                false -> {},
+                true -> {
+                    let key: NamePosition = order[index];
+                    insert_down(order, index, key);
+                    sort_step(order, count, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine name_lower_bound(
+        order: @[NamePosition],
+        count: u64,
+        name_hash: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires count <= order.length && lo <= hi && hi <= count
+        ensures result <= count
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> lo,
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                match order[mid].name_hash < name_hash {
+                    true -> name_lower_bound(order, count, name_hash, mid + 1u64, hi, remaining - 1u64),
+                    false -> name_lower_bound(order, count, name_hash, lo, mid, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_matching_leaf_schema(
+        order: @[NamePosition],
+        count: u64,
+        leaves: @[DirectBoundaryLeafEntry],
+        leaf_count: u64,
+        decl: ProviderDeclarationEntry,
+        cursor: u64
+    ) -> u64
+        requires count <= order.length && leaf_count <= leaves.length && cursor <= count
+        terminates by count - cursor
+    {
+        transition cursor < count {
+            false -> decl.default_schema_hash,
+            true -> {
+                let entry: NamePosition = order[cursor];
+                match entry.name_hash == decl.name_hash {
+                    false -> decl.default_schema_hash,
+                    true ->
+                        match entry.position < leaf_count && leaves[entry.position].plan_identity_hash == decl.plan_identity_hash {
+                            true -> leaves[entry.position].satisfied_schema_hash,
+                            false -> find_matching_leaf_schema(order, count, leaves, leaf_count, decl, cursor + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine resolve_loop(
+        declarations: @[ProviderDeclarationEntry],
+        declaration_count: u64,
+        index: u64,
+        leaves: @[DirectBoundaryLeafEntry],
+        leaf_count: u64,
+        order: @[NamePosition],
+        out_schema_hashes: @mutable [u64]
+    )
+        requires declaration_count <= declarations.length
+            && declaration_count <= out_schema_hashes.length
+            && index <= declaration_count
+            && leaf_count <= leaves.length
+            && leaf_count <= order.length
+        terminates by declaration_count - index
+    {
+        transition index < declaration_count {
+            false -> {},
+            true -> {
+                let decl: ProviderDeclarationEntry = declarations[index];
+                let first: u64 = name_lower_bound(order, leaf_count, decl.name_hash, 0u64, leaf_count, leaf_count);
+                out_schema_hashes[index] = match first < leaf_count {
+                    false -> decl.default_schema_hash,
+                    true -> find_matching_leaf_schema(order, leaf_count, leaves, leaf_count, decl, first)
+                };
+                resolve_loop(declarations, declaration_count, index + 1u64, leaves, leaf_count, order, out_schema_hashes)
+            }
+        }
     }
 }
