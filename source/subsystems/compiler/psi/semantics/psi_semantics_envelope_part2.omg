@@ -101,6 +101,9 @@ use {theorems}/theorems.omg as sem_p2_099;
 use {type_graph}/type_graph.omg as sem_p2_100;
 use {value_identity}/csr_acyclic.omg as sem_p2_101;
 use {zeroed_structural}/zeroed_structural.omg as sem_p2_102;
+use {control_graph}/control_graph.omg as sem_p2_103;
+use {psi_semantics_module_analyses}/module_analyses.omg as sem_p2_104;
+use {sync_model}/sync_model.omg as sem_p2_105;
 
 public const SEM_P2_OK: u64 = 0u64;
 
@@ -136,8 +139,12 @@ public machine validate_psi_semantics_part2(
             _ = touch_u8(|sem_p2_000|::THEORY_NONE);
             _ = touch_u8(|sem_p2_001|::B_ACCESS_NONE);
             _ = touch_u64(|sem_p2_002|::TRAVERSAL_INLINE_LIMIT);
-            _ = touch_u64(0u64);
-            _ = touch_u64(0u64);
+            _ = |sem_p2_003|::owned_array_address_budget_ok(0u64, 0u64, 0u64, 0u64);
+            _ = |sem_p2_004|::operation_allowed_in_forwarding(|sem_p2_004|::ForwardingOp {
+                kind: 0u64,
+                has_structural_result: false,
+                all_structural_args_owned: false
+            });
             _ = touch_u64(|sem_p2_005|::BOUNDS_ORDER_INLINE_LIMIT);
             _ = touch_u64(|sem_p2_006|::PC_MAX_CASTS);
             _ = |sem_p2_007|::outcome_valid();
@@ -236,7 +243,37 @@ public machine validate_psi_semantics_part2(
             _ = touch_u64(|sem_p2_100|::MAX_TYPES);
             _ = touch_u64(|sem_p2_101|::CSR_MAX_OFFSETS);
             _ = touch_u64(|sem_p2_102|::MAX_TYPES);
-            PsiSemanticsEnvelopePart2Result { status: SEM_P2_OK, checked_subpackages: 103u64 }
+            _ = touch_u32(|sem_p2_103|::ERR_OK);
+            _ = touch_u8(|sem_p2_104|::SLOT_VIEWS);
+            _ = touch_u64(|sem_p2_105|::CAUSE_OK);
+            PsiSemanticsEnvelopePart2Result { status: SEM_P2_OK, checked_subpackages: 106u64 }
         }
     }
+}
+
+public machine semantics_validate_control_graph(
+    sorted_block_ids: @[u64],
+    entry_id: u64,
+    succ_masks: @[u64],
+    count: u64
+) -> u32
+    requires count <= 64u64 && count <= sorted_block_ids.length && count <= succ_masks.length
+{
+    |sem_p2_103|::validate_control_graph(sorted_block_ids, entry_id, succ_masks, count)
+}
+
+public machine semantics_reusable_analyses_compatible(
+    module_machines_len: u64,
+    carried_machines_len: u64,
+    module_types_len: u64,
+    carried_types_len: u64
+) -> bool {
+    |sem_p2_104|::reusable_analyses_compatible(module_machines_len, carried_machines_len, module_types_len, carried_types_len)
+}
+
+public machine semantics_sync_write_effect_implies(
+    eff: |sem_p2_105|::WriteEffectRow,
+    pred: |sem_p2_105|::ValuePredicateRow
+) -> bool {
+    |sem_p2_105|::write_effect_implies(eff, pred)
 }
