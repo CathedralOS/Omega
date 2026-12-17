@@ -4525,3 +4525,220 @@ machine test_activation_claims_execute_and_fail_closed()
         }
     }
 }
+
+machine test_storage_and_access_references_execute_and_fail_closed()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    check_fail_closed(@mutable code_buf[..]);
+    check_storage_and_access_execution(@mutable code_buf[..]);
+
+    machine check_fail_closed(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        // Storage reference fail-closed: reg >= 32, readonly->mutable escalation, invalid scalar width.
+        require_true(!|operations|::emit_establish_storage_reference(@mutable tape_state, code_buf, 32u8, 16u8, 17u8, false, false, 0u8, false, false, false));
+        require_true(!|operations|::emit_establish_storage_reference(@mutable tape_state, code_buf, 16u8, 32u8, 17u8, false, false, 0u8, false, false, false));
+        require_true(!|operations|::emit_establish_storage_reference(@mutable tape_state, code_buf, 16u8, 17u8, 32u8, false, false, 0u8, false, false, false));
+        require_true(!|operations|::emit_establish_storage_reference(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, false, true, 4u8, false, true, true));
+        require_true(!|operations|::emit_establish_storage_reference(@mutable tape_state, code_buf, 16u8, 17u8, 18u8, false, true, 3u8, false, false, false));
+        // Access reference fail-closed: reg >= 32, BorrowedExtent, unknown kind, readonly escalation, invalid scalar width.
+        require_true(!|operations|::emit_establish_access_reference(
+            @mutable tape_state,
+            code_buf,
+            32u8,
+            16u8,
+            |operations|::ALPHA_ACCESS_REF_ORDINARY_RAM,
+            0u64,
+            false,
+            0u8,
+            false,
+            false,
+            false
+        ));
+        require_true(!|operations|::emit_establish_access_reference(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            32u8,
+            |operations|::ALPHA_ACCESS_REF_RESIDENT,
+            0u64,
+            false,
+            0u8,
+            false,
+            false,
+            false
+        ));
+        require_true(!|operations|::emit_establish_access_reference(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            |operations|::ALPHA_ACCESS_REF_BORROWED_EXTENT,
+            0u64,
+            false,
+            0u8,
+            false,
+            false,
+            false
+        ));
+        require_true(!|operations|::emit_establish_access_reference(@mutable tape_state, code_buf, 16u8, 17u8, 9u8, 0u64, false, 0u8, false, false, false));
+        require_true(!|operations|::emit_establish_access_reference(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            |operations|::ALPHA_ACCESS_REF_RESIDENT,
+            0u64,
+            false,
+            0u8,
+            false,
+            true,
+            true
+        ));
+        require_true(!|operations|::emit_establish_access_reference(
+            @mutable tape_state,
+            code_buf,
+            16u8,
+            17u8,
+            |operations|::ALPHA_ACCESS_REF_RESIDENT,
+            0u64,
+            true,
+            5u8,
+            false,
+            false,
+            false
+        ));
+    }
+
+    machine check_storage_and_access_execution(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_refs_prog(@mutable tape_state, code_buf);
+        let code_len: u64 = tape_state.length;
+        transition code_len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                // 1. Byte-window @u32 at offset 4 == 0x12345678 (305419896, R24).
+                let win_u32: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 24u8);
+                require_true(win_u32.ok && win_u32.value == 305419896u64);
+                // 2. Same-width @u8 -> @i8 storage reinterpretation of 0xFE == -2 (R25).
+                let reinterp_i8: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
+                require_true(reinterp_i8.ok && reinterp_i8.value == 18446744073709551614u64);
+                // 3. Structural byte-window @Record at offset 0 -> pointer == 32 (R26).
+                let win_rec: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
+                require_true(win_rec.ok && win_rec.value == 32u64);
+                // 4. OrdinaryRam access ref -> pointer == 32 (R27).
+                let ram_ptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
+                require_true(ram_ptr.ok && ram_ptr.value == 32u64);
+                // 5. Resident structural access ref loads owner.base (at offset 8) == 32 (R28),
+                //    and Resident scalar @u32 access ref reads 0xBEEF4321 (3203351329, R29) after mutation!
+                let res_ptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
+                require_true(res_ptr.ok && res_ptr.value == 32u64);
+                let res_u32: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
+                require_true(res_u32.ok && res_u32.value == 3203351329u64);
+            }
+        }
+
+        machine emit_refs_prog(
+            tape_state: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            // Backing 8 bytes @ 32 = 0x12345678_000000FE (1311768464867721470).
+            |tape|::immediate(tape_state, out, 16u8, 32u64);
+            |tape|::immediate(tape_state, out, 23u8, 1311768464867721470u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 23u8, 8u8));
+
+            // 1. Storage reference @u32 @ 64 from backing @ 32 + offset 4.
+            |tape|::immediate(tape_state, out, 17u8, 64u64);
+            |tape|::immediate(tape_state, out, 18u8, 4u64);
+            require_true(|operations|::emit_establish_storage_reference(tape_state, out, 17u8, 16u8, 18u8, false, true, 4u8, false, false, false));
+            require_true(|operations|::emit_load_encoded_scalar(tape_state, out, 17u8, 24u8));
+
+            // 2. Local @u8 @ 80 (offset 0) -> reinterpret via deref_src_slot as @i8 @ 96.
+            |tape|::immediate(tape_state, out, 17u8, 80u64);
+            |tape|::immediate(tape_state, out, 18u8, 0u64);
+            require_true(|operations|::emit_establish_storage_reference(tape_state, out, 17u8, 16u8, 18u8, false, true, 1u8, false, false, false));
+            |tape|::immediate(tape_state, out, 19u8, 96u64);
+            require_true(|operations|::emit_establish_storage_reference(tape_state, out, 19u8, 17u8, 18u8, true, true, 1u8, true, false, false));
+            require_true(|operations|::emit_load_encoded_scalar(tape_state, out, 19u8, 25u8));
+
+            // 3. Structural byte-window @Record @ 112 (offset 0).
+            |tape|::immediate(tape_state, out, 19u8, 112u64);
+            require_true(|operations|::emit_establish_storage_reference(tape_state, out, 19u8, 16u8, 18u8, false, false, 0u8, false, false, false));
+            |tape|::pair(tape_state, out, |tape|::LOAD, 26u8, 19u8);
+
+            // 4. OrdinaryRam access ref @ 120 -> backing @ 32.
+            |tape|::immediate(tape_state, out, 19u8, 120u64);
+            require_true(|operations|::emit_establish_access_reference(
+                tape_state,
+                out,
+                19u8,
+                16u8,
+                |operations|::ALPHA_ACCESS_REF_ORDINARY_RAM,
+                0u64,
+                false,
+                0u8,
+                false,
+                false,
+                false
+            ));
+            |tape|::pair(tape_state, out, |tape|::LOAD, 27u8, 19u8);
+
+            // 5. Resident owner @ 128 = { len @ +0 = 8, base @ +8 = 32 } -> structural ref @ 144 & scalar @u32 ref @ 160.
+            |tape|::immediate(tape_state, out, 20u8, 128u64);
+            |tape|::immediate(tape_state, out, 23u8, 8u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 20u8, 0u64, 23u8, 8u8));
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 20u8, 8u64, 16u8, 8u8));
+
+            |tape|::immediate(tape_state, out, 21u8, 144u64);
+            require_true(|operations|::emit_establish_access_reference(
+                tape_state,
+                out,
+                21u8,
+                20u8,
+                |operations|::ALPHA_ACCESS_REF_RESIDENT,
+                8u64,
+                false,
+                0u8,
+                false,
+                true,
+                false
+            ));
+            |tape|::pair(tape_state, out, |tape|::LOAD, 28u8, 21u8);
+
+            // Mutate backing u32 at [R28 + 0] = 0xBEEF4321 (3203351329), then read via resident scalar @u32 @ 160!
+            |tape|::immediate(tape_state, out, 23u8, 3203351329u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 28u8, 0u64, 23u8, 4u8));
+            |tape|::immediate(tape_state, out, 22u8, 160u64);
+            require_true(|operations|::emit_establish_access_reference(
+                tape_state,
+                out,
+                22u8,
+                20u8,
+                |operations|::ALPHA_ACCESS_REF_RESIDENT,
+                8u64,
+                true,
+                4u8,
+                false,
+                false,
+                true
+            ));
+            require_true(|operations|::emit_load_encoded_scalar(tape_state, out, 22u8, 29u8));
+
+            |tape|::byte(tape_state, out, |tape|::HALT);
+            |tape|::byte(tape_state, out, 0u8);
+        }
+    }
+}
