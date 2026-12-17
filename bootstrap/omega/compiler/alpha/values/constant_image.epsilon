@@ -43,3 +43,10 @@ machine OmegaScalarCompiler::emit_constant_element(@mutable self, expression: i3
             (self.emit_address_value(plan.element_type, plan.stride) == 1);
     }
 }
+
+machine OmegaScalarCompiler::emit_constant_field(@mutable self, expression: i32) -> i32 {
+    let base: i32 = self.constant_image.address + self.constant_image.offsets[self.value_payloads[expression]];
+    return (self.tape.emit_imm(0, base + self.place_offsets[expression], 0) == 1) &&
+        (self.emit_address_value(self.place_types[expression], self.place_extent[expression]) == 1);
+}
+

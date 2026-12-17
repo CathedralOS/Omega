@@ -313,6 +313,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     machine expr_path(row: OmegaExpressionSyntax) {
         transition row.path_kind {
             OmegaPathExpressionKind::Name -> expr_name_path(row)
+            OmegaPathExpressionKind::Member -> expr_name_path(row)
             _ -> step()
         }
     }
@@ -320,8 +321,18 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
         transition (row.payload2 == 0) && (row.payload3 > 0) {
             true -> expr_name_resolve(row, self.parser.members[row.payload0].start,
                 self.parser.members[row.payload0 + row.payload3 - 1].end)
+            _ -> expr_dotted_const(row)
+        }
+    }
+    machine expr_dotted_const(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) && (row.payload3 == 0) && (row.payload1 > 1) {
+            true -> expr_dotted_const_demand(self.parser.members[row.payload0])
             _ -> step()
         }
+    }
+    machine expr_dotted_const_demand(first: OmegaRelativeSpan) {
+        self.demand_const(self.resolve_declaration(source, first.start, first.end, OmegaDeclarationKind::Const));
+        transition true { true -> step() }
     }
     machine expr_name_resolve(row: OmegaExpressionSyntax, start: i32, end: i32) {
         self.demand_const(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const));
