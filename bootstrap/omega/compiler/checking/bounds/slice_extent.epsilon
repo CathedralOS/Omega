@@ -163,22 +163,10 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
         transition extent >= strict { true -> value(extent - strict, self.evaluate_equation_term(term,first,count,target)) _ -> return 0 }
     }
     machine value(ceiling: i32, actual: i32) {
-        transition actual >= 0 { true -> return actual <= ceiling _ -> sum(ceiling, self.equation_terms[term]) }
-    }
-    machine sum(ceiling: i32, root: OmegaEquationTerm) {
-        transition root {
-            OmegaEquationTerm::Addition{left, right} -> parameters(ceiling, self.term_slot(left), self.term_slot(right))
-            _ -> return 0
+        transition actual >= 0 {
+            true -> return actual <= ceiling
+            _ -> return self.prove_slice_term_ceiling(source, state, before, term, ceiling, first, count, target, guard, truth, 4)
         }
-    }
-    machine parameters(ceiling: i32, a: i32, b: i32) {
-        transition (a >= 0) && (b >= 0) {
-            true -> actuals(ceiling, self.equation_argument(a, first, count, target), self.equation_argument(b, first, count, target))
-            _ -> return 0
-        }
-    }
-    machine actuals(ceiling: i32, a: i32, b: i32) {
-        return (a >= 0) && (b >= 0) && (self.prove_sum_ceiling(source, state, before, a, b, ceiling, guard, truth) == 1);
     }
     machine forward(strict: i32, slot: i32, slot_offset: i32) {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
@@ -191,6 +179,95 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
             ((slot_offset == 8) && (width == 64) && (self.slice_term_zero_addend(source, state, before, slot, slice, term, strict, first, count, target, guard, truth) == 1)) ||
             ((slot_offset == 8) && (width == 64) && (strict == 0) && (self.slice_term_split_conservation(source, state, before, slot, term, first, count, target) == 1)) ||
             ((slot_offset == 8) && (self.slice_term_monotone_sum(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
+    }
+}
+
+// Discharge `term <= ceiling` against a known nonnegative ceiling (such as a
+// fixed-array slice length or literal scalar endpoint), handling single
+// parameters, slice lengths, two-parameter sums, constant addends, and
+// positive constant factors.
+machine OmegaScalarCompiler::prove_slice_term_ceiling(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    term: i32, ceiling: i32, first: i32, count: i32, target: i32,
+    guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (term >= 0) && (ceiling >= 0) && (depth > 0) {
+        true -> direct(self.evaluate_equation_term(term, first, count, target))
+        _ -> return 0
+    }
+    machine direct(actual: i32) {
+        transition actual >= 0 {
+            true -> return actual <= ceiling
+            _ -> node(self.equation_terms[term])
+        }
+    }
+    machine node(root: OmegaEquationTerm) {
+        transition root {
+            OmegaEquationTerm::Constant{n} -> return (n >= 0) && (n <= ceiling)
+            OmegaEquationTerm::Parameter{slot} -> param_arg(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::SliceLength{slot} -> slice_arg(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Addition{left, right} -> addition(left, right)
+            OmegaEquationTerm::Product{left, right} -> product(left, right)
+            _ -> return 0
+        }
+    }
+    machine param_arg(arg: i32) {
+        transition arg >= 0 {
+            true -> return self.prove_bound(source, state, before, arg, 0, ceiling, guard, truth)
+            _ -> return 0
+        }
+    }
+    machine slice_arg(arg: i32) {
+        transition arg >= 0 {
+            true -> slice_kind(arg)
+            _ -> return 0
+        }
+    }
+    machine slice_kind(arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> return self.prove_place_bound(source, state, before, self.value_payloads[arg], 8, -1, 64, 0, ceiling, guard, truth)
+            _ -> slice_known(self.known_slice_length(source, arg))
+        }
+    }
+    machine slice_known(len: i32) {
+        return (len >= 0) && (len <= ceiling);
+    }
+    machine addition(left: i32, right: i32) {
+        let a: i32 = self.term_slot(left);
+        let b: i32 = self.term_slot(right);
+        transition (a >= 0) && (b >= 0) {
+            true -> add_actuals(left, right, self.equation_argument(a, first, count, target), self.equation_argument(b, first, count, target))
+            _ -> add_right_const(left, right, self.evaluate_equation_term(right, first, count, target))
+        }
+    }
+    machine add_actuals(left: i32, right: i32, a: i32, b: i32) {
+        transition (a >= 0) && (b >= 0) && (self.prove_sum_ceiling(source, state, before, a, b, ceiling, guard, truth) == 1) {
+            true -> return 1
+            _ -> add_right_const(left, right, self.evaluate_equation_term(right, first, count, target))
+        }
+    }
+    machine add_right_const(left: i32, right: i32, rv: i32) {
+        transition (rv >= 0) && (rv <= ceiling) &&
+            (self.prove_slice_term_ceiling(source, state, before, left, ceiling - rv, first, count, target, guard, truth, depth - 1) == 1) {
+            true -> return 1
+            _ -> add_left_const(right, self.evaluate_equation_term(left, first, count, target))
+        }
+    }
+    machine add_left_const(right: i32, lv: i32) {
+        return (lv >= 0) && (lv <= ceiling) &&
+            (self.prove_slice_term_ceiling(source, state, before, right, ceiling - lv, first, count, target, guard, truth, depth - 1) == 1);
+    }
+    machine product(left: i32, right: i32) {
+        let rv: i32 = self.evaluate_equation_term(right, first, count, target);
+        transition (rv > 0) &&
+            (self.prove_slice_term_ceiling(source, state, before, left, ceiling / rv, first, count, target, guard, truth, depth - 1) == 1) {
+            true -> return 1
+            _ -> prod_left_const(right, self.evaluate_equation_term(left, first, count, target))
+        }
+    }
+    machine prod_left_const(right: i32, lv: i32) {
+        return (lv > 0) &&
+            (self.prove_slice_term_ceiling(source, state, before, right, ceiling / lv, first, count, target, guard, truth, depth - 1) == 1);
     }
 }
 

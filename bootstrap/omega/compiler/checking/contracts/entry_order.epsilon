@@ -123,7 +123,7 @@ machine OmegaScalarCompiler::entry_order_path(
     }
     machine extent_side(edge_id: i32, child: i32, other: i32, order: OmegaSumRelation) {
         let step_strict: i32 = (omega_sum_entails(order, OmegaSumRelation::Strict) == 1) ||
-            (self.equation_term_unsigned_min(other, 0) >= 1);
+            (self.equation_term_unsigned_min(other, 4) >= 1);
         let ev: i32 = self.order_search.active.strict || step_strict;
         transition self.equation_terms[child] {
             OmegaEquationTerm::Parameter{slot} -> extent_single(edge_id, 0, slot, 0, ev)

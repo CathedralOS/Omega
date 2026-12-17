@@ -24182,6 +24182,198 @@ machine main() -> u8 {
     )
 
 
+def entry_order_extent_strict_min_and_known_slice_term_ceiling_cases():
+    # PR #122:
+    # 1. entry_order_path::extent_side passes positive depth (4) to
+    #    equation_term_unsigned_min, so SliceExtent edges with a positive
+    #    constant addend (e.g. `n + 1u64 == offsets.length` or
+    #    `1u64 + n <= offsets.length`) yield strict order `n < offsets.length`
+    #    and discharge `offsets[pos + 1u64]` under `pos < n`.
+    # 2. prove_slice_term_ceiling discharges `term <= ceiling` against known
+    #    slice lengths (fixed arrays) and literal scalar endpoints for single
+    #    parameters, slice lengths, two-parameter sums, constant addends (left
+    #    or right), and positive constant multipliers.
+    pos_src = (
+        b"machine read_csr_end(n: u64, pos: u64, offsets: @[u64]) -> u64\n"
+        b"    requires n <= 64u64 && offsets.length == n + 1u64 && pos < n\n"
+        b"{\n"
+        b"    offsets[pos + 1u64]\n"
+        b"}\n"
+        b"machine read_csr_left(n: u64, pos: u64, offsets: @[u64]) -> u64\n"
+        b"    requires n <= 64u64 && 1u64 + n <= offsets.length && pos < n\n"
+        b"{\n"
+        b"    offsets[pos + 1u64]\n"
+        b"}\n"
+        b"machine take_plus_one(count: u64, out: @mutable [u64]) -> u64\n"
+        b"    requires count <= 1000u64 && count + 1u64 <= out.length\n"
+        b"{\n"
+        b"    out[count] = count + 1u64;\n"
+        b"    out[count]\n"
+        b"}\n"
+        b"machine take_left_one(count: u64, out: @mutable [u64]) -> u64\n"
+        b"    requires count <= 1000u64 && 1u64 + count <= out.length\n"
+        b"{\n"
+        b"    out[count] = count + 2u64;\n"
+        b"    out[count]\n"
+        b"}\n"
+        b"machine take_single(count: u64, out: @[u64]) -> u64\n"
+        b"    requires count <= out.length\n"
+        b"{\n"
+        b"    count\n"
+        b"}\n"
+        b"machine take_scaled(count: u32, wide: @[u64]) -> u64\n"
+        b"    requires count <= 1000u32 && ((count * 2u32) as u64) <= wide.length\n"
+        b"{\n"
+        b"    count as u64\n"
+        b"}\n"
+        b"machine take_slice_plus_one(sub: @[u64], out: @[u64]) -> u64\n"
+        b"    requires sub.length <= 1000u64 && sub.length + 1u64 <= out.length\n"
+        b"{\n"
+        b"    sub.length\n"
+        b"}\n"
+        b"machine run_all(count: u64, c32: u32, sub: @[u64]) -> bool\n"
+        b"    requires count <= 64u64 && c32 <= 64u32 && sub.length <= 64u64\n"
+        b"{\n"
+        b"    mutable out: [u64; 65];\n"
+        b"    mutable wide: [u64; 128];\n"
+        b"    let a: u64 = take_plus_one(count, @mutable out[..]);\n"
+        b"    let b: u64 = take_left_one(count, @mutable out[..]);\n"
+        b"    let c: u64 = take_single(count, @out[..]);\n"
+        b"    let d: u64 = take_scaled(c32, @wide[..]);\n"
+        b"    let e: u64 = take_slice_plus_one(sub, @out[..]);\n"
+        b"    a == 5u64 && b == 6u64 && c == 4u64 && d == 4u64 && e == 4u64\n"
+        b"}\n"
+        b"machine main() -> u8 {\n"
+        b"    let offs: [u64; 4] = [0u64, 3u64, 7u64, 11u64];\n"
+        b"    let r1: u64 = read_csr_end(3u64, 2u64, @offs[..]);\n"
+        b"    let r2: u64 = read_csr_left(3u64, 1u64, @offs[..]);\n"
+        b"    let r3: bool = run_all(4u64, 4u32, @offs[..]);\n"
+        b"    match r1 == 11u64 && r2 == 7u64 && r3 { true -> 42u8, _ -> 7u8 }\n"
+        b"}\n"
+    )
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "extent-zero-addend-not-strict-refused",
+            b"machine bad(n: u64, pos: u64, offsets: @[u64]) -> u64\n"
+            b"    requires n <= 64u64 && n + 0u64 <= offsets.length && pos < n\n"
+            b"{\n"
+            b"    offsets[pos + 1u64]\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"offsets[pos + 1u64]",
+        ),
+        neg_case(
+            "extent-strict-addend-inclusive-pos-refused",
+            b"machine bad(n: u64, pos: u64, offsets: @[u64]) -> u64\n"
+            b"    requires n <= 64u64 && offsets.length == n + 1u64 && pos <= n\n"
+            b"{\n"
+            b"    offsets[pos + 1u64]\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"offsets[pos + 1u64]",
+        ),
+        neg_case(
+            "known-slice-const-addend-off-by-one-refused",
+            b"machine take_plus_one(count: u64, out: @[u64]) -> u64\n"
+            b"    requires count <= 1000u64 && count + 1u64 <= out.length { count }\n"
+            b"machine bad(count: u64) -> u64 requires count <= 65u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_plus_one(count, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_plus_one(count, @out[..])",
+        ),
+        neg_case(
+            "known-slice-const-addend-strict-refused",
+            b"machine take_strict(count: u64, out: @[u64]) -> u64\n"
+            b"    requires count <= 1000u64 && count + 1u64 < out.length { count }\n"
+            b"machine bad(count: u64) -> u64 requires count <= 64u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_strict(count, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_strict(count, @out[..])",
+        ),
+        neg_case(
+            "known-slice-const-addend-two-refused",
+            b"machine take_plus_two(count: u64, out: @[u64]) -> u64\n"
+            b"    requires count <= 1000u64 && count + 2u64 <= out.length { count }\n"
+            b"machine bad(count: u64) -> u64 requires count <= 64u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_plus_two(count, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_plus_two(count, @out[..])",
+        ),
+        neg_case(
+            "known-slice-left-const-addend-two-refused",
+            b"machine take_left_two(count: u64, out: @[u64]) -> u64\n"
+            b"    requires count <= 1000u64 && 2u64 + count <= out.length { count }\n"
+            b"machine bad(count: u64) -> u64 requires count <= 64u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_left_two(count, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_left_two(count, @out[..])",
+        ),
+        neg_case(
+            "known-slice-product-over-ceiling-refused",
+            b"machine take_scaled(count: u32, wide: @[u64]) -> u32\n"
+            b"    requires count <= 1000u32 && ((count * 2u32) as u64) <= wide.length { count }\n"
+            b"machine bad(count: u32) -> u32 requires count <= 65u32 {\n"
+            b"    mutable wide: [u64; 128];\n"
+            b"    take_scaled(count, @wide[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_scaled(count, @wide[..])",
+        ),
+        neg_case(
+            "known-slice-sublen-addend-over-ceiling-refused",
+            b"machine take_sub(sub: @[u64], out: @[u64]) -> u64\n"
+            b"    requires sub.length <= 1000u64 && sub.length + 1u64 <= out.length { sub.length }\n"
+            b"machine bad(sub: @[u64]) -> u64 requires sub.length <= 65u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_sub(sub, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_sub(sub, @out[..])",
+        ),
+        neg_case(
+            "known-slice-single-param-over-ceiling-refused",
+            b"machine take_single(count: u64, out: @[u64]) -> u64\n"
+            b"    requires count <= out.length { count }\n"
+            b"machine bad(count: u64) -> u64 requires count <= 66u64 {\n"
+            b"    mutable out: [u64; 65];\n"
+            b"    take_single(count, @out[..])\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"take_single(count, @out[..])",
+        ),
+    ]
+
+    return (
+        [
+            ("entry-order-extent-strict-min-and-known-slice-term-ceiling",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -24560,6 +24752,9 @@ if __name__ == "__main__":
     eo_pr122_pos, eo_pr122_neg = entry_order_slice_extent_and_strict_succ_order_cases()
     programs.extend(eo_pr122_pos)
     refusals.extend(eo_pr122_neg)
+    kc_pr123_pos, kc_pr123_neg = entry_order_extent_strict_min_and_known_slice_term_ceiling_cases()
+    programs.extend(kc_pr123_pos)
+    refusals.extend(kc_pr123_neg)
     run_cases(__doc__, programs, refusals)
 
 
