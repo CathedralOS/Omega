@@ -3,9 +3,40 @@ use super::{
     FixedArrayExtent, REFERENCE_ACCESS_SHARED, SideTableTyper, TypeId, TypeKind, TypeRefusalKind,
 };
 
+// Keep borrowed names only while checking the state and initializer.
+// The rendered diagnostic owns the text after the syntax page is released.
+#[derive(Default)]
+pub(super) struct ReceivingContext<'a> {
+    pub machine: &'a str,
+    pub state: &'a str,
+    pub local: Option<&'a str>,
+}
+
+impl ReceivingContext<'_> {
+    fn describe(&self, mut reason: String) -> String {
+        use std::fmt::Write;
+        if let Some(name) = self.local {
+            let state = if self.state.is_empty() {
+                "entry"
+            } else {
+                self.state
+            };
+            let _ = write!(
+                reason,
+                " while reading the local binding of `{}::{state}::{name}`",
+                self.machine
+            );
+        }
+        let _ = write!(reason, " while reading the body of `{}`", self.machine);
+        reason
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
     Value,
+    Local,
+    ArrayElement,
     Field,
     Assignment,
     Result,
@@ -17,7 +48,7 @@ pub(super) enum Destination {
 impl Destination {
     fn description(self) -> &'static str {
         match self {
-            Self::Value => "the destination",
+            Self::Value | Self::Local | Self::ArrayElement => "the destination",
             Self::Field => "the field it initializes",
             Self::Assignment => "the place it is assigned to",
             Self::Result => "the machine's result",
@@ -105,6 +136,7 @@ impl SideTableTyper<'_> {
         expected: Option<TypeId>,
         found: Option<TypeId>,
         destination: Destination,
+        expression: Option<super::ExpressionHandle>,
     ) -> String {
         if kind == TypeRefusalKind::NotCallable
             && let Some(name) = found.and_then(|carrier| self.type_description(carrier, 0))
@@ -153,6 +185,18 @@ impl SideTableTyper<'_> {
                 pool.array_extent(found_carrier),
             ) && required != actual
             {
+                if !self.receiving.machine.is_empty()
+                    && expression.is_some_and(|handle| {
+                        matches!(
+                            self.ast.expressions.expression(handle),
+                            super::ExpressionNode::ArrayLiteral(_)
+                        )
+                    })
+                {
+                    return self.receiving.describe(format!(
+                        "the destination of this array literal expects an array with {required} elements but the supplied array has {actual}"
+                    ));
+                }
                 return format!(
                     "{place} expects an array with {required} elements but the supplied array has {actual} (TypeMismatch)"
                 );
@@ -172,6 +216,27 @@ impl SideTableTyper<'_> {
                         return format!(
                             "built-in equality cannot compare {required} with {actual} (TypeMismatch)"
                         );
+                    }
+                    if let Some(handle) = expression
+                        && !self.receiving.machine.is_empty()
+                        && !matches!(destination, Destination::Arm)
+                    {
+                        let explicit = matches!(self.ast.expressions.expression(handle),
+                            super::ExpressionNode::Integer(literal) if literal.landing().is_some());
+                        let receiving = match destination {
+                            Destination::Local => "the local it initializes",
+                            Destination::Argument => "the parameter it is passed for",
+                            Destination::ArrayElement => "the array element it initializes",
+                            _ => place,
+                        };
+                        let (subject, receiver) = if explicit {
+                            ("literal", "its context")
+                        } else {
+                            ("value", receiving)
+                        };
+                        return self.receiving.describe(format!(
+                            "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type"
+                        ));
                     }
                     return format!(
                         "this value has scalar carrier `{actual}` but {place} requires `{required}` (TypeMismatch)"
