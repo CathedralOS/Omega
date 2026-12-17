@@ -2235,7 +2235,7 @@ machine request_body(
     demand: BodyDemand
 ) {
     transition {
-        !resolved.demand_imported_bodies || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
+        !|rside|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
         |rside|::overloaded(resolved, symbol) -> {
             let owner: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
             group(resolved, owner, public_only, demand, 0)
@@ -2361,7 +2361,7 @@ machine request_implementation(
 ) {
     let slot: u64 = (owner as u64) -| 1;
     transition {
-        !resolved.demand_imported_bodies || !is_ok(resolved) || owner == 0 -> {},
+        !|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0 -> {},
         slot >= MAX_SYMBOLS -> {},
         // As for an overload group, select by the recorded parent
         // across the occupied prefix, independent of declaration order.

@@ -227,8 +227,12 @@ machine index_roots(
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
             let module_scope: u32 = resolved.active_module;
-            // The installed vocabulary shares the entry scope.
-            let deferred: bool = resolved.demand_imported_bodies && (module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude);
+            let deferred: bool = match resolved.deferred_bodies {
+                |selected|::DeferredBodies::None -> false,
+                |selected|::DeferredBodies::Installed -> module_scope != |rside|::ROOT_SYMBOL && !(origin in PageOrigin::User),
+                // The installed Build vocabulary shares the entry scope.
+                |selected|::DeferredBodies::Imported -> module_scope != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude
+            };
             let sym: u32 = match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
@@ -1010,7 +1014,10 @@ machine resolve_imports(
         selection.shared_count > additional.length -> ModuleResult::InvalidPage { index: selection.shared_count },
         selection.namespace_count > selection.namespaces.length -> ModuleResult::Capacity,
         _ -> {
-            resolved.demand_imported_bodies = !headers_only && selection.demand_imported_bodies;
+            resolved.deferred_bodies = match headers_only {
+                true -> |selected|::DeferredBodies::None,
+                false -> selection.deferred_bodies
+            };
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;

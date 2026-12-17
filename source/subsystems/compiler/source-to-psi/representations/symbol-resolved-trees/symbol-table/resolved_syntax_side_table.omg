@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use source_selection.omg as sources;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -191,6 +192,12 @@ public data MachineBody [copy] {
     case Requested;
 }
 
+public machine uses_body_demand(
+    resolved: @ResolvedSyntaxSideTable
+) -> bool {
+    !(resolved.deferred_bodies in |sources|::DeferredBodies::None)
+}
+
 public machine body_deferred(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
@@ -307,7 +314,7 @@ public data ResolvedSyntaxSideTable {
     // A resolved imported header may be one of several candidates.
     // Only a selected call requests its implementation in Stage 04.
     call_demanded: [bool; MAX_SYMBOLS];
-    demand_imported_bodies: bool;
+    deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Preparation needs only the tag. Premises belong to the checked body.
@@ -1880,7 +1887,7 @@ public machine init_side_table(
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
-    resolved.demand_imported_bodies = false;
+    resolved.deferred_bodies = |sources|::DeferredBodies::None;
     resolved.outstanding_bodies = 0;
     resolved.has_file_selection = false;
     resolved.entry_end = 0;

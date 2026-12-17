@@ -1186,7 +1186,7 @@ public machine resolve_selected(
             |resolver|::ModuleResult::InvalidPage { index: 1 },
         // A standalone file may import itself without another source page.
         (count == 0 && import_count != 0 && !inputs.captured.product) || (count > 0 && import_count == 0) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
-        declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || inputs.prepared.roots.demand_imported_bodies || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
+        declarations_only && (!inputs.files[0].has_package_identity || !|provenance|::package_key_is_valid(inputs.files[0].package_identity) || inputs.files[0].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || inputs.files[0].origin != |custody|::SOURCE_ORIGIN_USER || inputs.files[0].resolution_stratum != |custody|::STRATUM_BASE || (inputs.prepared.roots.deferred_bodies in |sources|::DeferredBodies::Imported) || inputs.prepared.roots.shared_count != 0 || inputs.prepared.roots.namespace_count != 0) ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         declarations_only ->
             |resolver|::resolve_imported_headers(

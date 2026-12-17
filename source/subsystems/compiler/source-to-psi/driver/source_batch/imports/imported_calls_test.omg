@@ -323,6 +323,18 @@ public machine test_build_demand_follows_resolved_machine_bodies()
     check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }machine unused() -> u32 { false } public machine g() -> u32 { 2u32 }", 55, true, true) in Result::Typed);
 }
 
+public machine test_product_demand_checks_authored_bodies_and_follows_installed_calls()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    let policy: |sources|::DeferredBodies = |sources|::DeferredBodies::Installed;
+    let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } machine unused() -> u32 { false } public machine g() -> u32 { early() }";
+    check(run_import(unused, 55, true, policy, 3, 0) in Result::Typed);
+    check(run_import(unused, 55, false, policy, 0, 0) in Result::ImportedTypeError);
+    let called: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { false } public machine g() -> u32 { early() }";
+    check(run_import(called, 55, true, policy, 0, 0) in Result::ImportedTypeError);
+}
+
 public machine test_prepare_selected_imports_and_earlier_helpers()
     satisfies ImportedCallsTests::run
     crashes? Trap
@@ -330,12 +342,12 @@ public machine test_prepare_selected_imports_and_earlier_helpers()
     // Both overloads type check. The helper of each selected body lives
     // before its caller, so the first walk has already passed it.
     let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(integer, 59, true, true, 3, 1) in Result::Typed);
+    check(run_import(integer, 59, true, |sources|::DeferredBodies::Imported, 3, 1) in Result::Typed);
     let boolean: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(boolean, 59, true, true, 3, 0) in Result::Typed);
+    check(run_import(boolean, 59, true, |sources|::DeferredBodies::Imported, 3, 0) in Result::Typed);
     let both: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) +% |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
-    check(run_import(both, 77, true, true, 5, 0) in Result::Typed);
-    check(run_import(integer, 59, true, false, 5, 0) in Result::Typed);
+    check(run_import(both, 77, true, |sources|::DeferredBodies::Imported, 5, 0) in Result::Typed);
+    check(run_import(integer, 59, true, |sources|::DeferredBodies::None, 5, 0) in Result::Typed);
 }
 
 machine call(
@@ -358,14 +370,18 @@ machine inspect(
     requires split <= bytes.length
     crashes? Trap
 {
-    run_import(bytes, split, external, demand, 0, 0)
+    let policy: |sources|::DeferredBodies = match demand {
+        true -> |sources|::DeferredBodies::Imported,
+        false -> |sources|::DeferredBodies::None
+    };
+    run_import(bytes, split, external, policy, 0, 0)
 }
 
 machine run_import(
     bytes: @[u8],
     split: u64,
     external: bool,
-    demand: bool,
+    policy: |sources|::DeferredBodies,
     expected: u32,
     helper: u64
 ) -> Result
@@ -395,7 +411,7 @@ machine run_import(
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            |sources|::SourceRoots { demand_imported_bodies: demand, .. },
+            |sources|::SourceRoots { deferred_bodies: policy, .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],
@@ -444,9 +460,9 @@ machine run_import(
                             ) in |preparation|::ModuleResult::Complete);
                             check(facts.pending_bodies == 0);
                             check(
-                                match demand {
-                                    true -> facts.prepared_bodies == (expected as u64) - 1,
-                                    false -> facts.prepared_bodies == 0
+                                match policy {
+                                    |sources|::DeferredBodies::None -> facts.prepared_bodies == 0,
+                                    _ -> facts.prepared_bodies == (expected as u64) - 1
                                 }
                             );
                             check(|lowering|::lower_with_entry(
@@ -605,7 +621,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            |sources|::SourceRoots { demand_imported_bodies: true, .. },
+            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],
@@ -700,7 +716,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            |sources|::SourceRoots { demand_imported_bodies: true, .. },
+            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],

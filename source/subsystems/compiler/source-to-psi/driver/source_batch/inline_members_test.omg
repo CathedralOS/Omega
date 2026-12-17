@@ -146,7 +146,13 @@ machine imported(
                     @pages[0].parsed.roots,
                     bytes,
                     @pages[1..],
-                    |sources|::SourceRoots { demand_imported_bodies: demand, .. },
+                    |sources|::SourceRoots {
+                        deferred_bodies: match demand {
+                            true -> |sources|::DeferredBodies::Imported,
+                            false -> |sources|::DeferredBodies::None
+                        },
+                        ..
+                    },
                     @imports[..],
                     @mutable first,
                     @mutable bindings[..],
