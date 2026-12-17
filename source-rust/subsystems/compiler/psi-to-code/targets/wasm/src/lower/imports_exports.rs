@@ -30,7 +30,8 @@ pub struct WasmImportPlan {
     pub expected_imports: Vec<ExpectedWasmImport>,
     pub entries: Vec<AdmittedWasmImport>,
     by_boundary: crate::wasm::id_table::FlatIdMap<BoundaryMachineId, usize>,
-    by_module_name: Vec<((String, String), u32)>,
+    /// Indices into `self.imports`, sorted by `(imports[idx].module, imports[idx].name)`.
+    by_module_name: Vec<u32>,
 }
 
 impl WasmImportPlan {
@@ -104,12 +105,15 @@ impl WasmImportPlan {
         if self.by_boundary.contains_key(&boundary_id) {
             return;
         }
-        let func_idx = match self.by_module_name.binary_search_by(|((m, n), _)| {
-            m.as_str()
+        let func_idx = match self.by_module_name.binary_search_by(|&existing_idx| {
+            let existing = &self.imports[existing_idx as usize];
+            existing
+                .module
+                .as_str()
                 .cmp(module.as_str())
-                .then_with(|| n.as_str().cmp(name.as_str()))
+                .then_with(|| existing.name.as_str().cmp(name.as_str()))
         }) {
-            Ok(idx) => self.by_module_name[idx].1,
+            Ok(pos) => self.by_module_name[pos],
             Err(insert_at) => {
                 let type_idx = intern_type_ref(types, &sig);
                 let fidx = self.imports.len() as u32;
@@ -124,8 +128,7 @@ impl WasmImportPlan {
                     params: sig.params.clone(),
                     results: sig.results.clone(),
                 });
-                self.by_module_name
-                    .insert(insert_at, ((module.clone(), name.clone()), fidx));
+                self.by_module_name.insert(insert_at, fidx);
                 fidx
             }
         };
@@ -154,14 +157,16 @@ impl WasmImportPlan {
 
     fn find_func_by_module_name(&self, module: &str, name: &str) -> Option<u32> {
         self.by_module_name
-            .binary_search_by(|((existing_module, existing_name), _)| {
-                existing_module
+            .binary_search_by(|&existing_idx| {
+                let existing = &self.imports[existing_idx as usize];
+                existing
+                    .module
                     .as_str()
                     .cmp(module)
-                    .then_with(|| existing_name.as_str().cmp(name))
+                    .then_with(|| existing.name.as_str().cmp(name))
             })
             .ok()
-            .map(|entry_index| self.by_module_name[entry_index].1)
+            .map(|entry_index| self.by_module_name[entry_index])
     }
 }
 
@@ -315,5 +320,67 @@ mod tests {
         assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 0);
         assert_eq!(plan.proc_exit_func(), Some(1));
         assert_eq!(types.len(), 1);
+    }
+
+    #[test]
+    fn import_plan_indexed_lookup_handles_unsorted_inserts_and_wasi_unstable_fallback() {
+        let mut plan = WasmImportPlan::default();
+        let mut types = Vec::new();
+        let exit_sig = FuncType {
+            params: vec![ValType::I32],
+            results: vec![],
+        };
+        let b1 = BoundaryMachineId::new(10).unwrap();
+        let b2 = BoundaryMachineId::new(20).unwrap();
+        let b3 = BoundaryMachineId::new(30).unwrap();
+        let b4 = BoundaryMachineId::new(40).unwrap();
+
+        // Insert out of lexicographical order to exercise index insertion and lookup.
+        plan.push_import(
+            b1,
+            "wasi_unstable".to_owned(),
+            "proc_exit".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b2,
+            "env".to_owned(),
+            "zeta".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        plan.push_import(
+            b3,
+            "env".to_owned(),
+            "alpha".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        // Duplicate boundary ID is ignored fail-closed.
+        plan.push_import(
+            b3,
+            "env".to_owned(),
+            "ignored".to_owned(),
+            exit_sig.clone(),
+            &mut types,
+        );
+        // Duplicate (module, name) on a new boundary shares the existing func_idx.
+        plan.push_import(
+            b4,
+            "env".to_owned(),
+            "alpha".to_owned(),
+            exit_sig,
+            &mut types,
+        );
+
+        assert_eq!(plan.imports.len(), 3);
+        assert_eq!(plan.entries.len(), 4);
+        assert_eq!(plan.proc_exit_func(), Some(0));
+        assert_eq!(plan.get_by_boundary(b1).unwrap().func_idx, 0);
+        assert_eq!(plan.get_by_boundary(b2).unwrap().func_idx, 1);
+        assert_eq!(plan.get_by_boundary(b3).unwrap().func_idx, 2);
+        assert_eq!(plan.get_by_boundary(b4).unwrap().func_idx, 2);
+        assert_eq!(plan.by_module_name, vec![2, 1, 0]);
     }
 }

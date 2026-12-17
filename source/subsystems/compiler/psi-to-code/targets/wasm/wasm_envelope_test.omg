@@ -1,4 +1,5 @@
 use wasm_envelope.omg as env;
+use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
 
 public trait WasmEnvelopeTests {
     machine run()
@@ -24,8 +25,54 @@ public machine test_validate_wasm_envelope()
 {
     let ok: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(true);
     require_ok(ok.status == |env|::WASM_SUB_ENVELOPE_OK);
-    require_ok(ok.checked_subpackages == 2u64);
+    require_ok(ok.checked_subpackages == 4u64);
+
     let disabled: |env|::WasmEnvelopeResult = |env|::validate_wasm_envelope(false);
-    require_ok(disabled.status == 1u64);
+    require_ok(disabled.status == |env|::WASM_ENVELOPE_ERR_DISABLED);
     require_ok(disabled.checked_subpackages == 0u64);
+
+    // Negative twin 1: missing required proc_exit fails closed in subpackage 1 (id_table_and_imports_exports).
+    mutable missing_exit_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    missing_exit_spec.include_proc_exit = false;
+    missing_exit_spec.require_proc_exit = true;
+    let missing_exit_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(missing_exit_spec);
+    require_ok(missing_exit_res.status == |env|::WASM_ENVELOPE_ERR_IMPORT_PLAN);
+    require_ok(missing_exit_res.checked_subpackages == 0u64);
+
+    // Negative twin 2: duplicate boundary ID fails distinct-boundary entry count check.
+    mutable dup_boundary_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    dup_boundary_spec.boundary_id_b = dup_boundary_spec.boundary_id_a;
+    let dup_boundary_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(dup_boundary_spec);
+    require_ok(dup_boundary_res.status == |env|::WASM_ENVELOPE_ERR_IMPORT_PLAN);
+    require_ok(dup_boundary_res.checked_subpackages == 0u64);
+
+    // Negative twin 3: non-integer value kind for integer arithmetic fails closed in subpackage 2 (lower_ops).
+    mutable bad_arith_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    bad_arith_spec.arith_value_kind = |wasm_ops|::WASM_VALUE_F32;
+    let bad_arith_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(bad_arith_spec);
+    require_ok(bad_arith_res.status == |env|::WASM_ENVELOPE_ERR_OP_LOWERING);
+    require_ok(bad_arith_res.checked_subpackages == 1u64);
+
+    // Negative twin 4: out-of-bounds fixed element-view range fails closed in subpackage 2 (lower_ops).
+    mutable oob_range_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    oob_range_spec.range_end = 12u64;
+    oob_range_spec.fixed_length = 8u64;
+    let oob_range_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(oob_range_spec);
+    require_ok(oob_range_res.status == |env|::WASM_ENVELOPE_ERR_OP_LOWERING);
+    require_ok(oob_range_res.checked_subpackages == 1u64);
+
+    // Negative twin 5: foreign shared library without start wrapper when required fails closed in subpackage 3.
+    mutable no_wrapper_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    no_wrapper_spec.is_foreign_shared_library = true;
+    no_wrapper_spec.require_start_wrapper = true;
+    let no_wrapper_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(no_wrapper_spec);
+    require_ok(no_wrapper_res.status == |env|::WASM_ENVELOPE_ERR_WRAPPER_POLICY);
+    require_ok(no_wrapper_res.checked_subpackages == 2u64);
+
+    // Negative twin 6: invalid 24-bit atomic scalar width fails closed in subpackage 4 (function_and_coroutine).
+    mutable bad_atomic_spec: |env|::WasmClosureSpec = |env|::default_wasm_closure_spec();
+    bad_atomic_spec.atomic_bit_width = 24u64;
+    let bad_atomic_res: |env|::WasmEnvelopeResult = |env|::admit_wasm_closure(bad_atomic_spec);
+    require_ok(bad_atomic_res.status == |env|::WASM_ENVELOPE_ERR_ATOMIC_GEOMETRY);
+    require_ok(bad_atomic_res.checked_subpackages == 3u64);
 }
