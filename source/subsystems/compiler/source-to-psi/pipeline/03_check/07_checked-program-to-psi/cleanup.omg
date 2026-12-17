@@ -168,12 +168,16 @@ public machine branch_discards(
         input: @|codec|::CanonicalPublishInput,
         start: u64
     ) -> bool {
+        let slot: u64 = target -| 1;
         transition {
-            base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
-            target > flow.joined.length || target > flow.inherited.length || flow.joined[target -1] -> false,
+            base >= program.blocks.length || target == 0 || slot >= program.blocks.length - base -> false,
+            slot >= flow.joined.length || flow.joined[slot] -> false,
             _ -> {
-                let kind: u8 = program.blocks[base + target -1].terminator_kind;
-                (kind == |ir|::TERM_RETURN || kind == |ir|::TERM_BRANCH) && remember(input, start, @mutable flow.inherited[target -1], 0)
+                let kind: u8 = program.blocks[base + slot].terminator_kind;
+                transition slot < flow.inherited.length && (kind == |ir|::TERM_RETURN || kind == |ir|::TERM_BRANCH) {
+                    true -> remember(input, start, @mutable flow.inherited[slot], 0),
+                    false -> false
+                }
             }
         }
     }

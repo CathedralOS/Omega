@@ -3565,10 +3565,13 @@ machine translate_program(
                 }
             },
             true -> {
-                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || block_offset >= |scalar_body|::MAX_BLOCKS || workspace.layout.order[block_offset] >= block_count {
+                let source_offset: u64 = match block_offset < workspace.layout.order.length {
+                    true -> workspace.layout.order[block_offset],
+                    false -> block_count
+                };
+                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || source_offset >= block_count || source_offset >= |scalar_body|::MAX_BLOCKS {
                     true -> block_state_error(CANONICAL_PUB_CAPACITY),
                     false -> {
-                        let source_offset: u64 = workspace.layout.order[block_offset];
                         let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + source_offset];
                         let source_first_op: u64 = workspace.input.op_count;
                         let roots: |cleanup|::BlockRoots = |cleanup|::enter(
