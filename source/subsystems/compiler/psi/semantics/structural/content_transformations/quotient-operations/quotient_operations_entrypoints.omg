@@ -1,0 +1,35 @@
+// Unified package entrypoints for Psi semantics content-transformation
+// quotient origins and operation catalog checks.
+
+use quotient_origins.omg as origins;
+use quotient_operations_and_catalog.omg as qops;
+
+public machine quotient_empty_active_set(
+) -> |origins|::ActiveSet
+    ensures result.len <= 16u64
+{
+    |origins|::empty_active_set()
+}
+
+public machine quotient_active_contains(
+    active: |origins|::ActiveSet,
+    target: u64
+) -> bool
+    requires active.len <= 16u64
+{
+    |origins|::active_contains(active, target)
+}
+
+public machine quotient_has_duplicate_call_correspondence(
+    operations: @[|qops|::QuotientOperationRow]
+) -> bool {
+    |qops|::has_duplicate_quotient_call_correspondence(operations)
+}
+
+public machine quotient_adaptation_source_is_clean(
+    params: @[|origins|::StructuralParam],
+    ops: @[|origins|::ProducingOp],
+    source_place: u64
+) -> bool {
+    |qops|::adaptation_source_is_clean(params, ops, source_place)
+}

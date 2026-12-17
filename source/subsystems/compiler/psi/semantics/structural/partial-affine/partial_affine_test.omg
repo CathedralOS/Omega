@@ -1,5 +1,6 @@
 use partial_affine.omg as pa;
 use sum_and_vacancy.omg as sum_vacancy;
+use partial_affine_entrypoints.omg as ep;
 
 public trait PartialAffineTests {
     machine run()
@@ -527,4 +528,25 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
         @mutable residuals[..]
     );
     require_true(over_budget.status == |pa|::PART_ERR_LIMIT);
+}
+
+public machine test_partial_affine_entrypoints_wiring()
+    satisfies PartialAffineTests::run
+    crashes? Trap
+{
+    let segs: [|pa|::PathSeg; 3] = [
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
+        |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 3u64 }
+    ];
+    let p_parent: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 1u64 };
+    let p_child: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 2u64 };
+    let p_sib: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 1u64 };
+    let p_empty: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 0u64 };
+    require_true(|ep|::partial_affine_is_path_syntax(@segs[..], p_child, false));
+    require_true(!|ep|::partial_affine_is_path_syntax(@segs[..], p_empty, false));
+    require_true(|ep|::partial_affine_path_starts_with(@segs[..], p_child, p_parent));
+    require_true(!|ep|::partial_affine_path_starts_with(@segs[..], p_sib, p_parent));
+    require_true(|ep|::partial_affine_static_paths_overlap(@segs[..], p_parent, p_child));
+    require_true(!|ep|::partial_affine_static_paths_overlap(@segs[..], p_parent, p_sib));
 }

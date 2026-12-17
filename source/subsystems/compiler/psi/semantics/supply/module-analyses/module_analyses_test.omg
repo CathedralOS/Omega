@@ -2,6 +2,7 @@
 
 use machine_slots.omg as slots;
 use module_analyses.omg as ma;
+use module_analyses_entrypoints.omg as ep;
 
 public trait PsiSemanticsModuleAnalysesTests {
     machine run()
@@ -561,4 +562,31 @@ public machine dense_slot_probe_and_sort_dedup_fast_paths_test()
     mutable unsorted: [u64; 4] = [8u64, 2u64, 5u64, 2u64];
     assert_true(|ma|::sort_dedup_u64(@mutable unsorted[..], 4u64) == 3u64);
     assert_true(unsorted[0u64] == 2u64 && unsorted[1u64] == 5u64 && unsorted[2u64] == 8u64);
+}
+
+public machine test_module_analyses_entrypoints_wiring()
+    satisfies PsiSemanticsModuleAnalysesTests::run
+    crashes? Trap
+{
+    let sorted_entries: [|slots|::MachineSlotEntry; 2] = [
+        |slots|::MachineSlotEntry { id: 1u64, slot: 0u64 },
+        |slots|::MachineSlotEntry { id: 3u64, slot: 1u64 }
+    ];
+    let dup_entries: [|slots|::MachineSlotEntry; 2] = [
+        |slots|::MachineSlotEntry { id: 3u64, slot: 0u64 },
+        |slots|::MachineSlotEntry { id: 3u64, slot: 1u64 }
+    ];
+    assert_true(|ep|::module_analyses_entries_strictly_sorted(@sorted_entries[..], 2u64));
+    assert_true(!|ep|::module_analyses_entries_strictly_sorted(@dup_entries[..], 2u64));
+    let dense: [u32; 0] = [];
+    let hit: |slots|::SlotLookup = |ep|::module_analyses_lookup_machine_slot(3u64, @sorted_entries[..], 2u64, @dense[..]);
+    assert_true(hit.found && hit.slot == 1u64);
+    let miss: |slots|::SlotLookup = |ep|::module_analyses_lookup_machine_slot(2u64, @sorted_entries[..], 2u64, @dense[..]);
+    assert_true(!miss.found);
+
+    mutable vals: [u64; 3] = [7u64, 2u64, 7u64];
+    let n: u64 = |ep|::module_analyses_sort_dedup_u64(@mutable vals[..], 3u64);
+    assert_true(n == 2u64);
+    assert_true(|ep|::module_analyses_contains_sorted_u64(@vals[..], n, 7u64));
+    assert_true(!|ep|::module_analyses_contains_sorted_u64(@vals[..], n, 5u64));
 }

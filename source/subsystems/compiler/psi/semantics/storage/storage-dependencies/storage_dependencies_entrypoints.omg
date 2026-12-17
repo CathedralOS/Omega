@@ -1,0 +1,33 @@
+// Unified package entrypoints for Psi semantics storage dependencies and
+// vacant structural-local validation.
+
+use storage_dependencies.omg as sd;
+use structural_locals.omg as sl;
+
+public machine storage_deps_observed_field_carrier(
+    carrier_id: u64,
+    types: @[|sd|::StructuralTypeNode],
+    types_len: u64
+) -> u64
+    requires types_len <= types.length
+{
+    |sd|::observed_field_carrier(carrier_id, types, types_len)
+}
+
+public machine storage_deps_element_view_carrier(
+    descriptor_type: u64,
+    types: @[|sd|::StructuralTypeNode],
+    types_len: u64
+) -> |sd|::ElementCarrierLookup
+    requires types_len <= types.length
+{
+    |sd|::element_view_carrier(descriptor_type, types, types_len)
+}
+
+public machine storage_deps_scalar_declaration_accepts_zero(
+    shape_kind: u8,
+    has_scalar_restriction: bool,
+    restriction_accepts_zero: bool
+) -> bool {
+    |sl|::scalar_declaration_accepts_zero(shape_kind, has_scalar_restriction, restriction_accepts_zero)
+}

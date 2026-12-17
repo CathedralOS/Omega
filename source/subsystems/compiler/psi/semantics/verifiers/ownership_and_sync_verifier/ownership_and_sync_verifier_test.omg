@@ -34,6 +34,7 @@ use lock_order_verifier.omg;
 use ownership_and_sync_verifier.omg as verifier;
 use refusals.omg;
 use sync_and_borrows_verifier.omg;
+use ownership_and_sync_verifier_entrypoints.omg as ep;
 
 public data VerifierTestFn = machine(bundle: @mutable |verifier|::OwnershipAndSyncBundle) crashes? Trap;
 
@@ -1066,4 +1067,25 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|refusals|::semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+}
+
+public machine test_ownership_and_sync_verifier_entrypoints_wiring(
+    bundle: @mutable |verifier|::OwnershipAndSyncBundle
+)
+    satisfies OwnershipAndSyncVerifierTests::run
+    crashes? Trap
+{
+    init_valid_bundle(bundle);
+    require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_affine_ownership_and_cleanup(@bundle.affine)) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_lock_order_deadlock_freedom(@bundle.lock_order)) == 0u8);
+    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_sync_suspension_and_borrows(
+        @bundle.sync_and_borrows,
+        @mutable bundle.returned_sources,
+        @bundle.returned_catalog
+    )) == 0u8);
+
+    // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
+    bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
+    require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
