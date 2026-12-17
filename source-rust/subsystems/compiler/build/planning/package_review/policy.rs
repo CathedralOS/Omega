@@ -1,0 +1,578 @@
+//! Assemble the policy for one checked Product and its executed Build.
+use super::{
+    ReviewedNativeExecution, ReviewedUnsafeAuthority, callables,
+    declarations::{self, unavailable},
+    input::SourceFreePolicySource,
+    preparations,
+};
+use diagnostics::Diagnostic;
+use package_compilation::PackageCompilationInputs;
+use review_evidence::record::*;
+use source_compiler::compile_product::{PackageDeclarations, ReviewedProduct};
+use source_provenance::DependencyScope;
+use syntax_trees::item::Item;
+use target::TargetProfile;
+
+pub(super) fn project(
+    input: &SourceFreePolicySource<'_>,
+    checked: &ReviewedProduct,
+    declarations: &PackageDeclarations,
+    inputs: &PackageCompilationInputs,
+    target: TargetProfile,
+    providers: &compiler::ReviewedPackageProviders,
+) -> Result<
+    (
+        PackagePolicyBaseline,
+        ReviewedUnsafeAuthority,
+        ReviewedNativeExecution,
+        String,
+    ),
+    Vec<Diagnostic>,
+> {
+    let package = inputs.root();
+    let module = input.module();
+    let files = input
+        .source_map()
+        .ok_or_else(|| unavailable("the selected source map"))?;
+    let build = input.build();
+    let selected = build
+        .executed_entry
+        .as_ref()
+        .ok_or_else(|| unavailable("the executed Build entry"))?;
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut candidates = Vec::new();
+    let mut callables = Vec::new();
+    let mut retained = Vec::new();
+    let mut entries = Vec::new();
+    let mut public_data = Vec::new();
+    let mut opaque = Vec::new();
+    let mut candidates_by_conformance = Vec::new();
+    let mut type_aliases = Vec::new();
+    let mut consts = Vec::new();
+    if input.sources().package_identity() != Some(package) {
+        return Err(unavailable("the checked package owner"));
+    }
+    for &handle in ast.root_mathematical_definition_handles() {
+        let definition = ast.root_mathematical_definition(handle);
+        let file = files
+            .file_at(definition.name.source_span())
+            .ok_or_else(|| unavailable("the mathematical definition source"))?;
+        if definition.is_public
+            && declarations::owns_in_scope_from_file(
+                file,
+                files.source_is_selected(file.source_id),
+                package,
+                DependencyScope::Product,
+            )
+        {
+            return Err(unavailable("a complete public mathematical definition"));
+        }
+    }
+    for &handle in ast.root_item_handles() {
+        let item = ast.root_item(handle);
+        let name = match item {
+            Item::Machine(machine) => &machine.name,
+            Item::Trait(definition) => &definition.name,
+            Item::Data(definition) => &definition.name,
+            Item::Domain(definition) => &definition.name,
+            Item::Const(definition) => &definition.declaration.name,
+            Item::Conformance(definition) => {
+                definition.alias.as_ref().unwrap_or(&definition.trait_name)
+            }
+            Item::Proposition(definition) => &definition.name,
+            Item::Capability(definition) => &definition.name,
+            Item::TypeAlias(definition) => &definition.name,
+            Item::Measure(definition) => ast
+                .items
+                .identifier_path_members(definition.name)
+                .first()
+                .ok_or_else(|| unavailable("a measure identity"))?,
+            Item::Package(_) | Item::Use(_) => continue,
+        };
+        let span = name.source_span();
+        let file = files
+            .file_at(span)
+            .ok_or_else(|| unavailable("a declaration source"))?;
+        let is_selected = files.source_is_selected(file.source_id);
+        if matches!(item, Item::Machine(_))
+            && span.span == selected.declaration.span()
+            && file.continues_capture_of(selected.declaration.source())
+        {
+            candidates.push((file.clone(), span.span, handle));
+        }
+        if !declarations::owns_in_scope_from_file(
+            file,
+            is_selected,
+            package,
+            DependencyScope::Product,
+        ) {
+            continue;
+        }
+        let path = format!(
+            "{}::{}",
+            file.logical_filename().map_err(unavailable)?,
+            name.as_str(ast)
+        );
+        let identity = declarations::nominal_identity_from_parts(
+            file,
+            &path,
+            input.sources().exact_toolchain_sources(),
+        )?;
+        match item {
+            Item::Machine(machine) if !machine.bodyless && !machine.boundary => {
+                let symbol = syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .ok_or_else(|| unavailable("a resolved machine symbol"))?;
+                let body = declarations
+                    .bodies
+                    .iter()
+                    .find(|(candidate, _)| *candidate == symbol.raw())
+                    .map(|(_, body)| *body)
+                    .ok_or_else(|| unavailable(format!("a checked body for {path}")))?;
+                retained.push(body);
+                entries.push((machine, identity, body));
+            }
+            Item::Conformance(witness) => candidates_by_conformance.push(super::opaque::candidate(
+                declarations,
+                files,
+                identity,
+                witness,
+            )?),
+            Item::Data(data) => {
+                if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+                    opaque.push(identity.clone());
+                }
+                if data.is_public {
+                    public_data.push(data_shape(declarations, files, identity, data)?);
+                } else if data.cleanup_selection.is_some() {
+                    return Err(unavailable("the private cleanup selection"));
+                }
+            }
+            Item::Const(value) if !value.declaration.is_public => {}
+            Item::Const(value) => consts.push(super::extent::constant(
+                declarations,
+                files,
+                identity,
+                value,
+            )?),
+            Item::TypeAlias(alias) if !alias.is_public => {}
+            Item::TypeAlias(alias) => {
+                type_aliases.push(super::extent::alias(declarations, files, identity, alias)?)
+            }
+            _ => return Err(unavailable(format!("the complete declaration of {path}"))),
+        }
+    }
+    let build_handle =
+        selected.rejoin_from_entries(candidates, |source| files.source_is_selected(source))?;
+    let Item::Machine(machine) = ast.root_item(build_handle) else {
+        return Err(unavailable("the executed Build machine"));
+    };
+    let (build_module, entry) = preparations::checked_program(build, selected)?;
+    let build_file = files
+        .file_at(machine.name.source_span())
+        .ok_or_else(|| unavailable("the executed Build file"))?;
+    let build_path = format!(
+        "{}::{}",
+        build_file.logical_filename().map_err(unavailable)?,
+        machine.name.as_str(ast)
+    );
+    let build_identity = declarations::nominal_identity_from_parts(
+        build_file,
+        &build_path,
+        input.sources().exact_toolchain_sources(),
+    )?;
+    if build_identity.owner != PackageReviewNominalOwner::Package(package) {
+        return Err(unavailable("the reviewed package's own Build"));
+    }
+    callables::validate_body_effect_inventory(build_module, |_| false)?;
+    let build_inventory = callables::Inventory {
+        module: build_module,
+        services: &[],
+        declarations,
+        files,
+    };
+    callables.push(build_inventory.callable(
+        machine,
+        build_identity,
+        PackagePolicyCallableRole::Build,
+        entry,
+    )?);
+    callables::validate_body_effect_inventory(module, |id| retained.contains(&id))?;
+    let inventory = callables::Inventory {
+        module,
+        services: &[],
+        declarations,
+        files,
+    };
+    for (machine, identity, body) in entries {
+        let role = if machine.is_public {
+            PackagePolicyCallableRole::Public
+        } else {
+            PackagePolicyCallableRole::PrivateChecked
+        };
+        callables.push(inventory.callable(machine, identity, role, body)?);
+    }
+    callables.sort_by(|left, right| left.identity.cmp(&right.identity));
+    let policy = &checked.prepared.policy;
+    // Native admission records errors on individual review inventories, even
+    // when the executable provider plan itself was successfully selected.
+    let review = providers
+        .providers
+        .package_review()
+        .ok_or_else(|| unavailable("the checked target review inventories"))?;
+    let bindings = review.bindings.as_ref().map_err(Clone::clone)?;
+    let calling = bindings.calling.as_ref().map_err(Clone::clone)?;
+    let numeric = review.numeric.as_ref().map_err(Clone::clone)?;
+    let candidates = review.provider_candidates.as_ref().map_err(Clone::clone)?;
+    let unsupported = [
+        (!review.admitted_paths.is_empty(), "Unsafe dependency paths"),
+        (
+            !bindings.rows.is_empty() || !bindings.unused_generic_imports.is_empty(),
+            "target native binding declarations",
+        ),
+        (!calling.is_empty(), "target calling applications"),
+        (!numeric.is_empty(), "target numeric bindings"),
+        (!candidates.is_empty(), "checked provider candidates"),
+        (
+            !module.interfaces.provider_selections.is_empty(),
+            "published provider selections",
+        ),
+        (
+            !module.interfaces.provider_exports.is_empty(),
+            "published provider exports",
+        ),
+        (
+            !module.interfaces.provider_candidates.is_empty(),
+            "published provider candidates",
+        ),
+        (
+            !providers.providers.plans().plans().is_empty(),
+            "selected providers",
+        ),
+        (!policy.grants.is_empty(), "grants"),
+        (!policy.exclusions.is_empty(), "exclusions"),
+        (!policy.representations.is_empty(), "representations"),
+        (
+            !policy.declarations.service_audits.is_empty(),
+            "service audits",
+        ),
+        (!policy.native_bindings.is_empty(), "native bindings"),
+        (
+            !policy.native_export_machines.is_empty(),
+            "native export machines",
+        ),
+        (
+            !policy.native_export_constants.is_empty(),
+            "native export constants",
+        ),
+        (!checked.prepared.providers.is_empty(), "providers"),
+        (
+            !checked.prepared.default_providers.is_empty(),
+            "default providers",
+        ),
+        (
+            !checked.prepared.native_supplies.is_empty(),
+            "native supplies",
+        ),
+        (
+            !build.config.wire_compatibility_demands.is_empty(),
+            "wire compatibility demands",
+        ),
+        (
+            inputs.accepted_semantic_bindings().next().is_some(),
+            "semantic bindings",
+        ),
+        (!module.interfaces.services.is_empty(), "services"),
+        (
+            checked
+                .unsafe_services()
+                .iter()
+                .any(|(_, atom)| atom.is_some()),
+            "Unsafe services",
+        ),
+        (
+            !module.interfaces.external_providers.is_empty(),
+            "external providers",
+        ),
+        (
+            !module.interfaces.provider_instance_requirements.is_empty(),
+            "provider instance requirements",
+        ),
+        (
+            !module.interfaces.boundary_application_candidates.is_empty(),
+            "boundary application candidates",
+        ),
+        (
+            !module.interfaces.boundary_application_demands.is_empty(),
+            "boundary application demands",
+        ),
+        (
+            !module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty(),
+            "installed interrupt registrations",
+        ),
+        (
+            !module.interfaces.callback_applications.is_empty(),
+            "callback applications",
+        ),
+        (
+            // The prelude installs unused Build boundary declarations into every
+            // program. An invocation, including one removed by optimization,
+            // requires its own checked policy evidence.
+            module.execution.unoptimized_behavior.iter().any(|body| {
+                body.operations.iter().any(|operation| {
+                    matches!(
+                        operation,
+                        terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { .. }
+                    )
+                })
+            }) || module.machines.iter().any(|body| {
+                body.blocks.iter().any(|block| {
+                    block.operations.iter().any(|operation| {
+                        matches!(
+                            operation.kind.external_reach(),
+                            Some(
+                                terminal_psi::ExternalReach::Boundary(_)
+                                    | terminal_psi::ExternalReach::ComputedCall
+                            )
+                        )
+                    }) || matches!(
+                        block.terminator.external_reach(),
+                        Some((
+                            _,
+                            terminal_psi::ExternalReach::Boundary(_)
+                                | terminal_psi::ExternalReach::ComputedCall
+                        ))
+                    )
+                })
+            }),
+            "boundary and indirect calls",
+        ),
+        (
+            checked.has_native_borrow_unsafe_operations(),
+            "native borrow operations",
+        ),
+        (
+            !build.enabled_unsafe_atoms.is_empty(),
+            "enabled unsafe atoms",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(present, name)| present.then_some(name))
+    .collect::<Vec<_>>();
+    if !unsupported.is_empty() {
+        return Err(unavailable(format!(
+            "the complete inventory of {}",
+            unsupported.join(", ")
+        )));
+    }
+    public_data.sort_by(|left, right| left.identity.cmp(&right.identity));
+    opaque.sort();
+    consts.sort_by(|left, right| left.identity.cmp(&right.identity));
+    candidates_by_conformance
+        .sort_by(|left, right| left.conformance.identity.cmp(&right.conformance.identity));
+    type_aliases.sort_by(|left, right| left.identity.cmp(&right.identity));
+    let public_api = PackagePolicyPublicApi {
+        traits: Vec::new(),
+        conformances: candidates_by_conformance
+            .iter()
+            .map(|candidate| candidate.conformance.clone())
+            .collect(),
+        domains: Vec::new(),
+        propositions: Vec::new(),
+        mathematical_definitions: Vec::new(),
+        consts,
+        operators: Vec::new(),
+        data: public_data,
+        type_aliases,
+    };
+    let policy = PackagePolicyBaseline {
+        schema_version: review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION,
+        package,
+        target,
+        public_api,
+        callables: PackagePolicyCallables {
+            package,
+            target,
+            callables,
+        },
+        selected_providers: PackagePolicySelectedProviders {
+            package,
+            target,
+            plans: Vec::new(),
+            families: Vec::new(),
+        },
+        terminal_permissions: PackagePolicyTerminalPermissions {
+            package,
+            target,
+            services: Vec::new(),
+        },
+        representation: PackagePolicyRepresentation {
+            package,
+            target: representation_target(target)?,
+            declarations: opaque,
+            producer_availability: candidates_by_conformance,
+            selected_availability: Vec::new(),
+            demands: Vec::new(),
+        },
+        native_bindings: Vec::new(),
+        external_supplies: Vec::new(),
+        dangerous_capabilities: Vec::new(),
+        slack_uses: Vec::new(),
+        semantic_dependencies: Vec::new(),
+        boundary_applications: PackagePolicyBoundaryApplications {
+            demands: Vec::new(),
+            realizations: Vec::new(),
+        },
+        service_audits: Vec::new(),
+        restricted_build_requests: input
+            .restricted_build_requests
+            .iter()
+            .map(PackagePolicyRestrictedBuildRequest::from)
+            .collect(),
+        component_assumptions: providers.component_assumptions.clone(),
+    };
+    policy.validate_canonical_structure().map_err(unavailable)?;
+    Ok((
+        policy,
+        ReviewedUnsafeAuthority {
+            enabled: Vec::new(),
+            uses: Vec::new(),
+            dependencies: Vec::new(),
+        },
+        ReviewedNativeExecution::default(),
+        selected.callable_identity.clone(),
+    ))
+}
+pub(super) fn representation_target(
+    target: TargetProfile,
+) -> Result<PackageReviewRepresentationTarget, Vec<Diagnostic>> {
+    use PackageReviewRepresentationTargetProfile as Profile;
+    let profile = match target {
+        TargetProfile::LinuxArm64 => Profile::LinuxArm64,
+        TargetProfile::LinuxX64 => Profile::LinuxX64,
+        TargetProfile::MacosArm64 => Profile::MacosArm64,
+        TargetProfile::MacosX64 => Profile::MacosX64,
+        TargetProfile::WindowsX64 => Profile::WindowsX64,
+        TargetProfile::WindowsArm64 => Profile::WindowsArm64,
+        TargetProfile::UefiX64 => Profile::UefiX64,
+        TargetProfile::CrossPlatformCli => Profile::CrossPlatformCli,
+        TargetProfile::LocalUnchecked => Profile::LocalUnchecked,
+        TargetProfile::Wasm32Wasi => Profile::Wasm32Wasi,
+        TargetProfile::Wasm32Freestanding => Profile::Wasm32Freestanding,
+        TargetProfile::Wasm32WasiP2 => Profile::Wasm32WasiP2,
+        TargetProfile::Wasm64Wasi => Profile::Wasm64Wasi,
+        TargetProfile::Wasm64Freestanding => Profile::Wasm64Freestanding,
+        TargetProfile::AlphaBootstrap => Profile::AlphaBootstrap,
+    };
+    let native = target.native_target();
+    Ok(PackageReviewRepresentationTarget {
+        profile,
+        architecture: match native.architecture {
+            target::Architecture::Aarch64 => PackageReviewRepresentationArchitecture::Aarch64,
+            target::Architecture::X86_64 => PackageReviewRepresentationArchitecture::X86_64,
+            target::Architecture::Wasm32 => PackageReviewRepresentationArchitecture::Wasm32,
+            target::Architecture::Wasm64 => PackageReviewRepresentationArchitecture::Wasm64,
+            target::Architecture::Alpha => PackageReviewRepresentationArchitecture::Alpha,
+        },
+        object_format: match native.object_format {
+            target::ObjectFormat::Elf => PackageReviewRepresentationObjectFormat::Elf,
+            target::ObjectFormat::MachO => PackageReviewRepresentationObjectFormat::MachO,
+            target::ObjectFormat::Coff => PackageReviewRepresentationObjectFormat::Coff,
+            target::ObjectFormat::WasmModule => PackageReviewRepresentationObjectFormat::WasmModule,
+            target::ObjectFormat::WasmComponent => {
+                PackageReviewRepresentationObjectFormat::WasmComponent
+            }
+            target::ObjectFormat::AlphaTape => PackageReviewRepresentationObjectFormat::AlphaTape,
+        },
+        pointer_size: u16::try_from(native.pointer_size)
+            .map_err(|_| unavailable("target pointer size"))?,
+        pointer_alignment: u16::try_from(native.pointer_alignment)
+            .map_err(|_| unavailable("target pointer alignment"))?,
+    })
+}
+
+fn data_shape(
+    declarations: &PackageDeclarations,
+    files: &source_compiler::representations::source_inputs::SourceMap,
+    identity: PackageReviewNominalIdentity,
+    definition: &syntax_trees::item::DataDefinition,
+) -> Result<PackagePolicyDataShape, Vec<Diagnostic>> {
+    use syntax_trees::item::{DataField, DataMember};
+    if !definition.type_parameters.is_empty()
+        || !definition.lifetime_parameters.is_empty()
+        || definition.generic_instance.is_some()
+        || !definition.conformance_bounds.is_empty()
+        || definition.quotient.is_some()
+        || definition.cleanup_selection.is_some()
+    {
+        return Err(unavailable(format!(
+            "the public data contract of {}",
+            identity.path
+        )));
+    }
+    let invariants = super::contracts::invariants(declarations, files, &identity, definition)?;
+    let syntax = &declarations.syntax.ast;
+    let field = |field: &DataField| {
+        if field.mathematical_type.is_some() {
+            return Err(unavailable("a mathematical field"));
+        }
+        Ok(PackageReviewDataField {
+            identity: field.identity,
+            name: field.name.as_str(syntax).to_owned(),
+            relevance: field.relevance,
+            type_identity: PackageReviewTypeIdentity {
+                canonical: callables::declared_type(
+                    declarations,
+                    files,
+                    field.type_reference,
+                    Some(&identity.path),
+                )?,
+            },
+        })
+    };
+    let mut members = Vec::new();
+    let mut retired_identities = Vec::new();
+    for member in syntax.items.data_members(definition.members) {
+        match member {
+            DataMember::Field(value) => members.push(PackageReviewDataMember::Field(field(value)?)),
+            DataMember::Variant(variant) => {
+                if !variant.requires_facts.is_empty() {
+                    return Err(unavailable("a variant invariant"));
+                }
+                members.push(PackageReviewDataMember::Variant {
+                    identity: variant.identity,
+                    name: variant.name.as_str(syntax).to_owned(),
+                    payload: syntax
+                        .items
+                        .data_payload_fields(variant.payload)
+                        .iter()
+                        .map(field)
+                        .collect::<Result<_, _>>()?,
+                    retired_payload_identities: variant.retired_payload_identities.clone(),
+                });
+            }
+            DataMember::Retired(identity) => retired_identities.push(*identity),
+        }
+    }
+    retired_identities.sort_unstable();
+    Ok(PackagePolicyDataShape {
+        identity,
+        kind: PackageReviewDataKind::Ordinary,
+        cleanup: None,
+        supply: definition.supply_mode,
+        lifetime_parameter_count: 0,
+        type_parameters: Vec::new(),
+        properties: PackageReviewDataProperties {
+            multiplicity: definition.properties.multiplicity,
+        },
+        zero_gated: false,
+        invariants,
+        retired_identities,
+        members,
+    })
+}

@@ -261,30 +261,83 @@ pub struct SideTableCompiledProduct {
 impl SideTableCompiledProduct {
     /// External providers and cross-package unsafe calls need deployment admission.
     pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
-        self.psi
-            .semantic_module()
-            .interfaces
-            .external_providers
-            .is_empty()
-            && (source.product.reach_policy.edges.is_empty()
-                || self.unsafe_services.iter().all(|(_, atom)| atom.is_none()))
+        portable_source(&self.psi, &self.unsafe_services, source)
     }
 
     /// Returns `true` when any lowered machine in `self.psi` contains an
     /// `Unsafe` native-borrow operation that requires `SourceBuild` custody
     /// during native emission.
     pub fn has_native_borrow_unsafe_operations(&self) -> bool {
-        let module = self.psi.semantic_module();
-        module.machines.iter().any(|machine| {
-            machine.operations().any(|operation| {
-                !matches!(
-                    terminal_semantics::storage::native_borrows::required_authority(
-                        module, operation
-                    ),
-                    Ok(None)
-                )
-            })
+        contains_native_borrows(&self.psi)
+    }
+}
+
+fn portable_source(
+    psi: &crate::PublishedPsi,
+    unsafe_services: &semantic_vocabulary::dependency_reach::UnsafeServices,
+    source: &crate::StageSource<'_>,
+) -> bool {
+    psi.semantic_module()
+        .interfaces
+        .external_providers
+        .is_empty()
+        && (source.product.reach_policy.edges.is_empty()
+            || unsafe_services.iter().all(|(_, atom)| atom.is_none()))
+}
+fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {
+    let module = psi.semantic_module();
+    module.machines.iter().any(|machine| {
+        machine.operations().any(|operation| {
+            !matches!(
+                terminal_semantics::storage::native_borrows::required_authority(module, operation),
+                Ok(None)
+            )
         })
+    })
+}
+
+/// Review keeps the prepared declaration inventory and the same accepted
+/// Product used to seal target-specific demand. No second source pass runs.
+pub struct ReviewedProduct {
+    pub prepared: SideTablePreparedProduct,
+    pub psi: crate::PublishedPsi,
+    pub summary: Arc<checked_program_to_psi::AcceptedTerminalSummary>,
+    completed: CompletedProductSource,
+    subject: semantic_vocabulary::PackageKeyIdentity,
+}
+
+impl ReviewedProduct {
+    pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
+        portable_source(&self.psi, self.unsafe_services(), source)
+    }
+
+    pub fn has_native_borrow_unsafe_operations(&self) -> bool {
+        contains_native_borrows(&self.psi)
+    }
+
+    pub fn unsafe_services(&self) -> &semantic_vocabulary::dependency_reach::UnsafeServices {
+        &self.completed.unsafe_services
+    }
+
+    pub fn runtime_declarations(&self) -> &crate::RuntimePermissionDeclarations {
+        &self.completed.runtime_declarations
+    }
+
+    pub fn deployment(
+        &self,
+        target: &str,
+    ) -> Result<Option<crate::PublishedTargetProgram>, Vec<Diagnostic>> {
+        if self.completed.deployments.is_empty() {
+            // Standalone sources have no Build-selected deployment.
+            return Ok(None);
+        }
+        crate::driver::published_target(
+            Arc::clone(&self.psi),
+            &self.completed,
+            target,
+            Some(self.subject),
+        )
+        .map(Some)
     }
 }
 
@@ -438,6 +491,131 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
     timings: &mut crate::CompileTimings,
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    compile_product(
+        source,
+        activation,
+        explicit_entry_machine,
+        declaration_usage,
+        timings,
+        None,
+    )
+}
+
+/// Package review needs the exact declaration bindings used during lowering,
+/// including declarations with no executable body. Keep them only for review.
+pub struct PackageDeclarations {
+    pub syntax: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    pub bodies: Vec<(u32, semantic_vocabulary::MachineId)>,
+}
+
+impl PackageDeclarations {
+    pub fn is_representation_trait(
+        &self,
+        files: &crate::source_inputs::SourceMap,
+        schema: &syntax_trees::item::TraitDefinition,
+    ) -> bool {
+        use language_core::core_vocabulary::{CoreVocabulary, CoreVocabularyCatalog};
+        files
+            .file_at(schema.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+            .and_then(source_symbol_table::source_symbols::recognize_bundled_core_file)
+            .and_then(|file| {
+                CoreVocabularyCatalog::classify_bundled(file, schema.name.as_str(&self.syntax.ast))
+            })
+            == Some(CoreVocabulary::OpaqueRepresentation)
+    }
+    pub fn signature_type(
+        &self,
+        files: &crate::source_inputs::SourceMap,
+        reference: syntax_trees::types::TypeReferenceHandle,
+    ) -> Result<String, String> {
+        member_identities::review_type(&self.syntax, files, reference)
+    }
+}
+
+pub fn compile_product_for_review(
+    source: &crate::StageSource<'_>,
+    timings: &mut crate::CompileTimings,
+) -> Result<(ReviewedProduct, PackageDeclarations), Vec<Diagnostic>> {
+    let mut declarations = None;
+    let product = compile_product(source, None, None, None, timings, Some(&mut declarations))?;
+    let declarations = declarations.ok_or_else(|| {
+        vec![Diagnostic::error(
+            "checked Product lacks its package review declarations",
+        )]
+    })?;
+    let prepared = product.prepared.clone();
+    let psi = Arc::clone(&product.psi);
+    let mut completed = CompletedProductSource::from_side_table_compiled(
+        product,
+        &source.parsed.files,
+        &source.product,
+        true,
+    )?;
+    let subject = source.product.subject.ok_or_else(|| {
+        vec![Diagnostic::error(
+            "package review requires a named source subject",
+        )]
+    })?;
+    if let [target] = completed.deployments.as_slice() {
+        completed.retain_package_review_bindings(subject, &target.clone())?;
+    }
+    let summary = completed.summary.clone().ok_or_else(|| {
+        vec![Diagnostic::error(
+            "package review lost its accepted program",
+        )]
+    })?;
+    Ok((
+        ReviewedProduct {
+            subject,
+            prepared,
+            psi,
+            summary,
+            completed,
+        },
+        declarations,
+    ))
+}
+
+fn in_contract(ast: &syntax_trees::SyntaxTrees, span: source_text::SourceSpan) -> bool {
+    use syntax_trees::item::{Item, ProofFact};
+    ast.root_items().any(|item| {
+        let Item::Machine(machine) = item else {
+            return false;
+        };
+        ast.items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .chain(
+                ast.items
+                    .state_handles(machine.states)
+                    .iter()
+                    .flat_map(|&handle| {
+                        ast.items
+                            .capability_contracts(ast.items.state(handle).contracts)
+                    }),
+            )
+            .flat_map(|clause| ast.items.proof_facts(clause.facts))
+            .any(|fact| {
+                let ProofFact::Expression(expression) = fact else {
+                    return false;
+                };
+                let clause = ast.expressions.source_span(*expression);
+                clause.source_id == span.source_id
+                    && clause.span.start <= span.span.start
+                    && span.span.end <= clause.span.end
+            })
+    })
+}
+
+fn compile_product(
+    source: &crate::StageSource<'_>,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    explicit_entry_machine: Option<&str>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    timings: &mut crate::CompileTimings,
+    review_declarations: Option<&mut Option<PackageDeclarations>>,
+) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
     use std::time::Instant;
 
     let started = Instant::now();
@@ -483,7 +661,19 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         (Some(symbol), _) => Some(symbol),
         (None, None) => None,
         (None, Some(retained)) => {
-            let Some(source_id) = source.parsed.files.rejoined_source_id(retained.source()) else {
+            let files = &source.parsed.files;
+            // Acquisition can assign a package owner and reindex an anonymous
+            // Build. Require the same capture and a unique selected owner.
+            let rejoined = files.rejoined_source_id(retained.source()).or_else(|| {
+                let owner = source.product.subject?;
+                let mut captures = files.selected_files().filter(|file| {
+                    file.package_identity == Some(owner)
+                        && file.continues_capture_of(retained.source())
+                });
+                let candidate = captures.next()?;
+                captures.next().is_none().then_some(candidate.source_id)
+            });
+            let Some(source_id) = rejoined else {
                 return Err(vec![Diagnostic::error(
                     "retained declaration is absent or changed in the admitted source context",
                 )]);
@@ -534,7 +724,18 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     stats.record_typed_side_table(&typed.typed);
     if !typed.is_ok() {
-        return Err(typed.typing_diagnostics());
+        let mut diagnostics = typed.typing_diagnostics();
+        if review_declarations.is_some() {
+            for (diagnostic, refusal) in diagnostics.iter_mut().zip(typed.refusals()) {
+                if refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch
+                    && in_contract(&typed.ast, refusal.span)
+                {
+                    *diagnostic = Diagnostic::error("clause operand types differ")
+                        .with_source_span(refusal.span);
+                }
+            }
+        }
+        return Err(diagnostics);
     }
 
     // Stage 04 can close a provider-dependent constant only if every
@@ -883,7 +1084,11 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         ),
         cpu_feature_policies: &targets.cpu_feature_policies,
     };
-    if entry_specialization.is_none() && prepared_product.policy.native_export_machines.is_empty() {
+    let mut entry_specialization = entry_specialization;
+    if review_declarations.is_some()
+        || (entry_specialization.is_none()
+            && prepared_product.policy.native_export_machines.is_empty())
+    {
         let user_product_sources: Vec<source_text::SourceId> = source
             .parsed
             .files
@@ -903,6 +1108,27 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
                     && !extra_root_symbols.contains(&sym.raw())
                 {
                     extra_root_symbols.push(sym.raw());
+                    // With no authored entry, Stage 05 otherwise takes the
+                    // primary file, which may be the already executed Build.
+                    // Anchor its implicit root in the reviewed Product so
+                    // boundary lookup uses the correct declaration scope.
+                    if review_declarations.is_some()
+                        && entry_specialization.is_none()
+                        && prepared_product.policy.native_export_machines.is_empty()
+                        && !machine.bodyless
+                        && !machine.boundary
+                        && source
+                            .parsed
+                            .files
+                            .get(machine.name.source_span().source_id)
+                            .is_some_and(|file| {
+                                file.package_identity == source.product.subject
+                                    && source.parsed.files.source_is_selected(file.source_id)
+                            })
+                    {
+                        entry_specialization =
+                            prepared_side_table.find_monomorphic_specialization(sym.raw());
+                    }
                 }
             }
         }
@@ -1287,9 +1513,16 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
                 refusal.reason, refusal.site, refusal.detail
             ))]
         })?;
-    // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+    // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
-    drop(typed);
+    if let Some(declarations) = review_declarations {
+        *declarations = Some(PackageDeclarations {
+            syntax: typed,
+            bodies: extra_root_machines,
+        });
+    } else {
+        drop(typed);
+    }
 
     let compilation =
         crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(

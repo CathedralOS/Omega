@@ -208,7 +208,8 @@ impl CheckedPackageSource {
 /// `project_build::package_review::review_package_from_accepted_summary`.
 pub struct SideTableCheckedPackageSource {
     subject: semantic_vocabulary::PackageKeyIdentity,
-    compiled: SideTableCompiledProduct,
+    compiled: source_compiler::compile_product::ReviewedProduct,
+    pub declarations: source_compiler::compile_product::PackageDeclarations,
 }
 
 impl SideTableCheckedPackageSource {
@@ -216,7 +217,7 @@ impl SideTableCheckedPackageSource {
         self.subject
     }
 
-    pub fn compiled(&self) -> &SideTableCompiledProduct {
+    pub fn compiled(&self) -> &source_compiler::compile_product::ReviewedProduct {
         &self.compiled
     }
 
@@ -229,11 +230,11 @@ impl SideTableCheckedPackageSource {
     }
 
     pub fn runtime_declarations(&self) -> &source_compiler::RuntimePermissionDeclarations {
-        &self.compiled.runtime_declarations
+        self.compiled.runtime_declarations()
     }
 
     pub fn unsafe_services(&self) -> &semantic_vocabulary::dependency_reach::UnsafeServices {
-        &self.compiled.unsafe_services
+        self.compiled.unsafe_services()
     }
 
     pub fn has_external_providers(&self) -> bool {
@@ -262,16 +263,17 @@ pub fn review_package_source_via_side_tables(
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]);
     }
-    let compiled = SideTablePipelineRequest::compile_stage_product(source, None, None, timings)?;
+    let (compiled, declarations) =
+        source_compiler::compile_product::compile_product_for_review(source, timings)?;
     Ok(SideTableCheckedPackageSource {
+        declarations,
         subject: inputs.root(),
         compiled,
     })
 }
 
 /// Review provider selection and portable component assumptions directly from a
-/// [`SideTableCheckedPackageSource`] without constructing legacy `TypedTrees` or
-/// `PublishedTargetProviders`.
+/// [`SideTableCheckedPackageSource`] using its Build-selected deployment when available.
 pub fn review_package_providers_via_side_tables(
     checked: &SideTableCheckedPackageSource,
     target: SourceNativeTarget<'_>,
@@ -282,6 +284,9 @@ pub fn review_package_providers_via_side_tables(
             Diagnostic::error("package review and its deployment have different source subjects")
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]);
+    }
+    if let Some(publication) = checked.compiled.deployment(target.profile.target_name())? {
+        return review_publication_providers(publication, target, inputs);
     }
     let module = checked.psi().semantic_module();
     let target_name = target.profile.target_name();

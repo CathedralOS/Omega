@@ -1,0 +1,753 @@
+//! Join reviewed signatures to the effects of their checked bodies.
+use super::{declarations::unavailable, services::ReviewedService};
+use diagnostics::Diagnostic;
+use review_evidence::record::*;
+use semantic_vocabulary::{MachineId, ServiceId, TargetMachineCallable};
+use source_compiler::compile_product::PackageDeclarations;
+use source_compiler::representations::source_inputs::SourceMap;
+use terminal_psi::{CrashRouteGuard, MachineContract, TerminalModule};
+
+fn reviewed_services(
+    services: &[ReviewedService],
+    ids: &[ServiceId],
+) -> Result<Vec<PackageReviewServiceIdentity>, Vec<Diagnostic>> {
+    let mut names = ids
+        .iter()
+        .map(|&id| {
+            services
+                .iter()
+                .find(|service| service.id == id)
+                .map(|service| service.identity.clone())
+                .ok_or_else(|| unavailable("a checked service declaration"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+pub(super) struct Inventory<'a> {
+    pub declarations: &'a PackageDeclarations,
+    pub files: &'a SourceMap,
+    pub module: &'a TerminalModule,
+    pub services: &'a [ReviewedService],
+}
+
+impl Inventory<'_> {
+    pub(super) fn callable(
+        &self,
+        machine: &syntax_trees::item::Machine,
+        identity: PackageReviewNominalIdentity,
+        role: PackagePolicyCallableRole,
+        entry: MachineId,
+    ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
+        let syntax = &self.declarations.syntax.ast;
+        let module = self.module;
+        let service_names = self.services;
+        let body = module
+            .machine(entry)
+            .ok_or_else(|| unavailable("the checked callable body"))?;
+        let header = &body.contract;
+        let state = syntax
+            .items
+            .state_handles(machine.states)
+            .first()
+            .map(|&handle| syntax.items.state(handle))
+            .ok_or_else(|| unavailable("the callable entry state"))?;
+        let source_parameters = syntax.items.state_parameters(state.parameters);
+        if !machine.type_parameters.is_empty()
+            || !machine.satisfies.is_empty()
+            || !machine.conformance_bounds.is_empty()
+            || ((role == PackagePolicyCallableRole::Build
+                || (machine.contracts.is_empty() && state.contracts.is_empty()))
+                && (!header.requires.is_empty()
+                    || !header.source_checked_requires.is_empty()
+                    || !header.ensures.is_empty()))
+            || !header.outcome_specific_ensures.is_empty()
+            || header.parameter_order.len() != source_parameters.len()
+        {
+            return Err(unavailable(format!(
+                "the complete contract of {}",
+                identity.path
+            )));
+        }
+        let mut lifetimes = SignatureRegions {
+            names: &machine.lifetime_parameters,
+            count: machine.lifetime_parameters.len(),
+            public_owner: machine.is_public.then_some(identity.path.as_str()),
+        };
+        let contracts = super::contracts::clauses(self.declarations, machine, state)?;
+        let parameters = source_parameters
+            .iter()
+            .map(|&handle| {
+                let parameter = syntax.items.state_parameter(handle);
+                let canonical =
+                    self.signature_type(parameter.type_reference, &mut lifetimes, false, 0)?;
+                Ok(PackageReviewSignatureParameter {
+                    name: parameter.name.as_str(syntax).to_owned(),
+                    type_identity: PackageReviewTypeIdentity { canonical },
+                    is_const: parameter.is_const,
+                    is_mutable: parameter.is_mutable,
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
+        let return_type = state
+            .return_type
+            .is_valid()
+            .then(|| {
+                let canonical = self.signature_type(state.return_type, &mut lifetimes, true, 0)?;
+                Ok::<_, Vec<Diagnostic>>(PackageReviewTypeIdentity { canonical })
+            })
+            .transpose()?;
+        let original = module
+            .unoptimized_machine_behavior(body.id)
+            .ok_or_else(|| unavailable("the original checked body"))?;
+        let ([reach, entries], [checked_may_suspend, checked_may_block]) =
+            body_effects(module, body, original)?;
+        let realized_reach = reviewed_services(service_names, &reach)?;
+        let realized_entries = reviewed_services(service_names, &entries)?
+            .into_iter()
+            .map(PackageReviewSynchronousInvocation::Service)
+            .collect();
+        let declared_service_reach = header
+            .declared_service_reach
+            .as_deref()
+            .map(|row| reviewed_services(service_names, row))
+            .transpose()?;
+        let declared_synchronous_invocations = header
+            .declared_synchronous_entries
+            .as_deref()
+            .map(|row| {
+                reviewed_services(service_names, row).map(|row| {
+                    row.into_iter()
+                        .map(PackageReviewSynchronousInvocation::Service)
+                        .collect()
+                })
+            })
+            .transpose()?;
+        let declared_termination =
+            machine
+                .terminates_guarantee
+                .then(|| PackagePolicyTermination::Terminates {
+                    premises: Vec::new(),
+                });
+        let lifetime_parameter_count = lifetimes.count;
+        Ok(PackagePolicyCallable {
+            target_context: PackagePolicyTargetContext::TargetIndependent,
+            role,
+            identity,
+            supply: PackageReviewCallableSupply::CheckedBody,
+            spelling: machine.spelling,
+            lifetime_parameter_count,
+            type_parameters: Vec::new(),
+            conformance_bounds: Vec::new(),
+            parameters,
+            native_callback_parameters: Vec::new(),
+            return_type,
+            conformances: Vec::new(),
+            operator_realizations: Vec::new(),
+            requirement_realizations: Vec::new(),
+            contracts,
+            declared_service_reach,
+            service_reach_dependency: PackagePolicyServiceReachDependency {
+                concrete: realized_reach.clone(),
+                parameters: Vec::new(),
+                members: Vec::new(),
+            },
+            checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
+                realized: realized_reach.clone(),
+                concrete: realized_reach,
+            },
+            unresolved_installation_reaches: Vec::new(),
+            declared_synchronous_invocations: if role == PackagePolicyCallableRole::Build {
+                declared_synchronous_invocations
+            } else {
+                Some(
+                    reviewed_services(service_names, &header.published_synchronous_entries)?
+                        .into_iter()
+                        .map(PackageReviewSynchronousInvocation::Service)
+                        .collect(),
+                )
+            },
+            realized_synchronous_invocations: realized_entries,
+            capability_flows: Vec::new(),
+            reachable_capability_flows: Vec::new(),
+            checked_may_suspend,
+            checked_may_block,
+            declared_may_suspend: if role == PackagePolicyCallableRole::Build {
+                header.declared_suspension
+            } else {
+                Some(header.published_may_suspend)
+            },
+            declared_may_block: if role == PackagePolicyCallableRole::Build {
+                header.declared_blocking
+            } else {
+                Some(header.published_may_block)
+            },
+            declared_termination,
+            checked_termination: match header.termination {
+                semantic_vocabulary::Termination::NoGuarantee => {
+                    PackagePolicyTermination::NoGuarantee
+                }
+                semantic_vocabulary::Termination::Terminates => {
+                    PackagePolicyTermination::Terminates {
+                        premises: Vec::new(),
+                    }
+                }
+            },
+            checked_crash: crashes(header, || Err(unavailable("conditional crash guards")))?,
+            mutation: mutation(module, header)?,
+        })
+    }
+}
+fn instruction_services(
+    original: &terminal_psi::UnoptimizedMachineBehavior,
+) -> impl Iterator<Item = ServiceId> + '_ {
+    original
+        .operations
+        .iter()
+        .filter_map(|operation| match *operation {
+            terminal_psi::UnoptimizedBehaviorOperation::InstructionService { service, .. } => {
+                Some(service)
+            }
+            _ => None,
+        })
+}
+
+/// Every instruction service must have checked body evidence in this review.
+/// The original inventory retains effects even when optimization removed code.
+pub(super) fn validate_body_effect_inventory(
+    module: &TerminalModule,
+    retained: impl Fn(MachineId) -> bool,
+) -> Result<(), Vec<Diagnostic>> {
+    for body in &module.execution.unoptimized_behavior {
+        if instruction_services(body).next().is_some() && !retained(body.machine) {
+            return Err(unavailable("the accepted module's instruction authority"));
+        }
+    }
+    for body in &module.machines {
+        for operation in body.operations() {
+            if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
+                operation.kind.external_reach()
+                && !(retained(body.id)
+                    && module
+                        .unoptimized_machine_behavior(body.id)
+                        .is_some_and(|original| {
+                            instruction_services(original).any(|named| named == service)
+                        }))
+            {
+                return Err(unavailable(
+                    "instruction authority without its original checked body",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::planning::package_review) fn body_effects(
+    module: &TerminalModule,
+    body: &terminal_psi::TerminalMachine,
+    original: &terminal_psi::UnoptimizedMachineBehavior,
+) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
+    // Instructions reach their service and its parents without making a
+    // synchronous entry. Keep the original checked effects through optimization.
+    let mut instruction_reach: Vec<ServiceId> = Vec::new();
+    let mut pending: Vec<_> = instruction_services(original).collect();
+    while let Some(service) = pending.pop() {
+        let Err(position) = instruction_reach.binary_search(&service) else {
+            continue;
+        };
+        let declaration = module
+            .service(service)
+            .ok_or_else(|| unavailable("an instruction's exact service declaration"))?;
+        if position == instruction_reach.len() {
+            instruction_reach.push(service);
+        } else {
+            instruction_reach.insert(position, service);
+        }
+        pending.extend_from_slice(&declaration.parents);
+    }
+    let calls_parameterized_helper = body
+        .module_invocations()
+        .map(|call| call.inputs.callee)
+        .chain(body.call_formations.iter().filter_map(|f| f.tail_callee))
+        .any(|callee| {
+            module
+                .execution
+                .callables
+                .machine_envelope(callee)
+                .is_some_and(|envelope| {
+                    envelope
+                        .invocations
+                        .iter()
+                        .any(|entry| entry.parameter().is_some())
+                })
+        });
+    if (body.callable_invocations().next().is_some() || calls_parameterized_helper)
+        && let Some(envelope) = module.execution.callables.machine_envelope(body.id)
+    {
+        let mut reach = envelope.service_reach.clone();
+        reach.extend(instruction_reach);
+        let mut entries = envelope
+            .invocations
+            .iter()
+            .filter_map(|invocation| invocation.service().copied())
+            .collect::<Vec<_>>();
+        if reach.len() > 1 {
+            if !reach.is_sorted() {
+                reach.sort_unstable();
+            }
+            reach.dedup();
+        }
+        if entries.len() > 1 {
+            if !entries.is_sorted() {
+                entries.sort_unstable();
+            }
+            entries.dedup();
+        }
+        return Ok(([reach, entries], [envelope.suspends, envelope.blocks]));
+    }
+    let mut rows = [instruction_reach, Vec::new()];
+    let mut operational = [false; 2];
+    for call in body.callable_invocations() {
+        let envelope = &module
+            .execution
+            .callables
+            .contract(call.inputs.contract)
+            .ok_or_else(|| unavailable("the indirect call effects"))?
+            .envelope;
+        rows[0].extend_from_slice(&envelope.service_reach);
+        for invocation in &envelope.invocations {
+            if let Some(service) = invocation.service() {
+                rows[1].push(*service);
+            }
+        }
+        operational[0] |= envelope.suspends;
+        operational[1] |= envelope.blocks;
+    }
+    let mut include = |callee, required| -> Result<(), Vec<Diagnostic>> {
+        let ([reach, entries], [may_suspend, may_block]) = contribution(module, callee, required)?;
+        rows[0].extend_from_slice(reach);
+        rows[1].extend_from_slice(entries);
+        operational[0] |= may_suspend;
+        operational[1] |= may_block;
+        Ok(())
+    };
+    for block in &body.blocks {
+        for call in block
+            .operations
+            .iter()
+            .filter_map(terminal_psi::Operation::declared_invocation)
+        {
+            include(call.callee, call.required_contract)?;
+        }
+        if let Some((_, call)) = block.terminator.declared_invocation() {
+            include(call.callee, call.required_contract)?;
+        }
+    }
+    // Edge cleanup calls and recursive frame reuse retain their calls apart
+    // from explicit invocation rows. Their public contributions still apply.
+    for operation in &original.operations {
+        if let terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { callee, .. } = operation
+        {
+            include((*callee).into(), None)?;
+        }
+    }
+    for formation in &body.call_formations {
+        if let Some(callee) = formation.tail_callee {
+            include(callee.into(), None)?;
+        }
+    }
+    for row in &mut rows {
+        if row.len() > 1 {
+            if !row.is_sorted() {
+                row.sort_unstable();
+            }
+            row.dedup();
+        }
+    }
+    Ok((rows, operational))
+}
+
+fn contribution(
+    module: &TerminalModule,
+    callee: TargetMachineCallable,
+    required: Option<semantic_vocabulary::ContractId>,
+) -> Result<([&[ServiceId]; 2], [bool; 2]), Vec<Diagnostic>> {
+    match callee {
+        TargetMachineCallable::Machine(machine) => {
+            let header = module
+                .invocation_machine_contract(machine, required)
+                .ok_or_else(|| unavailable("a call's exact public contract"))?;
+            Ok((
+                [
+                    &header.published_service_ceiling,
+                    &header.published_synchronous_entries,
+                ],
+                [header.published_may_suspend, header.published_may_block],
+            ))
+        }
+        TargetMachineCallable::Boundary(boundary) => {
+            if required.is_some() {
+                return Err(unavailable("a selected boundary call's public association"));
+            }
+            let header = module
+                .boundary_machine(boundary)
+                .ok_or_else(|| unavailable("a call's boundary contract"))?;
+            let operational = match &header.declaration {
+                Some(declaration) => [
+                    declaration.source.published_may_suspend,
+                    declaration.source.published_may_block,
+                ],
+                // A generated field accessor (`layout::read`, `write`,
+                // `take`, `swap` on a placed view) has no source
+                // declaration. It runs directly and neither suspends nor
+                // blocks: the rule the accepted operational judgment
+                // applies to the same call (`static_reach`).
+                None if terminal_semantics::static_reach::is_generated_accessor_boundary(
+                    module, boundary,
+                ) =>
+                {
+                    [false, false]
+                }
+                None => return Err(unavailable("the checked boundary operational contract")),
+            };
+            // A boundary contributes its public rows, not its owning trait
+            // name. This is the same rule as the accepted ceiling judgment.
+            Ok((
+                [
+                    &header.published_service_ceiling,
+                    &header.published_synchronous_entries,
+                ],
+                operational,
+            ))
+        }
+    }
+}
+
+/// Write frames use module-local field numbers. Review retains the formal's
+fn mutation(
+    module: &TerminalModule,
+    header: &MachineContract,
+) -> Result<PackagePolicyMutation, Vec<Diagnostic>> {
+    let Some(portable) = terminal_semantics::borrowed_storage::portable_write_frame(module, header)
+        .map_err(unavailable)?
+    else {
+        return Ok(PackagePolicyMutation {
+            completeness: PackageReviewWriteFrameCompleteness::Opaque,
+            paths: Vec::new(),
+        });
+    };
+    let mut paths = Vec::with_capacity(portable.len());
+    for entry in portable {
+        let mut path = String::new();
+        match entry {
+            terminal_psi::PortableWriteEntry::NativeAddress { authored_parameter } => {
+                review_evidence::record::write_framed_identity(
+                    &mut path,
+                    "parameter",
+                    [authored_parameter.to_string().as_str()],
+                )
+                .map_err(|_| unavailable("a write frame's parameter identity"))?;
+                review_evidence::record::write_framed_identity(&mut path, "native-address", [])
+                    .map_err(|_| unavailable("a native write frame's target identity"))?;
+            }
+            terminal_psi::PortableWriteEntry::Structural {
+                authored_parameter,
+                fields,
+            } => {
+                review_evidence::record::write_framed_identity(
+                    &mut path,
+                    "parameter",
+                    [authored_parameter.to_string().as_str()],
+                )
+                .map_err(|_| unavailable("a write frame's parameter identity"))?;
+                for (owner_identity, field_identity) in &fields {
+                    review_evidence::record::write_framed_identity(
+                        &mut path,
+                        "field",
+                        [owner_identity.as_str(), field_identity.as_str()],
+                    )
+                    .map_err(|_| unavailable("a write frame's field identity"))?;
+                }
+            }
+        }
+        paths.push(path);
+    }
+    paths.sort();
+    paths.dedup();
+    Ok(PackagePolicyMutation {
+        completeness: PackageReviewWriteFrameCompleteness::Complete,
+        paths,
+    })
+}
+
+fn crashes(
+    header: &MachineContract,
+    source: impl FnOnce() -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>>,
+) -> Result<PackagePolicyCrash, Vec<Diagnostic>> {
+    let Some(declared) = &header.declared_crash_routes else {
+        let mut causes: Vec<_> = header
+            .crash_routes
+            .iter()
+            .map(|route| reviewed_crash_cause(route.cause))
+            .collect();
+        causes.sort();
+        causes.dedup();
+        return Ok(PackagePolicyCrash {
+            interface: PackageReviewCrashInterface::InternalInferred,
+            published: Vec::new(),
+            structural_runtime_requirements: None,
+            inferred: PackagePolicyInferredCrash::Complete { causes },
+        });
+    };
+    Ok(PackagePolicyCrash {
+        interface: PackageReviewCrashInterface::PublishedCeiling,
+        published: published_source_crash_routes(declared, source)?,
+        structural_runtime_requirements: None,
+        inferred: PackagePolicyInferredCrash::Unknown,
+    })
+}
+
+fn reviewed_crash_cause(cause: semantic_vocabulary::CrashCause) -> PackageReviewCrashCause {
+    match cause {
+        semantic_vocabulary::CrashCause::Trap => PackageReviewCrashCause::Trap,
+        semantic_vocabulary::CrashCause::Abort => PackageReviewCrashCause::Abort,
+    }
+}
+
+pub(in crate::planning::package_review) fn published_crash_routes(
+    declared: &[terminal_psi::CrashRouteBucket],
+) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
+    let mut published = Vec::new();
+    for route in declared {
+        if route.alternatives.as_slice() != [CrashRouteGuard::Truth] {
+            return Err(unavailable(
+                "the callable's conditional exported crash guards",
+            ));
+        }
+        published.push(PackagePolicyCrashRoute {
+            cause: reviewed_crash_cause(route.cause),
+            alternative_guards: vec![PackagePolicyCrashGuard::Truth],
+        });
+    }
+    published.sort_by_key(|route| route.cause);
+    Ok(published)
+}
+
+/// A guarded route is reviewed from its source clause, which states the guard
+/// over the callable's parameter positions. The checked buckets still decide
+/// which causes are guarded, so the two readings must agree on both.
+pub(in crate::planning::package_review) fn published_source_crash_routes(
+    checked: &[terminal_psi::CrashRouteBucket],
+    source: impl FnOnce() -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>>,
+) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
+    if checked
+        .iter()
+        .all(|route| route.alternatives.as_slice() == [CrashRouteGuard::Truth])
+    {
+        return published_crash_routes(checked);
+    }
+    let reviewed = source()?;
+    let mut causes: Vec<_> = checked
+        .iter()
+        .map(|route| {
+            (
+                reviewed_crash_cause(route.cause),
+                route.alternatives.contains(&CrashRouteGuard::Truth),
+            )
+        })
+        .collect();
+    causes.sort();
+    causes.dedup();
+    if !causes.iter().copied().eq(reviewed.iter().map(|route| {
+        (
+            route.cause,
+            route.alternative_guards == [PackagePolicyCrashGuard::Truth],
+        )
+    })) {
+        return Err(unavailable(
+            "the callable's exported crash guards matching its checked routes",
+        ));
+    }
+    Ok(reviewed)
+}
+
+struct SignatureRegions<'a> {
+    names: &'a [syntax_trees::identifier::Identifier],
+    count: usize,
+    public_owner: Option<&'a str>,
+}
+
+impl Inventory<'_> {
+    fn signature_type(
+        &self,
+        reference: syntax_trees::types::TypeReferenceHandle,
+        regions: &mut SignatureRegions<'_>,
+        result: bool,
+        depth: usize,
+    ) -> Result<String, Vec<Diagnostic>> {
+        use application_identity::type_identity::{
+            encoding::{atom, compound},
+            schema_region,
+            vocabulary::{ArrayLengthForm, TypeForm},
+        };
+        use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+        let syntax = &self.declarations.syntax;
+        if depth > 64 || syntax.type_reference_type(reference).is_none() {
+            return Err(unavailable("a checked signature type"));
+        }
+        match syntax.ast.type_references.type_reference(reference) {
+            TypeReferenceNode::Reference {
+                access,
+                referee,
+                lifetime,
+            } => {
+                let ordinal = match lifetime {
+                    Some(name) => regions
+                        .names
+                        .iter()
+                        .position(|declared| {
+                            declared.as_str(&syntax.ast) == name.as_str(&syntax.ast)
+                        })
+                        .ok_or_else(|| unavailable("a declared parameter lifetime"))?,
+                    None if !result => {
+                        let ordinal = regions.count;
+                        regions.count += 1;
+                        ordinal
+                    }
+                    None if regions.count == 1 => 0,
+                    None => {
+                        return Err(unavailable(
+                            "a unique input lifetime for the returned borrow",
+                        ));
+                    }
+                };
+                let form = match access {
+                    language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
+                    language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                    language_core::ReferenceAccess::Shared => TypeForm::Reference,
+                };
+                Ok(compound(
+                    form,
+                    [
+                        self.signature_type(*referee, regions, result, depth + 1)?,
+                        schema_region(ordinal),
+                    ],
+                ))
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::Literal(length),
+            } => Ok(compound(
+                TypeForm::Array,
+                [
+                    self.signature_type(*element_type, regions, result, depth + 1)?,
+                    atom(ArrayLengthForm::Literal, &length.to_string()),
+                ],
+            )),
+            TypeReferenceNode::Slice { element_type } => Ok(compound(
+                TypeForm::Slice,
+                [self.signature_type(*element_type, regions, result, depth + 1)?],
+            )),
+            _ => declared_type(
+                self.declarations,
+                self.files,
+                reference,
+                regions.public_owner,
+            ),
+        }
+    }
+}
+
+// Source qualification is retained even when the lowered representation
+// erases names (for example a checked Build parameter named "param_0").
+pub(super) fn declared_type(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    public_owner: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm, TypeForm},
+    };
+    use syntax_trees::item::Item;
+    let syntax = &declarations.syntax;
+    if syntax.type_reference_type(reference).is_none() {
+        return Err(unavailable("a typed signature occurrence"));
+    }
+    if let syntax_trees::types::TypeReferenceNode::Named(_) =
+        syntax.ast.type_references.type_reference(reference)
+        && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
+    {
+        let mut matches = syntax
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter(|&handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+            });
+        if let Some(handle) = matches.next() {
+            if matches.next().is_some() {
+                return Err(unavailable("one resolved type owner"));
+            }
+            let (name, public) = match syntax.ast.root_item(handle) {
+                Item::Data(data)
+                    if data.generic_instance.is_none() && data.type_parameters.is_empty() =>
+                {
+                    (&data.name, data.is_public)
+                }
+                Item::TypeAlias(alias) => {
+                    if !alias.is_public
+                        && let Some(owner) = public_owner
+                    {
+                        return Err(unavailable(format!(
+                            "private declaration `{}` in the public type of `{owner}`",
+                            alias.name.as_str(&syntax.ast)
+                        )));
+                    }
+                    return declarations
+                        .signature_type(files, reference)
+                        .map_err(unavailable);
+                }
+                _ => return Err(unavailable("the applied signature type")),
+            };
+            let file = files
+                .file_at(name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(|| unavailable("the selected type source"))?;
+            let local = name.as_str(&syntax.ast);
+            if let Some(owner) = public_owner
+                && !public
+                && !file.origin.is_toolchain()
+            {
+                return Err(unavailable(format!(
+                    "private declaration `{local}` in the public type of `{owner}`"
+                )));
+            }
+            let owner = if let Some(package) = file.package_identity {
+                byte_atom(OwnerForm::Package, &package.digest())
+            } else if file.origin.is_toolchain() {
+                let digest = files
+                    .toolchain_source_identity_digest(file.source_id)
+                    .map_err(unavailable)?;
+                byte_atom(OwnerForm::ToolchainSource, &digest)
+            } else {
+                return Err(unavailable("the signature's nominal owner"));
+            };
+            let path = match file.origin {
+                source_admission::SourceOrigin::Toolchain
+                | source_admission::SourceOrigin::ToolchainContract => local.to_owned(),
+                _ => format!("{}::{local}", file.logical_filename().map_err(unavailable)?),
+            };
+            let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+            return Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]));
+        }
+    }
+    declarations
+        .signature_type(files, reference)
+        .map_err(unavailable)
+}

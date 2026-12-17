@@ -1,7 +1,12 @@
 //! Collect the package findings established by one complete Product judgment and its selected target.
 mod authority_review;
+mod callables;
+mod contracts;
 mod declaration_review;
+mod extent;
 mod input;
+mod opaque;
+mod policy;
 mod preparations;
 mod provider_review;
 
@@ -69,9 +74,151 @@ impl crate::PlannedProduct {
 /// Source-checked package judgment (and its provider review) retained across the
 /// discovery and bound passes of one candidate review so the bound pass re-runs
 /// only the stages whose inputs actually changed when semantic bindings arrive.
-pub struct RetainedPackageSourceReview;
+pub struct RetainedPackageSourceReview {
+    checked: compiler::SideTableCheckedPackageSource,
+    providers: compiler::ReviewedPackageProviders,
+    target: TargetProfile,
+    inputs: package_compilation::PackageCompilationInputs,
+}
 
-impl crate::ProductStage<'_> {}
+impl crate::ProductStage<'_> {
+    pub fn review_policy(
+        &self,
+        profile: TargetProfile,
+        retained: Option<RetainedPackageSourceReview>,
+        retain: bool,
+    ) -> Result<
+        (CheckedPackagePolicy, Option<RetainedPackageSourceReview>),
+        crate::build_evaluation_result::CompileFailure,
+    > {
+        let accounting = &self.product.evaluated().source_completion_accounting;
+        self.collect_policy(profile, retained, retain)
+            .map_err(|mut diagnostics| {
+                self.product.attribute_diagnostics(&mut diagnostics);
+                crate::build_evaluation_result::CompileFailure::source_completion(
+                    diagnostics,
+                    accounting.clone(),
+                )
+            })
+    }
+
+    fn collect_policy(
+        &self,
+        profile: TargetProfile,
+        retained: Option<RetainedPackageSourceReview>,
+        retain: bool,
+    ) -> Result<(CheckedPackagePolicy, Option<RetainedPackageSourceReview>), Vec<Diagnostic>> {
+        let product = self.product;
+        let inputs = product
+            .package_inputs()
+            .ok_or_else(|| declarations::unavailable("the acquired package graph"))?;
+        if self.deployment_targets() != [profile.target_name()] {
+            return Err(declarations::unavailable("the exact requested deployment"));
+        }
+        let evaluation = product.evaluated();
+        let files = &product.source().parsed.files;
+        let (checked, providers) = match retained {
+            Some(previous) => {
+                if previous.target != profile
+                    || !previous.inputs.same_source_review_inputs(inputs)
+                    || !previous
+                        .checked
+                        .accepted_summary()
+                        .source_map()
+                        .is_some_and(|map| std::sync::Arc::ptr_eq(map, files))
+                {
+                    return Err(declarations::unavailable(
+                        "the original checked source and target",
+                    ));
+                }
+                let providers = if previous.inputs.same_provider_review_inputs(inputs) {
+                    previous.providers
+                } else {
+                    compiler::review_package_providers_via_side_tables(
+                        &previous.checked,
+                        self.native_target(profile, Vec::new())?,
+                        inputs,
+                    )?
+                };
+                (previous.checked, providers)
+            }
+            None => {
+                let checked = compiler::review_package_source_via_side_tables(
+                    &self.source(),
+                    inputs,
+                    &mut source_compiler::CompileTimings::default(),
+                )?;
+                let providers = compiler::review_package_providers_via_side_tables(
+                    &checked,
+                    self.native_target(profile, Vec::new())?,
+                    inputs,
+                )?;
+                (checked, providers)
+            }
+        };
+        let publication = checked.psi().view().identity();
+        if providers.providers.original_program() != publication
+            || providers.providers.target_profile() != Some(profile)
+            || providers.providers.native_target() != Some(profile.native_target())
+        {
+            return Err(declarations::unavailable(
+                "provider selections for the exact checked Product and deployment",
+            ));
+        }
+        let owner = *publication.program_fingerprint.as_bytes();
+        let sources = package_compilation::BuildSourceCustody {
+            source_file_count: files.selected_files().count(),
+            build_execution_profile: Some(product.build_profile()),
+            generated_source_custody: product.source().generated_source_custody.clone(),
+            base_source_consumption_commitment: evaluation.base_source_consumption_commitment,
+        }
+        .seal_source_free(
+            files.selected_files(),
+            source_admission::source_identity::toolchain_source_identities(files.selected_files())
+                .map_err(declarations::unavailable)?,
+            owner,
+            Some(inputs),
+        )?;
+        let input = input::SourceFreePolicySource::from_accepted_summary(
+            checked.accepted_summary(),
+            owner,
+            &sources,
+            product,
+            inputs,
+            profile,
+        )?;
+        let (policy, unsafe_authority, native_execution, selected_build_machine_identity) =
+            policy::project(
+                &input,
+                checked.compiled(),
+                &checked.declarations,
+                inputs,
+                profile,
+                &providers,
+            )?;
+        let checked_policy = CheckedPackagePolicy {
+            policy,
+            unsafe_authority,
+            native_execution,
+            selected_build_machine_identity,
+            preparations: product.reviewed_preparations()?,
+            restricted_build_requests: input.restricted_build_requests,
+            sources,
+            source_completion_accounting: evaluation.source_completion_accounting.clone(),
+            semantic_binding_candidates: Vec::new(),
+            component_description: providers.component.clone(),
+        };
+        Ok((
+            checked_policy,
+            retain.then(|| RetainedPackageSourceReview {
+                checked,
+                providers,
+                target: profile,
+                inputs: inputs.clone(),
+            }),
+        ))
+    }
+}
 
 /// Match entry-contract boundary schemas against source-free
 /// `(service_id, source_file, declaration_path)` entries without `TypedTrees`.

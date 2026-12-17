@@ -346,6 +346,8 @@ pub struct ResolvedSideTable {
     pub machine_overloads: Vec<MachineOverloadEntry>,
     pub static_conformances: Vec<(source_text::SourceSpan, SymbolId)>,
     pub build_sources: Vec<SourceId>,
+    /// Mathematical declarations live outside the ordinary item table.
+    pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
     pub core_exit_sources: Vec<SourceId>,
     pub core_exit_primitive_sources: Vec<SourceId>,
     pub prelude_sources: Vec<SourceId>,
@@ -385,6 +387,7 @@ impl PartialEq for ResolvedSideTable {
             && self.machine_overloads == other.machine_overloads
             && self.static_conformances == other.static_conformances
             && self.build_sources == other.build_sources
+            && self.mathematical_definitions == other.mathematical_definitions
             && self.core_exit_sources == other.core_exit_sources
             && self.core_exit_primitive_sources == other.core_exit_primitive_sources
             && self.prelude_sources == other.prelude_sources
@@ -414,6 +417,7 @@ impl ResolvedSideTable {
             machine_overloads: Vec::new(),
             static_conformances: Vec::new(),
             build_sources: Vec::new(),
+            mathematical_definitions: Vec::new(),
             core_exit_sources: Vec::new(),
             core_exit_primitive_sources: Vec::new(),
             prelude_sources: Vec::new(),
