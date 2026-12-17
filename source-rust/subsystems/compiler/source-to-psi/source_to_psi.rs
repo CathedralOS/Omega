@@ -360,7 +360,11 @@ pub fn review_package(
     let declarations = CheckedPackageDeclarations {
         published_program: artifact.view().identity(),
         explicit_providers: checked.explicit_providers.clone(),
-        native_supplies: checked.native_supplies.clone(),
+        native_supplies: checked
+            .native_supplies
+            .iter()
+            .map(|row| row.supply.clone())
+            .collect(),
         service_audits: std::mem::take(&mut checked.declarations.service_audits),
         root_grants: checked.grants.clone(),
         supplied_providers: checked.supplied_providers.clone(),

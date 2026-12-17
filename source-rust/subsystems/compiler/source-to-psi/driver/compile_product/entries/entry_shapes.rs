@@ -138,10 +138,11 @@ fn core_arrival_requirement_in_syntax<'syntax>(
     sources: &crate::source_inputs::SourceMap,
     requirement: &str,
 ) -> Result<(ItemHandle, &'syntax StateSignature), String> {
-    let (owner_path, method) = requirement
-        .rsplit_once("::")
+    let (owner_name, method) = requirement
+        .strip_prefix("core::")
+        .unwrap_or(requirement)
+        .split_once("::")
         .ok_or_else(|| "target semantic arrival has no requirement owner".to_owned())?;
-    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
     let mut matching_traits = syntax
         .root_item_handles()
         .iter()
@@ -184,10 +185,9 @@ fn target_arrival_requirement_in_syntax<'syntax>(
             profile.name
         )
     })?;
-    let (owner_path, method) = requirement
-        .rsplit_once("::")
+    let (owner_name, method) = super::entry_contracts::target_member(profile, requirement)
+        .and_then(|path| path.split_once("::"))
         .ok_or_else(|| "target physical arrival has no requirement owner".to_owned())?;
-    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
     let mut matching_files = sources.selected_files().filter(|file| contract.owns(file));
     let (Some(file), None) = (matching_files.next(), matching_files.next()) else {
         return Err(format!(

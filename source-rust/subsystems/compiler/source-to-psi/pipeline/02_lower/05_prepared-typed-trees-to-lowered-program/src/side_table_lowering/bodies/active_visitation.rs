@@ -72,8 +72,21 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
             };
             if *access != required_access
                 || expected.is_some_and(|required| {
-                    let actual = self.context.format_schema_type_reference(*referee);
-                    actual.rsplit("::").next() != Some(required)
+                    let TypeReferenceNode::Named(name) =
+                        syntax.type_references.type_reference(*referee)
+                    else {
+                        return true;
+                    };
+                    if position == 1 {
+                        !super::super::access::library_member(
+                            self.context,
+                            std::slice::from_ref(name),
+                            &["language", "core", "types", "reflect"],
+                            required,
+                        )
+                    } else {
+                        name.as_str(syntax) != required
+                    }
                 })
             {
                 return Err(invalid());

@@ -132,7 +132,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+    names: crate::compile_product::ProductNames<'_>,
     requests: &[ProductEntryBinding],
     targets: &[SourceTarget],
     allow_private_callback_slots: bool,
@@ -143,6 +143,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
     ),
     Vec<Diagnostic>,
 > {
+    let sources = names.sources;
     let mut program_entries = Vec::new();
     let mut callback_requests = Vec::new();
     for request in requests {
@@ -160,15 +161,23 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
     let mut diagnostics = Vec::new();
     for request in callback_requests {
         let slot_path = request.slot.as_str();
-        let slot_name = slot_path.rsplit("::").next().unwrap_or(slot_path);
+        let resolve = |reason: &'static str| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+                    .with_source_span(request.source_span),
+            ]
+        };
+        let (slot_source, slot_name) = names
+            .resolve(request.source_span.source_id, slot_path)
+            .map_err(resolve)?;
         let implementation_path = match &request.implementation {
             RootBindingSelection::AuthoredPath(path) => path.as_str(),
             RootBindingSelection::Described(described) => described.machine_name.as_str(),
         };
-        let impl_name = implementation_path
-            .rsplit("::")
-            .next()
-            .unwrap_or(implementation_path);
+        let (implementation_source, implementation_name) = names
+            .resolve(request.source_span.source_id, implementation_path)
+            .map_err(resolve)?;
         let mut slot_matches = syntax
             .root_item_handles()
             .iter()
@@ -177,7 +186,11 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                 let Item::Const(constant) = syntax.root_item(handle) else {
                     return None;
                 };
-                if constant.declaration.name.as_str(syntax) != slot_name {
+                if constant.declaration.name.as_str(syntax) != slot_name
+                    || slot_source.is_some_and(|source| {
+                        source != constant.declaration.name.source_span().source_id
+                    })
+                {
                     return None;
                 }
                 if !sources.source_is_selected(constant.declaration.name.source_span().source_id) {
@@ -206,7 +219,10 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
                 let Item::Machine(machine) = syntax.root_item(handle) else {
                     return None;
                 };
-                if machine.name.as_str(syntax) != impl_name {
+                if machine.name.as_str(syntax) != implementation_name
+                    || implementation_source
+                        .is_some_and(|source| source != machine.name.source_span().source_id)
+                {
                     return None;
                 }
                 if !sources.source_is_selected(machine.name.source_span().source_id) {
@@ -259,11 +275,7 @@ pub fn partition_root_and_callback_bindings_from_side_tables(
 /// Whether `slot` names a target `ProgramEntry` root slot rather than a
 /// `PrivateCallbackSlot` declaration.
 pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> bool {
-    let Some((_, name)) = slot.rsplit_once("::") else {
-        return false;
-    };
-    name == "ProgramEntry"
-        || targets
-            .iter()
-            .any(|target| target.entry_slot_for_binding(slot).is_some())
+    targets
+        .iter()
+        .any(|target| target.entry_slot_for_binding(slot).is_some())
 }

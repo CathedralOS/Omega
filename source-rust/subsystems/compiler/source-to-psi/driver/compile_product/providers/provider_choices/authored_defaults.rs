@@ -35,9 +35,8 @@ pub fn retain_provider_defaults_from_side_tables(
             continue;
         };
         let machine_name = machine.name.as_str(syntax);
-        let is_provider_defaults = (machine.attached_data.is_some()
-            && machine_name == "provider_defaults")
-            || machine_name.ends_with("::provider_defaults");
+        let is_provider_defaults =
+            machine.attached_data.is_some() && machine_name == "provider_defaults";
         if !is_provider_defaults {
             continue;
         }

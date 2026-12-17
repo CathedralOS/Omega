@@ -360,6 +360,11 @@ pub struct ResolvedSideTable {
     pub product_aliases: Vec<(SourceId, String, SourceId)>,
     /// Authenticated core LayoutStorage declarations, including imported aliases' targets.
     pub layout_storage_symbols: Vec<SymbolId>,
+    /// Stage 02 alone allocates method symbols. Keep them for exact call and
+    /// Build joins, including two identical headers from different packages.
+    pub boundary_members: Vec<(StateSignatureHandle, SymbolId)>,
+    pub conformance_traits: Vec<(SymbolId, SymbolId)>,
+    pub satisfied_traits: Vec<(SourceSpan, SymbolId)>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     /// At most one row per selected core observation, in declaration order.
@@ -400,6 +405,9 @@ impl PartialEq for ResolvedSideTable {
             && self.external_binding_sources == other.external_binding_sources
             && self.product_aliases == other.product_aliases
             && self.layout_storage_symbols == other.layout_storage_symbols
+            && self.boundary_members == other.boundary_members
+            && self.conformance_traits == other.conformance_traits
+            && self.satisfied_traits == other.satisfied_traits
             && self.build_prelude_members == other.build_prelude_members
             && self.core_observations == other.core_observations
             && self.resolve_refusals == other.resolve_refusals
@@ -431,6 +439,9 @@ impl ResolvedSideTable {
             external_binding_sources: Vec::new(),
             product_aliases: Vec::new(),
             layout_storage_symbols: Vec::new(),
+            boundary_members: Vec::new(),
+            conformance_traits: Vec::new(),
+            satisfied_traits: Vec::new(),
             build_prelude_members: Vec::new(),
             core_observations: Vec::new(),
             resolve_refusals: Vec::new(),
@@ -458,6 +469,18 @@ impl ResolvedSideTable {
     #[inline]
     pub fn is_ok(&self) -> bool {
         self.resolve_refusals.is_empty()
+    }
+
+    pub fn boundary_member(&self, signature: StateSignatureHandle) -> Option<SymbolId> {
+        self.boundary_members
+            .iter()
+            .find_map(|&(handle, symbol)| (handle == signature).then_some(symbol))
+    }
+
+    pub fn conformance_trait(&self, conformance: SymbolId) -> Option<SymbolId> {
+        self.conformance_traits
+            .iter()
+            .find_map(|&(owner, symbol)| (owner == conformance).then_some(symbol))
     }
 
     /// Binds `expression` to `symbol` in `expr_syms`. Returns `false` if `expression`

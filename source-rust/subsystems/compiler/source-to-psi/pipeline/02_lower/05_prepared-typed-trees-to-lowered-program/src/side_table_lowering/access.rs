@@ -695,6 +695,9 @@ pub(super) fn application(
     name: &str,
     carrier: Option<ValueType>,
 ) -> Checked<crate::body::DomainSet> {
+    let name = carrier
+        .and_then(|subject| carrier_domain(context, subject, name))
+        .map_or(name, |definition| definition.name.as_str(context.syntax));
     let mut set = domains(context, machine, name)?;
     if set.is_empty() {
         return Ok(set);

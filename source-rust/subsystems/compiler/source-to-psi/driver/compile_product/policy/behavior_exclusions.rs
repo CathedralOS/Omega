@@ -59,6 +59,7 @@ fn resolve_excluded_service_in_syntax(
     };
     let scope = super::declaration_lookup::SideTableProductScope::new(
         sources,
+        resolved,
         operand.source_span,
         &operand.path,
     );

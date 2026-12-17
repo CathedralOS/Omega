@@ -7,6 +7,47 @@ use artifacts::compile_timings::source as stages;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 
+/// File aliases are meaningful only in the admitted author's import scope.
+#[derive(Clone, Copy)]
+pub struct ProductNames<'source> {
+    pub sources: &'source crate::source_inputs::SourceMap,
+    pub resolved: &'source symbol_resolved_trees::side_table::ResolvedSideTable,
+}
+
+impl ProductNames<'_> {
+    fn resolve(
+        self,
+        author: source_text::SourceId,
+        path: &str,
+    ) -> Result<(Option<source_text::SourceId>, &str), &'static str> {
+        let Some(qualified) = path.strip_prefix('|') else {
+            return Ok((None, path));
+        };
+        let (alias, member) = qualified
+            .split_once("|::")
+            .ok_or("invalid file-qualified operand")?;
+        let author = self
+            .sources
+            .get(author)
+            .and_then(|file| self.sources.rejoined_source_id(file))
+            .ok_or("missing Build operand author")?;
+        let mut targets =
+            self.resolved
+                .product_aliases
+                .iter()
+                .filter_map(|(importer, name, source)| {
+                    (*importer == author
+                        && name == alias
+                        && self.sources.source_is_selected(*source))
+                    .then_some(*source)
+                });
+        match (targets.next(), targets.next()) {
+            (Some(source), None) => Ok((Some(source), member)),
+            _ => Err("Product operand requires one admitted file alias"),
+        }
+    }
+}
+
 mod bindings;
 mod entries;
 mod judge_product_roster;
@@ -16,10 +57,7 @@ pub(crate) mod policy;
 mod product_members;
 mod providers;
 
-pub use bindings::native_binding_declarations::{
-    self, SideTableNativeBindingSelection, collect_captured_from_side_tables,
-    collect_native_bindings_from_side_tables,
-};
+use bindings::native_binding_declarations::{self, SideTableNativeBindingSelection};
 pub use bindings::native_bindings::{
     NativeBindingInputs, PackageNativeBindings, SideTableNativeBuildSupply,
 };
@@ -57,11 +95,14 @@ pub use policy::layout_scopes::{
     SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
     layout_target_scopes_from_side_tables,
 };
+use policy::product_policy::admit_product_policy_from_side_tables;
 pub use policy::product_policy::{
     SideTableAdmittedNativeExportMachine, SideTableAdmittedProductPolicy,
-    admit_product_policy_from_side_tables,
 };
 pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
+use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    BoundaryRequirement, LoweredRequirement,
+};
 pub use product_members::CheckedProductMember;
 pub use providers::provider_choices::{
     self, SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
@@ -146,11 +187,11 @@ pub fn prepare_product_from_side_tables(
     activation: Option<symbol_resolved_trees::side_table::SymbolId>,
     inputs: &ProductSourceInputs<'_>,
 ) -> Result<SideTablePreparedProduct, Vec<Diagnostic>> {
+    let names = ProductNames { sources, resolved };
+    let mut services =
+        native_binding_declarations::BoundaryServices::new(syntax, dense_index, resolved, sources);
     let policy = admit_product_policy_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
+        &mut services,
         activation,
         inputs.subject,
         &inputs.policy,
@@ -159,7 +200,7 @@ pub fn prepare_product_from_side_tables(
         syntax,
         dense_index,
         resolved,
-        sources,
+        names,
         activation,
         inputs.policy.declared,
         inputs.policy.executed,
@@ -189,20 +230,16 @@ pub fn prepare_product_from_side_tables(
         sources,
         &defaults,
     )?;
-    let native_supplies = inputs.native_bindings.resolve_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
-        policy.native_bindings.clone(),
-    )?;
+    let native_supplies = inputs
+        .native_bindings
+        .resolve_from_side_tables(&mut services, policy.native_bindings.clone())?;
     let allow_private_callback_slots = !inputs.policy.native_exports.is_empty();
     let (program_entry_requests, callback_bindings) =
         partition_root_and_callback_bindings_from_side_tables(
             syntax,
             dense_index,
             resolved,
-            sources,
+            names,
             inputs.root_binding_requests,
             inputs.targets,
             allow_private_callback_slots,
@@ -211,7 +248,7 @@ pub fn prepare_product_from_side_tables(
         syntax,
         dense_index,
         resolved,
-        sources,
+        names,
         &program_entry_requests,
     )?;
     let primary_target = inputs.realization_targets.first().copied();
@@ -247,6 +284,7 @@ pub fn prepare_product_from_side_tables(
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
     pub prepared: SideTablePreparedProduct,
+    lowered_requirements: Vec<LoweredRequirement>,
     pub provider_work: Vec<(String, SideTableProviderWork)>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
     pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
@@ -710,7 +748,7 @@ fn compile_product(
         }
     };
 
-    let prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
+    let mut prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
         prepare_product_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
@@ -889,20 +927,6 @@ fn compile_product(
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     }
 
-    let type_ref_leaf_name = |type_ref: syntax_trees::types::TypeReferenceHandle| -> Option<&str> {
-        match typed.ast.type_references.type_reference(type_ref) {
-            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                let raw = ident.as_str(&typed.ast);
-                Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
-            }
-            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                let raw = base_name.as_str(&typed.ast);
-                Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
-            }
-            _ => None,
-        }
-    };
-
     let mut prepared_entry_contracts: Vec<PreparedSideTableEntryContract<'_>> = Vec::new();
     let mut extra_root_symbols: Vec<u32> = prepared_product
         .policy
@@ -944,125 +968,30 @@ fn compile_product(
             }
             None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract,
         };
-        let mut policy_symbol_id = None;
-        let mut physical_arrival_requirement = None;
-        let mut physical_parameters = Vec::new();
-        let mut physical_result = None;
-
-        if let Ok(selected_schema) = select_program_entry_contract_from_side_tables(
+        let parents = select_program_entry_contract_from_side_tables(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,
             &source.parsed.files,
             profile,
             Some(boundary_schema),
-        ) && let syntax_trees::item::Item::Trait(boundary_trait) =
-            typed.ast.root_item(selected_schema.schema_item)
+        )?
+        .parents(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            boundary_schema,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let policy_symbol_id = parents.policy.map(|policy| policy.raw());
+        if let Some(policy) = policy_symbol_id
+            && !extra_root_symbols.contains(&policy)
         {
-            let mut calling_policy_name: Option<String> = None;
-            let mut physical_trait_names: Vec<String> = Vec::new();
-            for &parent_ref in typed
-                .ast
-                .type_references
-                .type_reference_handles(boundary_trait.parents)
-            {
-                match typed.ast.type_references.type_reference(parent_ref) {
-                    syntax_trees::types::TypeReferenceNode::Generic {
-                        base_name,
-                        arguments,
-                        ..
-                    } => {
-                        let raw = base_name.as_str(&typed.ast);
-                        let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
-                        if leaf == "Calling"
-                            && let Some(&arg_ref) = typed
-                                .ast
-                                .type_references
-                                .type_reference_handles(*arguments)
-                                .first()
-                            && let Some(policy_name) = type_ref_leaf_name(arg_ref)
-                        {
-                            calling_policy_name = Some(policy_name.to_owned());
-                        }
-                    }
-                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                        let raw = ident.as_str(&typed.ast);
-                        let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
-                        if leaf != "ProgramStorageEntry" {
-                            physical_trait_names.push(leaf.to_owned());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-
-            for &handle in typed.ast.root_item_handles() {
-                match typed.ast.root_item(handle) {
-                    syntax_trees::item::Item::Conformance(conformance)
-                        if policy_symbol_id.is_none() =>
-                    {
-                        let trait_raw = conformance.trait_name.as_str(&typed.ast);
-                        let trait_leaf = trait_raw
-                            .rsplit_once("::")
-                            .map_or(trait_raw, |(_, tail)| tail);
-                        let alias_matches = conformance
-                            .alias
-                            .as_ref()
-                            .map(|alias| alias.as_str(&typed.ast))
-                            .zip(calling_policy_name.as_deref())
-                            .is_some_and(|(alias, expected)| alias == expected);
-                        if trait_leaf == "CallingPolicy"
-                            && alias_matches
-                            && conformance.trait_name.source_span().source_id
-                                == selected_schema.source_id
-                            && let Some(sym) =
-                                typed.resolved.item_symbol(&typed.dense_index, handle)
-                        {
-                            policy_symbol_id = Some(sym.raw());
-                            if !extra_root_symbols.contains(&sym.raw()) {
-                                extra_root_symbols.push(sym.raw());
-                            }
-                        }
-                    }
-                    syntax_trees::item::Item::Trait(phys_trait)
-                        if physical_arrival_requirement.is_none()
-                            && phys_trait.is_boundary
-                            && phys_trait.name.source_span().source_id
-                                == selected_schema.source_id
-                            && physical_trait_names
-                                .iter()
-                                .any(|name| name == phys_trait.name.as_str(&typed.ast)) =>
-                    {
-                        let phys_trait_name = phys_trait.name.as_str(&typed.ast);
-                        if let Some(&sig_handle) = typed
-                            .ast
-                            .items
-                            .state_signatures(phys_trait.machines)
-                            .first()
-                        {
-                            let sig = typed.ast.items.state_signature(sig_handle);
-                            let method_name = sig.name.as_str(&typed.ast);
-                            let qualified_phys_trait = match boundary_schema.rsplit_once("::") {
-                                Some((prefix, _)) => format!("{prefix}::{phys_trait_name}"),
-                                None => phys_trait_name.to_owned(),
-                            };
-                            physical_arrival_requirement =
-                                Some(format!("{qualified_phys_trait}::{method_name}"));
-                            for &param_handle in typed.ast.items.state_parameters(sig.parameters) {
-                                let param = typed.ast.items.state_parameter(param_handle);
-                                if let Some(ty_name) = type_ref_leaf_name(param.type_reference) {
-                                    physical_parameters.push(ty_name.to_owned());
-                                }
-                            }
-                            if let Some(ret_name) = type_ref_leaf_name(sig.return_type) {
-                                physical_result = Some(ret_name.to_owned());
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            extra_root_symbols.push(policy);
         }
+        let physical_arrival_requirement = parents.arrival;
+        let physical_parameters = parents.parameters;
+        let physical_result = parents.result;
 
         prepared_entry_contracts.push(PreparedSideTableEntryContract {
             target_name: profile.name,
@@ -1134,12 +1063,7 @@ fn compile_product(
         }
     }
 
-    struct PreparedSideTableProviderMethod {
-        method_name: String,
-        requirement_name: String,
-        parameter_types: Vec<String>,
-        result_type: Option<String>,
-    }
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
     struct PreparedSideTableProviderSelection {
         target_name: String,
         schema_name: String,
@@ -1148,7 +1072,7 @@ fn compile_product(
         conformance_symbol_id: u32,
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-        methods: Vec<PreparedSideTableProviderMethod>,
+        methods: Vec<DeclaredBoundaryMethod>,
     }
 
     let mut fallback_targets: Vec<&str> = source
@@ -1196,6 +1120,13 @@ fn compile_product(
         }) else {
             continue;
         };
+        if typed.resolved.conformance_trait(selection.provider.symbol)
+            != Some(selection.subject.symbol)
+        {
+            return Err(vec![Diagnostic::error(
+                "selected provider does not implement the resolved boundary service",
+            )]);
+        }
         let conf_sym = selection.provider.symbol.raw();
         if !provider_conformance_symbols
             .iter()
@@ -1209,14 +1140,7 @@ fn compile_product(
             .alias
             .as_ref()
             .map(|alias| alias.as_str(&typed.ast))
-            .unwrap_or_else(|| {
-                selection
-                    .provider
-                    .path
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(&selection.provider.path)
-            })
+            .unwrap_or(&selection.provider.path)
             .to_owned();
         let package = source
             .parsed
@@ -1228,31 +1152,9 @@ fn compile_product(
             Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
             None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         };
-        let mut methods = Vec::new();
-        for &sig_handle in typed.ast.items.state_signatures(trait_def.machines) {
-            let sig = typed.ast.items.state_signature(sig_handle);
-            let method_name = sig.name.as_str(&typed.ast).to_owned();
-            let requirement_name = format!("{schema_name}::{method_name}");
-            let mut parameter_types = Vec::new();
-            for &param_handle in typed.ast.items.state_parameters(sig.parameters) {
-                let param = typed.ast.items.state_parameter(param_handle);
-                let ty_name = type_ref_leaf_name(param.type_reference)
-                    .unwrap_or("value")
-                    .to_owned();
-                parameter_types.push(ty_name);
-            }
-            let result_type = sig.return_type.is_valid().then(|| {
-                type_ref_leaf_name(sig.return_type)
-                    .unwrap_or("value")
-                    .to_owned()
-            });
-            methods.push(PreparedSideTableProviderMethod {
-                method_name,
-                requirement_name,
-                parameter_types,
-                result_type,
-            });
-        }
+        let methods =
+            DeclaredBoundaryMethod::for_trait(&typed.ast, selection.subject.symbol, trait_def)
+                .map_err(|reason| vec![Diagnostic::error(reason)])?;
         if methods.is_empty() {
             continue;
         }
@@ -1261,10 +1163,10 @@ fn compile_product(
             None => fallback_targets.clone(),
         };
         for target_name in target_names {
-            if prepared_provider_selections
-                .iter()
-                .any(|row| row.target_name == target_name && row.schema_name == schema_name)
-            {
+            if prepared_provider_selections.iter().any(|row| {
+                row.target_name == target_name
+                    && row.trait_symbol_id == selection.subject.symbol.raw()
+            }) {
                 continue;
             }
             prepared_provider_selections.push(PreparedSideTableProviderSelection {
@@ -1275,25 +1177,23 @@ fn compile_product(
                 conformance_symbol_id: conf_sym,
                 package,
                 custody,
-                methods: methods
-                    .iter()
-                    .map(|method| PreparedSideTableProviderMethod {
-                        method_name: method.method_name.clone(),
-                        requirement_name: method.requirement_name.clone(),
-                        parameter_types: method.parameter_types.clone(),
-                        result_type: method.result_type.clone(),
-                    })
-                    .collect(),
+                methods: methods.clone(),
             });
         }
     }
 
+    // The full Build roster has been admitted. Keep the same target set for
+    // ABI publication and for checking supplies against the published declarations.
+    if !fallback_targets.is_empty() {
+        prepared_product
+            .native_supplies
+            .retain(|supply| fallback_targets.contains(&supply.selection.target.canonical_name()));
+    }
     let mut native_services = Vec::new();
     if !prepared_product.native_supplies.is_empty() {
         use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-            NativeServiceInput, native_calling_policy, native_service_surface,
+            NativeServiceInput, native_calling_policy,
         };
-        use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
         for &handle in typed.ast.root_item_handles() {
             let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
                 continue;
@@ -1304,12 +1204,8 @@ fn compile_product(
             let selected = prepared_product
                 .native_supplies
                 .iter()
-                .filter(|supply| {
-                    supply.selection.subject == symbol
-                        && (fallback_targets.is_empty()
-                            || fallback_targets.contains(&supply.selection.target.canonical_name()))
-                })
-                .map(|supply| supply.selection.requirement_name.as_str())
+                .filter(|supply| supply.selection.resolved.requirement.owner == symbol)
+                .map(|supply| &supply.selection.resolved)
                 .collect::<Vec<_>>();
             if selected.is_empty() {
                 continue;
@@ -1324,6 +1220,7 @@ fn compile_product(
             {
                 extra_root_symbols.push(plan.raw());
             }
+            use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
             let custody = source
                 .parsed
                 .files
@@ -1332,14 +1229,14 @@ fn compile_product(
                 .or(source.product.subject)
                 .map_or(DeclarationCustody::UnownedUser, DeclarationCustody::Package);
             native_services.push(NativeServiceInput {
-                surface: native_service_surface(&typed.ast, definition).map_err(refusal)?,
-                selected,
-                policy,
                 custody,
+                service: &selected[0].service,
+                selected: selected.iter().map(|method| method.requirement).collect(),
+                policy,
             });
         }
     }
-    let (mut elaboration, extra_root_machines, conformance_members) =
+    let (mut elaboration, extra_root_machines, conformance_members, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -1404,13 +1301,15 @@ fn compile_product(
         &typed.ast,
         &source.parsed.files,
     );
-    prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
-        &mut elaboration,
-        &native_services,
-        &extra_root_machines,
-        &source.parsed.files,
-    )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    elaboration =
+        prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
+            elaboration,
+            &lowered_requirements,
+            &native_services,
+            &extra_root_machines,
+            &source.parsed.files,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
@@ -1444,18 +1343,21 @@ fn compile_product(
                     .iter()
                     .zip(sel_params.iter())
                     .flat_map(|(method, params)| {
+                        let boundary = lowered_requirements.iter()
+                            .find(|row| row.requirement == method.requirement)
+                            .map(|row| row.boundary);
                         conformance_members
                             .iter()
                             .filter(move |member| {
                                 member.conformance_symbol_id == sel.conformance_symbol_id
-                                    && member.method_name == method.method_name
+                                    && member.requirement == Some(method.requirement)
                             })
                             .map(move |member| {
                                 prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
                                     method_name: method.method_name.as_str(),
                                     requirement_name: method.requirement_name.as_str(),
                                     candidate_machine: member.machine_id,
-                                    boundary_id: member.boundary_id,
+                                    boundary_id: member.boundary_id.or(boundary),
                                     parameter_types: params.as_slice(),
                                     result_type: method.result_type.as_deref(),
                                 }
@@ -1508,7 +1410,7 @@ fn compile_product(
         .iter()
         .filter(|service| service.policy.is_some())
     {
-        let owner = service.surface.identity_text(service.surface.trait_name);
+        let owner = service.service.name();
         selection_declarations.push(
             semantic_vocabulary::source_selections::SelectionDeclaration {
                 identity: owner.to_owned(),
@@ -1627,6 +1529,7 @@ fn compile_product(
 
     Ok(SideTableCompiledProduct {
         prepared: prepared_product,
+        lowered_requirements,
         provider_work,
         runtime_declarations,
         behavior_exclusions,
@@ -1639,13 +1542,19 @@ fn compile_product(
     })
 }
 
+pub(crate) struct CompletedNativeSupply {
+    pub(crate) supply: provider_choice_inputs::NativeBuildSupply,
+    boundary: Option<semantic_vocabulary::BoundaryMachineId>,
+}
+
 pub(crate) struct CompletedProductSource {
+    lowered_requirements: Vec<LoweredRequirement>,
     pub grants: Vec<symbols::root_grants::AuthoredRootGrant>,
     pub declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
     #[cfg(test)]
     pub(crate) terminal_publication: Arc<judge_lowered_source::SourcePublication>,
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
-    pub(crate) native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
+    pub(crate) native_supplies: Vec<CompletedNativeSupply>,
     pub(crate) supplied_providers: Vec<(Option<String>, crate::SuppliedProviderDeclaration)>,
     pub(crate) runtime_declarations: crate::RuntimePermissionDeclarations,
     pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
@@ -1663,22 +1572,31 @@ pub(crate) struct CompletedProductSource {
 fn native_supply_selection(
     selection: &SideTableNativeBindingSelection,
     formations: &[crate::declaration_selection::NativeBindingFormation],
-    schemas: &[terminal_psi::TerminalServiceSchema],
+    checked_commitment: Option<[u8; 32]>,
 ) -> Result<provider_choice_inputs::NativeBindingSelection, String> {
     use native_binding_declarations::NativeBindingOrigin;
     let supplier_package = selection
         .supplier_package
         .ok_or("native binding lost its supplying package")?;
-    let (source, requirement_identity, service_declaration) = match &selection.origin {
+    let service_declaration = selection.resolved.service.commitment();
+    if checked_commitment.is_some_and(|commitment| commitment != service_declaration) {
+        return Err(format!(
+            "checked native service commitment changed for {} on {}",
+            selection.resolved.identity(),
+            selection.target.canonical_name()
+        ));
+    }
+    let (source, requirement_identity) = match &selection.origin {
         NativeBindingOrigin::Captured {
             source,
             requirement_identity,
-            service_declaration,
-        } => (
-            source.clone(),
-            requirement_identity.clone(),
-            *service_declaration,
-        ),
+            service_declaration: commitment,
+        } => {
+            if *commitment != service_declaration {
+                return Err("captured native service commitment changed".into());
+            }
+            (source.clone(), requirement_identity.clone())
+        }
         NativeBindingOrigin::Local { request, author } => {
             let mut matching = formations
                 .iter()
@@ -1686,18 +1604,13 @@ fn native_supply_selection(
             let (Some(formation), None) = (matching.next(), matching.next()) else {
                 return Err("native binding needs one exact Build formation".into());
             };
-            let source = formation.seal(supplier_package)?;
-            let mut declarations = schemas.iter().filter(|schema| {
-                let surface = &schema.surface;
-                surface.methods.iter().any(|method| {
-                    surface.identities.text(method.requirement_identity) == source.requirement_path
-                })
-            });
-            let (Some(schema), None) = (declarations.next(), declarations.next()) else {
+            if checked_commitment.is_none() {
                 return Err("native binding needs one checked service declaration".into());
-            };
-            let identity = source.requirement_path.clone();
-            (source, identity, schema.surface.declaration_commitment())
+            }
+            (
+                formation.seal(supplier_package)?,
+                selection.resolved.identity().to_owned(),
+            )
         }
     };
     if source.producer.package != supplier_package
@@ -1711,11 +1624,12 @@ fn native_supply_selection(
             "native binding lost its checked declaration or Build source occurrence".into(),
         );
     }
-    let subject = symbols::SymbolHandle::from_parts(selection.subject.raw(), 1);
+    let subject = symbols::SymbolHandle::from_parts(selection.resolved.requirement.owner.raw(), 1);
+    let requirement = symbols::SymbolHandle::from_parts(selection.resolved.member.raw(), 1);
     Ok(provider_choice_inputs::NativeBindingSelection {
         application: None,
         subject,
-        requirement: subject,
+        requirement,
         requirement_identity,
         service_declaration,
         target: selection.target,
@@ -1793,27 +1707,18 @@ fn collect_supplied_provider_declarations(
     rows
 }
 
-fn boundary_matches_requirement_identity(label: &str, requirement_identity: &str) -> bool {
-    if label == requirement_identity {
-        return true;
+fn lowered_boundary(
+    requirements: &[LoweredRequirement],
+    requirement: BoundaryRequirement,
+) -> Result<Option<semantic_vocabulary::BoundaryMachineId>, String> {
+    let mut matches = requirements
+        .iter()
+        .filter(|row| row.requirement == requirement);
+    let first = matches.next().map(|row| row.boundary);
+    if matches.next().is_some() {
+        return Err("Build native binding has competing exact boundary occurrences".into());
     }
-    if let Some((owner_path, method)) = requirement_identity.rsplit_once("::") {
-        let owner = owner_path.rsplit("::").next().unwrap_or(owner_path);
-        if !owner.is_empty() && !method.is_empty() {
-            return label == format!("{owner}::{method}")
-                || label.ends_with(&format!("::{owner}::{method}"));
-        }
-    }
-    false
-}
-
-fn boundary_matches_provider_slot(label: &str, slot_path: &str) -> bool {
-    let slot_leaf = slot_path.rsplit("::").next().unwrap_or(slot_path);
-    label.starts_with(&format!("{slot_path}::"))
-        || label.starts_with(&format!("{slot_leaf}::"))
-        || label.contains(&format!("::{slot_leaf}::"))
-        || label.contains(&format!("path\\({slot_leaf}::"))
-        || label.contains(&format!("path\\\\({slot_leaf}::"))
+    Ok(first)
 }
 
 impl CompletedProductSource {
@@ -1831,6 +1736,7 @@ impl CompletedProductSource {
                 judge_lowered_source::SourcePublication::from_side_table(advisories, stats),
             ),
             explicit_providers: Vec::new(),
+            lowered_requirements: Vec::new(),
             native_supplies: Vec::new(),
             supplied_providers: Vec::new(),
             runtime_declarations: crate::RuntimePermissionDeclarations::from_parts(&[], Vec::new()),
@@ -1889,10 +1795,36 @@ impl CompletedProductSource {
             .native_supplies
             .iter()
             .map(|supply| {
+                let boundary = lowered_boundary(
+                    &compiled.lowered_requirements,
+                    supply.selection.resolved.requirement,
+                )
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
+                })?;
+                let checked_commitment = boundary
+                    .map(|id| {
+                        compiled
+                            .summary
+                            .module()
+                            .boundary_machine(id)
+                            .and_then(|header| header.declaration.as_ref())
+                            .map(|declaration| declaration.service_declaration)
+                            .ok_or_else(|| {
+                                vec![
+                                    Diagnostic::error("missing checked native declaration")
+                                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                                ]
+                            })
+                    })
+                    .transpose()?;
                 let selection = native_supply_selection(
                     &supply.selection,
                     inputs.native_bindings.formations,
-                    &compiled.summary.module().interfaces.service_schemas,
+                    checked_commitment,
                 )
                 .map_err(|reason| {
                     vec![
@@ -1901,9 +1833,12 @@ impl CompletedProductSource {
                             .with_source_span(supply.selection.source_span),
                     ]
                 })?;
-                Ok(provider_choice_inputs::NativeBuildSupply {
-                    selection,
-                    evaluation: Arc::clone(&supply.evaluation),
+                Ok(CompletedNativeSupply {
+                    boundary,
+                    supply: provider_choice_inputs::NativeBuildSupply {
+                        selection,
+                        evaluation: Arc::clone(&supply.evaluation),
+                    },
                 })
             })
             .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
@@ -1945,6 +1880,7 @@ impl CompletedProductSource {
             #[cfg(test)]
             terminal_publication: Arc::new(compiled.publication),
             explicit_providers,
+            lowered_requirements: compiled.lowered_requirements,
             native_supplies,
             supplied_providers,
             runtime_declarations: compiled.runtime_declarations,
@@ -1973,35 +1909,10 @@ impl CompletedProductSource {
         package: semantic_vocabulary::PackageKeyIdentity,
         target: &str,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.native_supplies
-            .retain(|supply| supply.selection.target.canonical_name() == target);
-        if self
-            .native_supplies
-            .iter()
-            .all(|supply| supply.selection.supplier_package == package)
-        {
-            return Ok(());
-        }
-        let Some(summary) = self.summary.as_ref() else {
-            self.native_supplies
-                .retain(|supply| supply.selection.supplier_package == package);
-            return Ok(());
-        };
-        let module = summary.module();
-        let declared_labels: Vec<&str> = module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter_map(|header| module.identities.text(header.identity))
-            .collect();
-        self.native_supplies.retain(|supply| {
-            supply.selection.supplier_package == package
-                || declared_labels.iter().any(|label| {
-                    boundary_matches_requirement_identity(
-                        label,
-                        &supply.selection.requirement_identity,
-                    )
-                })
+        self.native_supplies.retain(|row| {
+            let selection = &row.supply.selection;
+            selection.target.canonical_name() == target
+                && (selection.supplier_package == package || row.boundary.is_some())
         });
         Ok(())
     }
@@ -2148,11 +2059,12 @@ impl CompletedProductSource {
                 .target
                 .is_none_or(|choice_target| choice_target.canonical_name() == target)
         }) {
-            for (boundary_id, label) in &labels {
-                if boundary_matches_provider_slot(label, &selection.subject.path) {
-                    selected.push(*boundary_id);
-                }
-            }
+            selected.extend(
+                self.lowered_requirements
+                    .iter()
+                    .filter(|row| row.requirement.owner == selection.subject.symbol)
+                    .map(|row| row.boundary),
+            );
         }
         selected.sort_unstable();
         selected.dedup();
@@ -2219,69 +2131,47 @@ impl CompletedProductSource {
             );
         }
         let mut bindings: Vec<checked_program_to_psi::SourceNativeBinding> = Vec::new();
-        for supply in self
+        let mut applications = Vec::new();
+        let mut unused_generic_imports = Vec::new();
+        for row in self
             .native_supplies
             .iter()
-            .filter(|supply| supply.selection.target.canonical_name() == target)
+            .filter(|row| row.supply.selection.target.canonical_name() == target)
         {
-            let mut matched_count = 0usize;
-            for &boundary in closed.requirements() {
-                let Some(label) = module
-                    .boundary_machine(boundary)
-                    .and_then(|row| module.identities.text(row.identity))
-                else {
-                    continue;
-                };
-                if !boundary_matches_requirement_identity(
-                    label,
-                    &supply.selection.requirement_identity,
-                ) {
-                    continue;
+            let Some(boundary) = row.boundary else {
+                if audit {
+                    unused_generic_imports.push(row.supply.materialization());
                 }
-                matched_count += 1;
-                if matched_count > 1 {
-                    bindings.push(Err(
-                        "Build native binding has competing exact boundary occurrences".into(),
-                    ));
-                    continue;
-                }
-                let mut materialization = supply.materialization();
-                materialization.requirement_identity = label.to_owned();
-                bindings.push(Ok(materialization));
+                continue;
+            };
+            let label = module
+                .boundary_machine(boundary)
+                .and_then(|header| module.identities.text(header.identity))
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("missing checked native requirement identity")
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
+                })?;
+            let materialize = || {
+                let mut binding = row.supply.materialization();
+                binding.requirement_identity = label.to_owned();
+                binding
+            };
+            if closed.requirements().contains(&boundary) {
+                bindings.push(Ok(materialize()));
+            }
+            if audit {
+                applications.push((boundary, materialize()));
             }
         }
-        let review = audit.then(|| {
-            let mut applications = Vec::new();
-            let mut unused_generic_imports = Vec::new();
-            for supply in self
-                .native_supplies
-                .iter()
-                .filter(|supply| supply.selection.target.canonical_name() == target)
-            {
-                let mut matched = false;
-                for (boundary_id, label) in &labels {
-                    if boundary_matches_requirement_identity(
-                        label,
-                        &supply.selection.requirement_identity,
-                    ) {
-                        let mut materialization = supply.materialization();
-                        materialization.requirement_identity = label.clone();
-                        applications.push((*boundary_id, materialization));
-                        matched = true;
-                    }
-                }
-                if !matched {
-                    unused_generic_imports.push(supply.materialization());
-                }
-            }
-            checked_program_to_psi::SourcePackageReviewRequirements {
-                admitted_paths,
-                numeric: Ok(Vec::new()),
-                bindings: Ok(checked_program_to_psi::SourceNativeBindingInventory {
-                    applications,
-                    unused_generic_imports,
-                }),
-            }
+        let review = audit.then(|| checked_program_to_psi::SourcePackageReviewRequirements {
+            admitted_paths,
+            numeric: Ok(Vec::new()),
+            bindings: Ok(checked_program_to_psi::SourceNativeBindingInventory {
+                applications,
+                unused_generic_imports,
+            }),
         });
         Ok(checked_program_to_psi::SourceProviderDemand::Target {
             closed,
@@ -2531,11 +2421,38 @@ mod tests {
             source_occurrence_digest: [9; 32],
             resolution_stratum: source_admission::SourceResolutionStratum::Base,
         };
+        let mut files = crate::source_inputs::SourceMap::default();
+        let source = files
+            .add_checked_instance(
+                "pkg/clock.omg".into(),
+                "public boundary trait Clock { machine now() -> u64 reaches none; }",
+                "pkg".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![source], vec![])
+                .unwrap();
+        let mut resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        resolution.sources = Some(Arc::new(files.clone()));
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(resolution);
+        let mut services = native_binding_declarations::BoundaryServices::new(
+            &indexed.ast,
+            &indexed.dense_index,
+            &indexed.side_table,
+            &files,
+        );
+        let resolved = services.named(None, "Clock::now").unwrap();
+        let commitment = resolved.service.commitment();
         let mut selection = SideTableNativeBindingSelection {
             supplier_package: Some(package),
             target: ProductTarget::LinuxX86_64,
-            subject: symbol_resolved_trees::side_table::SymbolId::new(1).unwrap(),
-            requirement_name: "now".into(),
+            resolved,
             locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
             source_span: Default::default(),
             origin: NativeBindingOrigin::Local {
@@ -2543,18 +2460,7 @@ mod tests {
                 author: formation.author,
             },
         };
-        let mut schema = terminal_psi::TerminalServiceSchema {
-            declaration: terminal_psi::TerminalIdentityIndex(1),
-            application: terminal_psi::TerminalIdentityIndex(1),
-            surface: Default::default(),
-        };
-        let surface = Arc::make_mut(&mut schema.surface);
-        surface.trait_name = surface.identities.intern("Clock");
-        surface.methods.push(Default::default());
-        surface.methods[0].name = "now".into();
-        surface.methods[0].requirement_identity = surface.identities.intern("Clock::now");
-        let commitment = surface.declaration_commitment();
-        let schemas = std::slice::from_ref(&schema);
+        let schemas = Some(commitment);
         let forms = std::slice::from_ref(&formation);
         let local = native_supply_selection(&selection, forms, schemas).unwrap();
         assert_eq!(local.service_declaration, commitment);
@@ -2568,14 +2474,12 @@ mod tests {
         );
         assert_eq!(local.requirement_identity, "Clock::now");
         assert!(native_supply_selection(&selection, &[], schemas).is_err());
-        assert!(native_supply_selection(&selection, forms, &[]).is_err());
+        assert!(native_supply_selection(&selection, forms, None).is_err());
         assert!(
             native_supply_selection(&selection, &[formation.clone(), formation.clone()], schemas)
                 .is_err()
         );
-        assert!(
-            native_supply_selection(&selection, forms, &[schema.clone(), schema.clone()]).is_err()
-        );
+        assert!(native_supply_selection(&selection, forms, Some([1; 32])).is_err());
         formation.source_occurrence_digest = [0; 32];
         assert!(native_supply_selection(&selection, &[formation.clone()], schemas).is_err());
         formation.source_occurrence_digest = [12; 32];
@@ -2584,7 +2488,7 @@ mod tests {
             requirement_identity: "Clock::now".into(),
             service_declaration: commitment,
         };
-        let captured = native_supply_selection(&selection, &[], &[]).unwrap();
+        let captured = native_supply_selection(&selection, &[], None).unwrap();
         assert_eq!(captured.service_declaration, commitment);
         assert_eq!(captured.source_occurrence_digest, [12; 32]);
         if let NativeBindingOrigin::Captured {
@@ -2594,7 +2498,7 @@ mod tests {
         {
             *service_declaration = [0; 32];
         }
-        assert!(native_supply_selection(&selection, &[], &[]).is_err());
+        assert!(native_supply_selection(&selection, &[], None).is_err());
     }
 
     #[test]

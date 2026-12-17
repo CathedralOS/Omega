@@ -1926,6 +1926,30 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
             states: method_states,
             ..Default::default()
         }));
+    let signature = syntax
+        .items
+        .insert_state_signature(&syntax_trees::item::StateSignature {
+            name: make_ident("measure", 1),
+            parameters: method_params,
+            return_type: u64_method_ret,
+            ..Default::default()
+        });
+    let signature_slot = syntax.items.append_state_signature_handle(signature);
+    let trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+        is_boundary: false,
+        is_public: true,
+        name: make_ident("Measurable", 1),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::from_parts(signature_slot, 1),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
     let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
         is_public: true,
         trait_name: make_ident("Measurable", 1),
@@ -1983,7 +2007,13 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
     let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
     let conf_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
+    let trait_symbol = SymbolId::new(4).unwrap();
+    let method_symbol = SymbolId::new(5).unwrap();
+    resolved.bind_item_symbol(&dense_index, trait_item, trait_symbol);
     resolved.bind_item_symbol(&dense_index, conformance_item, conf_sym);
+    resolved.conformance_traits.push((conf_sym, trait_symbol));
+    resolved.bind_conformance_member(conf_sym, 0, method_symbol);
+    resolved.bind_expression_symbol(&dense_index, method_call, method_symbol);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
 
     for ty_ref in [
@@ -4440,21 +4470,22 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             });
         let note_sig_slot = syntax.items.append_state_signature_handle(note_sig);
         let trait_machines = HandleSpan::from_parts(note_sig_slot, 1);
-        let _trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
-            is_boundary: true,
-            is_public: true,
-            name: make_ident("Journal", 1),
-            lifetime_parameters: Vec::new(),
-            type_parameters: HandleSpan::empty(),
-            conformance_bounds: Vec::new(),
-            parents: HandleSpan::empty(),
-            requires: HandleSpan::empty(),
-            machines: trait_machines,
-            fields: HandleSpan::empty(),
-            requires_facts: HandleSpan::empty(),
-            refines: None,
-            refinement_clauses: Vec::new(),
-        }));
+        let journal_item =
+            syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                is_boundary: true,
+                is_public: true,
+                name: make_ident("Journal", 1),
+                lifetime_parameters: Vec::new(),
+                type_parameters: HandleSpan::empty(),
+                conformance_bounds: Vec::new(),
+                parents: HandleSpan::empty(),
+                requires: HandleSpan::empty(),
+                machines: trait_machines,
+                fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
 
         // public machine observe() -> u64 reaches Journal (or reaches none) { Journal::note(1) }
         let lit_1 = syntax
@@ -4516,6 +4547,15 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
         let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
         let sym = SymbolId::new(2).unwrap();
         resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        let journal = SymbolId::new(1).unwrap();
+        let note = SymbolId::new(3).unwrap();
+        resolved.bind_item_symbol(&dense_index, journal_item, journal);
+        resolved.boundary_members.push((note_sig, note));
+        resolved.bind_expression_symbol(&dense_index, call_note, note);
+        resolved.bind_type_symbol(&dense_index, journal_reach_1, journal);
+        if caller_declares_journal_reach {
+            resolved.bind_type_symbol(&dense_index, journal_reach_2, journal);
+        }
         for ty_ref in [u64_ty_1, u64_ty_2, u64_ty_3] {
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(ty_ref).unwrap(),
@@ -6114,6 +6154,10 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let buf_sym = SymbolId::new(4).unwrap();
     resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let length = SymbolId::new(5).unwrap();
+    resolved.boundary_members.push((length_sig, length));
+    resolved.bind_expression_symbol(&dense_index, callee1, length);
+    resolved.bind_expression_symbol(&dense_index, callee2, length);
     resolved.bind_expression_symbol(&dense_index, arg1, buf_sym);
     resolved.bind_expression_symbol(&dense_index, arg2, buf_sym);
 
@@ -6229,6 +6273,8 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     let (neg_dense, mut neg_resolved, mut neg_typed, mut neg_prepared) =
         build_side_tables(&neg_syntax, 32);
     neg_resolved.bind_item_symbol(&neg_dense, trait_item, trait_sym);
+    neg_resolved.boundary_members.push((length_sig, length));
+    neg_resolved.bind_expression_symbol(&neg_dense, neg_callee, length);
     neg_resolved.bind_item_symbol(&neg_dense, neg_machine, machine_sym);
     neg_typed
         .bind_type_reference_type(neg_dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
@@ -6931,6 +6977,9 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
         let trait_sym = SymbolId::new(1).unwrap();
         let run_sym = SymbolId::new(2).unwrap();
         resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
+        if invoked_name == "HostIo" {
+            resolved.bind_type_symbol(&dense_index, invoke_ref, trait_sym);
+        }
         resolved.bind_item_symbol(&dense_index, run_item, run_sym);
         typed.bind_type_reference_type(
             dense_index.type_reference_slot(u64_ref).unwrap(),

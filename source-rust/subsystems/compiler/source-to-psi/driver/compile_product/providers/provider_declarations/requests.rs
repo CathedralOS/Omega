@@ -23,12 +23,13 @@ pub fn collect_product_provider_selections_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+    names: crate::compile_product::ProductNames<'_>,
     activation: Option<SymbolId>,
     declared: &[Arc<ProductDeclarationRequest>],
     executed: &[ExecutedProductSelection],
     operation: BuildOperation,
 ) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    let sources = names.sources;
     if !declared
         .iter()
         .any(|request| request.operation == operation)
@@ -69,8 +70,8 @@ pub fn collect_product_provider_selections_from_side_tables(
             syntax,
             dense_index,
             resolved,
-            sources,
-            &subject_operand.path,
+            names,
+            subject_operand,
             true,
         ) else {
             return Err(refusal(
@@ -86,8 +87,8 @@ pub fn collect_product_provider_selections_from_side_tables(
             syntax,
             dense_index,
             resolved,
-            sources,
-            &provider_operand.path,
+            names,
+            provider_operand,
             false,
         ) else {
             return Err(refusal(

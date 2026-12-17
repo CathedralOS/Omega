@@ -4787,13 +4787,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .last()
                             .map(|ident| ident.as_str(self.context.syntax))
                             .unwrap_or("");
-                        let leaf_domain = domain_name.rsplit("::").next().unwrap_or(domain_name);
-                        let semantic_policy = match leaf_domain {
-                            "Wrapping" => Some(Policy::Wrapping),
-                            "Saturating" => Some(Policy::Saturating),
-                            "Trapping" => Some(Policy::Trapping),
-                            _ => None,
-                        };
+                        let semantic_policy = super::context::policy_for_domain_name(domain_name);
                         if let Some(pol) = semantic_policy {
                             let new_qual = match cast.form {
                                 language_core::cast_form::CastForm::Entry(entry)
@@ -4960,23 +4954,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(intrinsic) = meaning
                         && let Ok(decl_path) =
                             terminal_semantics::numeric_primitives::declaration_path(intrinsic)
-                        && let Some(resolved_target) = self.context.resolve_call_target(
-                            self.source,
-                            self.active_spec,
-                            handle,
-                            ExpressionHandle::default(),
-                            &decl_path,
-                            result_type,
-                        )
+                        && let Some(boundary) =
+                            self.context
+                                .numeric_conversion(&decl_path, from_scalar, to_scalar)
                     {
-                        let callee = match resolved_target {
-                            ResolvedSideTableCall::Machine(machine_id) => {
-                                CallTarget::Machine(machine_id)
-                            }
-                            ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
-                                boundary: boundary_id,
-                                installed_interrupt: None,
-                            },
+                        let callee = CallTarget::Boundary {
+                            boundary,
+                            installed_interrupt: None,
                         };
                         return Ok(Expression {
                             call_context: None,
@@ -5063,11 +5047,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .last()
                     {
                         let recv_str = recv_last.as_str(self.context.syntax);
-                        let recv_leaf = recv_str
-                            .rsplit_once("|::")
-                            .map(|(_, rest)| rest)
-                            .unwrap_or(recv_str);
-                        format!("{recv_leaf}::{target_name}")
+                        format!("{recv_str}::{target_name}")
                     } else {
                         target_name.clone()
                     }
@@ -5083,15 +5063,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .identifier_path_members(*members);
                     if idents.len() >= 2 {
                         let prev_str = idents[idents.len() - 2].as_str(self.context.syntax);
-                        let prev_leaf = prev_str
-                            .rsplit_once("|::")
-                            .map(|(_, rest)| rest)
-                            .unwrap_or(prev_str);
-                        if !prev_leaf.is_empty() && !prev_leaf.starts_with('|') {
-                            format!("{prev_leaf}::{target_name}")
-                        } else {
-                            target_name.clone()
-                        }
+                        format!("{prev_str}::{target_name}")
                     } else {
                         target_name.clone()
                     }
@@ -5111,78 +5083,59 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ) {
                     match resolved_target {
                         ResolvedSideTableCall::Machine(machine_id) => {
-                            if let Some((qualifier, member)) =
-                                effective_target_name.rsplit_once("::")
-                                && self
-                                    .context
-                                    .machine_for_qualified_method(qualifier, member)
-                                    .is_none()
-                                && self.context.machine_for_name(member) == Some(machine_id)
-                                && let Some(boundary_id) =
-                                    self.context.boundary_for_name_with_expected_result(
-                                        &effective_target_name,
-                                        result_type,
-                                    )
+                            self.context.check_reflect_schema_visibility(
+                                self.machine_id,
+                                self.source,
+                                machine_id,
+                                source,
+                            )?;
+                            if let Some(schema_bytes) = self
+                                .context
+                                .build_reflect_schema_bytes(self.source, machine_id)
                             {
-                                CallTarget::Boundary {
-                                    boundary: boundary_id,
-                                    installed_interrupt: None,
-                                }
-                            } else {
-                                self.context.check_reflect_schema_visibility(
-                                    self.machine_id,
-                                    self.source,
-                                    machine_id,
+                                let schema_result = result_type.or_else(|| {
+                                    self.signatures.get(machine_id).and_then(|s| s.result)
+                                });
+                                let storage_type = match schema_result {
+                                    Some(ValueType::Record(rec_id, _, _)) => {
+                                        self.context.records.get(rec_id).and_then(|rec| match &rec
+                                            .shape
+                                        {
+                                            StorageShape::Record(fields) => {
+                                                fields.first().map(|f| f.value_type)
+                                            }
+                                            _ => None,
+                                        })
+                                    }
+                                    _ => None,
+                                };
+                                let storage_type = match storage_type {
+                                    Some(ty) => Some(ty),
+                                    None => self.context.lower_type(
+                                        self.machine_id,
+                                        TypeId::STR,
+                                        self.spec_type_args,
+                                    )?,
+                                };
+                                let storage_expr = Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::ByteLiteral(schema_bytes),
+                                    result: storage_type,
                                     source,
-                                )?;
-                                if let Some(schema_bytes) = self
-                                    .context
-                                    .build_reflect_schema_bytes(self.source, machine_id)
-                                {
-                                    let schema_result = result_type.or_else(|| {
-                                        self.signatures.get(machine_id).and_then(|s| s.result)
-                                    });
-                                    let storage_type = match schema_result {
-                                        Some(ValueType::Record(rec_id, _, _)) => {
-                                            self.context.records.get(rec_id).and_then(|rec| {
-                                                match &rec.shape {
-                                                    StorageShape::Record(fields) => {
-                                                        fields.first().map(|f| f.value_type)
-                                                    }
-                                                    _ => None,
-                                                }
-                                            })
-                                        }
-                                        _ => None,
-                                    };
-                                    let storage_type = match storage_type {
-                                        Some(ty) => Some(ty),
-                                        None => self.context.lower_type(
-                                            self.machine_id,
-                                            TypeId::STR,
-                                            self.spec_type_args,
-                                        )?,
-                                    };
-                                    let storage_expr = Expression {
-                                        call_context: None,
-                                        kind: ExpressionKind::ByteLiteral(schema_bytes),
-                                        result: storage_type,
-                                        source,
-                                    };
-                                    return Ok(Expression {
-                                        call_context: None,
-                                        kind: ExpressionKind::Record {
-                                            mutable_omission: None,
-                                            package_witnesses: Vec::new(),
-                                            fields: vec![(0, storage_expr)],
-                                            erased: Vec::new(),
-                                        },
-                                        result: schema_result,
-                                        source,
-                                    });
-                                }
-                                CallTarget::Machine(machine_id)
+                                };
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Record {
+                                        mutable_omission: None,
+                                        package_witnesses: Vec::new(),
+                                        fields: vec![(0, storage_expr)],
+                                        erased: Vec::new(),
+                                    },
+                                    result: schema_result,
+                                    source,
+                                });
                             }
+                            CallTarget::Machine(machine_id)
                         }
                         ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
                             boundary: boundary_id,
@@ -5696,7 +5649,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !metadata.case_names.is_empty() {
                     // Sum case construction: `Choice::B { v: 10 }`
                     let ctor_name = literal.constructor_name.as_str(self.context.syntax);
-                    let case_name = ctor_name.rsplit("::").next().unwrap_or(ctor_name);
+                    let case_name =
+                        self.context
+                            .case_name(record_id, ctor_name)
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression("wrong sum constructor owner"),
+                                )
+                            })?;
                     let case_index = metadata
                         .case_names
                         .iter()
@@ -6080,7 +6042,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     let case_index = if let Some(variant_ident) = &member.case_variant {
                         let raw_variant = variant_ident.as_str(self.context.syntax);
-                        let variant_name = raw_variant.rsplit("::").next().unwrap_or(raw_variant);
+                        let variant_name = self
+                            .context
+                            .case_name(record_id, raw_variant)
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Expression("wrong sum variant owner"),
+                                )
+                            })?;
                         metadata
                             .case_names
                             .iter()
@@ -6392,8 +6363,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .map(|member| member.as_str(syntax))
             .collect::<Vec<_>>()
             .join("::");
-        let name = path.rsplit("::").next().unwrap_or_default();
         if let Some(ValueType::Record(record, _, _)) = subject.result
+            && let Some(name) = self.context.case_name(record, &path)
             && let Some(metadata) = self.context.record_metadata_for(record)
             && let Some(case) = metadata
                 .case_names
@@ -8133,42 +8104,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Some((prim_ty, false));
                     }
                 }
-                if let Some(last) = idents.last() {
-                    let raw_name = last.as_str(self.context.syntax);
-                    let leaf_name = raw_name
-                        .rsplit_once("::")
-                        .map_or(raw_name, |(_, tail)| tail);
-                    if let Some(data_sym) =
-                        self.context
-                            .syntax
-                            .roots
-                            .items
-                            .iter()
-                            .find_map(|&item_handle| {
-                                let syntax_trees::item::Item::Data(data) =
-                                    self.context.syntax.items.item(item_handle)
-                                else {
-                                    return None;
-                                };
-                                (data.name.as_str(self.context.syntax) == leaf_name).then(|| {
-                                    self.context
-                                        .resolved
-                                        .item_symbol(self.context.dense_index, item_handle)
-                                        .map(|s| s.raw())
-                                })?
-                            })
-                    {
-                        for (slot, row) in self.context.typed.type_pool.rows.iter().enumerate() {
-                            if matches!(
-                                row.kind,
-                                typed_trees::side_table::TypeKind::Data
-                                    | typed_trees::side_table::TypeKind::GenericInstance
-                            ) && row.data_first == data_sym
-                            {
-                                return Some((TypeId::from_zero_based(slot), true));
-                            }
-                        }
-                    }
+                if let Some(symbol) = self
+                    .context
+                    .resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    && let Some(operand) = self.context.data_type_for_symbol(symbol)
+                {
+                    return Some((operand, true));
                 }
                 if let Some(raw) = self
                     .context
@@ -8293,10 +8235,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(false);
         };
-        let raw_prim = last_member.as_str(self.context.syntax);
-        let primitive_name = raw_prim
-            .rsplit_once("::")
-            .map_or(raw_prim, |(_, tail)| tail);
+        let primitive_name = super::context::module_path(last_member.as_str(self.context.syntax));
         let static_args: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
@@ -8335,9 +8274,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .last()
             .map(|ident| {
                 let raw = ident.as_str(self.context.syntax);
-                raw.rsplit_once("::")
-                    .map_or(raw, |(_, tail)| tail)
-                    .to_owned()
+                super::context::module_path(raw).to_owned()
             })
             .or_else(|| {
                 if subject_arg.type_reference.is_valid() {
@@ -8733,8 +8670,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         // 1. `|atomic|::fence(FenceOrdering::...)`
         let target_name = call.target.as_str(self.context.syntax);
-        let is_fence = target_name == "fence"
-            || target_name.ends_with("::fence")
+        let is_fence = matches!(target_name, "fence" | "|atomic|::fence")
             || (call.callee.is_valid()
                 && matches!(
                     self.context.syntax.expressions.expression(call.callee),
@@ -9074,7 +9010,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(None);
         };
         let target_name = call.target.as_str(self.context.syntax);
-        let query_kind = match target_name.rsplit("::").next().unwrap_or(target_name) {
+        let query_kind = match super::context::module_path(target_name) {
             "bounds" => "bounds",
             "carrier" => "carrier",
             _ => return Ok(None),
@@ -9219,7 +9155,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .last()
                     .map(|ident| ident.as_str(self.context.syntax))
                     .unwrap_or("");
-                let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                let leaf = super::context::module_path(raw);
                 if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
                     return Some(leaf.to_owned());
                 }
@@ -9247,14 +9183,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return false;
         };
         let policy_name = policy_ident.as_str(self.context.syntax);
-        let policy_leaf = policy_name.rsplit("::").next().unwrap_or(policy_name);
         for item in self.context.syntax.root_items() {
             let syntax_trees::item::Item::Conformance(conf) = item else {
                 continue;
             };
             let matches_alias = conf.alias.as_ref().is_some_and(|alias| {
                 let name = alias.as_str(self.context.syntax);
-                name == policy_name || name.rsplit("::").next() == Some(policy_leaf)
+                name == policy_name
             });
             if !matches_alias {
                 continue;
@@ -9350,18 +9285,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if !qualifier.starts_with('|')
                         && let Some(record) = self.context.records.get(record_id)
                     {
-                        let record_short = record
-                            .identity
-                            .rsplit("::")
-                            .next()
-                            .unwrap_or(&record.identity);
-                        let record_base = record_short
-                            .split(['<', '@'])
-                            .next()
-                            .unwrap_or(record_short);
-                        if record.identity != qualifier
-                            && record_short != qualifier
-                            && record_base != qualifier
+                        let declared = record.identity.split(['<', '@']).next().unwrap_or_default();
+                        if declared != qualifier
+                            && !declared
+                                .split_once("::")
+                                .is_some_and(|(_, nested)| nested == qualifier)
                         {
                             return Err(refuse(
                                 self.machine_id,

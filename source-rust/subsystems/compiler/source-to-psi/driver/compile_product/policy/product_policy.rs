@@ -7,14 +7,17 @@ use super::declaration_lookup::{
 };
 use super::declarations::SideTableAdmittedProductDeclarations;
 use crate::compile_product::bindings::native_binding_declarations::{
-    SideTableNativeBindingSelection, collect_native_bindings_from_side_tables,
+    BoundaryServices, SideTableNativeBindingSelection, collect_native_bindings_from_side_tables,
 };
 use crate::compile_product::bindings::native_export_data::SideTableAdmittedNativeExportConstant;
 #[cfg(test)]
 use crate::declaration_selection::ExecutedNativeBinding;
 use diagnostics::Diagnostic;
 use diagnostics::DriverRefusalKind;
-use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+#[cfg(test)]
+use symbol_resolved_trees::side_table::ResolvedSideTable;
+use symbol_resolved_trees::side_table::SymbolId;
+#[cfg(test)]
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 /// Side-table counterpart of [`AdmittedNativeExportMachine`] keyed by Stage 02 [`SymbolId`].
@@ -43,15 +46,18 @@ pub struct SideTableAdmittedProductPolicy {
 /// root grants, opaque representations, native bindings, and behavior exclusions
 /// directly over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with
 /// zero `TypedTrees` dependency.
-pub fn admit_product_policy_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+pub(in super::super) fn admit_product_policy_from_side_tables(
+    services: &mut BoundaryServices<'_>,
     activation: Option<SymbolId>,
     supplier_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     request: &ProductPolicyInputs<'_>,
 ) -> Result<SideTableAdmittedProductPolicy, Vec<Diagnostic>> {
+    let (syntax, dense_index, resolved, sources) = (
+        services.syntax,
+        services.dense,
+        services.resolved,
+        services.files,
+    );
     let declarations = super::declarations::admit_from_side_tables(
         syntax,
         dense_index,
@@ -71,10 +77,7 @@ pub fn admit_product_policy_from_side_tables(
         request.executed,
     )?;
     let native_bindings = collect_native_bindings_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
+        services,
         supplier_package,
         request.native_bindings,
     )?;
@@ -117,26 +120,9 @@ pub fn admit_product_policy_from_side_tables(
             .and_then(|original| sources.rejoined_source_id(original))
             .and_then(|selected| sources.get(selected))
             .ok_or_else(|| refuse(format!("native export `{path}` lost its Build author")))?;
-        let (selected, member) = if let Some((alias, member)) = path
-            .strip_prefix('|')
-            .and_then(|path| path.split_once("|::"))
-        {
-            let mut targets =
-                resolved
-                    .product_aliases
-                    .iter()
-                    .filter_map(|(importer, name, target)| {
-                        (*importer == author.source_id && name == alias).then_some(*target)
-                    });
-            let Some(target) = targets.next().filter(|_| targets.next().is_none()) else {
-                return Err(refuse(format!(
-                    "native export `{path}` has no unique Product file alias"
-                )));
-            };
-            (Some(target), member)
-        } else {
-            (None, path.as_str())
-        };
+        let (selected, member) = crate::compile_product::ProductNames { sources, resolved }
+            .resolve(author.source_id, path)
+            .map_err(|reason| refuse(format!("native export `{path}`: {reason}")))?;
         let mut candidates = syntax.root_item_handles().iter().filter_map(|&item| {
             use syntax_trees::item::Item;
             let (name, public, constant) = match syntax.root_item(item) {
@@ -203,7 +189,7 @@ pub fn admit_product_policy_from_side_tables(
 
 #[cfg(test)]
 mod tests {
-    use super::admit_product_policy_from_side_tables;
+    use super::{BoundaryServices, admit_product_policy_from_side_tables};
     use crate::compile_product::ProductPolicyInputs;
     use crate::declaration_selection::{
         BuildOperation, EnumExclusionRequest, ExclusionVocabulary, ExecutedEnumExclusion,
@@ -390,10 +376,12 @@ data RawHandle { raw: u64; }
         };
         let activation = SymbolId::new(1).expect("non-zero symbol id");
         let admitted = admit_product_policy_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
-            &sources,
+            &mut BoundaryServices::new(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &sources,
+            ),
             Some(activation),
             None,
             &inputs,
@@ -404,7 +392,10 @@ data RawHandle { raw: u64; }
         assert_eq!(admitted.grants.len(), 1);
         assert_eq!(admitted.representations.len(), 1);
         assert_eq!(admitted.native_bindings.len(), 1);
-        assert_eq!(admitted.native_bindings[0].requirement_name, "now");
+        assert_eq!(
+            admitted.native_bindings[0].resolved.identity(),
+            "Clock::now"
+        );
         assert_eq!(admitted.exclusions.len(), 1);
         assert_eq!(
             admitted.exclusions[0].kind,
@@ -412,10 +403,12 @@ data RawHandle { raw: u64; }
         );
 
         let missing_activation = admit_product_policy_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
-            &sources,
+            &mut BoundaryServices::new(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &sources,
+            ),
             None,
             None,
             &inputs,
