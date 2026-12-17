@@ -636,8 +636,10 @@ pub(crate) fn lower(
     let mut reference_storage = vec![IdSet::new(); entries.len()];
     let mut reference_storage_exit: Vec<Option<IdSet<PlaceId>>> = vec![None; entries.len()];
     for &(position, dominator) in &dom_tree.preorder {
-        let mut storage = match dominator {
-            Some(dominator) => reference_storage_exit[dominator]
+        let position = position as usize;
+        let mut storage = if dominator != dominance::NO_DOMINATOR {
+            let dominator = dominator as usize;
+            reference_storage_exit[dominator]
                 .get_or_insert_with(|| {
                     let mut exit_storage = reference_storage[dominator].clone();
                     for operation in &entries[dominator].operations {
@@ -647,14 +649,13 @@ pub(crate) fn lower(
                     }
                     exit_storage
                 })
-                .clone(),
-            None => {
-                let mut storage = IdSet::new();
-                for parameter in &function.structural_parameters {
-                    storage.insert(parameter.place);
-                }
-                storage
+                .clone()
+        } else {
+            let mut storage = IdSet::new();
+            for parameter in &function.structural_parameters {
+                storage.insert(parameter.place);
             }
+            storage
         };
         for parameter in &entries[position].structural_parameters {
             storage.insert(parameter.place);
@@ -708,17 +709,17 @@ pub(crate) fn lower(
         reference_edge_exits: Vec::new(),
     };
     enum DomWalkStep {
-        Enter(usize),
+        Enter(u32),
         Exit(LiveCheckpoint),
     }
-    let mut dfs_stack = Vec::with_capacity(dom_tree.reachable_count.saturating_mul(2));
+    let mut dfs_stack = Vec::with_capacity((dom_tree.reachable_count as usize).saturating_mul(2));
     let mut pass_index = 0usize;
     let mut single_pass_complete = false;
     loop {
         let mut changed = false;
         let mut deferred = false;
         let mut all_predecessors_ready =
-            pass_index == 0 && dom_tree.reachable_count == entries.len();
+            pass_index == 0 && dom_tree.reachable_count as usize == entries.len();
         dfs_stack.clear();
         dfs_stack.push(DomWalkStep::Enter(dom_tree.entry));
         'blocks: while let Some(step) = dfs_stack.pop() {
@@ -727,7 +728,7 @@ pub(crate) fn lower(
                     live.rollback(mark);
                     continue;
                 }
-                DomWalkStep::Enter(position) => position,
+                DomWalkStep::Enter(position) => position as usize,
             };
             let children = dom_tree.children(position);
             let mut unchanged = false;
