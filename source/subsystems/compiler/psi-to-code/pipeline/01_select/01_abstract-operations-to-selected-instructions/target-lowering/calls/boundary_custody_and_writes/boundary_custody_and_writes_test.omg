@@ -1,4 +1,5 @@
 use boundary_custody_and_writes.omg as bcw;
+use operation_dispatch_lowering.omg as odl;
 
 public trait BoundaryCustodyAndWritesTests {
     machine run()
@@ -121,8 +122,24 @@ public machine test_builtin_boundary_and_accessor_lowering()
     require_true(|bcw|::validate_accessor_access(@acc) == |bcw|::ERR_OK);
 
     let wide_receipts: [u64; 18] = [
-        1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64,
-        1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64,
+        1u64
     ];
     require_true(|bcw|::validate_accessor_access_with_receipts(@acc, @wide_receipts[..]) == |bcw|::ERR_OK);
 
@@ -196,13 +213,45 @@ public machine test_run_custody_and_byte_writes()
     // Byte field membership disjointness: fast-fail whole, fast-pass empty projected,
     // prefix overlap detected, sibling disjoint passes (including >16 projected paths).
     let sibling_row: |bcw|::PathRow = |bcw|::PathRow {
-        segments: [3u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        segments: [
+            3u64,
+            7u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
         len: 2u64
     };
     mutable proj: [|bcw|::PathRow; 18] = [
-        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row,
-        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row,
-        sibling_row, sibling_row, sibling_row, sibling_row, sibling_row, sibling_row
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row,
+        sibling_row
     ];
     proj[17u64].segments[0u64] = 4u64;
     proj[17u64].segments[1u64] = 9u64;
@@ -255,4 +304,187 @@ public machine test_run_custody_and_byte_writes()
 
     bs.source_place = 1u64;
     require_true(|bcw|::validate_byte_sequence_store(@bs) == |bcw|::ERR_BYTE_STORE_INVALID);
+}
+
+public machine test_operation_dispatch_scalar_arrays_packed_simd_and_floats()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable site: |odl|::RowSiteState;
+
+    // 1. EstablishScalarArray: positive + missing storage + element mismatch
+    mutable op: |odl|::OperationDispatchSpec;
+    op.op_kind = |odl|::OP_ESTABLISH_SCALAR_ARRAY;
+    op.op_id = 1u64;
+    op.scalar_array_spec.op_id = 1u64;
+    op.scalar_array_spec.result_place = 10u64;
+    op.scalar_array_spec.result_type = 100u64;
+    op.scalar_array_spec.storage_found = false;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @op) == |odl|::ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY);
+
+    op.scalar_array_spec.storage_found = true;
+    op.scalar_array_spec.storage_matches = true;
+    op.scalar_array_spec.expected_elem_scalar = |odl|::STYPE_U64;
+    op.scalar_array_spec.elem_count = 2u64;
+    op.scalar_array_spec.elem_resolved[0u64] = true;
+    op.scalar_array_spec.elem_resolved[1u64] = true;
+    op.scalar_array_spec.elem_scalars[0u64] = |odl|::STYPE_U64;
+    op.scalar_array_spec.elem_scalars[1u64] = |odl|::STYPE_F64;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @op) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    op.scalar_array_spec.elem_scalars[1u64] = |odl|::STYPE_U64;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @op) == |odl|::ODL_OK);
+    require_true(site.op_count == 1u64 && site.home_count == 1u64);
+
+    // 2. PackedIntegerTernary: rejects result-place aliasing & non-SharedBorrow; passes clean
+    mutable simd: |odl|::OperationDispatchSpec;
+    simd.op_kind = |odl|::OP_PACKED_INTEGER_TERNARY;
+    simd.op_id = 2u64;
+    simd.packed_spec.op_id = 2u64;
+    simd.packed_spec.op_kind = |odl|::OP_PACKED_INTEGER_TERNARY;
+    simd.packed_spec.result_place = 20u64;
+    simd.packed_spec.result_type = 200u64;
+    simd.packed_spec.result_role_ok = true;
+    simd.packed_spec.arity = 3u64;
+    simd.packed_spec.inputs[0u64] = |odl|::PackedInputSpec {
+        place: 10u64,
+        access: |bcw|::ACCESS_SHARED_BORROW,
+        observation_found: true,
+        static_projection_ok: true,
+        role_type_ok: true
+    };
+    simd.packed_spec.inputs[1u64] = |odl|::PackedInputSpec {
+        place: 11u64,
+        access: |bcw|::ACCESS_SHARED_BORROW,
+        observation_found: true,
+        static_projection_ok: true,
+        role_type_ok: true
+    };
+    simd.packed_spec.inputs[2u64] = |odl|::PackedInputSpec {
+        place: 20u64,
+        access: |bcw|::ACCESS_SHARED_BORROW,
+        observation_found: true,
+        static_projection_ok: true,
+        role_type_ok: true
+    };
+    // Negative twin: input 2 aliases result_place 20
+    require_true(|odl|::lower_abstract_operation(@mutable site, @simd) == |odl|::ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY);
+    simd.packed_spec.inputs[2u64].place = 12u64;
+    simd.packed_spec.inputs[1u64].access = |bcw|::ACCESS_MUTABLE_BORROW;
+    // Negative twin: MutableBorrow on packed input rejected
+    require_true(|odl|::lower_abstract_operation(@mutable site, @simd) == |odl|::ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY);
+    simd.packed_spec.inputs[1u64].access = |bcw|::ACCESS_SHARED_BORROW;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @simd) == |odl|::ODL_OK);
+
+    // 3. FloatResultPolicy: duplicate scalar value -> DUPLICATE_VALUE; mismatch -> VALUE_TYPE_MISMATCH
+    mutable fp: |odl|::OperationDispatchSpec;
+    fp.op_kind = |odl|::OP_FLOAT_RESULT_POLICY;
+    fp.op_id = 3u64;
+    fp.result_value = 50u64;
+    fp.float_format_scalar = |odl|::STYPE_F64;
+    fp.operand_a_resolved = true;
+    fp.policy_accepts_operands = true;
+    fp.fixed_scalar_shape_ok = true;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fp) == |odl|::ODL_OK);
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fp) == |odl|::ODL_ERR_DUPLICATE_VALUE);
+    fp.result_value = 51u64;
+    fp.policy_accepts_operands = false;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fp) == |odl|::ODL_ERR_VALUE_TYPE_MISMATCH);
+
+    // 4. EstablishActivationClaim (requires STYPE_U64) + EstablishElementView (inserts view & home)
+    mutable claim: |odl|::OperationDispatchSpec;
+    claim.op_kind = |odl|::OP_ESTABLISH_ACTIVATION_CLAIM;
+    claim.op_id = 4u64;
+    claim.result_place = 30u64;
+    claim.result_type = 300u64;
+    claim.operand_a_resolved = true;
+    claim.operand_a_scalar = |odl|::STYPE_F64;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @claim) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    claim.operand_a_scalar = |odl|::STYPE_U64;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @claim) == |odl|::ODL_OK);
+
+    mutable ev: |odl|::OperationDispatchSpec;
+    ev.op_kind = |odl|::OP_ESTABLISH_ELEMENT_VIEW;
+    ev.op_id = 5u64;
+    ev.result_place = 40u64;
+    ev.result_type = 400u64;
+    ev.element_view_resolved_ok = true;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @ev) == |odl|::ODL_OK);
+    require_true(site.view_count == 1u64 && site.home_count == 4u64);
+}
+
+public machine test_operation_dispatch_boundary_calls_interrupt_install_and_selected_origin()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable site: |odl|::RowSiteState;
+
+    // 1. StaticInterrupt::Install with 7-arg scope (Validate: 1 Shared; Work: Shared + Mutable)
+    mutable bc: |odl|::OperationDispatchSpec;
+    bc.op_kind = |odl|::OP_BOUNDARY_CALL;
+    bc.op_id = 10u64;
+    bc.boundary_settlement_found = true;
+    bc.boundary_realization = |odl|::BREAL_STATIC_INTERRUPT_INSTALL;
+    bc.install_spec.scope_found = true;
+    bc.install_spec.scope_arg_count = 7u64;
+    bc.install_spec.boundary_decl_found = true;
+    bc.install_spec.settlement_found = true;
+    bc.install_spec.install_lower_ok = true;
+    bc.install_spec.validator = |odl|::InstallHelperSpec {
+        callee_found: true,
+        scalar_param_count: 0u64,
+        struct_param_count: 1u64,
+        first_formal_access: |bcw|::ACCESS_SHARED_BORROW,
+        second_formal_access: 0u8,
+        sig_prepare_ok: true,
+        sig_param_count: 1u64,
+        args_lower_ok: true
+    };
+    bc.install_spec.work = |odl|::InstallHelperSpec {
+        callee_found: true,
+        scalar_param_count: 0u64,
+        struct_param_count: 2u64,
+        first_formal_access: |bcw|::ACCESS_SHARED_BORROW,
+        second_formal_access: |bcw|::ACCESS_MUTABLE_BORROW,
+        sig_prepare_ok: true,
+        sig_param_count: 2u64,
+        args_lower_ok: true
+    };
+    require_true(|odl|::lower_abstract_operation(@mutable site, @bc) == |odl|::ODL_OK);
+
+    // Negative twin: 7-arg Work helper with SharedBorrow second formal fails with ODL_ERR_INVALID_INSTALLED_INTERRUPT
+    bc.install_spec.work.second_formal_access = |bcw|::ACCESS_SHARED_BORROW;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @bc) == |odl|::ODL_ERR_INVALID_INSTALLED_INTERRUPT);
+
+    // 2. Hosted/Foreign boundary call with structural result home, moved leaves gating, and selected-boundary retain_origin
+    mutable fc: |odl|::OperationDispatchSpec;
+    fc.op_kind = |odl|::OP_BOUNDARY_CALL;
+    fc.op_id = 11u64;
+    fc.has_selected_boundary = true;
+    fc.selected_resolve_ok = true;
+    fc.selected_origin_id = 777u64;
+    fc.retain_origin_ok = true;
+    fc.boundary_settlement_found = true;
+    fc.boundary_realization = |odl|::BREAL_HOSTED_OR_FOREIGN;
+    fc.moved_leaves_count = 2u64;
+    fc.execution_admits_moved_leaves = false;
+    fc.boundary_sub_lower_ok = true;
+    fc.boundary_result_has_home = true;
+    fc.boundary_result_home_place = 60u64;
+    fc.boundary_result_home_type = 600u64;
+    fc.boundary_result_refs_ok = true;
+    // Negative twin: moved leaves rejected when execution does not admit them
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fc) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Positive twin: admitted execution commits moved leaves, registers home 60, and stamps retained origin 777
+    fc.execution_admits_moved_leaves = true;
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fc) == |odl|::ODL_OK);
+    require_true(site.committed_move_count == 2u64 && site.home_count == 1u64 && site.op_count == 2u64);
+    require_true(!site.ops[0u64].has_retained_origin);
+    require_true(site.ops[1u64].has_retained_origin && site.ops[1u64].retained_origin_id == 777u64);
+
+    // Duplicate structural result home on same place fails closed
+    require_true(|odl|::lower_abstract_operation(@mutable site, @fc) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
 }
