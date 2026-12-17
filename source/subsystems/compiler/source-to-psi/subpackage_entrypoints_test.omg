@@ -1,0 +1,59 @@
+use subpackage_entrypoints.omg as sub;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as s01_asm;
+use {stage05_typing_types}/type_truth.omg as s05_tt;
+
+public trait SubpackageEntrypointsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_psi_subpackage_entrypoints()
+    satisfies SubpackageEntrypointsTests::run
+    crashes? Trap
+{
+    // Stage 06 proof arithmetic: varying low bits mask across [0b1000, 0b1011] is 0b11; identical bounds yield 0.
+    require_true(|sub|::s06_varying_low_bits_mask(8u64, 11u64) == 3u64);
+    require_true(|sub|::s06_varying_low_bits_mask(9u64, 9u64) == 0u64);
+
+    // Fixed layouts reflection, schema, tagged, validation (positive + negative twins).
+    require_true(|sub|::fl_integer_field_byte_size(32u16) == 4u64);
+    require_true(|sub|::fl_integer_field_byte_size(0u16) == 0u64);
+    require_true(|sub|::fl_schema_placeholder_align() >= 1u64);
+    require_true(|sub|::fl_tagged_at_offset(7u64, 16u64) == 16u64);
+    require_true(|sub|::fl_validation_record_at_offset(9u64, 24u64) == 24u64);
+
+    // Compile-time invocations & source-to-psi driver envelopes (positive + fail-closed negative twins).
+    require_true(|sub|::cti_envelope_checked_subpackages(1u8, 1u8) == 23u64);
+    require_true(|sub|::cti_envelope_checked_subpackages(1u8, 2u8) == 0u64);
+    require_true(|sub|::driver_envelope_checked_subpackages(1u64, 4u64) == 27u64);
+    require_true(|sub|::driver_envelope_checked_subpackages(0u64, 4u64) == 0u64);
+
+    // Stage 01 assembly, destructuring/local-data, patterns, signature clauses.
+    require_true(|sub|::s01_classify_assembly_clause("requires") == |s01_asm|::ASSEMBLY_CLAUSE_REQUIRES);
+    require_true(|sub|::s01_classify_assembly_clause("unknown") == |s01_asm|::ASSEMBLY_CLAUSE_OTHER);
+    let empty_kinds: [u8; 2] = [0u8, 0u8];
+    require_true(!|sub|::s01_dld_opens_proof_binding(@empty_kinds[..], 0u64));
+    require_true(!|sub|::s01_pat_opens_proof_binding(@empty_kinds[..], 0u64));
+    require_true(|sub|::s01_empty_signature_clauses_end(42u64) == 42u64);
+
+    // Stage 04 const value substitution (in-range addition vs overflow refusal).
+    require_true(|sub|::s04_eval_exact_add_u64(10u64, 15u64, 255u64) == 25u64);
+    require_true(|sub|::s04_eval_exact_add_u64(250u64, 15u64, 255u64) == 0u64);
+
+    // Stage 05 typing type truth (known true && !known false == known true; known true && !known true == known false).
+    require_true(|sub|::s05_truth_and_not(|s05_tt|::TRUTH_KNOWN_TRUE, |s05_tt|::TRUTH_KNOWN_FALSE) == |s05_tt|::TRUTH_KNOWN_TRUE);
+    require_true(|sub|::s05_truth_and_not(|s05_tt|::TRUTH_KNOWN_TRUE, |s05_tt|::TRUTH_KNOWN_TRUE) == |s05_tt|::TRUTH_KNOWN_FALSE);
+}

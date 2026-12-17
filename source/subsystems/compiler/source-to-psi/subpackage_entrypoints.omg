@@ -1,0 +1,145 @@
+// Parent-package facade wiring the 13 declared subpackages of
+// `compiler_source_to_psi` across Stage 01 (assembly, contracts, patterns),
+// Stage 04 (const value substitution), Stage 05 (typing type-truth), Stage 06
+// (proof arithmetic), compile-time fixed layouts and invocations, and the
+// source-to-psi driver envelope.
+
+use {stage06_proof_arithmetic}/ranges.omg as s06_ranges;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as fl_refl;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as fl_schema;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as fl_tagged;
+use {compiler_compile_time_fixed_layouts_validation}/validation.omg as fl_val;
+use {source_to_psi_compile_time_invocations}/compile_time_invocations.omg as cti;
+use {source_to_psi_driver}/source_to_psi_driver.omg as s2p_drv;
+use {stage01_assembly_and_signatures}/assembly_contracts.omg as s01_asm;
+use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as s01_dld;
+use {source_parser_patterns}/patterns_entrypoints.omg as s01_pat;
+use {stage01_signature_clauses_and_facts}/signature_clauses_and_facts.omg as s01_sig;
+use {stage04_const_value_substitution}/const_value_substitution.omg as s04_cvs;
+use {stage05_typing_types}/type_truth.omg as s05_tt;
+
+public machine s06_varying_low_bits_mask(
+    lo: u64,
+    hi: u64
+) -> u64 {
+    |s06_ranges|::varying_low_bits_mask(lo, hi)
+}
+
+public machine fl_integer_field_byte_size(
+    bits: u16
+) -> u64 {
+    let outcome: |fl_refl|::FieldGeometryOutcome = |fl_refl|::field_integer_geometry(bits);
+    match outcome.error == |fl_refl|::REFL_OK {
+        true -> outcome.geometry.byte_size,
+        false -> 0u64
+    }
+}
+
+public machine fl_schema_placeholder_align(
+) -> u64 {
+    let field: |fl_schema|::CheckedSchemaField = |fl_schema|::placeholder_schema_field();
+    field.align
+}
+
+public machine fl_tagged_at_offset(
+    key: u64,
+    offset: u64
+) -> u64 {
+    let entry: |fl_tagged|::ReturnedPlanEntry = |fl_tagged|::returned_at_entry(key, offset);
+    match entry.kind == |fl_tagged|::ENTRY_AT && entry.key == key {
+        true -> entry.offset,
+        false -> 0u64
+    }
+}
+
+public machine fl_validation_record_at_offset(
+    key: u64,
+    offset: u64
+) -> u64 {
+    let entry: |fl_val|::ReturnedRecordEntry = |fl_val|::returned_record_at(key, offset);
+    match entry.kind == |fl_val|::ENTRY_AT && entry.key == key {
+        true -> entry.offset_or_container,
+        false -> 0u64
+    }
+}
+
+public machine cti_envelope_checked_subpackages(
+    domain_scope: u8,
+    description_scope: u8
+) -> u64 {
+    match |cti|::compile_time_invocations_ready() {
+        false -> 0u64,
+        true -> {
+            let res: |cti|::EnvelopeResult = |cti|::validate_envelope(domain_scope, description_scope);
+            match res.status == |cti|::ENVELOPE_OK && res.gate_ok {
+                true -> res.checked_subpackages,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine driver_envelope_checked_subpackages(
+    first_page: u64,
+    page_count: u64
+) -> u64 {
+    match |s2p_drv|::source_to_psi_driver_ready() {
+        false -> 0u64,
+        true -> {
+            let res: |s2p_drv|::SourceToPsiDriverEnvelopeResult = |s2p_drv|::validate_source_to_psi_driver_envelope(first_page, page_count);
+            match res.status == |s2p_drv|::DRIVER_OK && res.paging_valid {
+                true -> res.checked_subpackages,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine s01_classify_assembly_clause(
+    word_bytes: @[u8]
+) -> u32 {
+    |s01_asm|::classify_assembly_clause_word(word_bytes)
+}
+
+public machine s01_dld_opens_proof_binding(
+    kinds: @[u8],
+    opening: u64
+) -> bool {
+    |s01_dld|::opens_proof_output_binding(kinds, opening)
+}
+
+public machine s01_pat_opens_proof_binding(
+    kinds: @[u8],
+    opening: u64
+) -> bool {
+    |s01_pat|::pat_opens_proof_output_binding(kinds, opening)
+}
+
+public machine s01_empty_signature_clauses_end(
+    end_index: u64
+) -> u64 {
+    let summary: |s01_sig|::SignatureClausesSummary = |s01_sig|::empty_signature_clauses(end_index);
+    match summary.status == |s01_sig|::SIGNATURE_STATUS_OK {
+        true -> summary.end_index,
+        false -> 0u64
+    }
+}
+
+public machine s04_eval_exact_add_u64(
+    left_value: u64,
+    right_value: u64,
+    carrier_max: u64
+) -> u64 {
+    let out: |s04_cvs|::ConstIntEvalOutcome = |s04_cvs|::evaluate_exact_const_binary_u64(|s04_cvs|::BINOP_ADD, left_value, right_value, carrier_max);
+    match out.status == |s04_cvs|::EVAL_VALUE {
+        true -> out.value,
+        false -> 0u64
+    }
+}
+
+public machine s05_truth_and_not(
+    left: u8,
+    right: u8
+) -> u8 {
+    |s05_tt|::truth_and(left, |s05_tt|::truth_not(right))
+}
