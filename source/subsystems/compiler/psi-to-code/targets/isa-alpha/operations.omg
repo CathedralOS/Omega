@@ -5827,6 +5827,89 @@ public machine emit_ieee_float_truncate_to_integer(
     }
 }
 
+public const ALPHA_FLOAT_ROUND_NEAREST_EVEN: u8 = 0u8;
+public const ALPHA_FLOAT_ROUND_TOWARD_ZERO: u8 = 1u8;
+public const ALPHA_FLOAT_ROUND_TOWARD_POSITIVE: u8 = 2u8;
+public const ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE: u8 = 3u8;
+
+// Mirrors `#20321` `emit_round_mantissa`: rounds `mant_reg` according to
+// `rounding`, sign `sign_reg` (`0` = `+`, `1` = `-`), remainder `rem_reg`,
+// and half-way threshold `half_reg`. Clobbers `R3` and `R4`.
+machine emit_round_mantissa(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    mant_reg: u8,
+    sign_reg: u8,
+    rem_reg: u8,
+    half_reg: u8,
+    rounding: u8
+) {
+    match rounding {
+        0u8 -> emit_round_nearest_even(t, out, mant_reg, rem_reg, half_reg),
+        1u8 -> {},
+        2u8 -> {
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, rem_reg);
+            let done_exact: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, sign_reg);
+            let inc_pos: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_neg: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, inc_pos);
+            |tape|::immediate(t, out, 3u8, 1u64);
+            |tape|::pair(t, out, |tape|::ADD, mant_reg, 3u8);
+            |tape|::resolve(t, out, done_exact);
+            |tape|::resolve(t, out, done_neg);
+        },
+        _ -> {
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, rem_reg);
+            let done_exact: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, sign_reg);
+            let done_pos: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 3u8, 1u64);
+            |tape|::pair(t, out, |tape|::ADD, mant_reg, 3u8);
+            |tape|::resolve(t, out, done_exact);
+            |tape|::resolve(t, out, done_pos);
+        }
+    }
+}
+
+// Mirrors `#20321` `emit_load_overflow_magnitude`: loads `inf` or
+// `MAX_FINITE = inf - 1` into `dst_reg` according to `rounding` and `sign_reg`.
+machine emit_load_overflow_magnitude(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    sign_reg: u8,
+    inf: u64,
+    rounding: u8
+) {
+    let max_finite: u64 = inf -% 1u64;
+    match rounding {
+        0u8 -> |tape|::immediate(t, out, dst_reg, inf),
+        1u8 -> |tape|::immediate(t, out, dst_reg, max_finite),
+        2u8 -> {
+            |tape|::immediate(t, out, dst_reg, inf);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, sign_reg);
+            let done: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, dst_reg, max_finite);
+            |tape|::resolve(t, out, done);
+        },
+        _ -> {
+            |tape|::immediate(t, out, dst_reg, max_finite);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, sign_reg);
+            let done: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, dst_reg, inf);
+            |tape|::resolve(t, out, done);
+        }
+    }
+}
+
 machine emit_ieee_float_add_sub_unchecked(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -5834,7 +5917,8 @@ machine emit_ieee_float_add_sub_unchecked(
     left_reg: u8,
     right_reg: u8,
     format: u8,
-    subtract: bool
+    subtract: bool,
+    rounding: u8
 ) {
     let inf_exp_minus_1: u64 = match format == ALPHA_FLOAT_F32 {
         true -> 254u64,
@@ -6072,7 +6156,7 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::pair(t, out, |tape|::MOV, 13u8, 9u8);
     |tape|::pair(t, out, |tape|::MOD, 13u8, 3u8);
     |tape|::immediate(t, out, 14u8, 4u64);
-    emit_round_nearest_even(t, out, 11u8, 13u8, 14u8);
+    emit_round_mantissa(t, out, 11u8, 8u8, 13u8, 14u8, rounding);
     |tape|::immediate(t, out, 3u8, two_implicit);
     |tape|::pair(t, out, |tape|::JLT, 11u8, 3u8);
     let check_ovf: u64 = |tape|::forward(t, out);
@@ -6082,7 +6166,7 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::resolve(t, out, check_ovf);
     |tape|::immediate(t, out, 3u8, inf_exp_minus_1);
     |tape|::pair(t, out, |tape|::JLT, 3u8, 12u8);
-    let return_inf_ovf: u64 = |tape|::forward(t, out);
+    let pack_ovf: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 3u8, implicit);
     |tape|::pair(t, out, |tape|::JLT, 11u8, 3u8);
     let pack_sub: u64 = |tape|::forward(t, out);
@@ -6095,6 +6179,10 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::pair(t, out, |tape|::MOV, 12u8, 11u8);
     |tape|::byte(t, out, |tape|::JMP);
     let sign_sub: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, pack_ovf);
+    emit_load_overflow_magnitude(t, out, 12u8, 8u8, inf, rounding);
+    |tape|::byte(t, out, |tape|::JMP);
+    let sign_ovf: u64 = |tape|::forward(t, out);
 
     // Special exits.
     |tape|::resolve(t, out, a_is_inf);
@@ -6109,7 +6197,10 @@ machine emit_ieee_float_add_sub_unchecked(
     let nan_inf: u64 = |tape|::forward(t, out);
 
     |tape|::resolve(t, out, both_zero);
-    |tape|::pair(t, out, |tape|::MUL, 8u8, 10u8);
+    match rounding == ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE {
+        true -> |tape|::pair(t, out, |tape|::ADD, 8u8, 10u8),
+        false -> |tape|::pair(t, out, |tape|::MUL, 8u8, 10u8)
+    };
     |tape|::immediate(t, out, 12u8, 0u64);
     |tape|::byte(t, out, |tape|::JMP);
     let sign_zero: u64 = |tape|::forward(t, out);
@@ -6119,13 +6210,13 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::byte(t, out, |tape|::JMP);
     let sign_a: u64 = |tape|::forward(t, out);
 
-    |tape|::resolve(t, out, return_inf_ovf);
     |tape|::resolve(t, out, return_inf_a);
     |tape|::resolve(t, out, return_inf_both);
     |tape|::immediate(t, out, 12u8, inf);
 
     |tape|::resolve(t, out, sign_norm);
     |tape|::resolve(t, out, sign_sub);
+    |tape|::resolve(t, out, sign_ovf);
     |tape|::resolve(t, out, sign_zero);
     |tape|::resolve(t, out, sign_a);
     |tape|::pair(t, out, |tape|::MOV, dst_reg, 12u8);
@@ -6145,10 +6236,37 @@ machine emit_ieee_float_add_sub_unchecked(
     let done_nan: u64 = |tape|::forward(t, out);
 
     |tape|::resolve(t, out, return_pos_zero);
-    |tape|::immediate(t, out, dst_reg, 0u64);
+    let cancel_zero_bits: u64 = match rounding == ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE {
+        true -> sign_bit,
+        false -> 0u64
+    };
+    |tape|::immediate(t, out, dst_reg, cancel_zero_bits);
     |tape|::resolve(t, out, done_pos);
     |tape|::resolve(t, out, done_neg);
     |tape|::resolve(t, out, done_nan);
+}
+
+// Mirrors `#20321` `DirectedBinary` `Add`/`Subtract`: exact IEEE 754 `Add`
+// (`subtract == false`) and `Subtract` (`subtract == true`) under any
+// `ALPHA_FLOAT_ROUND_*` direction. Aliasing-safe across registers `< 32`.
+public machine emit_ieee_float_add_sub_directed(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    left_reg: u8,
+    right_reg: u8,
+    format: u8,
+    subtract: bool,
+    rounding: u8
+) -> bool {
+    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    transition invalid_args {
+        true -> false,
+        false -> {
+            emit_ieee_float_add_sub_unchecked(t, out, dst_reg, left_reg, right_reg, format, subtract, rounding);
+            true
+        }
+    }
 }
 
 // Mirrors `#20305` `emit_add_sub`: exact IEEE 754 `Add` (`subtract == false`)
@@ -6165,14 +6283,7 @@ public machine emit_ieee_float_add_sub(
     format: u8,
     subtract: bool
 ) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
-    transition invalid_args {
-        true -> false,
-        false -> {
-            emit_ieee_float_add_sub_unchecked(t, out, dst_reg, left_reg, right_reg, format, subtract);
-            true
-        }
-    }
+    emit_ieee_float_add_sub_directed(t, out, dst_reg, left_reg, right_reg, format, subtract, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
 // Unpacks a non-zero finite float magnitude (`1 <= abs_reg < inf`) into signed
@@ -6226,7 +6337,8 @@ machine emit_pack_rounded_float(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_reg: u8,
-    format: u8
+    format: u8,
+    rounding: u8
 ) {
     let prec_plus_3: u64 = match format == ALPHA_FLOAT_F32 {
         true -> 26u64,
@@ -6299,7 +6411,7 @@ machine emit_pack_rounded_float(
     |tape|::resolve(t, out, sub_underflow);
     |tape|::immediate(t, out, 9u8, 1u64);
 
-    // Round to nearest even (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
+    // Round (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
     |tape|::resolve(t, out, ready_from_norm);
     |tape|::resolve(t, out, ready_from_sub_exact);
     |tape|::resolve(t, out, ready_from_sub_odd);
@@ -6310,7 +6422,7 @@ machine emit_pack_rounded_float(
     |tape|::pair(t, out, |tape|::MOV, 13u8, 9u8);
     |tape|::pair(t, out, |tape|::MOD, 13u8, 3u8);
     |tape|::immediate(t, out, 14u8, 4u64);
-    emit_round_nearest_even(t, out, 11u8, 13u8, 14u8);
+    emit_round_mantissa(t, out, 11u8, 8u8, 13u8, 14u8, rounding);
     |tape|::immediate(t, out, 3u8, two_implicit);
     |tape|::pair(t, out, |tape|::JLT, 11u8, 3u8);
     let check_ovf: u64 = |tape|::forward(t, out);
@@ -6320,7 +6432,7 @@ machine emit_pack_rounded_float(
     |tape|::resolve(t, out, check_ovf);
     |tape|::immediate(t, out, 3u8, inf_exp_minus_1);
     |tape|::pair(t, out, |tape|::JLT, 3u8, 12u8);
-    let pack_inf: u64 = |tape|::forward(t, out);
+    let pack_ovf: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 3u8, implicit);
     |tape|::pair(t, out, |tape|::JLT, 11u8, 3u8);
     let pack_sub: u64 = |tape|::forward(t, out);
@@ -6333,8 +6445,8 @@ machine emit_pack_rounded_float(
     |tape|::pair(t, out, |tape|::MOV, 12u8, 11u8);
     |tape|::byte(t, out, |tape|::JMP);
     let apply_from_sub: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, pack_inf);
-    |tape|::immediate(t, out, 12u8, inf);
+    |tape|::resolve(t, out, pack_ovf);
+    emit_load_overflow_magnitude(t, out, 12u8, 8u8, inf, rounding);
     |tape|::resolve(t, out, apply_from_norm);
     |tape|::resolve(t, out, apply_from_sub);
     |tape|::pair(t, out, |tape|::MOV, dst_reg, 12u8);
@@ -6352,7 +6464,8 @@ machine emit_ieee_float_multiply_unchecked(
     dst_reg: u8,
     left_reg: u8,
     right_reg: u8,
-    format: u8
+    format: u8,
+    rounding: u8
 ) {
     let bias: u64 = match format == ALPHA_FLOAT_F32 {
         true -> 127u64,
@@ -6518,7 +6631,7 @@ machine emit_ieee_float_multiply_unchecked(
         }
     };
 
-    emit_pack_rounded_float(t, out, dst_reg, format);
+    emit_pack_rounded_float(t, out, dst_reg, format, rounding);
     |tape|::byte(t, out, |tape|::JMP);
     let done_pack: u64 = |tape|::forward(t, out);
 
@@ -6565,6 +6678,27 @@ machine emit_ieee_float_multiply_unchecked(
     |tape|::resolve(t, out, done_nzero);
 }
 
+// Mirrors `#20321` `DirectedBinary` `Multiply`: exact IEEE 754 `Multiply`
+// under any `ALPHA_FLOAT_ROUND_*` direction. Aliasing-safe across registers `< 32`.
+public machine emit_ieee_float_multiply_directed(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    left_reg: u8,
+    right_reg: u8,
+    format: u8,
+    rounding: u8
+) -> bool {
+    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+    transition invalid_args {
+        true -> false,
+        false -> {
+            emit_ieee_float_multiply_unchecked(t, out, dst_reg, left_reg, right_reg, format, rounding);
+            true
+        }
+    }
+}
+
 // Mirrors `#20313` `emit_multiply`: exact IEEE 754 `Multiply` for `binary32`
 // and `binary64`. Aliasing-safe across all registers `< 32`. Clobbers
 // `R3..R4`, `R8..R14`, `R32`, and `R33`.
@@ -6576,29 +6710,23 @@ public machine emit_ieee_float_multiply(
     right_reg: u8,
     format: u8
 ) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
-    transition invalid_args {
-        true -> false,
-        false -> {
-            emit_ieee_float_multiply_unchecked(t, out, dst_reg, left_reg, right_reg, format);
-            true
-        }
-    }
+    emit_ieee_float_multiply_directed(t, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
-// Mirrors `#20313` `emit_divide`: exact IEEE 754 `Divide` for `binary32` and
-// `binary64` via restoring binary long division with exact sticky remainder.
-// Aliasing-safe across all registers `< 32`. Clobbers `R3..R4`, `R8..R14`,
-// `R32`, and `R33`.
-public machine emit_ieee_float_divide(
+// Mirrors `#20321` `DirectedBinary` `Divide`: exact IEEE 754 `Divide` for
+// `binary32` and `binary64` under any `ALPHA_FLOAT_ROUND_*` direction via
+// restoring binary long division with exact sticky remainder. Aliasing-safe
+// across all registers `< 32`. Clobbers `R3..R4`, `R8..R14`, `R32`, and `R33`.
+public machine emit_ieee_float_divide_directed(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_reg: u8,
     left_reg: u8,
     right_reg: u8,
-    format: u8
+    format: u8,
+    rounding: u8
 ) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
+    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -6696,7 +6824,7 @@ public machine emit_ieee_float_divide(
             |tape|::pair(t, out, |tape|::ADD, 9u8, 4u8);
             |tape|::resolve(t, out, div_pack);
 
-            emit_pack_rounded_float(t, out, dst_reg, format);
+            emit_pack_rounded_float(t, out, dst_reg, format, rounding);
             |tape|::byte(t, out, |tape|::JMP);
             let done_pack: u64 = |tape|::forward(t, out);
 
@@ -6745,19 +6873,33 @@ public machine emit_ieee_float_divide(
     }
 }
 
-// Mirrors `#20313` `emit_square_root`: exact IEEE 754 `SquareRoot` for
-// `binary32` and `binary64` via digit-by-digit binary root extraction with
-// sticky remainder tracking (`sqrt(-0.0) = -0.0`, `sqrt(neg) = qNaN`).
-// Aliasing-safe across all registers `< 32`. Clobbers `R3..R5`, `R8..R14`,
-// and `R32`.
-public machine emit_ieee_float_square_root(
+// Mirrors `#20313` `emit_divide`: exact IEEE 754 `Divide` for `binary32` and
+// `binary64` with round-to-nearest-even.
+public machine emit_ieee_float_divide(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    left_reg: u8,
+    right_reg: u8,
+    format: u8
+) -> bool {
+    emit_ieee_float_divide_directed(t, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
+}
+
+// Mirrors `#20321` `DirectedSquareRoot`: exact IEEE 754 `SquareRoot` for
+// `binary32` and `binary64` under any `ALPHA_FLOAT_ROUND_*` direction via
+// digit-by-digit binary root extraction with sticky remainder tracking
+// (`sqrt(-0.0) = -0.0`, `sqrt(neg) = qNaN`). Aliasing-safe across all
+// registers `< 32`. Clobbers `R3..R5`, `R8..R14`, and `R32`.
+public machine emit_ieee_float_square_root_directed(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_reg: u8,
     arg_reg: u8,
-    format: u8
+    format: u8,
+    rounding: u8
 ) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64;
+    let invalid_args: bool = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -6866,7 +7008,7 @@ public machine emit_ieee_float_square_root(
             |tape|::pair(t, out, |tape|::ADD, 9u8, 3u8);
             |tape|::resolve(t, out, sqrt_pack);
 
-            emit_pack_rounded_float(t, out, dst_reg, format);
+            emit_pack_rounded_float(t, out, dst_reg, format, rounding);
             |tape|::byte(t, out, |tape|::JMP);
             let done_pack: u64 = |tape|::forward(t, out);
 
@@ -6897,6 +7039,18 @@ public machine emit_ieee_float_square_root(
     }
 }
 
+// Mirrors `#20313` `emit_square_root`: exact IEEE 754 `SquareRoot` for
+// `binary32` and `binary64` with round-to-nearest-even.
+public machine emit_ieee_float_square_root(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_reg: u8,
+    arg_reg: u8,
+    format: u8
+) -> bool {
+    emit_ieee_float_square_root_directed(t, out, dst_reg, arg_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
+}
+
 // Mirrors `#20313` `MultiplyThenAdd`: computes `(left * right) + addend` with
 // separate product and addition roundings. Aliasing-safe across all registers
 // `< 32` (including `dst_reg == addend_reg`). Clobbers `R3..R5`, `R8..R14`,
@@ -6915,8 +7069,8 @@ public machine emit_ieee_float_multiply_then_add(
         true -> false,
         false -> {
             |tape|::pair(t, out, |tape|::MOV, 34u8, addend_reg);
-            emit_ieee_float_multiply_unchecked(t, out, dst_reg, left_reg, right_reg, format);
-            emit_ieee_float_add_sub_unchecked(t, out, dst_reg, dst_reg, 34u8, format, false);
+            emit_ieee_float_multiply_unchecked(t, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN);
+            emit_ieee_float_add_sub_unchecked(t, out, dst_reg, dst_reg, 34u8, format, false, ALPHA_FLOAT_ROUND_NEAREST_EVEN);
             true
         }
     }
