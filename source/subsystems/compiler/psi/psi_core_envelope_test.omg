@@ -1,4 +1,5 @@
 use psi_core_envelope.omg as env;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as dil;
 
 public trait PsiCoreEnvelopeTests {
     machine run()
@@ -25,11 +26,21 @@ public machine test_psi_core_envelope()
     let ok_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(8u64);
     require_ok(ok_res.status == |env|::PSI_CORE_OK);
     require_ok(ok_res.alignment_valid);
-    require_ok(ok_res.checked_subpackages == 91u64);
+    require_ok(ok_res.checked_subpackages == 93u64);
     require_ok(|env|::psi_core_envelope_ready());
 
     // Negative twin: non-power-of-two alignment (3) must be refused.
     let bad_res: |env|::PsiCoreEnvelopeResult = |env|::validate_psi_core_envelope(3u64);
     require_ok(bad_res.status == |env|::PSI_CORE_ERR_ALIGN);
     require_ok(!bad_res.alignment_valid);
+
+    // psi_default_integer_layouts: 64-bit standalone integer is 8B aligned to 8B; 0-bit and 4097-bit refuse.
+    let ok_geom: |dil|::OptionalGeometry = |env|::psi_core_standalone_integer_geometry(64u16);
+    require_ok(ok_geom.present && ok_geom.geometry.byte_size == 8u64 && ok_geom.geometry.byte_alignment == 8u64);
+    require_ok(!|env|::psi_core_standalone_integer_geometry(0u16).present);
+    require_ok(!|env|::psi_core_standalone_integer_geometry(4097u16).present);
+
+    // psi_verify: default host and contained verification policies enforce published v4, portable scope, and scalar closure.
+    require_ok(|env|::psi_core_default_verify_requires_published(false));
+    require_ok(|env|::psi_core_default_verify_requires_published(true));
 }
