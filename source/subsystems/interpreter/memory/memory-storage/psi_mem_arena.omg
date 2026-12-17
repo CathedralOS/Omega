@@ -665,3 +665,691 @@ public machine psi_extent_merge(
             }
     }
 }
+
+// --- Per-byte initialization bitset, live extent free, cross-frame borrows, and component loans ---
+// Mirrors `source-rust/subsystems/interpreter/memory/mem_arena.rs`.
+
+public const EXTENT_PERM_FREE: u8 = 8u8;
+public const EXTENT_PERM_RWF: u8 = 11u8;
+
+public const EXTENT_STATE_LIVE: u8 = 0u8;
+public const EXTENT_STATE_FREED: u8 = 1u8;
+public const EXTENT_STATE_SPLIT: u8 = 2u8;
+
+// Additional fail-closed `PsiMemError` status codes.
+public const MEM_ERR_USE_AFTER_FREE: u8 = 5u8;
+public const MEM_ERR_DOUBLE_FREE: u8 = 6u8;
+public const MEM_ERR_UNINITIALIZED_READ: u8 = 7u8;
+public const MEM_ERR_PERMISSION_DENIED: u8 = 8u8;
+public const MEM_ERR_ALIASING_CONFLICT: u8 = 9u8;
+public const MEM_ERR_DANGLING_REF: u8 = 10u8;
+public const MEM_ERR_LOAN_ENDED: u8 = 11u8;
+public const MEM_ERR_LOAN_RANGE_VIOLATION: u8 = 12u8;
+public const MEM_ERR_INVALID_HANDLE: u8 = 13u8;
+public const MEM_ERR_CAPACITY_OVERFLOW: u8 = 14u8;
+
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data ArenaExtentSlot [copy] {
+    base: u64;
+    len: u64;
+    perms: u8;
+    state: u8;
+}
+
+public data ArenaRefSlot [copy] {
+    extent_handle: u32;
+    offset: u64;
+    len: u64;
+    frame_depth: u64;
+    is_mutable: bool;
+    active: bool;
+}
+
+public data ArenaLoanScope [copy] {
+    extent_handle: u32;
+    offset: u64;
+    len: u64;
+    is_scalar: bool;
+    min_value: u64;
+    max_value: u64;
+    active: bool;
+}
+
+public data ArenaHandleResult [copy] {
+    status: u8;
+    handle: u32;
+    next_count: u64;
+}
+
+public data ArenaAccessCheck [copy] {
+    status: u8;
+    abs_address: u64;
+}
+
+public data LoanWritePlan [copy] {
+    status: u8;
+    abs_address: u64;
+    byte_width: u64;
+}
+
+// Marks `[start_byte, start_byte + byte_len)` initialized in `init_bits` (64 bytes per u64 word).
+public machine psi_mem_mark_initialized(
+    init_bits: @mutable [u64],
+    start_byte: u64,
+    byte_len: u64
+) -> u8
+    reaches none
+{
+    match byte_len > U64_MAXIMUM - start_byte {
+        true -> MEM_ERR_OVERFLOW,
+        false -> mark_loop(init_bits, start_byte, start_byte + byte_len)
+    }
+
+    machine mark_loop(
+        bits: @mutable [u64],
+        cursor: u64,
+        end_byte: u64
+    ) -> u8
+        requires cursor <= end_byte
+        terminates by end_byte - cursor
+    {
+        transition cursor < end_byte {
+            false -> MEM_OK,
+            true -> {
+                let word_index: u64 = cursor / 64u64;
+                let bit_index: u64 = cursor % 64u64;
+                match word_index >= bits.length {
+                    true -> MEM_ERR_OUT_OF_BOUNDS,
+                    false -> {
+                        bits[word_index] = bits[word_index] | (1u64 << bit_index);
+                        mark_loop(bits, cursor + 1u64, end_byte)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns true iff every byte in `[start_byte, start_byte + byte_len)` is marked initialized.
+public machine psi_mem_is_range_initialized(
+    init_bits: @[u64],
+    start_byte: u64,
+    byte_len: u64
+) -> bool
+    reaches none
+{
+    match byte_len > U64_MAXIMUM - start_byte {
+        true -> false,
+        false -> check_loop(init_bits, start_byte, start_byte + byte_len)
+    }
+
+    machine check_loop(
+        bits: @[u64],
+        cursor: u64,
+        end_byte: u64
+    ) -> bool
+        requires cursor <= end_byte
+        terminates by end_byte - cursor
+    {
+        transition cursor < end_byte {
+            false -> true,
+            true -> {
+                let word_index: u64 = cursor / 64u64;
+                let bit_index: u64 = cursor % 64u64;
+                match word_index >= bits.length {
+                    true -> false,
+                    false ->
+                        match (bits[word_index] & (1u64 << bit_index)) == 0u64 {
+                            true -> false,
+                            false -> check_loop(bits, cursor + 1u64, end_byte)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::check_access`: checks 1-based live extent handle,
+// required permissions, offset + size bounds, and alignment.
+public machine psi_mem_check_extent_access(
+    extents: @[ArenaExtentSlot],
+    extent_count: u64,
+    extent_handle: u32,
+    offset: u64,
+    size: u64,
+    align: u64,
+    required_perm: u8
+) -> ArenaAccessCheck
+    requires extent_count <= extents.length
+    reaches none
+{
+    match extent_handle == 0u32 {
+        true -> ArenaAccessCheck { status: MEM_ERR_INVALID_HANDLE, abs_address: 0u64 },
+        false -> {
+            let slot_index: u64 = (extent_handle - 1u32) as u64;
+            match slot_index >= extent_count {
+                true -> ArenaAccessCheck { status: MEM_ERR_INVALID_HANDLE, abs_address: 0u64 },
+                false -> {
+                    let ext: ArenaExtentSlot = extents[slot_index];
+                    match ext.state != EXTENT_STATE_LIVE {
+                        true -> ArenaAccessCheck { status: MEM_ERR_USE_AFTER_FREE, abs_address: 0u64 },
+                        false ->
+                            match (ext.perms & required_perm) != required_perm {
+                                true -> ArenaAccessCheck { status: MEM_ERR_PERMISSION_DENIED, abs_address: 0u64 },
+                                false ->
+                                    match size > U64_MAXIMUM - offset {
+                                        true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
+                                        false ->
+                                            match offset + size > ext.len || offset > U64_MAXIMUM - ext.base {
+                                                true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
+                                                false -> {
+                                                    let abs_addr: u64 = ext.base + offset;
+                                                    let misaligned: bool = align > 1u64 && (abs_addr % align) != 0u64;
+                                                    match misaligned {
+                                                        true -> ArenaAccessCheck { status: MEM_ERR_ALIGNMENT, abs_address: 0u64 },
+                                                        false -> ArenaAccessCheck { status: MEM_OK, abs_address: abs_addr }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::has_active_borrows_or_loans`.
+public machine psi_mem_has_active_borrows_or_loans(
+    refs: @[ArenaRefSlot],
+    ref_count: u64,
+    loans: @[ArenaLoanScope],
+    loan_count: u64,
+    extent_handle: u32
+) -> bool
+    requires ref_count <= refs.length
+    requires loan_count <= loans.length
+    reaches none
+{
+    match scan_refs(refs, ref_count, 0u64, extent_handle) {
+        true -> true,
+        false -> scan_loans(loans, loan_count, 0u64, extent_handle)
+    }
+
+    machine scan_refs(
+        r: @[ArenaRefSlot],
+        n: u64,
+        idx: u64,
+        target: u32
+    ) -> bool
+        requires n <= r.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true -> {
+                let slot: ArenaRefSlot = r[idx];
+                match slot.active && slot.extent_handle == target {
+                    true -> true,
+                    false -> scan_refs(r, n, idx + 1u64, target)
+                }
+            }
+        }
+    }
+
+    machine scan_loans(
+        l: @[ArenaLoanScope],
+        n: u64,
+        idx: u64,
+        target: u32
+    ) -> bool
+        requires n <= l.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true -> {
+                let loan: ArenaLoanScope = l[idx];
+                match loan.active && loan.extent_handle == target {
+                    true -> true,
+                    false -> scan_loans(l, n, idx + 1u64, target)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::free`: refuses DoubleFree, Split UseAfterFree,
+// missing EXTENT_PERM_FREE, and active borrows or loans.
+public machine psi_mem_free_extent(
+    extents: @mutable [ArenaExtentSlot],
+    extent_count: u64,
+    refs: @[ArenaRefSlot],
+    ref_count: u64,
+    loans: @[ArenaLoanScope],
+    loan_count: u64,
+    extent_handle: u32
+) -> u8
+    requires extent_count <= extents.length
+    requires ref_count <= refs.length
+    requires loan_count <= loans.length
+    reaches none
+{
+    match extent_handle == 0u32 {
+        true -> MEM_ERR_INVALID_HANDLE,
+        false -> {
+            let slot_index: u64 = (extent_handle - 1u32) as u64;
+            match slot_index >= extent_count {
+                true -> MEM_ERR_INVALID_HANDLE,
+                false -> {
+                    let ext: ArenaExtentSlot = extents[slot_index];
+                    match ext.state == EXTENT_STATE_FREED {
+                        true -> MEM_ERR_DOUBLE_FREE,
+                        false ->
+                            match ext.state == EXTENT_STATE_SPLIT {
+                                true -> MEM_ERR_USE_AFTER_FREE,
+                                false ->
+                                    match (ext.perms & EXTENT_PERM_FREE) == 0u8 {
+                                        true -> MEM_ERR_PERMISSION_DENIED,
+                                        false ->
+                                            match psi_mem_has_active_borrows_or_loans(refs, ref_count, loans, loan_count, extent_handle) {
+                                                true -> MEM_ERR_ALIASING_CONFLICT,
+                                                false -> {
+                                                    extents[slot_index] = ArenaExtentSlot {
+                                                        base: ext.base,
+                                                        len: ext.len,
+                                                        perms: ext.perms,
+                                                        state: EXTENT_STATE_FREED
+                                                    };
+                                                    MEM_OK
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::create_ref`: validates permissions, bounds, and
+// mutable/shared overlap aliasing across active refs on the same extent.
+public machine psi_mem_create_ref(
+    extents: @[ArenaExtentSlot],
+    extent_count: u64,
+    refs: @mutable [ArenaRefSlot],
+    ref_count: u64,
+    extent_handle: u32,
+    offset: u64,
+    len: u64,
+    frame_depth: u64,
+    is_mutable: bool
+) -> ArenaHandleResult
+    requires extent_count <= extents.length
+    requires ref_count <= refs.length
+    ensures result.next_count <= refs.length
+    reaches none
+{
+    let required_perm: u8 = match is_mutable {
+        true -> EXTENT_PERM_RW,
+        false -> EXTENT_PERM_READ
+    };
+    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, len, 1u64, required_perm);
+    match access.status != MEM_OK {
+        true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: ref_count },
+        false ->
+            match len > U64_MAXIMUM - offset {
+                true -> ArenaHandleResult {
+                        status: MEM_ERR_OUT_OF_BOUNDS,
+                        handle: 0u32,
+                        next_count: ref_count
+                    },
+                false -> {
+                    let new_end: u64 = offset + len;
+                    match has_aliasing_conflict(refs, ref_count, 0u64, extent_handle, offset, new_end, is_mutable) {
+                        true -> ArenaHandleResult {
+                                status: MEM_ERR_ALIASING_CONFLICT,
+                                handle: 0u32,
+                                next_count: ref_count
+                            },
+                        false ->
+                            match ref_count >= refs.length || ref_count >= 4294967294u64 {
+                                true -> ArenaHandleResult {
+                                        status: MEM_ERR_CAPACITY_OVERFLOW,
+                                        handle: 0u32,
+                                        next_count: ref_count
+                                    },
+                                false -> {
+                                    refs[ref_count] = ArenaRefSlot {
+                                        extent_handle: extent_handle,
+                                        offset: offset,
+                                        len: len,
+                                        frame_depth: frame_depth,
+                                        is_mutable: is_mutable,
+                                        active: true
+                                    };
+                                    let next_count: u64 = ref_count + 1u64;
+                                    ArenaHandleResult {
+                                        status: MEM_OK,
+                                        handle: next_count as u32,
+                                        next_count: next_count
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine has_aliasing_conflict(
+        r: @[ArenaRefSlot],
+        n: u64,
+        idx: u64,
+        target_extent: u32,
+        new_start: u64,
+        new_end: u64,
+        new_mut: bool
+    ) -> bool
+        requires n <= r.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            true -> {
+                let existing: ArenaRefSlot = r[idx];
+                match !existing.active || existing.extent_handle != target_extent {
+                    true -> has_aliasing_conflict(r, n, idx + 1u64, target_extent, new_start, new_end, new_mut),
+                    false -> {
+                        let existing_end: u64 = match existing.len > U64_MAXIMUM - existing.offset {
+                            true -> U64_MAXIMUM,
+                            false -> existing.offset + existing.len
+                        };
+                        let overlaps: bool = new_start < existing_end && existing.offset < new_end;
+                        match overlaps && (new_mut || existing.is_mutable) {
+                            true -> true,
+                            false -> has_aliasing_conflict(r, n, idx + 1u64, target_extent, new_start, new_end, new_mut)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::check_return_ref`: refuses inactive or frame-escaping borrows.
+public machine psi_mem_check_return_ref(
+    refs: @[ArenaRefSlot],
+    ref_count: u64,
+    ref_handle: u32,
+    returning_frame_depth: u64
+) -> u8
+    requires ref_count <= refs.length
+    reaches none
+{
+    match ref_handle == 0u32 {
+        true -> MEM_ERR_INVALID_HANDLE,
+        false -> {
+            let slot_index: u64 = (ref_handle - 1u32) as u64;
+            match slot_index >= ref_count {
+                true -> MEM_ERR_INVALID_HANDLE,
+                false -> {
+                    let slot: ArenaRefSlot = refs[slot_index];
+                    match !slot.active || slot.frame_depth >= returning_frame_depth {
+                        true -> MEM_ERR_DANGLING_REF,
+                        false -> MEM_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::release_frame_refs`: deactivates all refs at or deeper than `frame_depth`.
+public machine psi_mem_release_frame_refs(
+    refs: @mutable [ArenaRefSlot],
+    ref_count: u64,
+    frame_depth: u64
+)
+    requires ref_count <= refs.length
+    reaches none
+{
+    release_loop(refs, ref_count, 0u64, frame_depth)
+
+    machine release_loop(
+        r: @mutable [ArenaRefSlot],
+        n: u64,
+        idx: u64,
+        depth: u64
+    )
+        requires n <= r.length && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> {},
+            true -> {
+                let slot: ArenaRefSlot = r[idx];
+                match slot.active && slot.frame_depth >= depth {
+                    true -> {
+                        r[idx] = ArenaRefSlot {
+                            extent_handle: slot.extent_handle,
+                            offset: slot.offset,
+                            len: slot.len,
+                            frame_depth: slot.frame_depth,
+                            is_mutable: slot.is_mutable,
+                            active: false
+                        };
+                    },
+                    false -> {}
+                };
+                release_loop(r, n, idx + 1u64, depth)
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::begin_loan`: opens a component byte or bounded scalar loan on a live RW extent.
+public machine psi_mem_begin_loan(
+    extents: @[ArenaExtentSlot],
+    extent_count: u64,
+    loans: @mutable [ArenaLoanScope],
+    loan_count: u64,
+    extent_handle: u32,
+    offset: u64,
+    len: u64,
+    is_scalar: bool,
+    min_value: u64,
+    max_value: u64
+) -> ArenaHandleResult
+    requires extent_count <= extents.length
+    requires loan_count <= loans.length
+    ensures result.next_count <= loans.length
+    reaches none
+{
+    let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, len, 1u64, EXTENT_PERM_RW);
+    match access.status != MEM_OK {
+        true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: loan_count },
+        false ->
+            match is_scalar && min_value > max_value {
+                true -> ArenaHandleResult {
+                        status: MEM_ERR_LOAN_RANGE_VIOLATION,
+                        handle: 0u32,
+                        next_count: loan_count
+                    },
+                false ->
+                    match loan_count >= loans.length || loan_count >= 4294967294u64 {
+                        true -> ArenaHandleResult {
+                                status: MEM_ERR_CAPACITY_OVERFLOW,
+                                handle: 0u32,
+                                next_count: loan_count
+                            },
+                        false -> {
+                            let eff_min: u64 = match is_scalar {
+                                true -> min_value,
+                                false -> 0u64
+                            };
+                            let eff_max: u64 = match is_scalar {
+                                true -> max_value,
+                                false -> U64_MAXIMUM
+                            };
+                            loans[loan_count] = ArenaLoanScope {
+                                extent_handle: extent_handle,
+                                offset: offset,
+                                len: len,
+                                is_scalar: is_scalar,
+                                min_value: eff_min,
+                                max_value: eff_max,
+                                active: true
+                            };
+                            let next_count: u64 = loan_count + 1u64;
+                            ArenaHandleResult {
+                                status: MEM_OK,
+                                handle: next_count as u32,
+                                next_count: next_count
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `PsiMemArena::write_scalar_loan`: enforces active scalar loan,
+// [min_value, max_value] range, 1/2/4/8-byte width & value fit, and aligned RW extent access.
+public machine psi_mem_validate_scalar_loan_write(
+    extents: @[ArenaExtentSlot],
+    extent_count: u64,
+    loans: @[ArenaLoanScope],
+    loan_count: u64,
+    loan_handle: u32,
+    value: u64
+) -> LoanWritePlan
+    requires extent_count <= extents.length
+    requires loan_count <= loans.length
+    reaches none
+{
+    match loan_handle == 0u32 {
+        true -> LoanWritePlan {
+                status: MEM_ERR_INVALID_HANDLE,
+                abs_address: 0u64,
+                byte_width: 0u64
+            },
+        false -> {
+            let slot_index: u64 = (loan_handle - 1u32) as u64;
+            match slot_index >= loan_count {
+                true -> LoanWritePlan {
+                        status: MEM_ERR_INVALID_HANDLE,
+                        abs_address: 0u64,
+                        byte_width: 0u64
+                    },
+                false -> {
+                    let loan: ArenaLoanScope = loans[slot_index];
+                    match !loan.active {
+                        true -> LoanWritePlan {
+                                status: MEM_ERR_LOAN_ENDED,
+                                abs_address: 0u64,
+                                byte_width: 0u64
+                            },
+                        false ->
+                            match !loan.is_scalar || value < loan.min_value || value > loan.max_value {
+                                true -> LoanWritePlan {
+                                        status: MEM_ERR_LOAN_RANGE_VIOLATION,
+                                        abs_address: 0u64,
+                                        byte_width: 0u64
+                                    },
+                                false -> {
+                                    let valid_width: bool = loan.len == 1u64 || loan.len == 2u64 || loan.len == 4u64 || loan.len == 8u64;
+                                    match !valid_width {
+                                        true -> LoanWritePlan {
+                                                status: MEM_ERR_ALIGNMENT,
+                                                abs_address: 0u64,
+                                                byte_width: 0u64
+                                            },
+                                        false -> {
+                                            let fits_width: bool = match loan.len == 1u64 {
+                                                true -> value <= 255u64,
+                                                false ->
+                                                    match loan.len == 2u64 {
+                                                        true -> value <= 65535u64,
+                                                        false ->
+                                                            match loan.len == 4u64 {
+                                                                true -> value <= 4294967295u64,
+                                                                false -> true
+                                                            }
+                                                    }
+                                            };
+                                            match !fits_width {
+                                                true -> LoanWritePlan {
+                                                        status: MEM_ERR_LOAN_RANGE_VIOLATION,
+                                                        abs_address: 0u64,
+                                                        byte_width: 0u64
+                                                    },
+                                                false -> {
+                                                    let access: ArenaAccessCheck = psi_mem_check_extent_access(
+                                                        extents,
+                                                        extent_count,
+                                                        loan.extent_handle,
+                                                        loan.offset,
+                                                        loan.len,
+                                                        loan.len,
+                                                        EXTENT_PERM_WRITE
+                                                    );
+                                                    match access.status != MEM_OK {
+                                                        true -> LoanWritePlan { status: access.status, abs_address: 0u64, byte_width: 0u64 },
+                                                        false -> LoanWritePlan {
+                                                                status: MEM_OK,
+                                                                abs_address: access.abs_address,
+                                                                byte_width: loan.len
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PsiMemArena::end_loan`: deactivates an active loan handle, refusing double-end.
+public machine psi_mem_end_loan(
+    loans: @mutable [ArenaLoanScope],
+    loan_count: u64,
+    loan_handle: u32
+) -> u8
+    requires loan_count <= loans.length
+    reaches none
+{
+    match loan_handle == 0u32 {
+        true -> MEM_ERR_INVALID_HANDLE,
+        false -> {
+            let slot_index: u64 = (loan_handle - 1u32) as u64;
+            match slot_index >= loan_count {
+                true -> MEM_ERR_INVALID_HANDLE,
+                false -> {
+                    let loan: ArenaLoanScope = loans[slot_index];
+                    match !loan.active {
+                        true -> MEM_ERR_LOAN_ENDED,
+                        false -> {
+                            loans[slot_index] = ArenaLoanScope {
+                                extent_handle: loan.extent_handle,
+                                offset: loan.offset,
+                                len: loan.len,
+                                is_scalar: loan.is_scalar,
+                                min_value: loan.min_value,
+                                max_value: loan.max_value,
+                                active: false
+                            };
+                            MEM_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
