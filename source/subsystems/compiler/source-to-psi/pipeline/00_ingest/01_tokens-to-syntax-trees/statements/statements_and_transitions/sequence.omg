@@ -1098,9 +1098,11 @@ machine retired_root_receiver(
                 |values|::ExpressionNode::Call { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     let target: |spans|::SyntaxSpan = value.target.source_span.span;
-                    transition !value.target_is_static && receiver > 0 && receiver <= table.nodes.length && target.start <= target.end && target.end <= source.length
-                            && |keywords|::lexeme_equals(@source[target.start..target.end], "bind") {
-                        true -> root_member(source, table.nodes[receiver - 1], target),
+                    transition !value.target_is_static && target.start <= target.end && target.end <= source.length && |keywords|::lexeme_equals(
+                            @source[target.start..target.end],
+                            "bind"
+                        ) {
+                        true -> root_member(source, table, receiver, target),
                         false -> empty_span
                     }
                 },
@@ -1112,18 +1114,25 @@ machine retired_root_receiver(
 
 machine root_member(
     source: @[u8],
-    node: |values|::ExpressionNode,
+    table: @|values|::ExpressionTable,
+    receiver: u64,
     target: |spans|::SyntaxSpan
 ) -> |spans|::SyntaxSpan {
-    transition node {
-        |values|::ExpressionNode::Member { value } -> {
-            let span: |spans|::SyntaxSpan = value.member.source_span.span;
-            transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "roots") {
-                true -> target,
-                false -> |spans|::SyntaxSpan { .. }
+    let empty_span: |spans|::SyntaxSpan = |spans|::SyntaxSpan { .. };
+    transition receiver > 0 && receiver <= table.nodes.length {
+        false -> empty_span,
+        true -> {
+            transition table.nodes[receiver - 1] {
+                |values|::ExpressionNode::Member { value } -> {
+                    let span: |spans|::SyntaxSpan = value.member.source_span.span;
+                    transition span.start <= span.end && span.end <= source.length && |keywords|::lexeme_equals(@source[span.start..span.end], "roots") {
+                        true -> target,
+                        false -> empty_span
+                    }
+                },
+                _ -> empty_span
             }
-        },
-        _ -> |spans|::SyntaxSpan { .. }
+        }
     }
 }
 

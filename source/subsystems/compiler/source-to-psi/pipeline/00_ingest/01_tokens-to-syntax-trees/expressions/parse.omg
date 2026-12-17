@@ -4,6 +4,7 @@ use operators/operators.omg;
 use operators/membership.omg;
 use operators/unary.omg;
 use patterns/match_arms.omg as arms;
+use {stage01_pattern_bindings}/pattern_bindings.omg as bindings;
 use primary/struct_literals.omg as constructors;
 use primary/record_heads.omg as records;
 use patterns/match_fields.omg as named_fields;
@@ -290,7 +291,8 @@ public machine advance(
         Step::ZeroValue { .. } -> step,
         Step::AppliedRequirement { .. } -> step,
         Step::Membership { action } -> {
-            transition action {
+            let membership_action: |membership|::Action = action;
+            transition membership_action {
                 |membership|::Action::Path { test } -> Step::Membership { action: |membership|::read_path(source, stream, table, test) },
                 |membership|::Action::Arguments { .. } -> step,
                 |membership|::Action::Publish { test, rest } -> Step::Membership { action: |membership|::publish(stream, table, test, rest) },
@@ -312,7 +314,8 @@ public machine advance(
         Step::Cast { .. } -> step,
         Step::ProofSelectors { .. } -> step,
         Step::Block { .. } -> step,
-        Step::Operand { cursor, depth } -> {
+        Step::Operand { cursor, depth as operand_depth } -> {
+            let depth: u64 = operand_depth;
             match depth < stack.starts.length {
                 true -> {
                     stack.starts[depth] = |tokens|::stream_span(stream, cursor.pos).start as u64;
@@ -326,7 +329,9 @@ public machine advance(
                 |unary|::Take::Absent -> begin_primary(source, stream, cursor, generation, table, stack, depth)
             }
         },
-        Step::Value { result, depth } -> {
+        Step::Value { result as value_result, depth as value_depth } -> {
+            let depth: u64 = value_depth;
+            let result: ExpressionResult = value_result;
             transition result {
                 ExpressionResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
@@ -2041,7 +2046,7 @@ machine match_arms(
                         },
                         frame.subjects.count > 1 -> refuse(ExpressionError::TupleArity { expected: frame.subjects.count, actual: 1u32 }, row),
                         frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[row.pos..row.end], word) -> {
-                            next.decomposition.subject_binding = |arms|::bind_subject(source, stream, row, table, @mutable stack.matches, next.subjects.start);
+                            next.decomposition.subject_binding = |arms|::bind_subject(stream, row, table, @mutable stack.matches, next.subjects.start);
                             next.decomposition.has_rest = true;
                             transition next.decomposition.subject_binding.arena_index == 0 {
                                 true -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -2187,7 +2192,7 @@ machine tuple_components(
                     tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
                 },
                 |heads|::is_bare_binding_pattern_head(@stream.kinds[cursor.pos..cursor.end], word) -> {
-                    let binding: |rel|::PageHandle = |arms|::binding_name(source, stream, cursor, table, frame.subjects.start.generation);
+                    let binding: |rel|::PageHandle = |bindings|::binding_name(stream, cursor, table, frame.subjects.start.generation);
                     transition binding.arena_index == 0 {
                         true -> Step::Stop { result: ExpressionResult::Incomplete },
                         false -> {

@@ -13,6 +13,9 @@ use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 
+// A dispatch subject leaves the opening block brace for its caller.
+public const CTX_NO_STRUCT_LITERAL: u8 = 1u8;
+
 public const PARSER_MAX_NESTING_DEPTH: u16 = 1024u16;
 
 public const PUNCT_COMMA: u8 = |cm|::PUNCT_BASE + |punctuation|::PUNCT_COMMA;

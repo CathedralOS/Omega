@@ -3,7 +3,6 @@
 // In particular, a comma inside a call need never be split or reparsed here.
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
-use {source_parser_expressions}/context.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 
@@ -33,7 +32,7 @@ public machine begin_dispatch_subjects(
     };
     SubjectStep::Expression {
         frame: SubjectFrame { cursor: cursor, list: list, count: 0u64 },
-        context: |context|::CTX_NO_STRUCT_LITERAL
+        context: |input|::CTX_NO_STRUCT_LITERAL
     }
 }
 
@@ -74,7 +73,7 @@ public machine accept_dispatch_subject(
                 !closes && comma ->
                     SubjectStep::Expression {
                         frame: SubjectFrame { cursor: tail, list: true, count: count },
-                        context: |context|::CTX_NO_STRUCT_LITERAL
+                        context: |input|::CTX_NO_STRUCT_LITERAL
                     },
                 !closes -> SubjectStep::ExpectedRightParen { pos: tail.pos },
                 _ -> {

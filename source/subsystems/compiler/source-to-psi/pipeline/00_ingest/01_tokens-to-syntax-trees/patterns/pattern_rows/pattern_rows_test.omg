@@ -262,6 +262,16 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
             let row: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
             let saved: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
+            assert_true(table.path_count == 1u32);
+            assert_true(table.path_members[0].source_span.span.start == 1u64 && table.path_members[0].source_span.span.end == 6u64);
+            assert_true(
+                match table.nodes[1] {
+                    |values|::ExpressionNode::Name { name, members,.. } ->
+                        name.source_span.span.start == 1u64 && name.source_span.span.end == 6u64 && members.count == 1u32 && members.start.arena_index == 1u32
+                            && members.start.generation == 3u32,
+                    _ -> false
+                }
+            );
             assert_true(table.nodes[2] in |values|::ExpressionNode::SavedSubject);
             match row {
                 |pr|::BareDecomposition::Bound { dispatch, field, next_pos } -> {
@@ -335,6 +345,10 @@ public machine test_bare_row_respects_the_input_limit()
             assert_true((path in |pr|::BareDecomposition::None) && (empty in |pr|::BareDecomposition::None) && (short in |pr|::BareDecomposition::None));
             assert_true(table.count == 1);
             cursor.end = 3;
+            table.path_count = table.path_members.length as u32;
+            let full: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
+            assert_true((full in |pr|::BareDecomposition::Full) && table.count == 1u32);
+            table.path_count = 0u32;
             let bounded: |pr|::BareDecomposition = |pr|::parse_bare_decomposition(@stream, source, cursor, capture, @mutable table);
             assert_true(
                 match bounded {

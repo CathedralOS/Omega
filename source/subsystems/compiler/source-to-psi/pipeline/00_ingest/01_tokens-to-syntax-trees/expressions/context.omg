@@ -1,8 +1,10 @@
 // Expression parsing grammar context state machine, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/context.rs`.
 
+use {source_parser_token_input}/token_input.omg as input;
+
 public const CTX_DEFAULT: u8 = 0u8;
-public const CTX_NO_STRUCT_LITERAL: u8 = 1u8;
+public const CTX_NO_STRUCT_LITERAL: u8 = |input|::CTX_NO_STRUCT_LITERAL;
 public const CTX_TYPE_EXPR_NO_STRUCT_LITERAL: u8 = 2u8;
 public const CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP: u8 = 3u8;
 public const CTX_PROOF_FACT: u8 = 4u8;
