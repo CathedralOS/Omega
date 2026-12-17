@@ -1,51 +1,138 @@
-// Scoped direct-boundary nominee verification.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/scoped_selection.rs` 1:1.
+// Scoped direct-boundary nominee verification, receipt attachment, and terminal
+// boundary binding wired directly through `backend_direct_boundaries`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/{scoped_selection.rs,bindings.rs}` 1:1.
 
-public const NOMINEE_OK: u8 = 0;
-public const NOMINEE_SCOPED_MISMATCH: u8 = 1;
-public const NOMINEE_EXCEEDS_OR_REPEATS: u8 = 2;
+use {backend_direct_boundaries}/scoped_selection.omg as db_scoped;
+use {backend_direct_boundaries}/bindings.omg as db_bindings;
+use {backend_direct_boundaries}/schemas.omg as db_schemas;
+
+public const NOMINEE_OK: u8 = 0u8;
+public const NOMINEE_SCOPED_MISMATCH: u8 = 1u8;
+public const NOMINEE_EXCEEDS_OR_REPEATS: u8 = 2u8;
+
+public data DirectSelectionOutcome [copy] {
+    status: u8;
+    attachment_status: u8;
+    receipt: |db_scoped|::VerifiedDirectProviderReceipt;
+}
 
 // Verifies that `nominees` lists in strictly ascending order the exact positions
 // `pos` where `matches[pos] == true`, with no omitted, extra, repeated, or
-// out-of-range indices.
+// out-of-range indices. Delegates to `backend_direct_boundaries::check_nominees`.
 public machine check_nominees(
     nominees: @[u64],
     matches: @[bool]
 ) -> u8 {
-    walk(nominees, matches, 0, 0)
+    let status: u8 = |db_scoped|::check_nominees(nominees, matches);
+    match status {
+        0u8 -> NOMINEE_OK,
+        2u8 -> NOMINEE_SCOPED_MISMATCH,
+        _ -> NOMINEE_EXCEEDS_OR_REPEATS
+    }
+}
 
-    machine walk(
-        noms: @[u64],
-        ms: @[bool],
-        pos: u64,
-        ni: u64
-    ) -> u8
-        requires pos <= ms.length
-        requires ni <= noms.length
-        terminates by ms.length - pos
-    {
-        transition pos < ms.length {
-            true -> {
-                let nominated: bool = match ni < noms.length {
-                    true -> noms[ni] == pos,
-                    _ -> false
-                };
-                match nominated != ms[pos] {
-                    true -> NOMINEE_SCOPED_MISMATCH,
-                    _ -> {
-                        let next_ni: u64 = match nominated {
-                            true -> ni + 1,
-                            _ -> ni
-                        };
-                        walk(noms, ms, pos + 1, next_ni)
-                    }
-                }
+// Verifies direct-boundary selection against unbound reached boundaries and
+// attaches the verified receipt to the exact `(attach_module_tag,
+// attach_source_tag, attach_leaves_tag, attach_reach_tag)` identity tuple.
+public machine verify_and_attach_direct_provider_selection(
+    module_tag: u64,
+    source_tag: u64,
+    leaves_tag: u64,
+    reach_tag: u64,
+    attach_module_tag: u64,
+    attach_source_tag: u64,
+    attach_leaves_tag: u64,
+    attach_reach_tag: u64,
+    boundaries: @[|db_schemas|::BoundaryDeclInput],
+    services: @[|db_schemas|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    terminal_schemas: @[|db_bindings|::TerminalServiceSchemaSpec],
+    schema_methods: @[|db_bindings|::SchemaMethodEntry],
+    calling_apps: @[|db_bindings|::CallingAppEntry],
+    abis: @[|db_bindings|::CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64],
+    float_entries: @[|db_bindings|::FloatTargetEntry],
+    reached_boundary_ids: @[u64],
+    authored_req_ids: @[u64],
+    leaves: @[|db_bindings|::DirectBoundaryLeafSpec],
+    nominees: @[u64],
+    scratch: @mutable |db_scoped|::ScopedSelectionScratch
+) -> DirectSelectionOutcome {
+    let receipt: |db_scoped|::VerifiedDirectProviderReceipt = |db_scoped|::verify_direct_provider_selection(
+        module_tag,
+        source_tag,
+        leaves_tag,
+        reach_tag,
+        boundaries,
+        services,
+        param_types,
+        service_ceilings,
+        sync_inv_service_ids,
+        terminal_schemas,
+        schema_methods,
+        calling_apps,
+        abis,
+        abi_operands,
+        abi_cb_formals,
+        float_entries,
+        reached_boundary_ids,
+        authored_req_ids,
+        leaves,
+        nominees,
+        scratch
+    );
+    match receipt.status != |db_scoped|::SCOPED_OK {
+        true -> DirectSelectionOutcome {
+                status: receipt.status,
+                attachment_status: |db_scoped|::SCOPED_ERR_ATTACHMENT_MISMATCH,
+                receipt: receipt
             },
-            _ ->
-                match ni < noms.length {
-                    true -> NOMINEE_EXCEEDS_OR_REPEATS,
-                    _ -> NOMINEE_OK
-                }
+        false -> {
+            let attach_status: u8 = |db_scoped|::into_selection(receipt, attach_module_tag, attach_source_tag, attach_leaves_tag, attach_reach_tag);
+            DirectSelectionOutcome {
+                status: attach_status,
+                attachment_status: attach_status,
+                receipt: receipt
+            }
         }
     }
+}
+
+// Binds a direct-boundary leaf to its receiving terminal declaration via
+// `backend_direct_boundaries/bindings.omg::bind_to_terminal`.
+public machine bind_direct_boundary_leaf(
+    leaf: @mutable |db_bindings|::DirectBoundaryLeafSpec,
+    boundaries: @[|db_schemas|::BoundaryDeclInput],
+    services: @[|db_schemas|::ServiceDeclInput],
+    param_types: @[u64],
+    service_ceilings: @[u64],
+    sync_inv_service_ids: @[u64],
+    terminal_schemas: @[|db_bindings|::TerminalServiceSchemaSpec],
+    schema_methods: @[|db_bindings|::SchemaMethodEntry],
+    calling_apps: @[|db_bindings|::CallingAppEntry],
+    abis: @[|db_bindings|::CallingAbiSpec],
+    abi_operands: @[u64],
+    abi_cb_formals: @[u64],
+    float_entries: @[|db_bindings|::FloatTargetEntry],
+    sch_scratch: @mutable |db_schemas|::SchemaScratch
+) -> |db_bindings|::BindToTerminalResult {
+    |db_bindings|::bind_to_terminal(
+        leaf,
+        boundaries,
+        services,
+        param_types,
+        service_ceilings,
+        sync_inv_service_ids,
+        terminal_schemas,
+        schema_methods,
+        calling_apps,
+        abis,
+        abi_operands,
+        abi_cb_formals,
+        float_entries,
+        sch_scratch
+    )
 }
