@@ -1,0 +1,23 @@
+// Unified package facade for `stage05_contract_reading`.
+
+use contracts.omg as ctr;
+use reading.omg as rd;
+
+public machine contract_reading_require_result_owner(
+    scope_owner: u64,
+    owner: u64,
+    has_template: bool,
+    template_owner: u64,
+    scope_owner_valid: bool
+) -> u64 {
+    |ctr|::require_result_owner(scope_owner, owner, has_template, template_owner, scope_owner_valid)
+}
+
+public machine contract_reading_check_foundation_type_clause(
+    constructor: u64,
+    expected_sort: u64,
+    arg_count: u64,
+    has_const_expr: bool
+) -> |rd|::FoundationCheckResult {
+    |rd|::check_foundation_type_clause(constructor, expected_sort, arg_count, has_const_expr)
+}

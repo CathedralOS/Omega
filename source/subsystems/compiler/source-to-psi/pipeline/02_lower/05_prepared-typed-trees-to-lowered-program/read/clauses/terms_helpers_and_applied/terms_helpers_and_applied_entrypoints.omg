@@ -1,0 +1,16 @@
+// Unified package facade for `stage05_clause_terms_helpers_and_applied`.
+
+use applied_operations.omg as ao;
+use helpers.omg as hlp;
+
+public machine clause_applied_check_requirement_vouches(
+    env: @|ao|::RequirementEnvelopeSpec
+) -> bool {
+    |ao|::check_requirement_vouches(env)
+}
+
+public machine clause_helpers_check_plain_fixed_integer_index(
+    spec: @|hlp|::IndexTypeSpec
+) -> u64 {
+    |hlp|::check_plain_fixed_integer_index(spec)
+}

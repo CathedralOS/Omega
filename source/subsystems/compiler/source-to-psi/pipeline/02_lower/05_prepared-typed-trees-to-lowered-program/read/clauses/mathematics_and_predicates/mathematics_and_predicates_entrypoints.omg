@@ -1,0 +1,18 @@
+// Unified package facade for `stage05_mathematics_and_predicates`.
+
+use mathematics.omg as math;
+use predicates.omg as preds;
+
+public machine mathematics_elide_leading_levels(
+    binder_kinds: @[u64],
+    arg_count: u64
+) -> |math|::ElisionResult {
+    |math|::elide_leading_levels(binder_kinds, arg_count)
+}
+
+public machine predicates_plan_of_value_reads(
+    ancestor_count: u64,
+    own_count: u64
+) -> |preds|::OfValuePlan {
+    |preds|::plan_of_value_reads(ancestor_count, own_count)
+}

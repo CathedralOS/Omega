@@ -1,0 +1,18 @@
+// Unified package facade for `stage05_clauses_stratum_and_content`.
+
+use content_contracts.omg as cc;
+use proof_stratum.omg as ps;
+
+public machine clauses_content_validate_call(
+    meta: |cc|::ContentCallMeta
+) -> u64 {
+    |cc|::validate_content_call(meta)
+}
+
+public machine clauses_stratum_contains_itself_directly(
+    decls: @[|ps|::DataDeclRow],
+    edges: @[|ps|::FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    |ps|::contains_itself_directly(decls, edges, decl_idx)
+}

@@ -1,5 +1,6 @@
 use helpers.omg as hlp;
 use applied_operations.omg as ao;
+use terms_helpers_and_applied_entrypoints.omg as ep;
 
 public trait Stage05ClauseTermsHelpersAndAppliedTests {
     machine run()
@@ -231,4 +232,33 @@ public machine test_callback_result_relation_planning()
     mut_in.has_exclusive_borrow = true;
     let mut_err: |ao|::CallbackRelationResult = |ao|::plan_callback_result_relation(@mut_in);
     assert_true(mut_err.status == |ao|::ao_err_mutable_or_erased());
+}
+
+public machine test_wired_terms_helpers_and_applied_entrypoints()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+{
+    let ok_env: |ao|::RequirementEnvelopeSpec = |ao|::RequirementEnvelopeSpec {
+        reach_closed_empty: true,
+        invocations_empty: true,
+        declares_no_crash_route: true,
+        terminates_no_premises: true,
+        suspends: false,
+        blocks: false
+    };
+    mutable bad_env: |ao|::RequirementEnvelopeSpec = ok_env;
+    bad_env.suspends = true;
+    assert_true(|ep|::clause_applied_check_requirement_vouches(@ok_env));
+    assert_true(!|ep|::clause_applied_check_requirement_vouches(@bad_env));
+
+    let ok_idx: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
+        is_scalar: true,
+        is_integer: true,
+        is_fixed_carrier: true,
+        has_qualification: false
+    };
+    mutable bad_idx: |hlp|::IndexTypeSpec = ok_idx;
+    bad_idx.has_qualification = true;
+    assert_true(|ep|::clause_helpers_check_plain_fixed_integer_index(@ok_idx) == |hlp|::hlp_ok());
+    assert_true(|ep|::clause_helpers_check_plain_fixed_integer_index(@bad_idx) != |hlp|::hlp_ok());
 }

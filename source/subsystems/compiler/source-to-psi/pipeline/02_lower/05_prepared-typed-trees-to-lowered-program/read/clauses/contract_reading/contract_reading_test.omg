@@ -1,5 +1,6 @@
 use contracts.omg;
 use reading.omg;
+use contract_reading_entrypoints.omg as ep;
 
 public trait Stage05ContractReadingTests {
     machine run()
@@ -342,4 +343,27 @@ public machine test_disjunctive_conjunctive_and_foundation_sorts()
     assert_true(squash_bad_sort.status == |reading|::READ_VIOLATION);
     let box_bad_arity: |reading|::FoundationCheckResult = |reading|::check_foundation_type_clause(|reading|::FOUNDATION_BOX, |reading|::SORT_NONE, 2u64, false);
     assert_true(box_bad_arity.status == |reading|::READ_VIOLATION);
+}
+
+public machine test_wired_contract_reading_entrypoints()
+    satisfies Stage05ContractReadingTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::contract_reading_require_result_owner(10u64, 10u64, false, 0u64, true) == |contracts|::STATUS_OK);
+    assert_true(|ep|::contract_reading_require_result_owner(10u64, 99u64, false, 0u64, true) != |contracts|::STATUS_OK);
+
+    let box_ok: |reading|::FoundationCheckResult = |ep|::contract_reading_check_foundation_type_clause(
+        |reading|::FOUNDATION_BOX,
+        |reading|::SORT_NONE,
+        1u64,
+        false
+    );
+    let box_bad: |reading|::FoundationCheckResult = |ep|::contract_reading_check_foundation_type_clause(
+        |reading|::FOUNDATION_BOX,
+        |reading|::SORT_NONE,
+        2u64,
+        false
+    );
+    assert_true(box_ok.status == |reading|::READ_OK);
+    assert_true(box_bad.status == |reading|::READ_VIOLATION);
 }

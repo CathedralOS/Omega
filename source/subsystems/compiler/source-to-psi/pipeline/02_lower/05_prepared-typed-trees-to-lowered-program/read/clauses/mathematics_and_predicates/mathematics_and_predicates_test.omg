@@ -1,5 +1,6 @@
 use mathematics.omg as math;
 use predicates.omg as preds;
+use mathematics_and_predicates_entrypoints.omg as ep;
 
 public trait Stage05MathematicsAndPredicatesTests {
     machine run()
@@ -423,4 +424,20 @@ public machine test_collect_predicates_cycle_and_of_value_plan()
     assert_true(p_single.bound_allocations == 1u64 && p_single.enclosing_clones == 0u64);
     let p_empty: |preds|::OfValuePlan = |preds|::plan_of_value_reads(0u64, 0u64);
     assert_true(p_empty.bound_allocations == 0u64 && p_empty.enclosing_clones == 0u64);
+}
+
+public machine test_wired_mathematics_and_predicates_entrypoints()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+{
+    let binders: [u64; 2] = [|math|::BINDER_LEVEL, |math|::BINDER_TYPE];
+    let elided: |math|::ElisionResult = |ep|::mathematics_elide_leading_levels(@binders[..], 1u64);
+    let too_many: |math|::ElisionResult = |ep|::mathematics_elide_leading_levels(@binders[..], 3u64);
+    assert_true(elided.status == |math|::MATH_OK && elided.elided == 1u64);
+    assert_true(too_many.status == |math|::MATH_REJECT && too_many.elided == 0u64);
+
+    let plan_some: |preds|::OfValuePlan = |ep|::predicates_plan_of_value_reads(1u64, 1u64);
+    let plan_none: |preds|::OfValuePlan = |ep|::predicates_plan_of_value_reads(0u64, 0u64);
+    assert_true(plan_some.bound_allocations > 0u64);
+    assert_true(plan_none.bound_allocations == 0u64);
 }

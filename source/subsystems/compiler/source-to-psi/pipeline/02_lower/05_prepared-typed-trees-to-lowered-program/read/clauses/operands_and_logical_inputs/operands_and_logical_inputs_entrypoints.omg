@@ -1,0 +1,17 @@
+// Unified package facade for `stage05_clause_operands_and_logical_inputs`.
+
+use inputs.omg as inp;
+use operands.omg as op;
+
+public machine logical_inputs_is_mutable_reference(
+    access: u64
+) -> bool {
+    |inp|::is_mutable_reference(access)
+}
+
+public machine clause_operands_applied_op_eq(
+    a: |op|::AppliedOpRecord,
+    b: |op|::AppliedOpRecord
+) -> bool {
+    |op|::applied_op_eq(a, b)
+}

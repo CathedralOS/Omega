@@ -1,5 +1,6 @@
 use proof_stratum.omg as ps;
 use content_contracts.omg as cc;
+use clauses_stratum_and_content_entrypoints.omg as ep;
 
 public data Trap {}
 
@@ -320,4 +321,47 @@ public machine test_content_path_resolution()
     let steps_ref: [|cc|::PathStepRow; 1] = [|cc|::PathStepRow { kind: |cc|::STEP_REFERENT, selector_id: 0u64 }];
     let r_ref: |cc|::ContentPathResult = |cc|::resolve_content_path(@carriers[..], @children[..], @steps_ref[..], 0u64, @mutable segs[..]);
     assert_true(r_ref.status == |cc|::CC_UNSUPPORTED);
+}
+
+public machine test_wired_clauses_stratum_and_content_entrypoints()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    let ok_call: |cc|::ContentCallMeta = |cc|::ContentCallMeta {
+        is_ordinary_positional: true,
+        has_build_selection: false,
+        has_exact_coercion: false,
+        has_req_application: false,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        direct_selection_ok: true,
+        applies_nothing_ok: true
+    };
+    mutable bad_call: |cc|::ContentCallMeta = ok_call;
+    bad_call.is_ordinary_positional = false;
+    assert_true(|ep|::clauses_content_validate_call(ok_call) == |cc|::CC_OK);
+    assert_true(|ep|::clauses_content_validate_call(bad_call) != |cc|::CC_OK);
+
+    let decls: [|ps|::DataDeclRow; 2] = [
+        |ps|::DataDeclRow {
+            edge_start: 0u64,
+            edge_len: 1u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: |ps|::NO_DECL
+        },
+        |ps|::DataDeclRow {
+            edge_start: 1u64,
+            edge_len: 1u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: |ps|::NO_DECL
+        }
+    ];
+    let edges: [|ps|::FieldEdgeRow; 2] = [
+        |ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 },
+        |ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 }
+    ];
+    assert_true(|ep|::clauses_stratum_contains_itself_directly(@decls[..], @edges[..], 0u64));
+    assert_true(!|ep|::clauses_stratum_contains_itself_directly(@decls[..], @edges[..], 1u64));
 }

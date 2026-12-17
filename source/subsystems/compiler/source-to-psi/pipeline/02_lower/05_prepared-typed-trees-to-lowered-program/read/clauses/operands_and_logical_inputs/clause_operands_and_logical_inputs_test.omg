@@ -1,5 +1,6 @@
 use inputs.omg as inp;
 use operands.omg as op;
+use operands_and_logical_inputs_entrypoints.omg as ep;
 
 public trait Stage05ClauseOperandsAndLogicalInputsTests {
     machine run()
@@ -387,6 +388,31 @@ public machine test_mathematical_prefix_validation()
     );
     match bad_sig.matched && (bad_sig.status == |op|::op_reject()) && (bad_sig.error_code == 37u64) && dep_sup.matched && (dep_sup.status == |op|::op_unserved())
             && (dep_sup.error_code == 35u64) && full_sat.matched && (full_sat.status == |op|::op_reject()) && (full_sat.error_code == 37u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_wired_operands_and_logical_inputs_entrypoints()
+    satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
+    crashes? Trap
+{
+    let rec_a: |op|::AppliedOpRecord = |op|::AppliedOpRecord {
+        decl_member: 1u64,
+        decl_supplier: 2u64,
+        result_carrier: 3u64,
+        arity: 1u64,
+        dom0: 4u64,
+        dom1: 0u64
+    };
+    mutable rec_b: |op|::AppliedOpRecord = rec_a;
+    rec_b.decl_member = 9u64;
+    match |ep|::logical_inputs_is_mutable_reference(|inp|::ref_mutable()) && !|ep|::logical_inputs_is_mutable_reference(|inp|::ref_shared()) && |ep|::clause_operands_applied_op_eq(
+            rec_a,
+            rec_a
+        ) && !|ep|::clause_operands_applied_op_eq(rec_a, rec_b) {
         true -> {},
         false -> {
             crash Trap;
