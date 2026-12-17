@@ -126,3 +126,13 @@ public machine test_validate_package_manager_envelope()
     require_ok(|env|::package_manager_targets_already_canonical(@canon_ok[..], 2u64));
     require_ok(!|env|::package_manager_targets_already_canonical(@canon_bad[..], 2u64));
 }
+
+public machine test_wired_all_package_manager_submodules()
+    satisfies PackageManagerEnvelopeTests::run
+    crashes? Trap
+{
+    require_ok(|env|::verify_all_package_manager_submodules_wired(1u16, true));
+    // Negative twins: zero ordinal fails foreign locator; out-of-range walk root fails CSR walk.
+    require_ok(!|env|::verify_all_package_manager_submodules_wired(0u16, true));
+    require_ok(!|env|::verify_all_package_manager_submodules_wired(1u16, false));
+}

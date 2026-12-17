@@ -90,6 +90,27 @@ use {signature_and_declaration_validation}/declaration_and_boundary_validation.o
 use {source_acquisition_selection}/selection.omg as pm_sub_89;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg as pm_sub_90;
 use {pm_bundled_build_store}/bundled_store_and_prep.omg as pm_sub_91;
+use {pm_catalog_and_accepted}/catalog_validation.omg as pm_w_cat;
+use {pm_subject_encoding}/subject_selection_encoding.omg as pm_w_senc;
+use {pm_subject_requests_and_construction}/subject_construction_and_budget.omg as pm_w_scon;
+use {package_manager_subject_text_framing}/source_and_requests.omg as pm_w_sreq;
+use {pm_subject_validation_and_pins}/subject_validation.omg as pm_w_sval;
+use {pm_subject_validation_and_pins}/subject_walk.omg as pm_w_swlk;
+use {package_manager_facade}/graph_subject_facade.omg as pm_w_gsf;
+use {package_manager_facade}/source_acquisition_facade.omg as pm_w_saf;
+use {package_manager_lockfile_primitives}/lockfile.omg as pm_w_lock;
+use {package_manager_review_audit}/snapshot.omg as pm_w_snap;
+use {package_manager_review_candidate}/candidate_entrypoints.omg as pm_w_cand;
+use {package_manager_review_compare}/compare_entrypoints.omg as pm_w_cmp;
+use {package_review_decision}/decision_entrypoints.omg as pm_w_dec;
+use {framing_and_permission_acceptance}/permission_acceptance_and_locators.omg as pm_w_perm;
+use {review_evidence}/evidence_entrypoints.omg as pm_w_ev;
+use {text_recovery_and_external_validation}/external_lifetime_partition.omg as pm_w_elp;
+use {package_manager_review_inspect}/inspect_entrypoints.omg as pm_w_insp;
+use {source_acquisition_selection}/acquisition_entrypoints.omg as pm_w_acq;
+use {package_manager_captured_tree_and_snapshot}/snapshot_metadata_and_custody.omg as pm_w_smc;
+use {package_manager_git_tree_objects}/git_tree_projection.omg as pm_w_gtp;
+use {package_manager_transaction_primitives}/transaction_entrypoints.omg as pm_w_tx;
 
 public const PM_SUB_ENVELOPE_OK: u64 = 0u64;
 public const PM_ENVELOPE_ERR_DISABLED: u64 = 1u64;
@@ -598,4 +619,113 @@ public machine package_manager_targets_already_canonical(
     requires len <= targets.length
 {
     |pm_sub_91|::targets_already_canonical(targets, len)
+}
+
+public machine verify_all_package_manager_submodules_wired(
+    expected_ordinal: u16,
+    enable_valid_walk: bool
+) -> bool {
+    // 1. catalog_validation: empty observation projection succeeds with 0 projected entries.
+    let cat_obs: [|pm_w_cat|::ProjectedCatalogDependency; 16] = zero_value::<[|pm_w_cat|::ProjectedCatalogDependency; 16]>();
+    mutable cat_out: [|pm_w_cat|::ProjectedCatalogDependency; 16] = zero_value::<[|pm_w_cat|::ProjectedCatalogDependency; 16]>();
+    let cat_sum: |pm_w_cat|::CatalogProjectionSummary = |pm_w_cat|::project_catalog_dependencies(@cat_obs, 0u64, 16u64, @mutable cat_out);
+    let ok_cat: bool = cat_sum.status == 0u64 && cat_sum.projected_count == 0u64;
+
+    // 2. subject_selection_encoding: encode absent optional alias succeeds cleanly.
+    mutable senc: |pm_sub_73|::BoundedEncoder = |pm_sub_73|::encoder_new(64u64, 64u64);
+    let ok_senc: bool = |pm_w_senc|::encode_optional_alias(@mutable senc, false, 0u64, 0u8, 16u64) == 0u64;
+
+    // 3. subject_construction_and_budget: compiler_bounded_limits clamps oversized limits.
+    let raw_lim: |pm_w_scon|::SubjectLimits = |pm_w_scon|::SubjectLimits {
+        maximum_record_bytes: 999999999u64,
+        maximum_packages: 999999999u64,
+        maximum_dependency_requests: 999999999u64,
+        maximum_identity_bytes: 999999999u64,
+        maximum_request_bytes: 999999999u64
+    };
+    let clamped: |pm_w_scon|::SubjectLimits = |pm_w_scon|::compiler_bounded_limits(raw_lim);
+    let ok_scon: bool = clamped.maximum_record_bytes > 0u64 && clamped.maximum_record_bytes < 999999999u64;
+
+    // 4. source_and_requests: write_resolution writes a bundled resolution record without error.
+    mutable w_state: |pm_sub_38|::WriterState = zero_value::<|pm_sub_38|::WriterState>();
+    w_state.maximum = 160u64;
+    w_state.budget_limit = 256u64;
+    mutable res_rec: |pm_w_sreq|::ResolutionRecord = zero_value::<|pm_w_sreq|::ResolutionRecord>();
+    res_rec.kind = |pm_w_sreq|::RES_BUNDLED;
+    |pm_w_sreq|::write_resolution(@mutable w_state, res_rec);
+    let ok_sreq: bool = w_state.err == 0u64;
+
+    // 5. subject_validation & subject_walk: bundled selection kind check & 1-node CSR graph walk.
+    let sel_spec: |pm_w_sval|::SelectionKindSpec = zero_value::<|pm_w_sval|::SelectionKindSpec>();
+    let ok_sval: bool = |pm_w_sval|::validate_dependency_selection_kind(sel_spec) == 0u64;
+    let walk_ranges: [|pm_w_swlk|::PackageEdgeRange; 1] = [|pm_w_swlk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];
+    let walk_targets: [u64; 0] = [];
+    let walk_root: u64 = match enable_valid_walk {
+        true -> 0u64,
+        false -> 5u64
+    };
+    let ok_swlk: bool = |pm_w_swlk|::validate_subject_csr_walk(1u64, walk_root, @walk_ranges[..], @walk_targets[..]) == 0u8;
+
+    // 6. facade/graph_subject_facade & source_acquisition_facade.
+    let ok_gsf: bool = |pm_w_gsf|::source_closure_subject_magic().length > 0u64;
+    let ok_saf: bool = |pm_w_saf|::git_sources_lane_name().length > 0u64;
+
+    // 7. lockfile/lockfile: publication step admission precondition check.
+    let lock_res: |pm_w_lock|::LockfilePublishCheckResult = |pm_w_lock|::admit_lockfile_publication_step(
+        false,
+        true,
+        true,
+        true,
+        true,
+        |pm_sub_62|::PublicationStep::IntentRecorded,
+        1u64,
+        4096u64
+    );
+    let ok_lock: bool = lock_res.status == 0u64 && lock_res.has_next_step;
+
+    // 8. review/audit/snapshot: identical empty snapshot entries do not require standalone audit.
+    let empty_pool: [u8; 0] = [];
+    let empty_snap: |pm_w_snap|::SnapshotEntry = zero_value::<|pm_w_snap|::SnapshotEntry>();
+    let ok_snap: bool = !|pm_w_snap|::file_content_requires_standalone_audit(@empty_pool[..], true, empty_snap, @empty_pool[..], true, empty_snap);
+
+    // 9. review/candidate, review/compare, review/decision, review/evidence, review/inspect entrypoints.
+    let ok_cand: bool = |pm_w_cand|::cand_has_non_empty_accounting(1u64) && !|pm_w_cand|::cand_has_non_empty_accounting(0u64);
+    let cmp_sum: |pm_w_cmp|::SharedUnionSummary = |pm_w_cmp|::rc_count_shared_pair(1u64, 2u64, 2u64, 3u64);
+    let ok_cmp: bool = cmp_sum.shared_count == 1u64;
+    let ok_dec: bool = |pm_w_dec|::dec_classify_native_execution(false, false) == 0u8;
+    let lib_part: [u8; 4] = [108u8, 105u8, 98u8, 97u8];
+    let ok_perm: bool = |pm_w_perm|::validate_foreign_locator(4u8, 1u8, @lib_part[..], @empty_pool[..], @empty_pool[..], expected_ordinal);
+    let u_keys: [u64; 2] = [1u64, 2u64];
+    let ok_ev: bool = |pm_w_ev|::ev_keys_unique_u64(@u_keys[..]);
+    let empty_u32: [u32; 0] = [];
+    mutable seen_u32: [u32; 0] = [];
+    let ok_elp: bool = |pm_w_elp|::validate_external_lifetime_partition(0u64, @empty_u32[..], @empty_u32[..], @mutable seen_u32[..]) == 0u8;
+    let sorted_keys: [u64; 2] = [10u64, 20u64];
+    let ok_insp: bool = |pm_w_insp|::inspection_reviews_sorted_by_key(@sorted_keys[..], 2u64);
+
+    // 10. source-acquisition entrypoints, snapshot_metadata_and_custody, git_tree_projection, transaction_entrypoints.
+    let ok_acq: bool = |pm_w_acq|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64;
+    let id64: [u8; 64] = zero_value::<[u8; 64]>();
+    let enc_meta: |pm_w_smc|::EncodedMeta = |pm_w_smc|::encode_local_snapshot_metadata(1u64, 16u64, @id64);
+    let ok_smc: bool = enc_meta.len > 4u64;
+    let git_rows: [|pm_sub_22|::GitEntryRow; 16] = zero_value::<[|pm_sub_22|::GitEntryRow; 16]>();
+    let git_prefix: |pm_sub_22|::GitPath32 = zero_value::<|pm_sub_22|::GitPath32>();
+    let proj_res: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree(@git_rows, 0u64, git_prefix, 16u64, 8u64);
+    let ok_gtp: bool = proj_res.err == 0u64 && proj_res.projected_count == 0u64;
+    let https_src: [u8; 10] = [
+        104u8,
+        116u8,
+        116u8,
+        112u8,
+        115u8,
+        58u8,
+        47u8,
+        47u8,
+        120u8,
+        47u8
+    ];
+    let ok_tx: bool = |pm_w_tx|::tx_is_network_source(@https_src[..]);
+
+    ok_cat && ok_senc && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm
+        && ok_ev && ok_elp && ok_insp && ok_acq && ok_smc && ok_gtp && ok_tx
 }
