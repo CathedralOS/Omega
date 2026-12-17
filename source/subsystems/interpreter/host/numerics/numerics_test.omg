@@ -1,5 +1,6 @@
 use affine_transform.omg as affine;
 use c_integer_word.omg as cword;
+use c_string_length_and_parsing.omg as cstr;
 use integer_division.omg as idiv;
 use scalar_codec_and_native_word.omg as scnw;
 
@@ -802,4 +803,429 @@ public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejecti
     require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 4u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
     require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 5u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED);
     require_true(|scnw|::resolve_scalar_payload_path(@decls[..], 6u64, @fields[..], 99u64, 42u32, @mutable out_path[..]).status == |scnw|::PAYLOAD_PATH_ERR_TYPE_ABSENT);
+}
+
+public machine test_c_string_length_admission_original_storage_and_effect_dispatch()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
+    let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
+    let u_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
+    let glibc_225: [u8; 11] = [
+        71u8,
+        76u8,
+        73u8,
+        66u8,
+        67u8,
+        95u8,
+        50u8,
+        46u8,
+        50u8,
+        46u8,
+        53u8
+    ];
+    let glibc_217: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8];
+    let darwin_short: [u8; 17] = [
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let msvcrt: [u8; 10] = [
+        109u8,
+        115u8,
+        118u8,
+        99u8,
+        114u8,
+        116u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ];
+    let empty: [u8; 0] = [];
+    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_225[..]));
+    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_ARM64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_217[..]));
+    require_true(!|cstr|::matches_c_string_length_locator(|cstr|::TARGET_LINUX_X64, |cstr|::LOCATOR_ELF_VERSIONED, @libc[..], @strlen_sym[..], @glibc_217[..]));
+    require_true(|cstr|::matches_c_string_length_locator(
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::LOCATOR_MACHO_DYLIB_SYMBOL,
+        @darwin_short[..],
+        @u_strlen[..],
+        @empty[..]
+    ));
+    require_true(|cstr|::matches_c_string_length_locator(|cstr|::TARGET_WINDOWS_X64, |cstr|::LOCATOR_PE_BY_NAME, @msvcrt[..], @strlen_sym[..], @empty[..]));
+
+    // Admission: byte scalar loan mode (no layout required, original=true) vs byte array layout mode.
+    let layouts: [|cstr|::NativeLayoutEntry; 3] = [
+        |cstr|::NativeLayoutEntry { structural_type_id: 20u64, layout_id: 200u64 },
+        |cstr|::NativeLayoutEntry { structural_type_id: 30u64, layout_id: 301u64 },
+        |cstr|::NativeLayoutEntry { structural_type_id: 30u64, layout_id: 302u64 }
+    ];
+    let byte_loan_in: |cstr|::CStringLengthAdmissionInput = |cstr|::CStringLengthAdmissionInput {
+        locator_matches: true,
+        structural_parameter_count: 1u64,
+        scalar_parameter_count: 0u64,
+        result_is_unsigned_64bit_scalar: true,
+        parameter_order_is_single_structural: true,
+        input_access: |cstr|::ACCESS_SHARED_BORROW,
+        input_multiplicity: |cstr|::MULTIPLICITY_UNRESTRICTED,
+        input_qualification_count: 0u64,
+        input_projected_qualification_count: 0u64,
+        reference_output_count: 0u64,
+        input_structural_type_id: 10u64,
+        input_shape_kind: |cstr|::INPUT_SHAPE_BYTE_SCALAR,
+        exact_foreign_call_admitted: true
+    };
+    let loan_adm: |cstr|::CStringLengthAdmissionOutcome = |cstr|::admit_c_string_length_import(byte_loan_in, @layouts[..]);
+    require_true(loan_adm.status == |cstr|::CSTR_STATUS_OK && !loan_adm.admitted.has_input_layout);
+    let loan_reqs: |cstr|::StorageRequirementsSpec = |cstr|::c_string_length_storage_requirements(loan_adm.admitted);
+    require_true(loan_reqs.original && loan_reqs.argument_count == 1u64 && loan_reqs.argument_0 == 0u64);
+
+    // Reject non-byte scalar, missing layout, ambiguous layout.
+    mutable bad_in: |cstr|::CStringLengthAdmissionInput = byte_loan_in;
+    bad_in.input_shape_kind = |cstr|::INPUT_SHAPE_OTHER_SCALAR;
+    require_true(|cstr|::admit_c_string_length_import(bad_in, @layouts[..]).status == |cstr|::CSTR_ERR_NOT_A_BYTE_SCALAR);
+    bad_in.input_shape_kind = |cstr|::INPUT_SHAPE_NON_SCALAR;
+    bad_in.input_structural_type_id = 99u64;
+    require_true(|cstr|::admit_c_string_length_import(bad_in, @layouts[..]).status == |cstr|::CSTR_ERR_MISSING_LAYOUT);
+    bad_in.input_structural_type_id = 30u64;
+    require_true(|cstr|::admit_c_string_length_import(bad_in, @layouts[..]).status == |cstr|::CSTR_ERR_AMBIGUOUS_LAYOUT);
+    bad_in.input_structural_type_id = 20u64;
+    let array_adm: |cstr|::CStringLengthAdmissionOutcome = |cstr|::admit_c_string_length_import(bad_in, @layouts[..]);
+    require_true(array_adm.status == |cstr|::CSTR_STATUS_OK && array_adm.admitted.has_input_layout && array_adm.admitted.input_layout_id == 200u64);
+    require_true(!|cstr|::c_string_length_storage_requirements(array_adm.admitted).original);
+
+    // Original storage: fast path on ascending cells starting at Field(7)/FixedIndex(2) -> "hi\0" (length 2),
+    // with an unrelated Field(9)/FixedIndex(2) cell interleaved.
+    let segs: [|cstr|::PathSegment; 10] = [
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: 2u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: 3u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: 4u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 9u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIXED_INDEX, value: 2u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 7u64 },
+        |cstr|::PathSegment { kind: |cstr|::PATH_SEGMENT_FIELD, value: 8u64 }
+    ];
+    let sorted_cells: [|cstr|::OriginalScalarCell; 4] = [
+        |cstr|::OriginalScalarCell {
+            path_start: 0u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 104u8
+        }, // 'h' @ 2
+        |cstr|::OriginalScalarCell {
+            path_start: 6u64,
+            path_len: 2u64,
+            is_unsigned_8bit: false,
+            byte_value: 0u8
+        }, // unrelated field 9
+        |cstr|::OriginalScalarCell {
+            path_start: 2u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 105u8
+        }, // 'i' @ 3
+        |cstr|::OriginalScalarCell {
+            path_start: 4u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 0u8
+        } // '\0' @ 4
+    ];
+    mutable scratch: [|cstr|::IndexedByteCell; 8] = zero_value::<[|cstr|::IndexedByteCell; 8]>();
+    mutable loan_state: |cstr|::CStringLengthImport = loan_adm.admitted;
+    let prep_ok: |cstr|::TerminatedLengthOutcome = |cstr|::prepare_c_string_length_original_storage(
+        @mutable loan_state,
+        1u64,
+        1u64,
+        0u64,
+        @segs[..],
+        0u64,
+        2u64,
+        @sorted_cells[..],
+        4u64,
+        @mutable scratch[..]
+    );
+    require_true(prep_ok.status == |cstr|::CSTR_STATUS_OK && prep_ok.length == 2u64 && loan_state.has_original_length);
+
+    // Double prepare before consumption is rejected.
+    require_true(|cstr|::prepare_c_string_length_original_storage(
+        @mutable loan_state,
+        1u64,
+        1u64,
+        0u64,
+        @segs[..],
+        0u64,
+        2u64,
+        @sorted_cells[..],
+        4u64,
+        @mutable scratch[..]
+    ).status == |cstr|::CSTR_ERR_ORIGINAL_CONTRACT_MISMATCH);
+
+    // Effect consumes original_length once, second call fails with missing original length.
+    let eff_in: |cstr|::CStringLengthEffectInput = |cstr|::CStringLengthEffectInput {
+        scalar_argument_count: 0u64,
+        result_matches_signature: true,
+        structural_argument_count: 1u64,
+        byte_buffer_count: 0u64
+    };
+    let empty_cap: [u8; 0] = [];
+    let eff_ok: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_cap[..], 0u64);
+    require_true(eff_ok.status == |cstr|::CSTR_STATUS_OK && eff_ok.length == 2u64 && !loan_state.has_original_length);
+    require_true(|cstr|::handle_c_string_length_effect(@mutable loan_state, eff_in, @empty_cap[..], 0u64).status == |cstr|::CSTR_ERR_MISSING_ORIGINAL_LENGTH);
+
+    // Unsorted fallback path: cells arrive out of order (4, 2, 3) -> sorts and returns length 2.
+    let unsorted_cells: [|cstr|::OriginalScalarCell; 3] = [
+        |cstr|::OriginalScalarCell {
+            path_start: 4u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 0u8
+        },
+        |cstr|::OriginalScalarCell {
+            path_start: 0u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 104u8
+        },
+        |cstr|::OriginalScalarCell {
+            path_start: 2u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 105u8
+        }
+    ];
+    let unsorted_res: |cstr|::TerminatedLengthOutcome = |cstr|::terminated_length_from_original_cells(
+        @segs[..],
+        0u64,
+        2u64,
+        @unsorted_cells[..],
+        3u64,
+        @mutable scratch[..]
+    );
+    require_true(unsorted_res.status == |cstr|::CSTR_STATUS_OK && unsorted_res.length == 2u64);
+
+    // Gap (missing index 3) and non-array start path are refused.
+    let gap_cells: [|cstr|::OriginalScalarCell; 2] = [
+        |cstr|::OriginalScalarCell {
+            path_start: 0u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 104u8
+        },
+        |cstr|::OriginalScalarCell {
+            path_start: 4u64,
+            path_len: 2u64,
+            is_unsigned_8bit: true,
+            byte_value: 0u8
+        }
+    ];
+    require_true(|cstr|::terminated_length_from_original_cells(@segs[..], 0u64, 2u64, @gap_cells[..], 2u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_UNREADABLE_BYTE);
+    require_true(|cstr|::terminated_length_from_original_cells(@segs[..], 8u64, 2u64, @sorted_cells[..], 4u64, @mutable scratch[..]).status == |cstr|::CSTR_ERR_NOT_ARRAY_ELEMENT);
+
+    // Captured byte-array layout effect path.
+    mutable arr_state: |cstr|::CStringLengthImport = array_adm.admitted;
+    let cap_str: [u8; 5] = [97u8, 98u8, 99u8, 0u8, 100u8];
+    let arr_eff: |cstr|::CStringLengthEffectOutcome = |cstr|::handle_c_string_length_effect(@mutable arr_state, eff_in, @cap_str[..], 5u64);
+    require_true(arr_eff.status == |cstr|::CSTR_STATUS_OK && arr_eff.length == 3u64);
+    require_true(|cstr|::handle_c_string_length_effect(@mutable arr_state, eff_in, @cap_str[..], 3u64).status == |cstr|::CSTR_ERR_MISSING_NUL);
+}
+
+public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch()
+    satisfies InterpreterHostNumericsTests::run
+    crashes? Trap
+{
+    let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
+    let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
+    let u_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
+    let glibc_225: [u8; 11] = [
+        71u8,
+        76u8,
+        73u8,
+        66u8,
+        67u8,
+        95u8,
+        50u8,
+        46u8,
+        50u8,
+        46u8,
+        53u8
+    ];
+    let darwin_full: [u8; 26] = [
+        47u8,
+        117u8,
+        115u8,
+        114u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let darwin_short: [u8; 17] = [
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ];
+    let empty: [u8; 0] = [];
+    require_true(|cstr|::matches_integer_parsing_locator(
+        true,
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::LOCATOR_MACHO_DYLIB_SYMBOL,
+        @darwin_full[..],
+        @u_strtol[..],
+        @empty[..]
+    ));
+    // Host target mismatch, bare darwin install name, and Windows are refused.
+    require_true(!|cstr|::matches_integer_parsing_locator(
+        true,
+        |cstr|::TARGET_LINUX_X64,
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::LOCATOR_MACHO_DYLIB_SYMBOL,
+        @darwin_full[..],
+        @u_strtol[..],
+        @empty[..]
+    ));
+    require_true(!|cstr|::matches_integer_parsing_locator(
+        true,
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::TARGET_MACOS_ARM64,
+        |cstr|::LOCATOR_MACHO_DYLIB_SYMBOL,
+        @darwin_short[..],
+        @u_strtol[..],
+        @empty[..]
+    ));
+    require_true(|cstr|::matches_integer_parsing_locator(
+        true,
+        |cstr|::TARGET_LINUX_X64,
+        |cstr|::TARGET_LINUX_X64,
+        |cstr|::LOCATOR_ELF_VERSIONED,
+        @libc[..],
+        @strtol_sym[..],
+        @glibc_225[..]
+    ));
+
+    let layouts: [|cstr|::NativeLayoutEntry; 2] = [
+        |cstr|::NativeLayoutEntry { structural_type_id: 10u64, layout_id: 100u64 },
+        |cstr|::NativeLayoutEntry { structural_type_id: 20u64, layout_id: 200u64 }
+    ];
+    let good_in: |cstr|::IntegerParsingAdmissionInput = |cstr|::IntegerParsingAdmissionInput {
+        locator_matches: true,
+        structural_parameter_count: 2u64,
+        scalar_parameter_count: 1u64,
+        scalar_parameter_is_signed_32bit: true,
+        result_is_signed_64bit_scalar: true,
+        parameter_order_is_struct_struct_scalar: true,
+        input_access: |cstr|::ACCESS_SHARED_BORROW,
+        input_multiplicity: |cstr|::MULTIPLICITY_UNRESTRICTED,
+        input_qualification_count: 0u64,
+        input_projected_qualification_count: 0u64,
+        output_access: |cstr|::ACCESS_MUTABLE_BORROW,
+        output_multiplicity: |cstr|::MULTIPLICITY_UNRESTRICTED,
+        output_qualification_count: 0u64,
+        output_projected_qualification_count: 0u64,
+        reference_output_count: 1u64,
+        reference_output_destination_is_param_1: true,
+        reference_output_endpoint_found: true,
+        reference_output_endpoint_is_reference: true,
+        reference_output_endpoint_access: |cstr|::ACCESS_SHARED_BORROW,
+        reference_output_declared_access: |cstr|::ACCESS_SHARED_BORROW,
+        reference_output_dependency_count: 1u64,
+        reference_output_referent_is_non_address_byte: true,
+        input_structural_type_id: 10u64,
+        input_is_primitive_scalar: false,
+        output_structural_type_id: 20u64,
+        output_plan_valid: true,
+        exact_foreign_call_admitted: true
+    };
+    let adm: |cstr|::IntegerParsingAdmissionOutcome = |cstr|::admit_integer_parsing_import(good_in, @layouts[..]);
+    require_true(adm.status == |cstr|::STRTOL_STATUS_OK && adm.admitted.has_input_layout && adm.admitted.input_layout_id == 100u64 && adm.admitted.output_layout_id == 200u64);
+    let reqs: |cstr|::StorageRequirementsSpec = |cstr|::integer_parsing_storage_requirements();
+    require_true(!reqs.original && reqs.argument_count == 2u64 && reqs.argument_0 == 0u64 && reqs.argument_1 == 1u64);
+
+    // Reject mutable reference output from shared input, missing output layout, and invalid output plan.
+    mutable bad_mut: |cstr|::IntegerParsingAdmissionInput = good_in;
+    bad_mut.reference_output_endpoint_access = |cstr|::ACCESS_MUTABLE_BORROW;
+    bad_mut.reference_output_declared_access = |cstr|::ACCESS_MUTABLE_BORROW;
+    require_true(|cstr|::admit_integer_parsing_import(bad_mut, @layouts[..]).status == |cstr|::STRTOL_ERR_INVALID_REFERENCE_OUTPUT);
+    bad_mut.input_access = |cstr|::ACCESS_MUTABLE_BORROW;
+    require_true(|cstr|::admit_integer_parsing_import(bad_mut, @layouts[..]).status == |cstr|::STRTOL_STATUS_OK);
+
+    mutable bad_plan: |cstr|::IntegerParsingAdmissionInput = good_in;
+    bad_plan.output_plan_valid = false;
+    require_true(|cstr|::admit_integer_parsing_import(bad_plan, @layouts[..]).status == |cstr|::STRTOL_ERR_INVALID_OUTPUT_PLAN);
+
+    // Effect dispatch: valid parse "-42x\0" -> value -42, endpoint offset 3; out-of-range offset or base rejected.
+    let eff: |cstr|::IntegerParsingEffectInput = |cstr|::IntegerParsingEffectInput {
+        scalar_argument_count: 1u64,
+        scalar_argument_is_signed_32bit: true,
+        base_value: 10i64,
+        result_matches_signature: true,
+        structural_argument_count: 2u64,
+        byte_buffer_count: 0u64,
+        storage_buffer_count: 2u64,
+        output_buffer_is_structural: true,
+        output_buffer_argument_index: 1u64,
+        output_buffer_structural_type_id: 20u64,
+        output_plan_valid: true
+    };
+    let cap: [u8; 5] = [45u8, 52u8, 50u8, 120u8, 0u8];
+    let ok_res: |cstr|::IntegerParsingEffectOutcome = |cstr|::handle_integer_parsing_effect(adm.admitted, eff, @cap[..], 5u64, true, -42i64, 3u64);
+    require_true(ok_res.status == |cstr|::STRTOL_STATUS_OK && ok_res.parsed_value == -42i64 && ok_res.endpoint_byte_offset == 3u64 && ok_res.output_access == |cstr|::ACCESS_SHARED_BORROW);
+    // Offset past NUL is rejected.
+    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, eff, @cap[..], 5u64, true, -42i64, 5u64).status == |cstr|::STRTOL_ERR_INVALID_ENDPOINT);
+    // Out-of-i32 base rejected.
+    mutable bad_base: |cstr|::IntegerParsingEffectInput = eff;
+    bad_base.base_value = 3000000000i64;
+    require_true(|cstr|::handle_integer_parsing_effect(adm.admitted, bad_base, @cap[..], 5u64, true, 0i64, 0u64).status == |cstr|::STRTOL_ERR_INVALID_EFFECT_OPERANDS);
 }

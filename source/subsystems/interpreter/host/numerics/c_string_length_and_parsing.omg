@@ -1,0 +1,1379 @@
+// Interpret exact C `strlen` (`CStringLengthImport`) and `strtol` (`IntegerParsingImport`)
+// bindings over captured typed storage and original byte-loan allocations.
+// Mirrors:
+//   - `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/c_string_length.rs`
+//   - `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/integer_parsing.rs`
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+public const I32_MIN_VALUE: i64 = -2147483648i64;
+public const I32_MAX_VALUE: i64 = 2147483647i64;
+
+public const TARGET_OTHER: u8 = 0u8;
+public const TARGET_LINUX_X64: u8 = 1u8;
+public const TARGET_LINUX_ARM64: u8 = 2u8;
+public const TARGET_MACOS_X64: u8 = 3u8;
+public const TARGET_MACOS_ARM64: u8 = 4u8;
+public const TARGET_WINDOWS_X64: u8 = 5u8;
+public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public const LOCATOR_NONE: u8 = 0u8;
+public const LOCATOR_ELF_VERSIONED: u8 = 1u8;
+public const LOCATOR_MACHO_DYLIB_SYMBOL: u8 = 2u8;
+public const LOCATOR_PE_BY_NAME: u8 = 3u8;
+public const LOCATOR_OTHER: u8 = 4u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const INPUT_SHAPE_BYTE_SCALAR: u8 = 0u8;
+public const INPUT_SHAPE_OTHER_SCALAR: u8 = 1u8;
+public const INPUT_SHAPE_NON_SCALAR: u8 = 2u8;
+
+public const PATH_SEGMENT_FIELD: u8 = 0u8;
+public const PATH_SEGMENT_FIXED_INDEX: u8 = 1u8;
+
+// Status codes for `CStringLengthImport` admission, original-storage preparation, and effect handling.
+public const CSTR_STATUS_NOT_APPLICABLE: u8 = 0u8;
+public const CSTR_STATUS_OK: u8 = 1u8;
+public const CSTR_ERR_INVALID_SIGNATURE: u8 = 2u8;
+public const CSTR_ERR_NOT_A_BYTE_SCALAR: u8 = 3u8;
+public const CSTR_ERR_MISSING_LAYOUT: u8 = 4u8;
+public const CSTR_ERR_AMBIGUOUS_LAYOUT: u8 = 5u8;
+public const CSTR_ERR_EXACT_CALL_MISMATCH: u8 = 6u8;
+public const CSTR_ERR_ORIGINAL_REQUEST_COUNT: u8 = 7u8;
+public const CSTR_ERR_ORIGINAL_VALUE_COUNT: u8 = 8u8;
+public const CSTR_ERR_ORIGINAL_CONTRACT_MISMATCH: u8 = 9u8;
+public const CSTR_ERR_NOT_ARRAY_ELEMENT: u8 = 10u8;
+public const CSTR_ERR_UNREADABLE_BYTE: u8 = 11u8;
+public const CSTR_ERR_MISSING_NUL: u8 = 12u8;
+public const CSTR_ERR_SCRATCH_CAPACITY: u8 = 13u8;
+public const CSTR_ERR_INVALID_EFFECT_OPERANDS: u8 = 14u8;
+public const CSTR_ERR_MISSING_ORIGINAL_LENGTH: u8 = 15u8;
+
+// Status codes for `IntegerParsingImport` (`strtol`) admission and effect handling.
+public const STRTOL_STATUS_NOT_APPLICABLE: u8 = 0u8;
+public const STRTOL_STATUS_OK: u8 = 1u8;
+public const STRTOL_ERR_INVALID_SIGNATURE: u8 = 2u8;
+public const STRTOL_ERR_INVALID_REFERENCE_OUTPUT: u8 = 3u8;
+public const STRTOL_ERR_MISSING_INPUT_LAYOUT: u8 = 4u8;
+public const STRTOL_ERR_AMBIGUOUS_INPUT_LAYOUT: u8 = 5u8;
+public const STRTOL_ERR_MISSING_OUTPUT_LAYOUT: u8 = 6u8;
+public const STRTOL_ERR_AMBIGUOUS_OUTPUT_LAYOUT: u8 = 7u8;
+public const STRTOL_ERR_INVALID_OUTPUT_PLAN: u8 = 8u8;
+public const STRTOL_ERR_EXACT_CALL_MISMATCH: u8 = 9u8;
+public const STRTOL_ERR_INVALID_EFFECT_OPERANDS: u8 = 10u8;
+public const STRTOL_ERR_OUTPUT_PLAN_VALIDATION: u8 = 11u8;
+public const STRTOL_ERR_MISSING_NUL: u8 = 12u8;
+public const STRTOL_ERR_INVALID_ENDPOINT: u8 = 13u8;
+
+public data NativeLayoutEntry [copy] {
+    structural_type_id: u64;
+    layout_id: u64;
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    value: u64;
+}
+
+public data OriginalScalarCell [copy] {
+    path_start: u64;
+    path_len: u64;
+    is_unsigned_8bit: bool;
+    byte_value: u8;
+}
+
+public data IndexedByteCell [copy] {
+    element_index: u64;
+    is_unsigned_8bit: bool;
+    byte_value: u8;
+}
+
+public data StorageRequirementsSpec [copy] {
+    original: bool;
+    argument_count: u64;
+    argument_0: u64;
+    argument_1: u64;
+}
+
+public data CStringLengthImport [copy] {
+    has_input_layout: bool;
+    input_layout_id: u64;
+    input_access: u8;
+    has_original_length: bool;
+    original_length: u64;
+}
+
+public data CStringLengthAdmissionInput [copy] {
+    locator_matches: bool;
+    structural_parameter_count: u64;
+    scalar_parameter_count: u64;
+    result_is_unsigned_64bit_scalar: bool;
+    parameter_order_is_single_structural: bool;
+    input_access: u8;
+    input_multiplicity: u8;
+    input_qualification_count: u64;
+    input_projected_qualification_count: u64;
+    reference_output_count: u64;
+    input_structural_type_id: u64;
+    input_shape_kind: u8;
+    exact_foreign_call_admitted: bool;
+}
+
+public data CStringLengthAdmissionOutcome [copy] {
+    status: u8;
+    admitted: CStringLengthImport;
+}
+
+public data TerminatedLengthOutcome [copy] {
+    status: u8;
+    length: u64;
+}
+
+public data CStringLengthEffectInput [copy] {
+    scalar_argument_count: u64;
+    result_matches_signature: bool;
+    structural_argument_count: u64;
+    byte_buffer_count: u64;
+}
+
+public data CStringLengthEffectOutcome [copy] {
+    status: u8;
+    length: u64;
+}
+
+public data IntegerParsingImport [copy] {
+    has_input_layout: bool;
+    input_layout_id: u64;
+    input_access: u8;
+    output_structural_type_id: u64;
+    output_layout_id: u64;
+    output_access: u8;
+}
+
+public data IntegerParsingAdmissionInput [copy] {
+    locator_matches: bool;
+    structural_parameter_count: u64;
+    scalar_parameter_count: u64;
+    scalar_parameter_is_signed_32bit: bool;
+    result_is_signed_64bit_scalar: bool;
+    parameter_order_is_struct_struct_scalar: bool;
+    input_access: u8;
+    input_multiplicity: u8;
+    input_qualification_count: u64;
+    input_projected_qualification_count: u64;
+    output_access: u8;
+    output_multiplicity: u8;
+    output_qualification_count: u64;
+    output_projected_qualification_count: u64;
+    reference_output_count: u64;
+    reference_output_destination_is_param_1: bool;
+    reference_output_endpoint_found: bool;
+    reference_output_endpoint_is_reference: bool;
+    reference_output_endpoint_access: u8;
+    reference_output_declared_access: u8;
+    reference_output_dependency_count: u64;
+    reference_output_referent_is_non_address_byte: bool;
+    input_structural_type_id: u64;
+    input_is_primitive_scalar: bool;
+    output_structural_type_id: u64;
+    output_plan_valid: bool;
+    exact_foreign_call_admitted: bool;
+}
+
+public data IntegerParsingAdmissionOutcome [copy] {
+    status: u8;
+    admitted: IntegerParsingImport;
+}
+
+public data IntegerParsingEffectInput [copy] {
+    scalar_argument_count: u64;
+    scalar_argument_is_signed_32bit: bool;
+    base_value: i64;
+    result_matches_signature: bool;
+    structural_argument_count: u64;
+    byte_buffer_count: u64;
+    storage_buffer_count: u64;
+    output_buffer_is_structural: bool;
+    output_buffer_argument_index: u64;
+    output_buffer_structural_type_id: u64;
+    output_plan_valid: bool;
+}
+
+public data IntegerParsingEffectOutcome [copy] {
+    status: u8;
+    parsed_value: i64;
+    endpoint_byte_offset: u64;
+    output_access: u8;
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length
+    requires index <= left.length
+    terminates by left.length - index
+    reaches none
+{
+    match index < left.length {
+        false -> true,
+        true ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> bytes_equal_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    match left.length == right.length {
+        false -> false,
+        true -> bytes_equal_loop(left, right, 0u64)
+    }
+}
+
+// Mirrors `c_string_length.rs::matches_locator` -> `matches_c_library_symbol(b"strlen", ...)`.
+public machine matches_c_string_length_locator(
+    target: u8,
+    locator_kind: u8,
+    library_or_object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> bool
+    reaches none
+{
+    let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8]; // "libc.so.6"
+    let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "strlen"
+    let underscore_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "_strlen"
+    let glibc_2_2_5: [u8; 11] = [
+        71u8,
+        76u8,
+        73u8,
+        66u8,
+        67u8,
+        95u8,
+        50u8,
+        46u8,
+        50u8,
+        46u8,
+        53u8
+    ]; // "GLIBC_2.2.5"
+    let glibc_2_17: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8]; // "GLIBC_2.17"
+    let darwin_full: [u8; 26] = [
+        47u8,
+        117u8,
+        115u8,
+        114u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        47u8,
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ]; // "/usr/lib/libSystem.B.dylib"
+    let darwin_short: [u8; 17] = [
+        108u8,
+        105u8,
+        98u8,
+        83u8,
+        121u8,
+        115u8,
+        116u8,
+        101u8,
+        109u8,
+        46u8,
+        66u8,
+        46u8,
+        100u8,
+        121u8,
+        108u8,
+        105u8,
+        98u8
+    ]; // "libSystem.B.dylib"
+    let msvcrt: [u8; 10] = [
+        109u8,
+        115u8,
+        118u8,
+        99u8,
+        114u8,
+        116u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8
+    ]; // "msvcrt.dll"
+    match target == TARGET_LINUX_X64 {
+        true ->
+            locator_kind == LOCATOR_ELF_VERSIONED && bytes_equal(library_or_object, @libc[..]) && bytes_equal(symbol, @strlen_sym[..]) && bytes_equal(
+                version,
+                @glibc_2_2_5[..]
+            ),
+        false ->
+            match target == TARGET_LINUX_ARM64 {
+                true ->
+                    locator_kind == LOCATOR_ELF_VERSIONED && bytes_equal(library_or_object, @libc[..]) && bytes_equal(symbol, @strlen_sym[..])
+                        && bytes_equal(version, @glibc_2_17[..]),
+                false ->
+                    match target == TARGET_MACOS_X64 || target == TARGET_MACOS_ARM64 {
+                        true ->
+                            locator_kind == LOCATOR_MACHO_DYLIB_SYMBOL && (bytes_equal(library_or_object, @darwin_full[..]) || bytes_equal(
+                                library_or_object,
+                                @darwin_short[..]
+                            )) && bytes_equal(symbol, @underscore_strlen[..]),
+                        false ->
+                            match target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64 {
+                                true ->
+                                    locator_kind == LOCATOR_PE_BY_NAME && bytes_equal(library_or_object, @msvcrt[..]) && bytes_equal(symbol, @strlen_sym[..]),
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `integer_parsing.rs::matches_locator`.
+public machine matches_integer_parsing_locator(
+    has_host_target: bool,
+    host_target: u8,
+    target: u8,
+    locator_kind: u8,
+    library_or_object: @[u8],
+    symbol: @[u8],
+    version: @[u8]
+) -> bool
+    reaches none
+{
+    match !has_host_target || host_target != target {
+        true -> false,
+        false -> {
+            let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8]; // "libc.so.6"
+            let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8]; // "strtol"
+            let underscore_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8]; // "_strtol"
+            let glibc_2_2_5: [u8; 11] = [
+                71u8,
+                76u8,
+                73u8,
+                66u8,
+                67u8,
+                95u8,
+                50u8,
+                46u8,
+                50u8,
+                46u8,
+                53u8
+            ]; // "GLIBC_2.2.5"
+            let glibc_2_17: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8]; // "GLIBC_2.17"
+            let darwin_full: [u8; 26] = [
+                47u8,
+                117u8,
+                115u8,
+                114u8,
+                47u8,
+                108u8,
+                105u8,
+                98u8,
+                47u8,
+                108u8,
+                105u8,
+                98u8,
+                83u8,
+                121u8,
+                115u8,
+                116u8,
+                101u8,
+                109u8,
+                46u8,
+                66u8,
+                46u8,
+                100u8,
+                121u8,
+                108u8,
+                105u8,
+                98u8
+            ]; // "/usr/lib/libSystem.B.dylib"
+            match target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 {
+                true ->
+                    locator_kind == LOCATOR_MACHO_DYLIB_SYMBOL && bytes_equal(library_or_object, @darwin_full[..]) && bytes_equal(
+                        symbol,
+                        @underscore_strtol[..]
+                    ),
+                false ->
+                    match target == TARGET_LINUX_X64 {
+                        true ->
+                            locator_kind == LOCATOR_ELF_VERSIONED && bytes_equal(library_or_object, @libc[..]) && bytes_equal(symbol, @strtol_sym[..])
+                                && bytes_equal(version, @glibc_2_2_5[..]),
+                        false ->
+                            match target == TARGET_LINUX_ARM64 {
+                                true ->
+                                    locator_kind == LOCATOR_ELF_VERSIONED && bytes_equal(library_or_object, @libc[..]) && bytes_equal(symbol, @strtol_sym[..])
+                                        && bytes_equal(version, @glibc_2_17[..]),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+data UniqueLayoutLookup [copy] {
+    match_count: u8; // 0 = missing, 1 = unique, 2 = ambiguous
+    layout_id: u64;
+}
+
+machine find_unique_layout_loop(
+    layouts: @[NativeLayoutEntry],
+    structural_type_id: u64,
+    index: u64,
+    match_count: u8,
+    matched_layout_id: u64
+) -> UniqueLayoutLookup
+    requires index <= layouts.length
+    terminates by layouts.length - index
+    reaches none
+{
+    match index < layouts.length {
+        false -> UniqueLayoutLookup { match_count: match_count, layout_id: matched_layout_id },
+        true -> {
+            let entry: NativeLayoutEntry = layouts[index];
+            match entry.structural_type_id == structural_type_id {
+                false -> find_unique_layout_loop(layouts, structural_type_id, index + 1u64, match_count, matched_layout_id),
+                true ->
+                    match match_count == 0u8 {
+                        true -> find_unique_layout_loop(layouts, structural_type_id, index + 1u64, 1u8, entry.layout_id),
+                        false -> UniqueLayoutLookup { match_count: 2u8, layout_id: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine empty_c_string_length_import(
+) -> CStringLengthImport
+    reaches none
+{
+    CStringLengthImport {
+        has_input_layout: false,
+        input_layout_id: 0u64,
+        input_access: 0u8,
+        has_original_length: false,
+        original_length: 0u64
+    }
+}
+
+// Mirrors `CStringLengthImport::admit`.
+public machine admit_c_string_length_import(
+    input: CStringLengthAdmissionInput,
+    layouts: @[NativeLayoutEntry]
+) -> CStringLengthAdmissionOutcome
+    reaches none
+{
+    match input.locator_matches {
+        false -> CStringLengthAdmissionOutcome {
+                status: CSTR_STATUS_NOT_APPLICABLE,
+                admitted: empty_c_string_length_import()
+            },
+        true -> {
+            let access_ok: bool = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+            let sig_ok: bool = input.structural_parameter_count == 1u64 && input.scalar_parameter_count == 0u64 && input.result_is_unsigned_64bit_scalar
+                && input.parameter_order_is_single_structural && access_ok && input.input_multiplicity == MULTIPLICITY_UNRESTRICTED && input.input_qualification_count == 0u64
+                && input.input_projected_qualification_count == 0u64 && input.reference_output_count == 0u64;
+            match sig_ok {
+                false -> CStringLengthAdmissionOutcome {
+                        status: CSTR_ERR_INVALID_SIGNATURE,
+                        admitted: empty_c_string_length_import()
+                    },
+                true ->
+                    match input.input_shape_kind == INPUT_SHAPE_OTHER_SCALAR {
+                        true -> CStringLengthAdmissionOutcome {
+                                status: CSTR_ERR_NOT_A_BYTE_SCALAR,
+                                admitted: empty_c_string_length_import()
+                            },
+                        false ->
+                            match input.input_shape_kind == INPUT_SHAPE_BYTE_SCALAR {
+                                true ->
+                                    match input.exact_foreign_call_admitted {
+                                        false ->
+                                            CStringLengthAdmissionOutcome {
+                                                status: CSTR_ERR_EXACT_CALL_MISMATCH,
+                                                admitted: empty_c_string_length_import()
+                                            },
+                                        true ->
+                                            CStringLengthAdmissionOutcome {
+                                                status: CSTR_STATUS_OK,
+                                                admitted: CStringLengthImport {
+                                                    has_input_layout: false,
+                                                    input_layout_id: 0u64,
+                                                    input_access: input.input_access,
+                                                    has_original_length: false,
+                                                    original_length: 0u64
+                                                }
+                                            }
+                                    },
+                                false -> {
+                                    let lookup: UniqueLayoutLookup = find_unique_layout_loop(layouts, input.input_structural_type_id, 0u64, 0u8, 0u64);
+                                    match lookup.match_count == 0u8 {
+                                        true -> CStringLengthAdmissionOutcome {
+                                                status: CSTR_ERR_MISSING_LAYOUT,
+                                                admitted: empty_c_string_length_import()
+                                            },
+                                        false ->
+                                            match lookup.match_count != 1u8 {
+                                                true ->
+                                                    CStringLengthAdmissionOutcome {
+                                                        status: CSTR_ERR_AMBIGUOUS_LAYOUT,
+                                                        admitted: empty_c_string_length_import()
+                                                    },
+                                                false ->
+                                                    match input.exact_foreign_call_admitted {
+                                                        false ->
+                                                            CStringLengthAdmissionOutcome {
+                                                                status: CSTR_ERR_EXACT_CALL_MISMATCH,
+                                                                admitted: empty_c_string_length_import()
+                                                            },
+                                                        true ->
+                                                            CStringLengthAdmissionOutcome {
+                                                                status: CSTR_STATUS_OK,
+                                                                admitted: CStringLengthImport {
+                                                                    has_input_layout: true,
+                                                                    input_layout_id: lookup.layout_id,
+                                                                    input_access: input.input_access,
+                                                                    has_original_length: false,
+                                                                    original_length: 0u64
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `CStringLengthImport::storage_requirements`.
+public machine c_string_length_storage_requirements(
+    import_state: CStringLengthImport
+) -> StorageRequirementsSpec
+    reaches none
+{
+    StorageRequirementsSpec {
+        original: !import_state.has_input_layout,
+        argument_count: 1u64,
+        argument_0: 0u64,
+        argument_1: 0u64
+    }
+}
+
+machine path_segments_equal_loop(
+    segments: @[PathSegment],
+    left_start: u64,
+    right_start: u64,
+    length: u64,
+    offset: u64
+) -> bool
+    requires left_start <= segments.length
+    requires length <= segments.length - left_start
+    requires right_start <= segments.length
+    requires length <= segments.length - right_start
+    requires offset <= length
+    terminates by length - offset
+    reaches none
+{
+    match offset < length {
+        false -> true,
+        true -> {
+            let a: PathSegment = segments[left_start + offset];
+            let b: PathSegment = segments[right_start + offset];
+            match a.kind == b.kind && a.value == b.value {
+                false -> false,
+                true -> path_segments_equal_loop(segments, left_start, right_start, length, offset + 1u64)
+            }
+        }
+    }
+}
+
+data FastScanOutcome [copy] {
+    strictly_ordered_and_contiguous: bool;
+    unreadable_byte: bool;
+    found_nul: bool;
+    nul_offset: u64;
+}
+
+machine fast_scan_terminated_length_loop(
+    segments: @[PathSegment],
+    array_prefix_start: u64,
+    array_prefix_len: u64,
+    first_index: u64,
+    cells: @[OriginalScalarCell],
+    cell_count: u64,
+    cell_cursor: u64,
+    has_previous: bool,
+    previous_index: u64,
+    contiguous_offset: u64,
+    found_nul: bool,
+    nul_offset: u64
+) -> FastScanOutcome
+    requires array_prefix_start <= segments.length
+    requires array_prefix_len <= segments.length - array_prefix_start
+    requires cell_count <= cells.length
+    requires cell_cursor <= cell_count
+    requires contiguous_offset <= cell_cursor
+    terminates by cell_count - cell_cursor
+    reaches none
+{
+    match cell_cursor < cell_count {
+        false -> FastScanOutcome {
+                strictly_ordered_and_contiguous: true,
+                unreadable_byte: false,
+                found_nul: found_nul,
+                nul_offset: nul_offset
+            },
+        true -> {
+            let cell: OriginalScalarCell = cells[cell_cursor];
+            let path_in_bounds: bool = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
+            match !path_in_bounds || cell.path_len - 1u64 != array_prefix_len {
+                true ->
+                    fast_scan_terminated_length_loop(
+                        segments,
+                        array_prefix_start,
+                        array_prefix_len,
+                        first_index,
+                        cells,
+                        cell_count,
+                        cell_cursor + 1u64,
+                        has_previous,
+                        previous_index,
+                        contiguous_offset,
+                        found_nul,
+                        nul_offset
+                    ),
+                false -> {
+                    let last_seg: PathSegment = segments[cell.path_start + array_prefix_len];
+                    let matches_array: bool = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
+                        segments,
+                        cell.path_start,
+                        array_prefix_start,
+                        array_prefix_len,
+                        0u64
+                    );
+                    match !matches_array {
+                        true ->
+                            fast_scan_terminated_length_loop(
+                                segments,
+                                array_prefix_start,
+                                array_prefix_len,
+                                first_index,
+                                cells,
+                                cell_count,
+                                cell_cursor + 1u64,
+                                has_previous,
+                                previous_index,
+                                contiguous_offset,
+                                found_nul,
+                                nul_offset
+                            ),
+                        false -> {
+                            let idx: u64 = last_seg.value;
+                            match has_previous && idx <= previous_index {
+                                true -> FastScanOutcome {
+                                        strictly_ordered_and_contiguous: false,
+                                        unreadable_byte: false,
+                                        found_nul: false,
+                                        nul_offset: 0u64
+                                    },
+                                false ->
+                                    match found_nul {
+                                        true ->
+                                            fast_scan_terminated_length_loop(
+                                                segments,
+                                                array_prefix_start,
+                                                array_prefix_len,
+                                                first_index,
+                                                cells,
+                                                cell_count,
+                                                cell_cursor + 1u64,
+                                                true,
+                                                idx,
+                                                contiguous_offset,
+                                                true,
+                                                nul_offset
+                                            ),
+                                        false ->
+                                            match first_index > U64_MAX_VALUE - contiguous_offset || first_index + contiguous_offset != idx {
+                                                true ->
+                                                    FastScanOutcome {
+                                                        strictly_ordered_and_contiguous: false,
+                                                        unreadable_byte: false,
+                                                        found_nul: false,
+                                                        nul_offset: 0u64
+                                                    },
+                                                false ->
+                                                    match !cell.is_unsigned_8bit {
+                                                        true ->
+                                                            FastScanOutcome {
+                                                                strictly_ordered_and_contiguous: true,
+                                                                unreadable_byte: true,
+                                                                found_nul: false,
+                                                                nul_offset: 0u64
+                                                            },
+                                                        false ->
+                                                            match cell.byte_value == 0u8 {
+                                                                true ->
+                                                                    fast_scan_terminated_length_loop(
+                                                                        segments,
+                                                                        array_prefix_start,
+                                                                        array_prefix_len,
+                                                                        first_index,
+                                                                        cells,
+                                                                        cell_count,
+                                                                        cell_cursor + 1u64,
+                                                                        true,
+                                                                        idx,
+                                                                        contiguous_offset,
+                                                                        true,
+                                                                        contiguous_offset
+                                                                    ),
+                                                                false ->
+                                                                    fast_scan_terminated_length_loop(
+                                                                        segments,
+                                                                        array_prefix_start,
+                                                                        array_prefix_len,
+                                                                        first_index,
+                                                                        cells,
+                                                                        cell_count,
+                                                                        cell_cursor + 1u64,
+                                                                        true,
+                                                                        idx,
+                                                                        contiguous_offset + 1u64,
+                                                                        false,
+                                                                        0u64
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CollectCellsOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine collect_matching_cells_loop(
+    segments: @[PathSegment],
+    array_prefix_start: u64,
+    array_prefix_len: u64,
+    first_index: u64,
+    cells: @[OriginalScalarCell],
+    cell_count: u64,
+    cell_cursor: u64,
+    scratch: @mutable [IndexedByteCell],
+    written: u64
+) -> CollectCellsOutcome
+    requires array_prefix_start <= segments.length
+    requires array_prefix_len <= segments.length - array_prefix_start
+    requires cell_count <= cells.length
+    requires cell_cursor <= cell_count
+    requires written <= scratch.length
+    ensures result.count <= scratch.length
+    terminates by cell_count - cell_cursor
+    reaches none
+{
+    match cell_cursor < cell_count {
+        false -> CollectCellsOutcome { ok: true, count: written },
+        true -> {
+            let cell: OriginalScalarCell = cells[cell_cursor];
+            let path_in_bounds: bool = cell.path_len > 0u64 && cell.path_start <= segments.length && cell.path_len <= segments.length - cell.path_start;
+            match !path_in_bounds || cell.path_len - 1u64 != array_prefix_len {
+                true ->
+                    collect_matching_cells_loop(
+                        segments,
+                        array_prefix_start,
+                        array_prefix_len,
+                        first_index,
+                        cells,
+                        cell_count,
+                        cell_cursor + 1u64,
+                        scratch,
+                        written
+                    ),
+                false -> {
+                    let last_seg: PathSegment = segments[cell.path_start + array_prefix_len];
+                    let matches_array: bool = last_seg.kind == PATH_SEGMENT_FIXED_INDEX && last_seg.value >= first_index && path_segments_equal_loop(
+                        segments,
+                        cell.path_start,
+                        array_prefix_start,
+                        array_prefix_len,
+                        0u64
+                    );
+                    match !matches_array {
+                        true ->
+                            collect_matching_cells_loop(
+                                segments,
+                                array_prefix_start,
+                                array_prefix_len,
+                                first_index,
+                                cells,
+                                cell_count,
+                                cell_cursor + 1u64,
+                                scratch,
+                                written
+                            ),
+                        false ->
+                            match written < scratch.length {
+                                false -> CollectCellsOutcome { ok: false, count: written },
+                                true -> {
+                                    scratch[written] = IndexedByteCell {
+                                        element_index: last_seg.value,
+                                        is_unsigned_8bit: cell.is_unsigned_8bit,
+                                        byte_value: cell.byte_value
+                                    };
+                                    collect_matching_cells_loop(
+                                        segments,
+                                        array_prefix_start,
+                                        array_prefix_len,
+                                        first_index,
+                                        cells,
+                                        cell_count,
+                                        cell_cursor + 1u64,
+                                        scratch,
+                                        written + 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_sorted_by_element_index_loop(
+    scratch: @[IndexedByteCell],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= scratch.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> true,
+        true ->
+            match scratch[index - 1u64].element_index <= scratch[index].element_index {
+                false -> false,
+                true -> is_sorted_by_element_index_loop(scratch, count, index + 1u64)
+            }
+    }
+}
+
+machine insert_cell_sorted_loop(
+    scratch: @mutable [IndexedByteCell],
+    key: IndexedByteCell,
+    pos: u64
+)
+    requires pos < scratch.length
+    terminates by pos
+    reaches none
+{
+    transition pos > 0u64 {
+        false -> {
+            scratch[0u64] = key;
+        },
+        true -> {
+            let prev: IndexedByteCell = scratch[pos - 1u64];
+            transition prev.element_index > key.element_index {
+                false -> {
+                    scratch[pos] = key;
+                },
+                true -> {
+                    scratch[pos] = prev;
+                    insert_cell_sorted_loop(scratch, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_cells_by_element_index_loop(
+    scratch: @mutable [IndexedByteCell],
+    count: u64,
+    index: u64
+)
+    requires count <= scratch.length
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            let key: IndexedByteCell = scratch[index];
+            insert_cell_sorted_loop(scratch, key, index);
+            sort_cells_by_element_index_loop(scratch, count, index + 1u64)
+        }
+    }
+}
+
+machine scan_sorted_cells_loop(
+    scratch: @[IndexedByteCell],
+    count: u64,
+    first_index: u64,
+    offset: u64
+) -> TerminatedLengthOutcome
+    requires count <= scratch.length
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    match offset < count {
+        false -> TerminatedLengthOutcome { status: CSTR_ERR_MISSING_NUL, length: 0u64 },
+        true -> {
+            let cell: IndexedByteCell = scratch[offset];
+            match !cell.is_unsigned_8bit || first_index > U64_MAX_VALUE - offset || first_index + offset != cell.element_index {
+                true -> TerminatedLengthOutcome { status: CSTR_ERR_UNREADABLE_BYTE, length: 0u64 },
+                false ->
+                    match cell.byte_value == 0u8 {
+                        true -> TerminatedLengthOutcome { status: CSTR_STATUS_OK, length: offset },
+                        false -> scan_sorted_cells_loop(scratch, count, first_index, offset + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `c_string_length.rs::terminated_length` (fast path + sort fallback).
+public machine terminated_length_from_original_cells(
+    segments: @[PathSegment],
+    start_path_start: u64,
+    start_path_len: u64,
+    cells: @[OriginalScalarCell],
+    cell_count: u64,
+    scratch: @mutable [IndexedByteCell]
+) -> TerminatedLengthOutcome
+    requires cell_count <= cells.length
+    reaches none
+{
+    let start_valid: bool = start_path_len > 0u64 && start_path_start <= segments.length && start_path_len <= segments.length - start_path_start;
+    match !start_valid {
+        true -> TerminatedLengthOutcome { status: CSTR_ERR_NOT_ARRAY_ELEMENT, length: 0u64 },
+        false -> {
+            let prefix_len: u64 = start_path_len - 1u64;
+            let last_seg: PathSegment = segments[start_path_start + prefix_len];
+            match last_seg.kind != PATH_SEGMENT_FIXED_INDEX {
+                true -> TerminatedLengthOutcome { status: CSTR_ERR_NOT_ARRAY_ELEMENT, length: 0u64 },
+                false -> {
+                    let first_index: u64 = last_seg.value;
+                    let fast: FastScanOutcome = fast_scan_terminated_length_loop(
+                        segments,
+                        start_path_start,
+                        prefix_len,
+                        first_index,
+                        cells,
+                        cell_count,
+                        0u64,
+                        false,
+                        0u64,
+                        0u64,
+                        false,
+                        0u64
+                    );
+                    match fast.unreadable_byte {
+                        true -> TerminatedLengthOutcome { status: CSTR_ERR_UNREADABLE_BYTE, length: 0u64 },
+                        false ->
+                            match fast.strictly_ordered_and_contiguous {
+                                true ->
+                                    match fast.found_nul {
+                                        true -> TerminatedLengthOutcome { status: CSTR_STATUS_OK, length: fast.nul_offset },
+                                        false -> TerminatedLengthOutcome { status: CSTR_ERR_MISSING_NUL, length: 0u64 }
+                                    },
+                                false -> {
+                                    let collected: CollectCellsOutcome = collect_matching_cells_loop(
+                                        segments,
+                                        start_path_start,
+                                        prefix_len,
+                                        first_index,
+                                        cells,
+                                        cell_count,
+                                        0u64,
+                                        scratch,
+                                        0u64
+                                    );
+                                    match !collected.ok {
+                                        true -> TerminatedLengthOutcome { status: CSTR_ERR_SCRATCH_CAPACITY, length: 0u64 },
+                                        false -> {
+                                            let already_sorted: bool = match collected.count <= 1u64 {
+                                                true -> true,
+                                                false -> is_sorted_by_element_index_loop(scratch, collected.count, 1u64)
+                                            };
+                                            match !already_sorted && collected.count > 1u64 {
+                                                true -> {
+                                                    sort_cells_by_element_index_loop(scratch, collected.count, 1u64);
+                                                },
+                                                false -> {}
+                                            };
+                                            scan_sorted_cells_loop(scratch, collected.count, first_index, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CStringLengthImport::prepare_original_storage`.
+public machine prepare_c_string_length_original_storage(
+    import_state: @mutable CStringLengthImport,
+    request_count: u64,
+    loaned_value_count: u64,
+    request_argument_index: u64,
+    segments: @[PathSegment],
+    start_path_start: u64,
+    start_path_len: u64,
+    cells: @[OriginalScalarCell],
+    cell_count: u64,
+    scratch: @mutable [IndexedByteCell]
+) -> TerminatedLengthOutcome
+    requires cell_count <= cells.length
+    reaches none
+{
+    match request_count != 1u64 {
+        true -> TerminatedLengthOutcome { status: CSTR_ERR_ORIGINAL_REQUEST_COUNT, length: 0u64 },
+        false ->
+            match loaned_value_count != 1u64 {
+                true -> TerminatedLengthOutcome { status: CSTR_ERR_ORIGINAL_VALUE_COUNT, length: 0u64 },
+                false ->
+                    match import_state.has_input_layout || request_argument_index != 0u64 || import_state.has_original_length {
+                        true -> TerminatedLengthOutcome { status: CSTR_ERR_ORIGINAL_CONTRACT_MISMATCH, length: 0u64 },
+                        false -> {
+                            let measured: TerminatedLengthOutcome = terminated_length_from_original_cells(
+                                segments,
+                                start_path_start,
+                                start_path_len,
+                                cells,
+                                cell_count,
+                                scratch
+                            );
+                            match measured.status == CSTR_STATUS_OK {
+                                false -> measured,
+                                true -> {
+                                    import_state.has_original_length = true;
+                                    import_state.original_length = measured.length;
+                                    measured
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+data NulScanOutcome [copy] {
+    found: bool;
+    nul_offset: u64;
+}
+
+machine find_nul_byte_loop(
+    bytes: @[u8],
+    count: u64,
+    index: u64
+) -> NulScanOutcome
+    requires count <= bytes.length
+    requires index <= count
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        false -> NulScanOutcome { found: false, nul_offset: 0u64 },
+        true ->
+            match bytes[index] == 0u8 {
+                true -> NulScanOutcome { found: true, nul_offset: index },
+                false -> find_nul_byte_loop(bytes, count, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `CStringLengthImport::handle_effect_with_buffers`.
+public machine handle_c_string_length_effect(
+    import_state: @mutable CStringLengthImport,
+    effect: CStringLengthEffectInput,
+    captured_bytes: @[u8],
+    captured_len: u64
+) -> CStringLengthEffectOutcome
+    requires captured_len <= captured_bytes.length
+    reaches none
+{
+    match effect.scalar_argument_count != 0u64 || !effect.result_matches_signature || effect.structural_argument_count != 1u64 || effect.byte_buffer_count != 0u64 {
+        true -> CStringLengthEffectOutcome { status: CSTR_ERR_INVALID_EFFECT_OPERANDS, length: 0u64 },
+        false ->
+            match !import_state.has_input_layout {
+                true ->
+                    match !import_state.has_original_length {
+                        true -> CStringLengthEffectOutcome { status: CSTR_ERR_MISSING_ORIGINAL_LENGTH, length: 0u64 },
+                        false -> {
+                            let len: u64 = import_state.original_length;
+                            import_state.has_original_length = false;
+                            import_state.original_length = 0u64;
+                            CStringLengthEffectOutcome { status: CSTR_STATUS_OK, length: len }
+                        }
+                    },
+                false -> {
+                    let scan: NulScanOutcome = find_nul_byte_loop(captured_bytes, captured_len, 0u64);
+                    match scan.found {
+                        false -> CStringLengthEffectOutcome { status: CSTR_ERR_MISSING_NUL, length: 0u64 },
+                        true -> CStringLengthEffectOutcome { status: CSTR_STATUS_OK, length: scan.nul_offset }
+                    }
+                }
+            }
+    }
+}
+
+public machine empty_integer_parsing_import(
+) -> IntegerParsingImport
+    reaches none
+{
+    IntegerParsingImport {
+        has_input_layout: false,
+        input_layout_id: 0u64,
+        input_access: 0u8,
+        output_structural_type_id: 0u64,
+        output_layout_id: 0u64,
+        output_access: 0u8
+    }
+}
+
+// Mirrors `IntegerParsingImport::admit`.
+public machine admit_integer_parsing_import(
+    input: IntegerParsingAdmissionInput,
+    layouts: @[NativeLayoutEntry]
+) -> IntegerParsingAdmissionOutcome
+    reaches none
+{
+    match input.locator_matches {
+        false -> IntegerParsingAdmissionOutcome {
+                status: STRTOL_STATUS_NOT_APPLICABLE,
+                admitted: empty_integer_parsing_import()
+            },
+        true -> {
+            let input_access_ok: bool = input.input_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+            let sig_ok: bool = input.structural_parameter_count == 2u64 && input.scalar_parameter_count == 1u64 && input.scalar_parameter_is_signed_32bit
+                && input.result_is_signed_64bit_scalar && input.parameter_order_is_struct_struct_scalar && input_access_ok && input.output_access == ACCESS_MUTABLE_BORROW
+                && input.input_multiplicity == MULTIPLICITY_UNRESTRICTED && input.input_qualification_count == 0u64 && input.input_projected_qualification_count == 0u64
+                && input.output_multiplicity == MULTIPLICITY_UNRESTRICTED && input.output_qualification_count == 0u64 && input.output_projected_qualification_count == 0u64;
+            match !sig_ok {
+                true -> IntegerParsingAdmissionOutcome {
+                        status: STRTOL_ERR_INVALID_SIGNATURE,
+                        admitted: empty_integer_parsing_import()
+                    },
+                false -> {
+                    let ref_access_admitted: bool = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.reference_output_endpoint_access == ACCESS_MUTABLE_BORROW
+                        || input.reference_output_endpoint_access == ACCESS_WRITE_ONLY_BORROW;
+                    let mutability_ok: bool = input.reference_output_endpoint_access == ACCESS_SHARED_BORROW || input.input_access == ACCESS_MUTABLE_BORROW;
+                    let ref_ok: bool = input.reference_output_count == 1u64 && input.reference_output_endpoint_found && input.reference_output_endpoint_is_reference
+                        && input.reference_output_destination_is_param_1 && input.reference_output_endpoint_access == input.reference_output_declared_access
+                        && ref_access_admitted && mutability_ok && input.reference_output_dependency_count > 0u64 && input.reference_output_referent_is_non_address_byte;
+                    match !ref_ok {
+                        true -> IntegerParsingAdmissionOutcome {
+                                status: STRTOL_ERR_INVALID_REFERENCE_OUTPUT,
+                                admitted: empty_integer_parsing_import()
+                            },
+                        false -> {
+                            let input_lookup: UniqueLayoutLookup = match input.input_is_primitive_scalar {
+                                true -> UniqueLayoutLookup { match_count: 1u8, layout_id: 0u64 },
+                                false -> find_unique_layout_loop(layouts, input.input_structural_type_id, 0u64, 0u8, 0u64)
+                            };
+                            match !input.input_is_primitive_scalar && input_lookup.match_count == 0u8 {
+                                true -> IntegerParsingAdmissionOutcome {
+                                        status: STRTOL_ERR_MISSING_INPUT_LAYOUT,
+                                        admitted: empty_integer_parsing_import()
+                                    },
+                                false ->
+                                    match !input.input_is_primitive_scalar && input_lookup.match_count != 1u8 {
+                                        true ->
+                                            IntegerParsingAdmissionOutcome {
+                                                status: STRTOL_ERR_AMBIGUOUS_INPUT_LAYOUT,
+                                                admitted: empty_integer_parsing_import()
+                                            },
+                                        false -> {
+                                            let output_lookup: UniqueLayoutLookup = find_unique_layout_loop(
+                                                layouts,
+                                                input.output_structural_type_id,
+                                                0u64,
+                                                0u8,
+                                                0u64
+                                            );
+                                            match output_lookup.match_count == 0u8 {
+                                                true ->
+                                                    IntegerParsingAdmissionOutcome {
+                                                        status: STRTOL_ERR_MISSING_OUTPUT_LAYOUT,
+                                                        admitted: empty_integer_parsing_import()
+                                                    },
+                                                false ->
+                                                    match output_lookup.match_count != 1u8 {
+                                                        true ->
+                                                            IntegerParsingAdmissionOutcome {
+                                                                status: STRTOL_ERR_AMBIGUOUS_OUTPUT_LAYOUT,
+                                                                admitted: empty_integer_parsing_import()
+                                                            },
+                                                        false ->
+                                                            match !input.output_plan_valid {
+                                                                true ->
+                                                                    IntegerParsingAdmissionOutcome {
+                                                                        status: STRTOL_ERR_INVALID_OUTPUT_PLAN,
+                                                                        admitted: empty_integer_parsing_import()
+                                                                    },
+                                                                false ->
+                                                                    match !input.exact_foreign_call_admitted {
+                                                                        true ->
+                                                                            IntegerParsingAdmissionOutcome {
+                                                                                status: STRTOL_ERR_EXACT_CALL_MISMATCH,
+                                                                                admitted: empty_integer_parsing_import()
+                                                                            },
+                                                                        false ->
+                                                                            IntegerParsingAdmissionOutcome {
+                                                                                status: STRTOL_STATUS_OK,
+                                                                                admitted: IntegerParsingImport {
+                                                                                    has_input_layout: !input.input_is_primitive_scalar,
+                                                                                    input_layout_id: input_lookup.layout_id,
+                                                                                    input_access: input.input_access,
+                                                                                    output_structural_type_id: input.output_structural_type_id,
+                                                                                    output_layout_id: output_lookup.layout_id,
+                                                                                    output_access: input.reference_output_declared_access
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerParsingImport::storage_requirements`.
+public machine integer_parsing_storage_requirements(
+) -> StorageRequirementsSpec
+    reaches none
+{
+    StorageRequirementsSpec {
+        original: false,
+        argument_count: 2u64,
+        argument_0: 0u64,
+        argument_1: 1u64
+    }
+}
+
+// Mirrors `IntegerParsingImport::handle_effect_with_buffers`.
+public machine handle_integer_parsing_effect(
+    import_state: IntegerParsingImport,
+    effect: IntegerParsingEffectInput,
+    captured_bytes: @[u8],
+    captured_len: u64,
+    host_parse_ok: bool,
+    host_parsed_value: i64,
+    host_parsed_offset: u64
+) -> IntegerParsingEffectOutcome
+    requires captured_len <= captured_bytes.length
+    reaches none
+{
+    let base_fits_i32: bool = effect.base_value >= I32_MIN_VALUE && effect.base_value <= I32_MAX_VALUE;
+    let operands_ok: bool = effect.scalar_argument_count == 1u64 && effect.scalar_argument_is_signed_32bit && base_fits_i32 && effect.result_matches_signature
+        && effect.structural_argument_count == 2u64 && effect.byte_buffer_count == 0u64 && effect.storage_buffer_count == 2u64 && effect.output_buffer_is_structural
+        && effect.output_buffer_argument_index == 1u64 && effect.output_buffer_structural_type_id == import_state.output_structural_type_id;
+    match !operands_ok {
+        true -> IntegerParsingEffectOutcome {
+                status: STRTOL_ERR_INVALID_EFFECT_OPERANDS,
+                parsed_value: 0i64,
+                endpoint_byte_offset: 0u64,
+                output_access: 0u8
+            },
+        false ->
+            match !effect.output_plan_valid {
+                true ->
+                    IntegerParsingEffectOutcome {
+                        status: STRTOL_ERR_OUTPUT_PLAN_VALIDATION,
+                        parsed_value: 0i64,
+                        endpoint_byte_offset: 0u64,
+                        output_access: 0u8
+                    },
+                false -> {
+                    let scan: NulScanOutcome = find_nul_byte_loop(captured_bytes, captured_len, 0u64);
+                    match !scan.found {
+                        true ->
+                            IntegerParsingEffectOutcome {
+                                status: STRTOL_ERR_MISSING_NUL,
+                                parsed_value: 0i64,
+                                endpoint_byte_offset: 0u64,
+                                output_access: 0u8
+                            },
+                        false ->
+                            match !host_parse_ok || host_parsed_offset > scan.nul_offset {
+                                true ->
+                                    IntegerParsingEffectOutcome {
+                                        status: STRTOL_ERR_INVALID_ENDPOINT,
+                                        parsed_value: 0i64,
+                                        endpoint_byte_offset: 0u64,
+                                        output_access: 0u8
+                                    },
+                                false ->
+                                    IntegerParsingEffectOutcome {
+                                        status: STRTOL_STATUS_OK,
+                                        parsed_value: host_parsed_value,
+                                        endpoint_byte_offset: host_parsed_offset,
+                                        output_access: import_state.output_access
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
