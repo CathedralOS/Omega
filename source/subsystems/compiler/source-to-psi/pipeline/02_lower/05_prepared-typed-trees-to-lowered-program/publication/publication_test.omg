@@ -1192,11 +1192,11 @@ public machine test_static_claim_read_sets_with_generation_stamps()
     fail_if(!out_headers[0u64].complete || out_headers[0u64].count != 2u64);
     let s0: u64 = out_headers[0u64].start;
     match s0 <= 14u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             fail_if(out_closures[s0] != 2u64 || out_closures[s0 + 1u64] != 3u64);
+        },
+        false -> {
+            crash Trap;
         }
     };
     // m2 and m3 take the leaf fast path: complete with 0 entries.
