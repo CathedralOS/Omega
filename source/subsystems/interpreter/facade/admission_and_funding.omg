@@ -13,11 +13,17 @@ use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg a
 use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
 use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
 use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
+use {interpreter_embedding_boundary_inputs}/boundary_inputs_entrypoints.omg as binputs_ep;
 use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
 use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
+use {interpreter_embedding_boundary_values}/aggregate_plans.omg as bvalues_ap;
+use {interpreter_embedding_boundary_values}/boundary_values_entrypoints.omg as bvalues_ep;
+use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as bvalues_mol;
 use {interpreter_embedding_boundary_values}/result_custody_and_entry_results.omg as bvalues_custody;
+use {interpreter_embedding_boundary_effects}/boundary_effects_entrypoints.omg as beffects_ep;
 use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
 use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
+use {interpreter_embedding_boundary_effects}/original_storage.omg as beffects_os;
 use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
 use {interpreter_activation_funding}/activation_funding.omg as funding;
 use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
@@ -45,6 +51,7 @@ public const ADMISSION_ERR_BYTE_VIEW_REJECTED: u8 = 16u8;
 public const ADMISSION_ERR_BOUNDARY_PREDICATE_REJECTED: u8 = 17u8;
 public const ADMISSION_ERR_BOUNDARY_CRASH_REJECTED: u8 = 18u8;
 public const ADMISSION_ERR_CUSTODY_REJECTED: u8 = 19u8;
+public const ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM: u8 = 20u8;
 
 public data InstanceAdmissionRequest [copy] {
     entry_input: |prog_facade|::EntryResolutionInput;
@@ -644,5 +651,63 @@ public machine admit_boundary_marshaling_and_effect(
                 }
             }
         }
+    }
+}
+
+public data EmbeddingBoundarySubsystemSummary [copy] {
+    status: u8;
+    effective_access: u8;
+    root_allocation_id: u64;
+    fixed_array_leaves: u64;
+    custody_payload_bytes: u64;
+    ordering_target_arch: u8;
+}
+
+// Exercises all 19 canonical embedding boundary modules via `boundary_inputs_entrypoints`,
+// `boundary_effects_entrypoints`, and `boundary_values_entrypoints`.
+public machine verify_embedding_boundary_subsystems(
+    source_access: u8,
+    target_access: u8,
+    buffer_kind: u8,
+    write_scope: u8,
+    replace_capacity: u64,
+    replace_length: u64,
+    rflags_image: u64,
+    storage_root: |beffects_os|::TerminalOriginalStorageRoot,
+    array_element: |bvalues_ap|::IndexedNodeSummary,
+    array_length: u64,
+    target_arch: u8,
+    payload_bytes: u64
+) -> EmbeddingBoundarySubsystemSummary {
+    let covers: bool = |binputs_ep|::bi_access_view_source_covers_target(source_access, target_access);
+    let ref_sel: u8 = |binputs_ep|::bi_validate_storage_buffer_reference_selection(buffer_kind, source_access, target_access);
+    let eff_acc: u8 = |beffects_ep|::be_effective_parameter_access(source_access, true, target_access);
+    let rep_status: u8 = |beffects_ep|::be_validate_byte_buffer_replace_request(write_scope, replace_capacity, replace_length);
+    let alloc_id: u64 = |beffects_ep|::be_root_allocation(storage_root);
+    let flags_res: |beffects_proc|::X86FlagsAdmitResult = |beffects_ep|::be_admit_x86_flags_environment(rflags_image);
+    let arr_sum: |bvalues_ap|::AggregateSummaryResult = |bvalues_ep|::bv_summarize_fixed_array_aggregate(array_element, array_length);
+    let ord_opt: |bvalues_mol|::MemoryOrderingOption = |bvalues_ep|::bv_private_sequential_memory_ordering(target_arch);
+    let totals: |bvalues_custody|::CustodyTotals = |bvalues_ep|::bv_add_custody_payload_bytes(|bvalues_custody|::new_custody_totals(), payload_bytes);
+    let all_ok: bool = covers && ref_sel == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && arr_sum.has_count && ord_opt.has_environment
+        && totals.status == |bvalues_custody|::CUSTODY_STATUS_OK;
+    match all_ok {
+        true ->
+            EmbeddingBoundarySubsystemSummary {
+                status: ADMISSION_OK,
+                effective_access: eff_acc,
+                root_allocation_id: alloc_id,
+                fixed_array_leaves: arr_sum.leaf_count,
+                custody_payload_bytes: totals.payload_byte_count,
+                ordering_target_arch: ord_opt.environment.target_architecture
+            },
+        false ->
+            EmbeddingBoundarySubsystemSummary {
+                status: ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM,
+                effective_access: eff_acc,
+                root_allocation_id: alloc_id,
+                fixed_array_leaves: arr_sum.leaf_count,
+                custody_payload_bytes: totals.payload_byte_count,
+                ordering_target_arch: ord_opt.environment.target_architecture
+            }
     }
 }

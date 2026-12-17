@@ -1,0 +1,44 @@
+// Package facade wiring all 5 canonical `interpreter_embedding_boundary_values` modules:
+// - `adapters_and_observations`
+// - `aggregate_plans`
+// - `boundary_value_errors`
+// - `memory_ordering_and_layouts`
+// - `result_custody_and_entry_results`
+
+use adapters_and_observations.omg as aao;
+use aggregate_plans.omg as ap;
+use boundary_value_errors.omg as bve;
+use memory_ordering_and_layouts.omg as mol;
+use result_custody_and_entry_results.omg as rcer;
+
+public machine bv_validate_scalar_import_contract(
+    descriptor: |aao|::ImportAdapterDescriptor
+) -> u8 {
+    |aao|::validate_scalar_import_contract(descriptor)
+}
+
+public machine bv_summarize_fixed_array_aggregate(
+    element_summary: |ap|::IndexedNodeSummary,
+    array_length: u64
+) -> |ap|::AggregateSummaryResult {
+    |ap|::summarize_fixed_array_aggregate(element_summary, array_length)
+}
+
+public machine bv_interpret_error_malformed(
+    check_line: u32
+) -> |bve|::InterpretErrorRecord {
+    |bve|::interpret_error_malformed(check_line)
+}
+
+public machine bv_private_sequential_memory_ordering(
+    architecture: u8
+) -> |mol|::MemoryOrderingOption {
+    |mol|::private_sequential_memory_ordering(architecture)
+}
+
+public machine bv_add_custody_payload_bytes(
+    totals: |rcer|::CustodyTotals,
+    added_bytes: u64
+) -> |rcer|::CustodyTotals {
+    |rcer|::add_custody_payload_bytes(totals, added_bytes)
+}

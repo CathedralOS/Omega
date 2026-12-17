@@ -1,4 +1,5 @@
 use access_views_and_initialization.omg as avi;
+use boundary_inputs_entrypoints.omg as bie;
 use scalar_fields_and_borrowed_completion.omg as sfbc;
 use byte_views_and_structural_buffers.omg as bvsb;
 use reference_outputs_and_storage_buffers.omg as rosb;
@@ -2892,4 +2893,58 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
     require_true(|sfbc|::validate_zero_initialized_scalar_override(true, true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_OK);
     require_true(|sfbc|::validate_zero_initialized_scalar_override(false, true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
     require_true(|sfbc|::validate_zero_initialized_scalar_override(true, true, true, true, true, true, false) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+}
+
+public machine test_wired_all_boundary_inputs_entrypoints()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    require_true(|bie|::bi_access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_SHARED_BORROW));
+    require_true(!|bie|::bi_access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_SHARED_BORROW, |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW));
+
+    require_true(|bie|::bi_validate_byte_view_handback(true, true, true, |bas|::BYTE_ACCESS_SHARED_BORROW) == |bas|::BYTE_ARRAY_OK);
+    require_true(|bie|::bi_validate_byte_view_handback(false, true, true, |bas|::BYTE_ACCESS_SHARED_BORROW) != |bas|::BYTE_ARRAY_OK);
+
+    let capture_ok: |bvsb|::ByteViewCaptureSpec = |bvsb|::ByteViewCaptureSpec {
+        parameter_type_matches_referent: true,
+        declared_access: |bvsb|::BUFFER_ACCESS_SHARED_BORROW,
+        source_access: |bvsb|::BUFFER_ACCESS_SHARED_BORROW,
+        parameter_projected_qualifications_empty: true,
+        parameter_qualifications_empty: true,
+        referent_qualifications_empty: true,
+        referent_projected_qualifications_empty: true
+    };
+    require_true(|bie|::bi_validate_byte_view_capture_eligibility(capture_ok) == |bvsb|::BUFFER_STATUS_OK);
+
+    let no_discs: [|cmha|::CaseDiscriminatorCheck; 0] = [];
+    require_true(|bie|::bi_evaluate_case_projection_discriminators(@no_discs[..]) == |cmha|::CASE_PROJ_ACTIVE);
+
+    let win_ok: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {
+        is_whole_u8_array: true,
+        window_offset: 0u64,
+        window_length: 4u64,
+        stored_array_length: 8u64,
+        entry_bytes_length: 4u64,
+        access: |orig|::RESIDENCE_ACCESS_SHARED_BORROW,
+        owner_qualifications_covered: true
+    };
+    require_true(|bie|::bi_validate_byte_view_array_window_capture(win_ok) == |orig|::RESIDENCE_OK);
+
+    require_true(|bie|::bi_validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_STRUCTURAL,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_OK);
+    require_true(|bie|::bi_validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_BYTE_VIEW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_ERR_BYTE_VIEW_DISALLOWED);
+
+    require_true(|bie|::bi_validate_bind_scalar_field_argument(true, true, true, true, true, false) == |sfbc|::SCALAR_FIELD_OK);
+    require_true(|bie|::bi_validate_bind_scalar_field_argument(true, true, true, true, true, true) == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID);
+
+    let no_paths: [|sc|::ContentsPathSpan; 0] = [];
+    let no_segs: [|sc|::ContentsPathSegment; 0] = [];
+    require_true(|bie|::bi_verify_contents_paths_strictly_sorted(@no_paths[..], 0u64, @no_segs[..]));
 }

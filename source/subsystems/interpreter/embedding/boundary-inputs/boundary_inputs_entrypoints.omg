@@ -1,0 +1,81 @@
+// Package facade wiring all 8 canonical `interpreter_embedding_boundary_inputs` modules:
+// - `access_views_and_initialization`
+// - `byte_arrays_and_storage`
+// - `byte_views_and_structural_buffers`
+// - `case_membership_and_host_atoms`
+// - `original_residence`
+// - `reference_outputs_and_storage_buffers`
+// - `scalar_fields_and_borrowed_completion`
+// - `structural_contents`
+
+use access_views_and_initialization.omg as avi;
+use byte_arrays_and_storage.omg as bas;
+use byte_views_and_structural_buffers.omg as bvsb;
+use case_membership_and_host_atoms.omg as cmha;
+use original_residence.omg as orig;
+use reference_outputs_and_storage_buffers.omg as rosb;
+use scalar_fields_and_borrowed_completion.omg as sfbc;
+use structural_contents.omg as sc;
+
+public machine bi_access_view_source_covers_target(
+    source_access: u8,
+    target_access: u8
+) -> bool {
+    |avi|::access_view_source_covers_target(source_access, target_access)
+}
+
+public machine bi_validate_byte_view_handback(
+    projected_qualifications_empty: bool,
+    original_implies_required: bool,
+    required_implies_original: bool,
+    argument_access: u8
+) -> u8 {
+    |bas|::validate_byte_view_handback(projected_qualifications_empty, original_implies_required, required_implies_original, argument_access)
+}
+
+public machine bi_validate_byte_view_capture_eligibility(
+    spec: |bvsb|::ByteViewCaptureSpec
+) -> u8 {
+    |bvsb|::validate_byte_view_capture_eligibility(spec)
+}
+
+public machine bi_evaluate_case_projection_discriminators(
+    discriminators: @[|cmha|::CaseDiscriminatorCheck]
+) -> u8 {
+    |cmha|::evaluate_case_projection_discriminators(discriminators)
+}
+
+public machine bi_validate_byte_view_array_window_capture(
+    spec: |orig|::ByteViewArrayWindowSpec
+) -> u32 {
+    |orig|::validate_byte_view_array_window_capture(spec)
+}
+
+public machine bi_validate_storage_buffer_reference_selection(
+    buffer_kind: u8,
+    available_access: u8,
+    requested_access: u8
+) -> u8 {
+    |rosb|::validate_storage_buffer_reference_selection(buffer_kind, available_access, requested_access)
+}
+
+public machine bi_validate_bind_scalar_field_argument(
+    is_scalar_leaf: bool,
+    type_matches: bool,
+    belongs_to_type: bool,
+    stored_matches: bool,
+    fits_storage: bool,
+    has_conflicting_loan: bool
+) -> u8 {
+    |sfbc|::validate_bind_scalar_field_argument(is_scalar_leaf, type_matches, belongs_to_type, stored_matches, fits_storage, has_conflicting_loan)
+}
+
+public machine bi_verify_contents_paths_strictly_sorted(
+    paths: @[|sc|::ContentsPathSpan],
+    count: u64,
+    segs: @[|sc|::ContentsPathSegment]
+) -> bool
+    requires count <= paths.length
+{
+    |sc|::verify_contents_paths_strictly_sorted(paths, count, segs)
+}
