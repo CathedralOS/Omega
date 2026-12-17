@@ -111,7 +111,124 @@ impl<'syntax> BoundaryServices<'syntax> {
             resolved: self.resolved,
         };
         let (target, path) = names.resolve(operand.source_span.source_id, &operand.path)?;
-        self.named(target, path)
+        let mut resolved = self.named(target, path)?;
+        if let Some(graph) = &operand.application {
+            self.apply_arguments(&mut resolved, graph, operand.source_span.source_id)?;
+        }
+        Ok(resolved)
+    }
+
+    /// A callback argument denotes the selected member, independent of the
+    /// alias used to import its file or the occurrence of the Build call.
+    pub(in super::super) fn apply_arguments(
+        &self,
+        resolved: &mut ResolvedRequirement,
+        graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        author: SourceId,
+    ) -> Result<(), &'static str> {
+        let invalid = "invalid static native requirement application";
+        let root = graph.operands.try_get(graph.root).ok_or(invalid)?;
+        let application = graph
+            .applications
+            .try_get(root.application)
+            .ok_or(invalid)?;
+        let arguments = graph
+            .static_arguments
+            .span(application.arguments)
+            .ok_or(invalid)?;
+        let signature = self
+            .syntax
+            .items
+            .state_signature(resolved.requirement.signature);
+        if arguments.is_empty()
+            || arguments.len() != signature.type_parameters.len()
+            || !application.lifetimes.is_empty()
+            || application.member.is_valid()
+        {
+            return Err(invalid);
+        }
+        let names = crate::compile_product::ProductNames {
+            sources: self.files,
+            resolved: self.resolved,
+        };
+        let mut identities = Vec::with_capacity(arguments.len());
+        for &argument in arguments {
+            let operand = graph.operands.try_get(argument).ok_or(invalid)?;
+            if operand.application.is_valid() {
+                return Err(invalid);
+            }
+            let path = graph
+                .names
+                .span(operand.path)
+                .ok_or(invalid)?
+                .iter()
+                .map(|name| name.text.as_str())
+                .collect::<Vec<_>>()
+                .join("::");
+            let (target, path) = names.resolve(author, &path)?;
+            let declaration = self.callback_member(target, path)?;
+            let file = self.files.get(declaration.source_id).ok_or(invalid)?;
+            let filename = file.logical_filename().map_err(|_| invalid)?;
+            resolved.arguments.push(declaration);
+            let qualified = format!("{filename}::{path}");
+            identities.push(match file.package_identity {
+                Some(package) => application_identity::type_identity::package_declaration_identity(
+                    package, &qualified,
+                ),
+                None => qualified,
+            });
+        }
+        resolved.applied_identity = Some(format!(
+            "{}<{}>",
+            resolved.identity(),
+            identities.join(", ")
+        ));
+        Ok(())
+    }
+
+    fn callback_member(
+        &self,
+        target: Option<SourceId>,
+        path: &str,
+    ) -> Result<SourceSpan, &'static str> {
+        use syntax_trees::item::ConformanceMember;
+        let callback =
+            semantic_vocabulary::RequirementName::parse(path).ok_or("invalid callback path")?;
+        let mut found = None;
+        for &handle in self.syntax.root_item_handles() {
+            let Item::Conformance(implementation) = self.syntax.root_item(handle) else {
+                continue;
+            };
+            let Some(alias) = &implementation.alias else {
+                continue;
+            };
+            if alias.as_str(self.syntax) != callback.owner
+                || !self.selected_product_source(target, alias.source_span().source_id)
+            {
+                continue;
+            }
+            for member in self
+                .syntax
+                .items
+                .conformance_members(implementation.members)
+            {
+                if let ConformanceMember::Machine(machine) = member
+                    && machine.name.as_str(self.syntax) == callback.method
+                    && found.replace(machine.name.source_span()).is_some()
+                {
+                    return Err("ambiguous native callback");
+                }
+            }
+        }
+        found.ok_or("missing native callback")
+    }
+
+    fn selected_product_source(&self, target: Option<SourceId>, source: SourceId) -> bool {
+        target.is_none_or(|expected| expected == source)
+            && self.files.source_is_selected(source)
+            && self.files.get(source).is_some_and(|file| {
+                file.dependency_scope == source_provenance::DependencyScope::Product
+            })
     }
 
     fn resolve(
@@ -126,13 +243,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 continue;
             };
             let source = definition.name.source_span().source_id;
-            if !definition.is_boundary
-                || target.is_some_and(|expected| expected != source)
-                || !self.files.source_is_selected(source)
-                || !self.files.get(source).is_some_and(|file| {
-                    file.dependency_scope == source_provenance::DependencyScope::Product
-                })
-            {
+            if !definition.is_boundary || !self.selected_product_source(target, source) {
                 continue;
             }
             for &signature in syntax.items.state_signatures(definition.machines) {
@@ -181,6 +292,8 @@ impl<'syntax> BoundaryServices<'syntax> {
             .boundary_member(requirement.signature)
             .ok_or("missing boundary member symbol")?;
         Ok(ResolvedRequirement {
+            arguments: Vec::new(),
+            applied_identity: None,
             requirement,
             member,
             span,
@@ -191,6 +304,8 @@ impl<'syntax> BoundaryServices<'syntax> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRequirement {
+    arguments: Vec<SourceSpan>,
+    applied_identity: Option<String>,
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
     pub span: SourceSpan,
@@ -199,6 +314,9 @@ pub struct ResolvedRequirement {
 
 impl ResolvedRequirement {
     pub fn identity(&self) -> &str {
+        if let Some(identity) = &self.applied_identity {
+            return identity;
+        }
         self.service
             .identity(self.requirement)
             .expect("admitted boundary method")
@@ -252,6 +370,7 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
             .any(|existing: &SideTableNativeBindingSelection| {
                 existing.target == event.target
                     && existing.resolved.requirement == resolved.requirement
+                    && existing.resolved.arguments == resolved.arguments
             })
         {
             return Err(vec![
@@ -427,6 +546,129 @@ mod side_table_commitment_tests {
     use crate::source_inputs::SourceMap;
     use std::path::Path;
     use std::sync::Arc;
+
+    #[test]
+    fn native_bindings_distinguish_callbacks_but_reject_an_alias_of_the_same_callback() {
+        use crate::declaration_selection::product_operands::{
+            ProductOperandName, ProductStaticApplication, ProductStaticOperand,
+            ProductStaticOperandGraph,
+        };
+        use crate::declaration_selection::{ProductDeclarationOperand, ProductDeclarationRequest};
+        use semantic_vocabulary::source_selections::ProductTarget;
+        let mut files = SourceMap::default();
+        let mut add = |path: &str, text: &str| {
+            files
+                .add_checked_instance(
+                    Path::new("pkg").join(path),
+                    text,
+                    "pkg".into(),
+                    PackageKeyIdentity::from_digest([4; 32]),
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id
+        };
+        let author = add("build.omg", "machine build() {}");
+        let source = add(
+            "workers.omg",
+            "
+            public boundary trait Entry { machine run() reaches none; }
+            public Pool satisfies Entry { machine run() {} }
+            public Task satisfies Entry { machine run() {} }
+            public boundary trait Host { machine start<const Worker: Entry::run>() reaches none; }",
+        );
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![author, source], vec![])
+                .unwrap();
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        request.sources = Some(Arc::new(files.clone()));
+        request.top_level_bindings = ["workers", "also"]
+            .map(|alias| {
+                crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                    author, source, alias,
+                )
+            })
+            .to_vec();
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
+        assert!(indexed.is_ok());
+        let mut services = BoundaryServices::new(
+            &indexed.ast,
+            &indexed.dense_index,
+            &indexed.side_table,
+            &files,
+        );
+        let binding = |callback: &str, offset| {
+            let source_span = SourceSpan::new(author, source_text::Span::new(offset, offset + 1));
+            let mut graph = ProductStaticOperandGraph::default();
+            let name = |text: &str| ProductOperandName {
+                text: text.into(),
+                source_span,
+                ..Default::default()
+            };
+            let callback = graph.operands.insert(ProductStaticOperand {
+                path: graph.names.insert_many([name(callback), name("run")]),
+                ..Default::default()
+            });
+            let application = graph.applications.insert(ProductStaticApplication {
+                arguments: graph.static_arguments.insert_many([callback]),
+                ..Default::default()
+            });
+            graph.root = graph.operands.insert(ProductStaticOperand {
+                path: graph
+                    .names
+                    .insert_many([name("|workers|::Host"), name("start")]),
+                application,
+                ..Default::default()
+            });
+            ExecutedNativeBinding {
+                request: Arc::new(ProductDeclarationRequest {
+                    operation: BuildOperation::NativeBinding,
+                    source_span,
+                    operands: Box::new([ProductDeclarationOperand {
+                        path: "|workers|::Host::start".into(),
+                        source_span,
+                        application: Some(Arc::new(graph)),
+                    }]),
+                }),
+                target: ProductTarget::WindowsX86_64,
+                selecting_machine: source_span,
+                locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
+            }
+        };
+        let pool = binding("|workers|::Pool", 1);
+        let task = binding("|workers|::Task", 2);
+        let selected =
+            collect_native_bindings_from_side_tables(&mut services, None, &[pool.clone(), task])
+                .unwrap();
+        assert_ne!(
+            selected[0].resolved.identity(),
+            selected[1].resolved.identity()
+        );
+        let duplicate = binding("|also|::Pool", 3);
+        let mut other_target = duplicate.clone();
+        other_target.target = ProductTarget::WindowsArm64;
+        collect_native_bindings_from_side_tables(
+            &mut services,
+            None,
+            &[pool.clone(), other_target],
+        )
+        .unwrap();
+        assert!(
+            collect_native_bindings_from_side_tables(
+                &mut services,
+                None,
+                &[binding("|workers|::Absent", 4)]
+            )
+            .is_err()
+        );
+        let errors =
+            collect_native_bindings_from_side_tables(&mut services, None, &[pool, duplicate])
+                .unwrap_err();
+        assert!(errors[0].message.contains("selected more than once"));
+    }
 
     #[test]
     fn captured_binding_rejoins_only_the_aliased_package_and_exact_method() {

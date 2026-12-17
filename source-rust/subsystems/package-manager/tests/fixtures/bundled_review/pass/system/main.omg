@@ -1,0 +1,4 @@
+public machine answer(
+) -> u64 {
+    42u64
+}
