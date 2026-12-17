@@ -69,15 +69,36 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
 #[derive(Default)]
 struct Operations(BTreeSet<String>);
 
+fn cfg_requires_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("all") => list
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|predicates| predicates.iter().any(cfg_requires_test)),
+        syn::Meta::List(list) if list.path.is_ident("any") => list
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|predicates| {
+                !predicates.is_empty() && predicates.iter().all(cfg_requires_test)
+            }),
+        _ => false,
+    }
+}
+
+fn is_test_only_cfg_attr(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("cfg")
+        && attr
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|meta| cfg_requires_test(&meta))
+}
+
 impl<'ast> Visit<'ast> for Operations {
     // Host unit tests may prepare stage-specific fixtures, including in inline modules.
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if !item.attrs.iter().any(|attr| {
-            attr.path().is_ident("cfg")
-                && attr
-                    .parse_args::<syn::Ident>()
-                    .is_ok_and(|cfg| cfg == "test")
-        }) {
+        if !item.attrs.iter().any(is_test_only_cfg_attr) {
             visit::visit_item_mod(self, item);
         }
     }
@@ -234,12 +255,24 @@ mod tests {
             mod tests {
                 fn fixture() { judge_terminal_source(input); }
             }
+            #[cfg(all(test, feature = "legacy-typed-trees"))]
+            mod legacy_tests {
+                fn fixture() { let _ = TerminalSourceCompilation {}; }
+            }
+            #[cfg(any(test, feature = "legacy-typed-trees"))]
+            mod production_reachable_tests {
+                fn leaked() { prepare_lower_and_check(); }
+            }
         };
         let mut operations = Operations::default();
         operations.visit_file(&syntax);
         assert_eq!(
             operations.0.into_iter().collect::<Vec<_>>(),
-            ["ResolveAndTypeRequest", "SourcePreparationRequest"]
+            [
+                "ResolveAndTypeRequest",
+                "SourcePreparationRequest",
+                "prepare_lower_and_check",
+            ]
         );
     }
 }
