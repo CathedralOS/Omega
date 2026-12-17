@@ -2,23 +2,22 @@
 //! declarations, file import aliases, generic/lifetime parameters, members, and
 //! free machine overload groups directly over frozen [`SyntaxTrees`].
 
+use super::ResolveSink;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_MEASURE, NS_TYPE, NS_VALUE,
-    SideTableSymbolIndex, SideTableSymbolKind,
+    SideTableSymbolIndex, SideTableSymbolKind, with_str_path_segments,
 };
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{
     SourceScopedTopLevelBinding, SymbolLookup, SymbolTableBuilder, is_builtin_type_spelling,
 };
 use source_text::{SourceId, SourceSpan, Span};
-use symbol_resolved_trees::side_table::{
-    FileAliasEntry, ResolveRefusalKind, ResolvedSyntaxProgram, SymbolId,
-};
+use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    CapabilityMember, ConformanceMember, DataMember, Item, ItemHandle, Machine,
-    MathematicalDefinitionHandle, TypeParameterKind, UseItem,
+    CapabilityMember, ConformanceMember, DataMember, Item, ItemHandle, Machine, TypeParameterKind,
+    UseItem,
 };
 use syntax_trees::types::TypeReferenceNode;
 
@@ -39,7 +38,8 @@ const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
 ];
 
 pub(crate) fn index_file_aliases(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
@@ -51,9 +51,9 @@ pub(crate) fn index_file_aliases(
             all_source_ids.push(file.source_id);
         }
     }
-    all_source_ids.push(program.ast.source_id);
-    for &item_handle in program.ast.root_item_handles() {
-        let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
+    all_source_ids.push(ast.source_id);
+    for &item_handle in ast.root_item_handles() {
+        let source_id = item_source_id(ast, ast.root_item(item_handle));
         all_source_ids.push(source_id);
     }
     all_source_ids.sort_unstable_by_key(|source_id| source_id.0);
@@ -176,7 +176,7 @@ pub(crate) fn index_file_aliases(
         Vec::new()
     } else {
         register_explicit_top_level_file_aliases(
-            program,
+            sink,
             symbols,
             sources,
             top_level_bindings,
@@ -185,17 +185,16 @@ pub(crate) fn index_file_aliases(
     };
 
     // 2. Resolve authored `Item::Use` file imports against `SourceMap`.
-    let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
-    for item_handle in root_items {
-        let Item::Use(use_item) = program.ast.root_item(item_handle).clone() else {
+    for &item_handle in ast.root_item_handles() {
+        let Item::Use(use_item) = ast.root_item(item_handle) else {
             continue;
         };
         let importer_source = use_item.span.source_id;
-        let alias_text = use_item.alias.as_str(&program.ast);
+        let alias_text = use_item.alias.as_str(ast);
         let alias_name = symbols.names.intern(alias_text);
 
-        if let Some(existing) = program.side_table.file_alias(importer_source, alias_name) {
-            program.bind_item_symbol(item_handle, existing.target_scope);
+        if let Some(existing) = sink.side_table.file_alias(importer_source, alias_name) {
+            sink.bind_item_symbol(item_handle, existing.target_scope);
             continue;
         }
 
@@ -203,24 +202,23 @@ pub(crate) fn index_file_aliases(
         // are unavailable. Never retry that name against a lookalike file.
         if !unresolved_bindings.contains(&(importer_source, alias_name))
             && let Some(source_map) = sources
-            && let Some(target_source) =
-                resolve_use_target_source(&program.ast, &use_item, source_map)
+            && let Some(target_source) = resolve_use_target_source(ast, use_item, source_map)
         {
             let target_scope = symbols.ensure_source_module(target_source);
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
-            program.side_table.record_file_alias(FileAliasEntry {
+            sink.side_table.record_file_alias(FileAliasEntry {
                 importer_source,
                 alias_name,
                 target_scope,
                 same_instance,
             });
-            program.bind_item_symbol(item_handle, target_scope);
+            sink.bind_item_symbol(item_handle, target_scope);
         }
     }
 }
 
 fn register_explicit_top_level_file_aliases(
-    program: &mut ResolvedSyntaxProgram,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     sources: Option<&SourceMap>,
     top_level_bindings: &[SourceScopedTopLevelBinding],
@@ -289,7 +287,7 @@ fn register_explicit_top_level_file_aliases(
                 let same_instance = sources.is_some_and(|source_map| {
                     sources_share_instance(source_map, importer_source, target_source)
                 });
-                program.side_table.record_file_alias(FileAliasEntry {
+                sink.side_table.record_file_alias(FileAliasEntry {
                     importer_source,
                     alias_name,
                     target_scope,
@@ -376,7 +374,7 @@ fn register_explicit_top_level_file_aliases(
                         || sources.is_some_and(|source_map| {
                             sources_share_instance(source_map, importer_source, target_source)
                         });
-                    program.side_table.record_file_alias(FileAliasEntry {
+                    sink.side_table.record_file_alias(FileAliasEntry {
                         importer_source,
                         alias_name,
                         target_scope,
@@ -464,18 +462,19 @@ fn resolve_use_target_source(
 }
 
 pub(crate) fn index_all_declarations(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
 ) {
-    let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
     let mut deferred_nested_data: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
-    for item_handle in root_items {
-        let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
+    for &item_handle in ast.root_item_handles() {
+        let item = ast.root_item(item_handle);
+        let source_id = item_source_id(ast, item);
         let module_scope = symbols.ensure_source_module(source_id);
-        match program.ast.root_item(item_handle) {
-            Item::Data(data) if data.name.as_str(&program.ast).contains("::") => {
+        match item {
+            Item::Data(data) if data.name.as_str(ast).contains("::") => {
                 deferred_nested_data.push((module_scope, item_handle));
                 continue;
             }
@@ -484,40 +483,38 @@ pub(crate) fn index_all_declarations(
                 continue;
             }
             Item::Const(constant)
-                if !constant.scope.as_str(&program.ast).is_empty()
-                    || constant.name.as_str(&program.ast).contains("::") =>
+                if !constant.scope.as_str(ast).is_empty()
+                    || constant.name.as_str(ast).contains("::") =>
             {
                 deferred_qualified_consts.push((module_scope, item_handle));
                 continue;
             }
             _ => {}
         }
-        index_item(program, symbols, module_scope, item_handle, false);
+        index_item(ast, sink, symbols, module_scope, item_handle, false);
     }
 
     // Index nested data declarations (e.g. `Command::Operation`, `Command::Operation::Account`)
     // outer-before-inner so deeper nested types attach cleanly to their owning nested type.
-    deferred_nested_data.sort_by_key(|&(_, item_handle)| {
-        match program.ast.root_item(item_handle) {
-            Item::Data(data) => data.name.as_str(&program.ast).matches("::").count(),
-            _ => 0,
-        }
+    deferred_nested_data.sort_by_key(|&(_, item_handle)| match ast.root_item(item_handle) {
+        Item::Data(data) => data.name.as_str(ast).matches("::").count(),
+        _ => 0,
     });
     for (module_scope, item_handle) in deferred_nested_data {
-        index_nested_data_item(program, symbols, module_scope, item_handle);
+        index_nested_data_item(ast, sink, symbols, module_scope, item_handle);
     }
 
     // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
     // so they attach to their owning nominal type or toolchain namespace cleanly.
     for (module_scope, item_handle) in deferred_qualified_consts {
-        index_qualified_const_item(program, symbols, module_scope, item_handle);
+        index_qualified_const_item(ast, sink, symbols, module_scope, item_handle);
     }
 
     // Index data-owned / attached machines after all nominal `Data` and `TypeAlias`
     // items are registered so forward references to the owning data type resolve cleanly.
     for (module_scope, item_handle) in deferred_attached_machines {
-        if let Item::Machine(machine) = program.ast.root_item(item_handle).clone() {
-            index_attached_machine_item(program, symbols, module_scope, item_handle, machine);
+        if let Item::Machine(machine) = ast.root_item(item_handle) {
+            index_attached_machine_item(ast, sink, symbols, module_scope, item_handle, machine);
         }
     }
 
@@ -551,18 +548,16 @@ pub(crate) fn index_all_declarations(
         }
     }
 
-    let math_defs: Vec<MathematicalDefinitionHandle> =
-        program.ast.root_mathematical_definition_handles().to_vec();
-    for math_handle in math_defs {
-        let definition = program.ast.root_mathematical_definition(math_handle);
+    for &math_handle in ast.root_mathematical_definition_handles() {
+        let definition = ast.root_mathematical_definition(math_handle);
         let source_id = definition.name.source_span().source_id;
         let module_scope = symbols.ensure_source_module(source_id);
-        let name_id = symbols.intern_identifier(&program.ast, &definition.name);
+        let name_id = symbols.intern_identifier(ast, &definition.name);
         if let Some(existing) =
             symbols.find_direct_child_in_namespace(module_scope, name_id, NS_MATHEMATICAL)
         {
             SideTableSymbolIndex::record_refusal(
-                &mut program.side_table,
+                sink.side_table,
                 ResolveRefusalKind::DuplicateDeclaration,
                 definition.name.source_span(),
                 Some(existing),
@@ -579,7 +574,8 @@ pub(crate) fn index_all_declarations(
             None,
         );
         index_type_parameters(
-            program,
+            ast,
+            sink,
             symbols,
             math_symbol,
             source_id,
@@ -590,37 +586,38 @@ pub(crate) fn index_all_declarations(
 }
 
 fn index_item(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     parent_scope: SymbolId,
     item_handle: ItemHandle,
     is_nested: bool,
 ) {
-    match program.ast.root_item(item_handle) {
+    match ast.root_item(item_handle) {
         Item::Machine(machine) => {
             index_machine_item(
-                program,
+                ast,
+                sink,
                 symbols,
                 parent_scope,
                 item_handle,
-                machine.clone(),
+                machine,
                 is_nested,
             );
         }
         Item::Data(data) => {
-            let data = data.clone();
             let source_id = data.name.source_span().source_id;
             if !symbols.is_toolchain_source(source_id)
-                && refuse_builtin_type_conflict(program, &data.name)
+                && refuse_builtin_type_conflict(ast, sink, &data.name)
             {
                 return;
             }
-            let name_id = symbols.intern_identifier(&program.ast, &data.name);
+            let name_id = symbols.intern_identifier(ast, &data.name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     data.name.source_span(),
                     Some(existing),
@@ -636,29 +633,29 @@ fn index_item(
                 data.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, data_symbol);
+            sink.bind_item_symbol(item_handle, data_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 data_symbol,
                 source_id,
                 &data.lifetime_parameters,
                 data.type_parameters,
             );
-            index_data_members(program, symbols, data_symbol, source_id, data.members);
+            index_data_members(ast, sink, symbols, data_symbol, source_id, data.members);
         }
         Item::Trait(trait_def) => {
-            let trait_def = trait_def.clone();
             let source_id = trait_def.name.source_span().source_id;
-            if refuse_builtin_type_conflict(program, &trait_def.name) {
+            if refuse_builtin_type_conflict(ast, sink, &trait_def.name) {
                 return;
             }
-            let name_id = symbols.intern_identifier(&program.ast, &trait_def.name);
+            let name_id = symbols.intern_identifier(ast, &trait_def.name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     trait_def.name.source_span(),
                     Some(existing),
@@ -674,18 +671,19 @@ fn index_item(
                 trait_def.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, trait_symbol);
+            sink.bind_item_symbol(item_handle, trait_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 trait_symbol,
                 source_id,
                 &trait_def.lifetime_parameters,
                 trait_def.type_parameters,
             );
-            for &signature_handle in program.ast.items.state_signatures(trait_def.machines) {
-                let signature = program.ast.items.state_signature(signature_handle);
-                let member_name_id = symbols.intern_identifier(&program.ast, &signature.name);
+            for &signature_handle in ast.items.state_signatures(trait_def.machines) {
+                let signature = ast.items.state_signature(signature_handle);
+                let member_name_id = symbols.intern_identifier(ast, &signature.name);
                 let member_symbol = symbols.insert_symbol(
                     SideTableSymbolKind::State,
                     Some(trait_symbol),
@@ -694,9 +692,9 @@ fn index_item(
                     true,
                     None,
                 );
-                for &param_handle in program.ast.items.state_parameters(signature.parameters) {
-                    let param = program.ast.items.state_parameter(param_handle);
-                    let param_name_id = symbols.intern_identifier(&program.ast, &param.name);
+                for &param_handle in ast.items.state_parameters(signature.parameters) {
+                    let param = ast.items.state_parameter(param_handle);
+                    let param_name_id = symbols.intern_identifier(ast, &param.name);
                     symbols.insert_symbol(
                         SideTableSymbolKind::Parameter,
                         Some(member_symbol),
@@ -707,15 +705,15 @@ fn index_item(
                     );
                 }
             }
-            for field in program.ast.items.trait_fields(trait_def.fields) {
-                let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
+            for field in ast.items.trait_fields(trait_def.fields) {
+                let field_name_id = symbols.intern_identifier(ast, &field.name);
                 if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
                     trait_symbol,
                     field_name_id,
                     SideTableSymbolKind::Field,
                 ) {
                     SideTableSymbolIndex::record_refusal(
-                        &mut program.side_table,
+                        sink.side_table,
                         ResolveRefusalKind::DuplicateMember,
                         field.name.source_span(),
                         Some(existing),
@@ -734,17 +732,16 @@ fn index_item(
             }
         }
         Item::TypeAlias(alias) => {
-            let alias = alias.clone();
             let source_id = alias.name.source_span().source_id;
-            if refuse_builtin_type_conflict(program, &alias.name) {
+            if refuse_builtin_type_conflict(ast, sink, &alias.name) {
                 return;
             }
-            let name_id = symbols.intern_identifier(&program.ast, &alias.name);
+            let name_id = symbols.intern_identifier(ast, &alias.name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     alias.name.source_span(),
                     Some(existing),
@@ -760,9 +757,10 @@ fn index_item(
                 alias.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, alias_symbol);
+            sink.bind_item_symbol(item_handle, alias_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 alias_symbol,
                 source_id,
@@ -772,14 +770,14 @@ fn index_item(
         }
         Item::Const(constant) => {
             let source_id = constant.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(&program.ast, &constant.name);
+            let name_id = symbols.intern_identifier(ast, &constant.name);
             let is_public = constant.is_public;
             let span = constant.name.source_span();
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_VALUE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     span,
                     Some(existing),
@@ -795,12 +793,11 @@ fn index_item(
                 is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, const_symbol);
+            sink.bind_item_symbol(item_handle, const_symbol);
         }
         Item::Domain(domain) => {
-            let domain = domain.clone();
             let source_id = domain.name.source_span().source_id;
-            let raw_domain_name = domain.name.as_str(&program.ast);
+            let raw_domain_name = domain.name.as_str(ast);
             let leaf_domain_name = raw_domain_name
                 .rsplit("::")
                 .next()
@@ -814,7 +811,7 @@ fn index_item(
                     symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     domain.name.source_span(),
                     Some(existing),
@@ -830,9 +827,10 @@ fn index_item(
                 domain.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, domain_symbol);
+            sink.bind_item_symbol(item_handle, domain_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 domain_symbol,
                 source_id,
@@ -841,14 +839,13 @@ fn index_item(
             );
         }
         Item::Capability(capability) => {
-            let capability = capability.clone();
             let source_id = capability.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(&program.ast, &capability.name);
+            let name_id = symbols.intern_identifier(ast, &capability.name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_TYPE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     capability.name.source_span(),
                     Some(existing),
@@ -864,11 +861,11 @@ fn index_item(
                 true,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, capability_symbol);
-            for member in program.ast.items.capability_members(capability.members) {
+            sink.bind_item_symbol(item_handle, capability_symbol);
+            for member in ast.items.capability_members(capability.members) {
                 match member {
                     CapabilityMember::Field(field) => {
-                        let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
+                        let field_name_id = symbols.intern_identifier(ast, &field.name);
                         symbols.insert_symbol(
                             SideTableSymbolKind::Field,
                             Some(capability_symbol),
@@ -879,8 +876,7 @@ fn index_item(
                         );
                     }
                     CapabilityMember::State(state) => {
-                        let state_name_id =
-                            symbols.intern_identifier(&program.ast, &state.signature.name);
+                        let state_name_id = symbols.intern_identifier(ast, &state.signature.name);
                         symbols.insert_symbol(
                             SideTableSymbolKind::State,
                             Some(capability_symbol),
@@ -894,12 +890,11 @@ fn index_item(
             }
         }
         Item::Conformance(conformance) => {
-            let conformance = conformance.clone();
             let source_id = conformance.trait_name.source_span().source_id;
             let name_id = conformance
                 .alias
                 .as_ref()
-                .map_or(0, |alias| symbols.intern_identifier(&program.ast, alias));
+                .map_or(0, |alias| symbols.intern_identifier(ast, alias));
             if name_id != 0
                 && let Some(existing) =
                     symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_CONFORMANCE)
@@ -909,7 +904,7 @@ fn index_item(
                     Identifier::source_span,
                 );
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     span,
                     Some(existing),
@@ -925,26 +920,22 @@ fn index_item(
                 conformance.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, conformance_symbol);
+            sink.bind_item_symbol(item_handle, conformance_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 conformance_symbol,
                 source_id,
                 &conformance.lifetime_parameters,
                 conformance.type_parameters,
             );
-            let members: Vec<ConformanceMember> = program
-                .ast
-                .items
-                .conformance_members(conformance.members)
-                .to_vec();
-            for member in members {
+            for member in ast.items.conformance_members(conformance.members) {
                 match member {
                     ConformanceMember::Machine(machine)
                     | ConformanceMember::TraitDefault { machine, .. }
                     | ConformanceMember::Synthesized(machine) => {
-                        let member_name_id = symbols.intern_identifier(&program.ast, &machine.name);
+                        let member_name_id = symbols.intern_identifier(ast, &machine.name);
                         let member_sym = symbols.insert_symbol(
                             SideTableSymbolKind::Machine,
                             Some(conformance_symbol),
@@ -954,17 +945,17 @@ fn index_item(
                             None,
                         );
                         index_type_parameters(
-                            program,
+                            ast,
+                            sink,
                             symbols,
                             member_sym,
                             source_id,
                             &machine.lifetime_parameters,
                             machine.type_parameters,
                         );
-                        for &state_handle in program.ast.items.state_handles(machine.states) {
-                            let state = program.ast.items.state(state_handle);
-                            let state_name_id =
-                                symbols.intern_identifier(&program.ast, &state.name);
+                        for &state_handle in ast.items.state_handles(machine.states) {
+                            let state = ast.items.state(state_handle);
+                            let state_name_id = symbols.intern_identifier(ast, &state.name);
                             if symbols
                                 .find_direct_child_by_name_and_kind(
                                     member_sym,
@@ -984,7 +975,7 @@ fn index_item(
                             }
                         }
                         for nested_handle in machine.nested_machines.handles() {
-                            index_item(program, symbols, member_sym, nested_handle, true);
+                            index_item(ast, sink, symbols, member_sym, nested_handle, true);
                         }
                     }
                     ConformanceMember::Selection { .. } => {}
@@ -992,8 +983,7 @@ fn index_item(
             }
         }
         Item::Measure(measure) => {
-            let measure = measure.clone();
-            let name_parts = program.ast.items.identifier_path_members(measure.name);
+            let name_parts = ast.items.identifier_path_members(measure.name);
             let Some(leaf_name) = name_parts.last() else {
                 return;
             };
@@ -1003,7 +993,7 @@ fn index_item(
                 && (!measure.parameter.is_valid() || !measure.return_type.is_valid())
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::InvalidComputedMeasure,
                     leaf_name.source_span(),
                     None,
@@ -1013,7 +1003,7 @@ fn index_item(
             }
             let full_name = name_parts
                 .iter()
-                .map(|part| part.as_str(&program.ast))
+                .map(|part| part.as_str(ast))
                 .collect::<Vec<_>>()
                 .join("::");
             let name_id = symbols.names.intern(&full_name);
@@ -1021,7 +1011,7 @@ fn index_item(
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_MEASURE)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     leaf_name.source_span(),
                     Some(existing),
@@ -1037,17 +1027,16 @@ fn index_item(
                 true,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, measure_symbol);
+            sink.bind_item_symbol(item_handle, measure_symbol);
         }
         Item::Proposition(proposition) => {
-            let proposition = proposition.clone();
             let source_id = proposition.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(&program.ast, &proposition.name);
+            let name_id = symbols.intern_identifier(ast, &proposition.name);
             if let Some(existing) =
                 symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_MATHEMATICAL)
             {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DuplicateDeclaration,
                     proposition.name.source_span(),
                     Some(existing),
@@ -1063,9 +1052,10 @@ fn index_item(
                 proposition.is_public,
                 Some(item_handle),
             );
-            program.bind_item_symbol(item_handle, prop_symbol);
+            sink.bind_item_symbol(item_handle, prop_symbol);
             index_type_parameters(
-                program,
+                ast,
+                sink,
                 symbols,
                 prop_symbol,
                 source_id,
@@ -1078,26 +1068,26 @@ fn index_item(
 }
 
 fn index_nested_data_item(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     module_scope: SymbolId,
     item_handle: ItemHandle,
 ) {
-    let Item::Data(data) = program.ast.root_item(item_handle).clone() else {
+    let Item::Data(data) = ast.root_item(item_handle) else {
         return;
     };
     let source_id = data.name.source_span().source_id;
-    let raw_name = data.name.as_str(&program.ast).to_owned();
+    let raw_name = data.name.as_str(ast);
     let Some((owner_prefix, leaf_name)) = raw_name.rsplit_once("::") else {
-        index_item(program, symbols, module_scope, item_handle, false);
+        index_item(ast, sink, symbols, module_scope, item_handle, false);
         return;
     };
-    let owner_segments: Vec<&str> = owner_prefix.split("::").collect();
-    let owner_scope = match symbols.resolve_qualified_path(
-        &program.side_table,
+    let owner_scope = match symbols.resolve_path_str(
+        sink.side_table,
         module_scope,
         source_id,
-        &owner_segments,
+        owner_prefix,
         NS_TYPE,
     ) {
         super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
@@ -1106,7 +1096,7 @@ fn index_nested_data_item(
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_TYPE) {
         SideTableSymbolIndex::record_refusal(
-            &mut program.side_table,
+            sink.side_table,
             ResolveRefusalKind::DuplicateDeclaration,
             data.name.source_span(),
             Some(existing),
@@ -1120,7 +1110,7 @@ fn index_nested_data_item(
         SideTableSymbolKind::Variant,
     ) {
         SideTableSymbolIndex::record_refusal(
-            &mut program.side_table,
+            sink.side_table,
             ResolveRefusalKind::DuplicateMember,
             data.name.source_span(),
             Some(existing),
@@ -1136,74 +1126,77 @@ fn index_nested_data_item(
         data.is_public,
         Some(item_handle),
     );
-    program.bind_item_symbol(item_handle, data_symbol);
+    sink.bind_item_symbol(item_handle, data_symbol);
     index_type_parameters(
-        program,
+        ast,
+        sink,
         symbols,
         data_symbol,
         source_id,
         &data.lifetime_parameters,
         data.type_parameters,
     );
-    index_data_members(program, symbols, data_symbol, source_id, data.members);
+    index_data_members(ast, sink, symbols, data_symbol, source_id, data.members);
 }
 
 fn index_qualified_const_item(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     module_scope: SymbolId,
     item_handle: ItemHandle,
 ) {
-    let Item::Const(constant) = program.ast.root_item(item_handle) else {
+    let Item::Const(constant) = ast.root_item(item_handle) else {
         return;
     };
     let source_id = constant.name.source_span().source_id;
     let is_public = constant.is_public;
     let span = constant.name.source_span();
-    let scope_text = constant.scope.as_str(&program.ast).to_owned();
-    let raw_name = constant.name.as_str(&program.ast).to_owned();
+    let scope_text = constant.scope.as_str(ast);
+    let raw_name = constant.name.as_str(ast);
     let (owner_prefix, leaf_name) = if !scope_text.is_empty() {
-        (scope_text.as_str(), raw_name.as_str())
+        (scope_text, raw_name)
     } else if let Some(split) = raw_name.rsplit_once("::") {
         split
     } else {
-        index_item(program, symbols, module_scope, item_handle, false);
+        index_item(ast, sink, symbols, module_scope, item_handle, false);
         return;
     };
-    let owner_segments: Vec<&str> = owner_prefix.split("::").collect();
-    let owner_scope = match symbols.resolve_qualified_path(
-        &program.side_table,
-        module_scope,
-        source_id,
-        &owner_segments,
-        NS_TYPE | NS_VALUE,
-    ) {
-        super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
-        _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
-            let ns_name = symbols.names.intern(owner_segments[0]);
-            symbols
-                .find_direct_child_by_name_and_kind(
-                    module_scope,
-                    ns_name,
-                    SideTableSymbolKind::Namespace,
-                )
-                .unwrap_or_else(|| {
-                    symbols.insert_symbol(
-                        SideTableSymbolKind::Namespace,
-                        Some(module_scope),
+    let owner_scope = with_str_path_segments(owner_prefix, |owner_segments| {
+        match symbols.resolve_qualified_path(
+            sink.side_table,
+            module_scope,
+            source_id,
+            owner_segments,
+            NS_TYPE | NS_VALUE,
+        ) {
+            super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
+            _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
+                let ns_name = symbols.names.intern(owner_segments[0]);
+                symbols
+                    .find_direct_child_by_name_and_kind(
+                        module_scope,
                         ns_name,
-                        source_id,
-                        true,
-                        None,
+                        SideTableSymbolKind::Namespace,
                     )
-                })
+                    .unwrap_or_else(|| {
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::Namespace,
+                            Some(module_scope),
+                            ns_name,
+                            source_id,
+                            true,
+                            None,
+                        )
+                    })
+            }
+            _ => module_scope,
         }
-        _ => module_scope,
-    };
+    });
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_VALUE) {
         SideTableSymbolIndex::record_refusal(
-            &mut program.side_table,
+            sink.side_table,
             ResolveRefusalKind::DuplicateDeclaration,
             span,
             Some(existing),
@@ -1219,111 +1212,131 @@ fn index_qualified_const_item(
         is_public,
         Some(item_handle),
     );
-    program.bind_item_symbol(item_handle, const_symbol);
+    sink.bind_item_symbol(item_handle, const_symbol);
 }
 
 fn index_attached_machine_item(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     module_scope: SymbolId,
     item_handle: ItemHandle,
-    machine: Machine,
+    machine: &Machine,
 ) {
     let Some(attached_ident) = machine.attached_data.as_ref() else {
-        index_machine_item(program, symbols, module_scope, item_handle, machine, false);
+        index_machine_item(
+            ast,
+            sink,
+            symbols,
+            module_scope,
+            item_handle,
+            machine,
+            false,
+        );
         return;
     };
-    let owner_name = attached_ident.as_str(&program.ast).to_owned();
-    let owner_segments: Vec<&str> = owner_name.split("::").collect();
+    let owner_name = attached_ident.as_str(ast);
     let source_id = machine.name.source_span().source_id;
-    let owner_symbol = match symbols.resolve_qualified_path(
-        &program.side_table,
-        module_scope,
-        source_id,
-        &owner_segments,
-        NS_TYPE | NS_DOMAIN,
-    ) {
-        super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
-            if symbols
-                .record(symbol)
-                .is_some_and(|record| record.kind == SideTableSymbolKind::Data) =>
-        {
-            // Under `no-data-code-attachment` (`wiki/spec/language/machines.md`), a data
-            // declaration cannot own a machine. Sealed toolchain bodyless compiler
-            // primitives and `::provider_defaults` policy declarations are the only
-            // retained exceptions.
-            let toolchain_bodyless = machine.bodyless && symbols.is_toolchain_source(source_id);
-            let provider_defaults = machine
-                .name
-                .as_str(&program.ast)
-                .ends_with("::provider_defaults");
-            if !toolchain_bodyless && !provider_defaults {
+    let owner_symbol = with_str_path_segments(owner_name, |owner_segments| {
+        match symbols.resolve_qualified_path(
+            sink.side_table,
+            module_scope,
+            source_id,
+            owner_segments,
+            NS_TYPE | NS_DOMAIN,
+        ) {
+            super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
+                if symbols
+                    .record(symbol)
+                    .is_some_and(|record| record.kind == SideTableSymbolKind::Data) =>
+            {
+                // Under `no-data-code-attachment` (`wiki/spec/language/machines.md`), a data
+                // declaration cannot own a machine. Sealed toolchain bodyless compiler
+                // primitives and `::provider_defaults` policy declarations are the only
+                // retained exceptions.
+                let toolchain_bodyless = machine.bodyless && symbols.is_toolchain_source(source_id);
+                let provider_defaults = machine.name.as_str(ast).ends_with("::provider_defaults");
+                if !toolchain_bodyless && !provider_defaults {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::DataOwnedMachine,
+                        machine.name.source_span(),
+                        Some(symbol),
+                        None,
+                    );
+                    return None;
+                }
+                Some(symbol)
+            }
+            super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
+                if symbols.record(symbol).is_some_and(|record| {
+                    matches!(
+                        record.kind,
+                        SideTableSymbolKind::Namespace | SideTableSymbolKind::Domain
+                    )
+                }) =>
+            {
+                Some(symbol)
+            }
+            _ if owner_segments.len() == 1 => {
+                // Static machine namespaces (e.g. `Flags::identity`, `Float::...`) group
+                // static machines without a nominal `data` declaration.
+                let ns_name = symbols.names.intern(owner_segments[0]);
+                Some(
+                    symbols
+                        .find_direct_child_by_name_and_kind(
+                            module_scope,
+                            ns_name,
+                            SideTableSymbolKind::Namespace,
+                        )
+                        .unwrap_or_else(|| {
+                            symbols.insert_symbol(
+                                SideTableSymbolKind::Namespace,
+                                Some(module_scope),
+                                ns_name,
+                                source_id,
+                                true,
+                                None,
+                            )
+                        }),
+                )
+            }
+            _ => {
                 SideTableSymbolIndex::record_refusal(
-                    &mut program.side_table,
+                    sink.side_table,
                     ResolveRefusalKind::DataOwnedMachine,
-                    machine.name.source_span(),
-                    Some(symbol),
+                    attached_ident.source_span(),
+                    None,
                     None,
                 );
-                return;
+                None
             }
-            symbol
         }
-        super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
-            if symbols.record(symbol).is_some_and(|record| {
-                matches!(
-                    record.kind,
-                    SideTableSymbolKind::Namespace | SideTableSymbolKind::Domain
-                )
-            }) =>
-        {
-            symbol
-        }
-        _ if owner_segments.len() == 1 => {
-            // Static machine namespaces (e.g. `Flags::identity`, `Float::...`) group
-            // static machines without a nominal `data` declaration.
-            let ns_name = symbols.names.intern(owner_segments[0]);
-            symbols
-                .find_direct_child_by_name_and_kind(
-                    module_scope,
-                    ns_name,
-                    SideTableSymbolKind::Namespace,
-                )
-                .unwrap_or_else(|| {
-                    symbols.insert_symbol(
-                        SideTableSymbolKind::Namespace,
-                        Some(module_scope),
-                        ns_name,
-                        source_id,
-                        true,
-                        None,
-                    )
-                })
-        }
-        _ => {
-            SideTableSymbolIndex::record_refusal(
-                &mut program.side_table,
-                ResolveRefusalKind::DataOwnedMachine,
-                attached_ident.source_span(),
-                None,
-                None,
-            );
-            return;
-        }
-    };
-    index_machine_item(program, symbols, owner_symbol, item_handle, machine, false);
+    });
+    if let Some(owner_symbol) = owner_symbol {
+        index_machine_item(
+            ast,
+            sink,
+            symbols,
+            owner_symbol,
+            item_handle,
+            machine,
+            false,
+        );
+    }
 }
 
 fn index_machine_item(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     parent_scope: SymbolId,
     item_handle: ItemHandle,
-    machine: Machine,
+    machine: &Machine,
     is_nested: bool,
 ) {
     let source_id = machine.name.source_span().source_id;
-    let raw_machine_name = machine.name.as_str(&program.ast);
+    let raw_machine_name = machine.name.as_str(ast);
     let effective_name = if machine.attached_data.is_some() {
         raw_machine_name
             .rsplit("::")
@@ -1340,7 +1353,7 @@ fn index_machine_item(
     };
 
     let (parameter_count, first_parameter_slot, _has_constrained_return) =
-        entry_state_overload_metadata(&program.ast, &machine);
+        entry_state_overload_metadata(ast, machine);
     let is_toolchain_namespace_machine =
         machine.attached_data.is_some() && symbols.is_toolchain_source(source_id);
     let is_free_machine =
@@ -1358,7 +1371,7 @@ fn index_machine_item(
         && !is_overload_peer
     {
         SideTableSymbolIndex::record_refusal(
-            &mut program.side_table,
+            sink.side_table,
             ResolveRefusalKind::DuplicateDeclaration,
             machine.name.source_span(),
             Some(existing),
@@ -1384,7 +1397,7 @@ fn index_machine_item(
         && is_overload_peer
     {
         symbols.record_overload_pair(
-            &mut program.side_table,
+            sink.side_table,
             prior_symbol,
             machine_symbol,
             parameter_count,
@@ -1392,9 +1405,10 @@ fn index_machine_item(
         );
     }
 
-    program.bind_item_symbol(item_handle, machine_symbol);
+    sink.bind_item_symbol(item_handle, machine_symbol);
     index_type_parameters(
-        program,
+        ast,
+        sink,
         symbols,
         machine_symbol,
         source_id,
@@ -1406,13 +1420,13 @@ fn index_machine_item(
     // `machine entry(...)` is not falsely refused against the outer machine's
     // implicit entry state, and transitions to `entry(...)` bind to the nested machine.
     for nested_handle in machine.nested_machines.handles() {
-        index_item(program, symbols, machine_symbol, nested_handle, true);
+        index_item(ast, sink, symbols, machine_symbol, nested_handle, true);
     }
 
     // Index states under the machine so transitions can resolve sibling states.
-    for &state_handle in program.ast.items.state_handles(machine.states) {
-        let state = program.ast.items.state(state_handle);
-        let state_name_id = symbols.intern_identifier(&program.ast, &state.name);
+    for &state_handle in ast.items.state_handles(machine.states) {
+        let state = ast.items.state(state_handle);
+        let state_name_id = symbols.intern_identifier(ast, &state.name);
         if symbols
             .find_direct_child_by_name_and_kind(
                 machine_symbol,
@@ -1454,7 +1468,8 @@ fn entry_state_overload_metadata(syntax: &SyntaxTrees, machine: &Machine) -> (u3
 }
 
 fn index_type_parameters(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     owner: SymbolId,
     source_id: SourceId,
@@ -1462,14 +1477,14 @@ fn index_type_parameters(
     type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
 ) {
     for lifetime in lifetime_parameters {
-        let name_id = symbols.intern_identifier(&program.ast, lifetime);
+        let name_id = symbols.intern_identifier(ast, lifetime);
         if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
             owner,
             name_id,
             SideTableSymbolKind::LifetimeParam,
         ) {
             SideTableSymbolIndex::record_refusal(
-                &mut program.side_table,
+                sink.side_table,
                 ResolveRefusalKind::DuplicateParameter,
                 lifetime.source_span(),
                 Some(existing),
@@ -1487,22 +1502,20 @@ fn index_type_parameters(
         );
     }
 
-    let parameters: Vec<syntax_trees::item::TypeParameter> =
-        program.ast.items.type_parameters(type_parameters).to_vec();
-    for parameter in parameters {
+    for parameter in ast.items.type_parameters(type_parameters) {
         if matches!(
             parameter.kind,
             TypeParameterKind::Type | TypeParameterKind::SomeType
-        ) && refuse_builtin_type_conflict(program, &parameter.name)
+        ) && refuse_builtin_type_conflict(ast, sink, &parameter.name)
         {
             continue;
         }
-        let name_id = symbols.intern_identifier(&program.ast, &parameter.name);
+        let name_id = symbols.intern_identifier(ast, &parameter.name);
         if let Some(existing) =
             symbols.find_direct_child_in_namespace(owner, name_id, NS_TYPE | NS_VALUE)
         {
             SideTableSymbolIndex::record_refusal(
-                &mut program.side_table,
+                sink.side_table,
                 ResolveRefusalKind::DuplicateParameter,
                 parameter.name.source_span(),
                 Some(existing),
@@ -1520,24 +1533,24 @@ fn index_type_parameters(
 }
 
 fn index_data_members(
-    program: &mut ResolvedSyntaxProgram,
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
     data_symbol: SymbolId,
     source_id: SourceId,
     members: arena::HandleSpan<DataMember>,
 ) {
-    let members: Vec<DataMember> = program.ast.items.data_members(members).to_vec();
-    for member in members {
+    for member in ast.items.data_members(members) {
         match member {
             DataMember::Field(field) => {
-                let name_id = symbols.intern_identifier(&program.ast, &field.name);
+                let name_id = symbols.intern_identifier(ast, &field.name);
                 if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
                     data_symbol,
                     name_id,
                     SideTableSymbolKind::Field,
                 ) {
                     SideTableSymbolIndex::record_refusal(
-                        &mut program.side_table,
+                        sink.side_table,
                         ResolveRefusalKind::DuplicateMember,
                         field.name.source_span(),
                         Some(existing),
@@ -1555,14 +1568,14 @@ fn index_data_members(
                 );
             }
             DataMember::Variant(variant) => {
-                let name_id = symbols.intern_identifier(&program.ast, &variant.name);
+                let name_id = symbols.intern_identifier(ast, &variant.name);
                 if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
                     data_symbol,
                     name_id,
                     SideTableSymbolKind::Variant,
                 ) {
                     SideTableSymbolIndex::record_refusal(
-                        &mut program.side_table,
+                        sink.side_table,
                         ResolveRefusalKind::DuplicateMember,
                         variant.name.source_span(),
                         Some(existing),
@@ -1578,16 +1591,15 @@ fn index_data_members(
                     true,
                     None,
                 );
-                for payload_field in program.ast.items.data_payload_fields(variant.payload) {
-                    let field_name_id =
-                        symbols.intern_identifier(&program.ast, &payload_field.name);
+                for payload_field in ast.items.data_payload_fields(variant.payload) {
+                    let field_name_id = symbols.intern_identifier(ast, &payload_field.name);
                     if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
                         variant_symbol,
                         field_name_id,
                         SideTableSymbolKind::Field,
                     ) {
                         SideTableSymbolIndex::record_refusal(
-                            &mut program.side_table,
+                            sink.side_table,
                             ResolveRefusalKind::DuplicateMember,
                             payload_field.name.source_span(),
                             Some(existing),
@@ -1610,11 +1622,15 @@ fn index_data_members(
     }
 }
 
-fn refuse_builtin_type_conflict(program: &mut ResolvedSyntaxProgram, name: &Identifier) -> bool {
-    let spelling = name.as_str(&program.ast);
+fn refuse_builtin_type_conflict(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    name: &Identifier,
+) -> bool {
+    let spelling = name.as_str(ast);
     if is_builtin_type_spelling(spelling) {
         SideTableSymbolIndex::record_refusal(
-            &mut program.side_table,
+            sink.side_table,
             ResolveRefusalKind::BindingNameConflict,
             name.source_span(),
             None,
