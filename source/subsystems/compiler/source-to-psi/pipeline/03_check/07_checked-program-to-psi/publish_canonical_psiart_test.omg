@@ -15,6 +15,7 @@ use production/machine_results.omg as results;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use production/boundary_calls.omg as boundaries;
 use production/call_arguments.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as handles;
@@ -151,6 +152,75 @@ machine build_constant_add_program(
         ..
     };
     program.machine_count = 1u32;
+}
+
+machine require_semantic_round_trip(
+    bufs: @mutable CanonicalPsiartTestBufs,
+    result: |canonical_stage07|::CanonicalPsiPublishResult
+)
+    crashes? Trap
+{
+    require_ok(result.ok && result.written > 0 && result.written <= bufs.out_bytes.length);
+    let bytes: @[u8] = @bufs.out_bytes[..result.written];
+    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed_module|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let size: u64 = decoded.slices.semantic_len;
+    require_ok(decoded.status == |artifact|::ENV_OK && start <= bytes.length && size <= bytes.length - start);
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bytes[start..start + size],
+        @mutable bufs.workspace.scratch.identity_slots[..],
+        @mutable bufs.workspace.reopen.tables
+    );
+    require_ok(module.status == 0 && module.next == size);
+}
+
+public machine test_layout_queries_require_checked_fixed_layouts(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::integer_evidence
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    program.insts[0].op = |lowered_ir|::OP_SIZE_OF;
+    program.insts[0].arg_a = |typed_table|::TYPE_F64;
+    program.insts[0].imm_u64 = 0;
+    program.insts[1].op = |lowered_ir|::OP_ALIGN_OF;
+    program.insts[1].arg_a = |typed_table|::TYPE_UNIT;
+    program.insts[1].imm_u64 = 0;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.ranges[0] = |checked_verdict|::unsigned_interval(8, 8);
+    verdict.ranges[1] = |checked_verdict|::unsigned_interval(1, 1);
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, published);
+    require_ok(published.written <= bufs.out_bytes.length);
+    require_ok(|canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[..published.written],
+        |closed_module|::default_load_limits(),
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    ).ok);
+    require_ok(bufs.decoded_ops[0].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[0].constant == 8);
+    require_ok(bufs.decoded_ops[1].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[1].constant == 1);
+    program.insts[1].op = |lowered_ir|::OP_SIZE_OF;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[1].op = |lowered_ir|::OP_ALIGN_OF;
+    program.insts[0].arg_a = |typed_table|::TYPE_NONE;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[0].arg_a = |typed_table|::TYPE_F64;
+    verdict.ranges[0] = |checked_verdict|::unsigned_interval(0, 18446744073709551615u64);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 // The numeric conversion helpers store a shared recast in a local, then

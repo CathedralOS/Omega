@@ -787,6 +787,35 @@ machine emit_exact_cast(
     }
 }
 
+// A type handle is not an SSA operand. Only fold target-independent layouts
+// when the checked instruction has the matching singleton interval.
+machine layout_constant(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    query: |lowered_ir|::LoweredInst,
+    range: |checked_verdict|::Interval
+) -> |lowered_ir|::LoweredInst {
+    let ty: u32 = query.arg_a;
+    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+    let bytes: u64 = match {
+        ty == |typed_table|::TYPE_UNIT && query.op == |lowered_ir|::OP_SIZE_OF -> 0,
+        ty == |typed_table|::TYPE_UNIT || ty == |typed_table|::TYPE_BOOL -> 1,
+        (ty != |typed_table|::TYPE_BOOL && |storage|::fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE) || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 ->
+            (scalar.width as u64) / 8,
+        _ -> 0
+    };
+    transition {
+        query.type_id != |typed_table|::TYPE_U64 || query.arg_b != 0 || query.imm_u64 != 0 || query.selection != 0 -> |lowered_ir|::LoweredInst { .. },
+        (bytes == 0 && ty != |typed_table|::TYPE_UNIT) || !range.known || range.minimum != bytes as i128 || range.maximum != range.minimum ->
+            |lowered_ir|::LoweredInst { .. },
+        _ -> |lowered_ir|::LoweredInst {
+                op: |lowered_ir|::OP_CONST_UINT,
+                type_id: query.type_id,
+                imm_u64: bytes,
+                ..
+            }
+    }
+}
+
 machine map_scalar_op_kind(
     opcode: u8,
     immediate: u64,
@@ -3377,7 +3406,11 @@ machine translate_program(
                 },
             true -> {
                 let inst_slot: u64 = inst_base + offset;
-                let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
+                let original: |lowered_ir|::LoweredInst = program.insts[inst_slot];
+                let instruction: |lowered_ir|::LoweredInst = match original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF {
+                    true -> layout_constant(typed, original, verdict.ranges[inst_slot]),
+                    false -> original
+                };
                 let opcode: u8 = instruction.op;
                 let safety: u8 = |evidence|::safety_operation(instruction);
                 let trapping: u8 = match instruction.imm_u64 == 3 {
