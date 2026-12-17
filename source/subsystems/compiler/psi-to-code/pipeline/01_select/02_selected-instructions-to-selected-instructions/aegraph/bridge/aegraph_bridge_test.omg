@@ -6733,9 +6733,6 @@ machine test_byte_matrix_and_report(
     mutable case1_insts: [|bmr|::MatrixInstruction; 16];
     let case1_summary: |bmr|::MatrixEmitSummary = |bmr|::emit_matrix_region(case1, @mutable case1_insts[..]);
     match case1_summary.instruction_count >= 1u64 && case1_summary.instruction_count <= 16u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let last_slot: u64 = case1_summary.instruction_count - 1u64;
             require_true(case1_insts[last_slot].kind == |bmr|::MATRIX_INST_COPY_I64);
@@ -6751,6 +6748,9 @@ machine test_byte_matrix_and_report(
             case1_insts[last_slot].src0 = 0u32;
             case1_insts[last_slot].destination_reg = case1_insts[0u64].destination_reg;
             require_true(|bmr|::verify_matrix_region(1u64, case1, @case1_insts[..], case1_summary.instruction_count, case1_summary, @mutable bufs.matrix_ws) == |bmr|::MATRIX_STATUS_MULTIPLE_DEF);
+        },
+        false -> {
+            crash Trap;
         }
     };
 
