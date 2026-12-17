@@ -1,0 +1,147 @@
+// Focused unit test for Alpha placement architecture parity in `aegraph/bridge/placement.omg`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/placement.rs`.
+
+use {compiler_foundation}/optimization-selections/selections.omg;
+use placement.omg as pl;
+
+public data PlacementAlphaBufs {
+    ws: |pl|::PlacementWorkspace;
+}
+
+public data PlacementAlphaFn = machine(bufs: @mutable PlacementAlphaBufs) crashes? Trap;
+
+public machine with_placement_alpha_bufs<const Test: PlacementAlphaFn>()
+    crashes? Trap
+{
+    mutable bufs: PlacementAlphaBufs;
+    Test(@mutable bufs);
+}
+
+public trait PlacementAlphaTests {
+    machine run(
+        bufs: @mutable PlacementAlphaBufs
+    )
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_placement_alpha_cost_and_scheduling(
+    bufs: @mutable PlacementAlphaBufs
+)
+    satisfies PlacementAlphaTests::run
+    crashes? Trap
+{
+    // 1. Alpha plan_cost minimizes saves (bytes == copies), matching Rust Architecture::Alpha.
+    mutable sample_plan: |pl|::PlacementPlan;
+    sample_plan.pending = |pl|::SlotMask128 { lo: 0u64, hi: 0u64 };
+    sample_plan.deferred = |pl|::SlotMask128 { lo: 1u64, hi: 0u64 };
+    sample_plan.literals = |pl|::SlotMask128 { lo: 2u64, hi: 0u64 };
+    let alpha_cost: |pl|::PlanCost = |pl|::plan_cost(sample_plan, |pl|::PLACEMENT_ARCH_ALPHA, |pl|::SlotMask128 { lo: 1u64, hi: 0u64 });
+    require_true(alpha_cost.bytes == 1u32 && alpha_cost.copies == 1u32 && alpha_cost.literals == 1u32);
+
+    // 2. Mutual overwrite cycle scheduling under PLACEMENT_ARCH_ALPHA matches X86_64/AArch64 behavior.
+    let nodes: [|pl|::PlacementNode; 3] = [
+        |pl|::PlacementNode {
+            is_external: true,
+            is_vector: false,
+            external_vreg: 0u32,
+            has_price: false,
+            byte_price: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |pl|::PlacementNode {
+            is_external: true,
+            is_vector: false,
+            external_vreg: 1u32,
+            has_price: false,
+            byte_price: 0u32,
+            child_count: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |pl|::PlacementNode {
+            is_external: false,
+            is_vector: false,
+            external_vreg: 0u32,
+            has_price: false,
+            byte_price: 0u32,
+            child_count: 2u8,
+            child0: 0u32,
+            child1: 1u32,
+            child2: 0u32
+        }
+    ];
+    let classes: [|pl|::PlacementClassSpan; 3] = [
+        |pl|::PlacementClassSpan {
+            nodes_start: 0u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 0u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 1u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 1u32
+        },
+        |pl|::PlacementClassSpan {
+            nodes_start: 2u32,
+            nodes_len: 1u32,
+            has_best_node: true,
+            best_node: 2u32
+        }
+    ];
+    let order: [u32; 3] = [0u32, 1u32, 2u32];
+    let outputs: [|pl|::PlacementOutput; 3] = [
+        |pl|::PlacementOutput { destination_vreg: 2u32, position: 0u64 },
+        |pl|::PlacementOutput { destination_vreg: 3u32, position: 1u64 },
+        |pl|::PlacementOutput { destination_vreg: 4u32, position: 2u64 }
+    ];
+    let inputs: [|pl|::PlacementInputRecord; 2] = [
+        |pl|::PlacementInputRecord {
+            class_index: 0u32,
+            source_vreg: 0u32,
+            last_use: 1u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |pl|::PlacementInputRecord {
+            class_index: 1u32,
+            source_vreg: 1u32,
+            last_use: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let res: |pl|::PlacementResult = |pl|::schedule_placement(
+        |selections|::opt_selections_empty(),
+        3u64,
+        @classes[..],
+        @nodes[..],
+        @order[..],
+        @outputs[..],
+        @order[..],
+        |pl|::PLACEMENT_ARCH_ALPHA,
+        @inputs[..],
+        @mutable bufs.ws
+    );
+    require_true(res.ok && res.order_len == 3u64);
+    require_true(bufs.ws.result_order[0u64] == 1u32 && bufs.ws.result_order[1u64] == 0u32 && bufs.ws.result_order[2u64] == 2u32);
+    require_true(!bufs.ws.deferred[0u64] && bufs.ws.deferred[1u64] && !bufs.ws.deferred[2u64]);
+}

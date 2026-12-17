@@ -5,8 +5,10 @@ use super::{AeGraph, Architecture, DpExtraction, EClassId, ENode, VirtualRegiste
 // Bound both predecessor storage and the depth of recursive placement.
 // The alternative search shares its state budget across both passes.
 const SLOTS: usize = u128::BITS as usize;
+const NO_SLOT: u8 = u8::MAX;
+const NO_POS: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Action {
     dependencies: u128,
     // Rooted external operands may be consumed before their first copy.
@@ -14,9 +16,43 @@ struct Action {
     // Unrooted inputs stay live until their last scheduled consumer.
     raw_inputs: u128,
     threatened: u128,
-    destination: Option<usize>,
-    input_last_use: Option<usize>,
+    destination: u32,
+    input_last_use: u32,
     literal: Option<u64>,
+}
+
+impl Default for Action {
+    fn default() -> Self {
+        Self {
+            dependencies: 0,
+            rooted_inputs: 0,
+            raw_inputs: 0,
+            threatened: 0,
+            destination: NO_POS,
+            input_last_use: NO_POS,
+            literal: None,
+        }
+    }
+}
+
+impl Action {
+    #[inline]
+    const fn destination(self) -> Option<u32> {
+        if self.destination == NO_POS {
+            None
+        } else {
+            Some(self.destination)
+        }
+    }
+
+    #[inline]
+    const fn input_last_use(self) -> Option<u32> {
+        if self.input_last_use == NO_POS {
+            None
+        } else {
+            Some(self.input_last_use)
+        }
+    }
 }
 
 pub(super) struct Placement {
@@ -113,7 +149,7 @@ impl Search<'_> {
         };
         let mut earliest = None;
         for writer in indices(ready) {
-            let Some(position) = self.actions[writer].destination else {
+            let Some(position) = self.actions[writer].destination() else {
                 continue;
             };
             if earliest.is_some_and(|(prior, _)| prior < position) {
@@ -121,7 +157,7 @@ impl Search<'_> {
             }
             if let Some(partner) = indices(ready & !(1 << writer))
                 .filter(|&other| blocks(writer, other) && blocks(other, writer))
-                .max_by_key(|&other| self.actions[other].destination)
+                .max_by_key(|&other| self.actions[other].destination())
             {
                 earliest = Some((position, partner));
             }
@@ -212,7 +248,7 @@ impl Search<'_> {
 fn live_actions(actions: &[Action]) -> u128 {
     let mut live = 0u128;
     for (index, action) in actions.iter().enumerate() {
-        if action.destination.is_some() {
+        if action.destination != NO_POS {
             live |= 1 << index;
         }
     }
@@ -244,15 +280,16 @@ pub(super) fn schedule_with_policy(
     if order.len() > SLOTS || outputs.len() != roots.len() {
         return None;
     }
-    let mut slots = vec![None; graph.class_count()];
+    let mut slots = vec![NO_SLOT; graph.class_count()];
     let mut actions = vec![Action::default(); order.len()];
     let mut inputs = vec![None; graph.class_count()];
     let mut vectors = 0;
     for (index, &class) in order.iter().enumerate() {
         let slot = &mut slots[graph.find_const(class).0 as usize];
-        if slot.replace(index).is_some() {
+        if *slot != NO_SLOT {
             return None;
         }
+        *slot = index as u8;
         let node = graph.node(dp.class_cost(graph, class)?.best_node);
         if matches!(node.reg_class(), super::RegFileClass::Vec128) {
             vectors |= 1 << index;
@@ -280,18 +317,26 @@ pub(super) fn schedule_with_policy(
                     }
                 }
             }
-            actions[index].input_last_use = Some(last_use);
+            let last_use_u32 = u32::try_from(last_use).ok().filter(|&v| v != NO_POS)?;
+            actions[index].input_last_use = last_use_u32;
             inputs[graph.find_const(class).0 as usize] = Some(home);
         }
     }
-    let slot_of = |class| slots[graph.find_const(class).0 as usize];
+    let slot_of = |class| {
+        let s = slots[graph.find_const(class).0 as usize];
+        (s != NO_SLOT).then_some(usize::from(s))
+    };
     for (&root, &(_, position)) in roots.iter().zip(outputs) {
-        actions[slot_of(root)?].destination.get_or_insert(position);
+        let pos_u32 = u32::try_from(position).ok().filter(|&v| v != NO_POS)?;
+        let dst = &mut actions[slot_of(root)?].destination;
+        if *dst == NO_POS {
+            *dst = pos_u32;
+        }
     }
 
     // Original nodes, alternatives and their newly priced producers
     // obey the same dependencies and read-before-write constraints.
-    let operands = |action: Action, node: ENode, actions: &[Action], slots: &[Option<usize>]| {
+    let operands = |action: Action, node: ENode, actions: &[Action], slots: &[u8]| {
         let mut updated = Action {
             dependencies: 0,
             rooted_inputs: 0,
@@ -300,10 +345,14 @@ pub(super) fn schedule_with_policy(
         };
         let (children, count) = node.children();
         for &child in &children[..count] {
-            let dependency = slots[graph.find_const(child).0 as usize]?;
-            if actions[dependency].input_last_use.is_none() {
+            let raw_slot = slots[graph.find_const(child).0 as usize];
+            if raw_slot == NO_SLOT {
+                return None;
+            }
+            let dependency = usize::from(raw_slot);
+            if actions[dependency].input_last_use == NO_POS {
                 updated.dependencies |= 1 << dependency;
-            } else if actions[dependency].destination.is_some() {
+            } else if actions[dependency].destination != NO_POS {
                 updated.rooted_inputs |= 1 << dependency;
             } else {
                 updated.raw_inputs |= 1 << dependency;
@@ -316,7 +365,7 @@ pub(super) fn schedule_with_policy(
     let mut rematerializable = 0;
     for (index, &class) in order.iter().enumerate() {
         let action = actions[index];
-        if action.input_last_use.is_some() && action.destination.is_none() {
+        if action.input_last_use != NO_POS && action.destination == NO_POS {
             result.push(class);
             continue;
         }
@@ -330,10 +379,13 @@ pub(super) fn schedule_with_policy(
             &actions,
             &slots,
         )?;
-        if let Some(destination) = action.destination {
+        if let Some(destination) = action.destination() {
             let mut threatened = 0;
             for (reader, other) in actions.iter().enumerate() {
-                if other.input_last_use.is_some_and(|last| last <= destination) {
+                if other
+                    .input_last_use()
+                    .is_some_and(|last| last <= destination)
+                {
                     threatened |= 1 << reader;
                 }
             }
@@ -385,7 +437,7 @@ pub(super) fn schedule_with_policy(
             if !revisit && best.deferred == 0 && best.literals == 0 {
                 break;
             }
-            if pending & (1 << index) == 0 || actions[index].input_last_use.is_some() {
+            if pending & (1 << index) == 0 || actions[index].input_last_use != NO_POS {
                 continue;
             }
             let class = graph.find_const(order[index]);
@@ -412,11 +464,11 @@ pub(super) fn schedule_with_policy(
                 let initial_len = order.len();
                 if children
                     .iter()
-                    .any(|&child| slots[graph.find_const(child).0 as usize].is_none())
+                    .any(|&child| slots[graph.find_const(child).0 as usize] == NO_SLOT)
                 {
                     for producer in dp.schedule_roots(graph, children) {
                         let slot = graph.find_const(producer).0 as usize;
-                        if slots[slot].is_some() {
+                        if slots[slot] != NO_SLOT {
                             continue;
                         }
                         let Some(cost) = dp.class_cost(graph, producer) else {
@@ -433,24 +485,23 @@ pub(super) fn schedule_with_policy(
                         else {
                             break;
                         };
-                        slots[slot] = Some(order.len());
+                        slots[slot] = order.len() as u8;
                         order.to_mut().push(producer);
                         actions.push(action);
                     }
                 }
                 // A rejected alternative must leave all unused slots available
                 // for later candidates, even if only some producers fit.
-                let discard_producers =
-                    |order: &mut std::borrow::Cow<'_, [EClassId]>,
-                     actions: &mut Vec<Action>,
-                     slots: &mut [Option<usize>]| {
-                        if actions.len() > initial_len {
-                            for producer in order.to_mut().drain(initial_len..) {
-                                slots[graph.find_const(producer).0 as usize] = None;
-                            }
-                            actions.truncate(initial_len);
+                let discard_producers = |order: &mut std::borrow::Cow<'_, [EClassId]>,
+                                         actions: &mut Vec<Action>,
+                                         slots: &mut [u8]| {
+                    if actions.len() > initial_len {
+                        for producer in order.to_mut().drain(initial_len..) {
+                            slots[graph.find_const(producer).0 as usize] = NO_SLOT;
                         }
-                    };
+                        actions.truncate(initial_len);
+                    }
+                };
                 let operation = actions[index];
                 let Some(candidate) = operands(operation, node, &actions, &slots) else {
                     discard_producers(&mut order, &mut actions, &mut slots);
