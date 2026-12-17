@@ -44,7 +44,7 @@ machine assert_true(
     }
 }
 
-machine test_carrier_geometry_and_layout_ids(
+public machine test_carrier_geometry_and_layout_ids(
     bufs: @mutable LayoutTestBufs
 )
     satisfies TargetLayoutTests::run
@@ -111,7 +111,7 @@ machine test_carrier_geometry_and_layout_ids(
     assert_true(r_u13.error == |bv|::BV_ERR_INVALID_SCALAR && r_fn.error == |bv|::BV_ERR_INVALID_SCALAR);
 }
 
-machine test_records_hfa_arrays_and_opaque_remapping(
+public machine test_records_hfa_arrays_and_opaque_remapping(
     bufs: @mutable LayoutTestBufs
 )
     satisfies TargetLayoutTests::run

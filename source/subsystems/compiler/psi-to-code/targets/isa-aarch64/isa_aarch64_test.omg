@@ -92,7 +92,7 @@ machine check_address_round_trip(
     assert_true(dec.some && dec.value == offset);
 }
 
-machine test_offsets_fpcr_and_hosted_sequences(
+public machine test_offsets_fpcr_and_hosted_sequences(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -132,7 +132,7 @@ machine test_offsets_fpcr_and_hosted_sequences(
     assert_true(bufs.buf_a[48u64] == 104u8 && bufs.buf_a[53u64] == 10u8 && bufs.buf_a[54u64] == 0u8 && bufs.buf_a[55u64] == 0u8);
 }
 
-machine test_frame_protocol_and_memory_encoders(
+public machine test_frame_protocol_and_memory_encoders(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -318,7 +318,7 @@ machine test_frame_protocol_and_memory_encoders(
     assert_true(ic4.error == |fp|::ISA_FRAME_OK && ic4.len == 16u64);
 }
 
-machine test_selected_form_encoding_branches_plan_memory_and_calls(
+public machine test_selected_form_encoding_branches_plan_memory_and_calls(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -535,7 +535,7 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
     assert_true(!|sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups[0u64..1u64]).ok);
 }
 
-machine test_scalar_and_materialization_forms(
+public machine test_scalar_and_materialization_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -684,7 +684,7 @@ machine test_scalar_and_materialization_forms(
     assert_true(!|sfs|::encode_load_store_64_pair(true, 29u8, 1u8, 2u8, 512u32, @mutable bufs.buf_a[..]).ok);
 }
 
-machine test_saturating_forms(
+public machine test_saturating_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -774,7 +774,7 @@ machine check_saturating_forms(
     }
 }
 
-machine test_trapping_forms(
+public machine test_trapping_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -811,7 +811,7 @@ machine test_trapping_forms(
     assert_true(ts64.ok && ts64.next_len == 32u64);
 }
 
-machine test_atomic_and_sysreg_forms(
+public machine test_atomic_and_sysreg_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -867,7 +867,7 @@ machine test_atomic_and_sysreg_forms(
     assert_true(sr.ok && sr.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3577270405u32); // 0xd538_d085
 }
 
-machine test_scalar_float_forms(
+public machine test_scalar_float_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -907,7 +907,7 @@ machine test_scalar_float_forms(
     assert_true(fp_can.ok && fp_can.next_len == 72u64);
 }
 
-machine test_call_and_hosted_forms(
+public machine test_call_and_hosted_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -928,7 +928,7 @@ machine test_call_and_hosted_forms(
     assert_true(hw_mac_big.ok && hw_mac_big.next_len == 44u64 && word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::BRK_0);
 }
 
-machine test_byte_sequence_loops(
+public machine test_byte_sequence_loops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1015,7 +1015,7 @@ machine test_byte_sequence_loops(
     assert_true(cw_sb.ok && cw_sb.word == |blf|::word_sbfm(true, 5u8, 5u8, 0u8, 7u8));
 }
 
-machine test_ieee_float_arithmetic(
+public machine test_ieee_float_arithmetic(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1140,7 +1140,7 @@ machine test_ieee_float_arithmetic(
     assert_true(fcv.ok && fcv.next_len == 12u64);
 }
 
-machine test_ieee_float_trunc_and_from_int(
+public machine test_ieee_float_trunc_and_from_int(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1261,7 +1261,7 @@ machine test_ieee_float_trunc_and_from_int(
     assert_true(fi_i64.ok && fi_i64.next_len == 8u64);
 }
 
-machine test_jumps_calls_and_memory_forms(
+public machine test_jumps_calls_and_memory_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1330,7 +1330,7 @@ machine test_jumps_calls_and_memory_forms(
     assert_true(ao.ok && ao.next_len == 4u64);
 }
 
-machine test_packed_neon_forms(
+public machine test_packed_neon_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1426,7 +1426,7 @@ machine test_packed_neon_forms(
     assert_true(mb.ok && mb.next_len == 16u64);
 }
 
-machine test_packed_neon_register_ops(
+public machine test_packed_neon_register_ops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1541,7 +1541,7 @@ machine test_packed_neon_register_ops(
     assert_true(st4_fast.ok && st4_fast.next_len == 4u64);
 }
 
-machine test_operations_memory_validation_and_effects(
+public machine test_operations_memory_validation_and_effects(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1723,7 +1723,7 @@ machine test_operations_memory_validation_and_effects(
     assert_true(!|opm|::encode_selected_pointer_memory_with_footprint(true, 8u8, 24u32, 16i64, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
 }
 
-machine test_packed_neon_memory_ops(
+public machine test_packed_neon_memory_ops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -1943,7 +1943,7 @@ machine check_el1_feature_all_destinations(
     }
 }
 
-machine test_el1_cpu_features_encoding(
+public machine test_el1_cpu_features_encoding(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
@@ -2005,7 +2005,7 @@ machine check_hosted_probe_case(
     assert_true(check_bytes_prefix_null_terminated(@output[..], 320u64, macho_key, 0u64));
 }
 
-machine test_hosted_cpu_probe_and_callback_field_encoding(
+public machine test_hosted_cpu_probe_and_callback_field_encoding(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
