@@ -6,6 +6,7 @@ use declarations/mathematical_predicates.omg as predicates;
 use {typed_trees_static_operand_binding}/static_operand_binding.omg as binding;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -581,7 +582,7 @@ machine value_argument(
         _ ->
             match tables.expressions.nodes[id - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } ->
-                    match !value.negative && !value.is_large && !value.has_landing {
+                    match unsigned_extent(value) {
                         true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
                         false -> |tside|::TYPE_UNIT
                     },
@@ -631,6 +632,62 @@ machine close_provider_alias(
     }
 }
 
+// Resolution closes literal widths to a builtin. An open width retains the
+// binder symbol, even though the value read from that binder has type u64.
+machine open_integer(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    family: u32,
+    arguments: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let symbol: u32 = match arguments.count == 1 && first > 0 && first <= tables.type_references.argument_count && first <= tables.type_references.arguments.length {
+        true -> {
+            let argument: |rel|::PageHandle = tables.type_references.arguments[first - 1];
+            let index: u64 = argument.arena_index as u64;
+            match argument.generation == tables.text.sources[0].generation && index > 0 && index <= resolved.type_syms.length {
+                true -> resolved.type_syms[index - 1],
+                false -> 0
+            }
+        },
+        false -> 0
+    };
+    transition symbol != 0 && (symbol as u64) <= resolved.value_parameter.length && resolved.value_parameter[(symbol - 1) as u64] && lookup_symbol_kind(
+            resolved,
+            symbol
+        ) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64 {
+        false -> {
+            let actual: u32 = get_sym_type(typed, symbol);
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, |tside|::TYPE_U64, actual);
+            |tside|::TYPE_NONE
+        },
+        true -> {
+            let argument: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, symbol, 0, 0);
+            let start: u32 = typed.pool.args_count;
+            append_type_argument(argument, typed);
+            finish_instance(family, start, 1, typed)
+        }
+    }
+}
+
+public machine integer_family(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let index: u64 = symbol as u64;
+    transition index > 0 && index <= resolved.symbol_name.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_BUILTIN_TYPE {
+        false -> 255,
+        true -> {
+            let name: u32 = resolved.symbol_name[index - 1];
+            match {
+                |rside|::name_equals(@resolved.names, name, "u") -> |carrier|::SIGN_UNSIGNED,
+                |rside|::name_equals(@resolved.names, name, "i") -> |carrier|::SIGN_SIGNED,
+                _ -> 255
+            }
+        }
+    }
+}
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     symbol: u32,
@@ -712,7 +769,7 @@ machine lower_static_type(
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
                         |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
-                            match !value.negative && !value.is_large && !value.has_landing {
+                            match unsigned_extent(value) {
                                 true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
                                 false -> |tside|::TYPE_NONE
                             },
@@ -1187,6 +1244,8 @@ public machine lower_type_or_application(
                                                             arguments.count as u64
                                                         );
                                                         match {
+                                                            integer_family(resolved, base_sym) != 255 ->
+                                                                open_integer(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_BUILTIN_TYPE -> {
                                                                 let builtin_ty: u32 = get_sym_type(typed, base_sym);
                                                                 match builtin_ty != |tside|::TYPE_NONE {
@@ -1211,6 +1270,12 @@ public machine lower_type_or_application(
                                                                 );
                                                                 |tside|::TYPE_NONE
                                                             },
+                                                            base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count == 0 && stored_index(typed, base_sym) in |tside|::IndexValue::Literal ->
+                                                                match stored_index(typed, base_sym) {
+                                                                    |tside|::IndexValue::Literal { value } ->
+                                                                        apply_array_alias(tables, base_sym, arguments, value, typed),
+                                                                    _ -> |tside|::TYPE_NONE
+                                                                },
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
                                                                 close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
                                                             base_kind == |rside|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && |tside|::type_kind(@typed.pool, get_sym_type(typed, base_sym)) == |tside|::TY_KIND_MACHINE ->
@@ -1342,6 +1407,140 @@ public machine bind_callable(
     }
 }
 
+// For a one-index array alias, retain the closed addend at the alias
+// symbol while the declaring page is resident. Its expression handle
+// remains on the array type. Caller-local names never participate.
+machine stored_index(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> |tside|::IndexValue {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition symbol != 0 && slot < typed.index_values.length {
+        true -> typed.index_values[slot],
+        false -> |tside|::IndexValue::Unknown
+    }
+}
+
+machine array_alias_offset(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    alias: u32,
+    array: u32,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> |tside|::IndexValue {
+    let unknown: |tside|::IndexValue = |tside|::IndexValue::Unknown;
+    let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, array);
+    let reference: u64 = match length {
+        |tside|::FixedArrayLength::Expression { type_reference,.. } -> type_reference.arena_index as u64,
+        _ -> 0
+    };
+    transition {
+        reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length -> unknown,
+        _ -> {
+            let node: |types|::TypeReferenceNode = tables.type_references.nodes[reference - 1];
+            let index: u64 = match node {
+                |types|::TypeReferenceNode::ConstExpression { expression } -> expression.arena_index as u64,
+                _ -> 0
+            };
+            transition {
+                index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> unknown,
+                _ -> {
+                    let operation: |exprs|::ExpressionNode = tables.expressions.nodes[index - 1];
+                    match operation {
+                        |exprs|::ExpressionNode::Binary { expression } -> {
+                            let left: u64 = expression.left.arena_index as u64;
+                            let right: u64 = expression.right.arena_index as u64;
+                            transition {
+                                !(expression.operator in |exprs|::BinaryOperator::Add) || expression.policy != |numeric|::ARITH_EXACT -> unknown,
+                                parameter(tables, resolved, alias, left, typed) -> addend(tables, resolved, expression.right, typed),
+                                parameter(tables, resolved, alias, right, typed) -> addend(tables, resolved, expression.left, typed),
+                                _ -> unknown
+                            }
+                        },
+                        _ -> unknown
+                    }
+                }
+            }
+        }
+    }
+
+    machine parameter(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        alias: u32,
+        index: u64,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> bool {
+        transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length
+                && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+            false -> false,
+            true -> {
+                let binder: u32 = resolved.expr_syms[index - 1];
+                let id: u64 = binder as u64;
+                id > 0 && id -| 1 < resolved.symbol_parent.length && resolved.symbol_parent[id -| 1] == alias && lookup_symbol_kind(resolved, binder) == |rside|::KIND_GENERIC_PARAM
+                    && get_sym_type(typed, binder) == |tside|::TYPE_U64
+            }
+        }
+    }
+
+    machine addend(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> |tside|::IndexValue {
+        let index: u64 = handle.arena_index as u64;
+        transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+            false -> closed_extent(@tables.expressions, handle),
+            true -> {
+                let symbol: u32 = resolved.expr_syms[index - 1];
+                let id: u64 = symbol as u64;
+                match id > 0 && id <= typed.index_values.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_CONSTANT {
+                    true -> stored_index(typed, symbol),
+                    false -> |tside|::IndexValue::Unknown
+                }
+            }
+        }
+    }
+}
+
+machine apply_array_alias(
+    tables: @|trees|::SyntaxTreeTables,
+    alias: u32,
+    arguments: |rel|::PageHandleSpan,
+    offset: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let array: u32 = get_sym_type(typed, alias);
+    let element: u32 = |tside|::type_data_a(@typed.pool, array);
+    let argument: u32 = match arguments.count == 1 && first > 0 && first <= tables.type_references.argument_count && first <= tables.type_references.arguments.length {
+        true -> get_type_ref_type(typed, tables.type_references.arguments[first - 1]),
+        false -> 0
+    };
+    let extent: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, argument);
+    let result: u32 = match extent {
+        |tside|::FixedArrayLength::Literal { value } ->
+            match value <= 18446744073709551615u64 - offset {
+                true -> |tside|::intern_array(@mutable typed.pool, element, |tside|::FixedArrayLength::Literal { value: value + offset }),
+                false -> 0
+            },
+        _ -> 0
+    };
+    match result == 0 {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, alias, argument),
+        false -> {}
+    };
+    result
+}
+
+machine unsigned_extent(
+    literal: |numbers|::IntegerLiteral
+) -> bool {
+    let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
+    !literal.negative && !literal.is_large && (!literal.has_landing || (landed.kind == |numbers|::LANDED_FIXED && landed.carrier.sign == |carrier|::SIGN_UNSIGNED
+        && landed.carrier.width == 64))
+}
 // Lowers a `data Alias = Target;` declaration and detects direct/indirect cycles.
 public machine type_type_alias(
     tables: @|trees|::SyntaxTreeTables,
@@ -1409,6 +1608,14 @@ public machine type_type_alias(
                             match |tside|::is_ok(typed) {
                                 true -> {
                                     set_sym_type(typed, alias_sym, target_ty);
+                                    match definition.generics.type_parameters.count == 1 && definition.generics.lifetime_parameters.count == 0
+                                            && |tside|::type_kind(@typed.pool, target_ty) == |tside|::TY_KIND_ARRAY && alias_sym > 0 && (alias_sym as u64) <= typed.index_values.length {
+                                        true -> {
+                                            let offset: |tside|::IndexValue = array_alias_offset(tables, resolved, alias_sym, target_ty, typed);
+                                            typed.index_values[(alias_sym - 1) as u64] = offset;
+                                        },
+                                        false -> {}
+                                    };
                                     bind_callable(resolved, definition.expansion, target_ty, alias_sym, false, definition.name.source_span.span, typed);
                                     match alias_sym > 0 && (alias_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
                                         true -> {
@@ -1795,7 +2002,13 @@ public machine type_data_definition(
                     let base: u64 = (members_span.start.arena_index - 1u32) as u64;
                     let count: u64 = members_span.count as u64;
                     transition base <= tables.data_members.length && count <= tables.data_members.length - base {
-                        true -> loop_members(tables, resolved, data_sym, data_ty, base, 0u64, count, typed),
+                        true -> {
+                            loop_members(@tables.data_members[..], tables, resolved, data_sym, data_ty, base, 0, count, typed);
+                            match tables.inline_data_count != 0 {
+                                true -> inline_definitions(tables, resolved, data_sym, base, count, typed),
+                                false -> {}
+                            };
+                        },
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                     }
                 }
@@ -1803,7 +2016,54 @@ public machine type_data_definition(
         }
     }
 
+    // Inline definitions use a separate member page. Keep the declaration
+    // slot relative to that page and the payload fields relative to the
+    // shared payload page, exactly as in resolution.
+    machine inline_definitions(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parent: u32,
+        slot: u64,
+        remaining: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || !|tside|::is_ok(typed) -> {},
+            slot >= tables.data_members.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, parent, 0),
+            _ -> {
+                let member: |decl|::DataMember = tables.data_members[slot];
+                let index: u32 = match member {
+                    |decl|::DataMember::Field { value } -> value.inline_data,
+                    _ -> 0
+                };
+                let id: u64 = index as u64;
+                match {
+                    id == 0 -> {},
+                    id > tables.inline_data_count || id > tables.inline_data_defs.length ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, parent, index),
+                    _ -> {
+                        let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent, index, |rside|::KIND_DATA);
+                        let carrier: u32 = get_sym_type(typed, owner);
+                        let span: |rel|::PageHandleSpan = tables.inline_data_defs[id - 1].members;
+                        let first: u64 = span.start.arena_index as u64;
+                        let count: u64 = span.count as u64;
+                        match {
+                            owner == 0 || carrier == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, parent, index),
+                            count == 0 -> {},
+                            first > 0 && first - 1 <= tables.inline_data_members.length && count <= tables.inline_data_members.length - (first - 1) && first - 1 + count <= tables.inline_data_member_count ->
+                                loop_members(@tables.inline_data_members[..], tables, resolved, owner, carrier, first - 1, 0, count, typed),
+                            _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, index)
+                        };
+                    }
+                };
+                inline_definitions(tables, resolved, parent, slot + 1, remaining - 1, typed)
+            }
+        }
+    }
     machine loop_members(
+        members: @[|decl|::DataMember],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         data_sym: u32,
@@ -1813,13 +2073,13 @@ public machine type_data_definition(
         count: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
+        requires offset <= count && base <= members.length && count <= members.length - base && members.length <= 4294967295u64
         terminates by count - offset
     {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 let member_slot: u64 = base + offset;
-                let member: |decl|::DataMember = tables.data_members[member_slot];
+                let member: |decl|::DataMember = members[member_slot];
                 match member {
                     |decl|::DataMember::Field { value } -> {
                         let field_ty: u32 = lower_type_reference(tables, resolved, value.type_reference, typed);
@@ -1855,7 +2115,7 @@ public machine type_data_definition(
                         };
                     }
                 };
-                loop_members(tables, resolved, data_sym, data_ty, base, offset + 1u64, count, typed)
+                loop_members(members, tables, resolved, data_sym, data_ty, base, offset + 1u64, count, typed)
             },
             false -> {}
         }
@@ -2912,7 +3172,7 @@ public machine closed_extent(
                     true -> {
                         let node: |exprs|::ExpressionNode = page.nodes[id - 1];
                         transition node {
-                            |exprs|::ExpressionNode::Integer { value,.. } if !value.negative && !value.is_large && !value.has_landing && value.magnitude <= 18446744073709551615u64 - total ->
+                            |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) && value.magnitude <= 18446744073709551615u64 - total ->
                                 sum(page, pending, count - 1, total +| value.magnitude, remaining - 1),
                             |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT && count < pending.length && expression.left.generation == handle.generation && expression.right.generation == handle.generation -> {
                                 pending[count - 1] = expression.left;

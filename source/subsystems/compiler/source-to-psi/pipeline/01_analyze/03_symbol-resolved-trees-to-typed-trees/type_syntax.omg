@@ -54,7 +54,7 @@ use types/type_packages_and_borrows.omg as pkg_bor;
 // A node can be expanded and finished. Statement checks share the
 // expression worklist with the expressions they schedule.
 const EXPR_WORKLIST_CAP: u64 = 512u64;
-const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
+const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
 
@@ -71,6 +71,7 @@ const WORK_DISPATCH_ARM: u8 = 10;
 const WORK_TAIL_STMT: u8 = 11;
 const WORK_FINISH_CONSTANT: u8 = 12;
 const WORK_CHECK_ERASED_INPUT: u8 = 13;
+const WORK_ARRAY_ELEMENTS: u8 = 14;
 
 // Indexed by the page-local declaration index. Check the symbol as well,
 // since a different file may have a constant at the same index.
@@ -2502,6 +2503,95 @@ machine select_direct_call(
     }
 }
 
+// Substitution preserves generic instances. Rebuild the callable only when
+// a width application has become a concrete integer carrier.
+machine close_widths(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    signature: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+    let count: u32 = |tside|::type_data_b(@typed.pool, signature);
+    let result: u32 = |tside|::type_data_c(@typed.pool, signature);
+    let end: u64 = first + (count as u64);
+    transition {
+        |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> signature,
+        end > typed.pool.args_count || end > typed.pool.args.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, signature, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let returned: u32 = close_integer(resolved, result, typed);
+            let before: u32 = typed.pool.args_count;
+            let changed: bool = copy_parameters(resolved, first, count, returned != result, typed);
+            transition {
+                !|tside|::is_ok(typed) || !changed -> {
+                    typed.pool.args_count = before;
+                    signature
+                },
+                _ -> |tside|::finish_signature(@mutable typed.pool, before, count, returned)
+            }
+        }
+    }
+
+    machine copy_parameters(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        slot: u64,
+        remaining: u32,
+        changed: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> changed,
+            slot >= typed.pool.args.length || !|tside|::is_ok(typed) -> false,
+            _ -> {
+                let original: u32 = typed.pool.args[slot];
+                let closed: u32 = close_integer(resolved, original, typed);
+                let next: bool = changed || original != closed;
+                match |tside|::append_type_arg(@mutable typed.pool, closed) {
+                    false -> {
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
+                        false
+                    },
+                    true -> copy_parameters(resolved, slot + 1, remaining - 1, next, typed)
+                }
+            }
+        }
+    }
+
+    machine close_integer(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        original: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        let slot: u64 = |tside|::type_data_b(@typed.pool, original) as u64;
+        transition {
+            |tside|::type_kind(@typed.pool, original) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_c(@typed.pool, original) != 1 -> original,
+            slot >= typed.pool.args_count || slot >= typed.pool.args.length -> original,
+            _ -> {
+                let sign: u8 = |type_declarations|::integer_family(resolved, |tside|::type_data_a(@typed.pool, original));
+                let length: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, typed.pool.args[slot]);
+                transition sign == 255 {
+                    true -> original,
+                    false ->
+                        match length {
+                            |tside|::FixedArrayLength::Literal { value } ->
+                                match value == 0 {
+                                    true -> {
+                                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, original, 0);
+                                        |tside|::TYPE_NONE
+                                    },
+                                    false -> |type_declarations|::fixed_integer_type(|carrier|::FixedInteger { sign: sign, width: value }, typed)
+                                },
+                            _ -> original
+                        }
+                }
+            }
+        }
+    }
+}
 // Instantiate only this occurrence. A simple call without written arguments
 // resolves its callee name directly, leaving the group slot empty.
 machine direct_signature(
@@ -2528,7 +2618,7 @@ machine direct_signature(
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_closed_extent(resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
+        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_closed_extent(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
             raw,
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
@@ -2560,7 +2650,8 @@ machine direct_signature(
                         true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
                         false -> {}
                     };
-                    let signature: u32 = |substitution|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+                    let applied: u32 = |substitution|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+                    let signature: u32 = close_widths(resolved, applied, typed);
                     match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
                         true -> {
                             typed.expr_types[head - 1] = signature;
@@ -2582,6 +2673,7 @@ machine direct_signature(
 }
 
 machine has_closed_extent(
+    expressions: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     first: u64,
@@ -2593,9 +2685,10 @@ machine has_closed_extent(
         false -> false,
         true -> {
             let id: u64 = resolved.static_syms[first - 1] as u64;
-            transition known_constant(resolved, typed, id) {
+            transition known_constant(resolved, typed, id) || (first <= expressions.static_count && first <= expressions.static_arguments.length
+                    && expressions.static_arguments[first - 1] in |exprs|::StaticMachineArgument::ConstLiteral) {
                 true -> true,
-                false -> has_closed_extent(resolved, typed, first + 1, remaining - 1)
+                false -> has_closed_extent(expressions, resolved, typed, first + 1, remaining - 1)
             }
         }
     }
@@ -4688,9 +4781,9 @@ machine finish_expression_type(
                                 false -> 0
                             };
                             let math: bool = term != 0;
-                            match expression.operator {
-                                _ if selected != 0 -> selected,
-                                |exprs|::BinaryOperator::And ->
+                            match {
+                                selected != 0 -> selected,
+                                expression.operator in |exprs|::BinaryOperator::And ->
                                     match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
@@ -4705,7 +4798,7 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         }
                                     },
-                                |exprs|::BinaryOperator::Or ->
+                                expression.operator in |exprs|::BinaryOperator::Or ->
                                     match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
@@ -4720,11 +4813,11 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         }
                                     },
-                                _ if expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual || expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual ->
+                                expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual || expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual ->
                                     |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                _ if left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
+                                left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
                                     |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
-                                _ if expression.operator in |exprs|::BinaryOperator::ShiftLeft || expression.operator in |exprs|::BinaryOperator::ShiftRight ->
+                                expression.operator in |exprs|::BinaryOperator::ShiftLeft || expression.operator in |exprs|::BinaryOperator::ShiftRight ->
                                     match |ops|::integer_operand(resolved, typed, left_ty) && |ops|::integer_operand(resolved, typed, right_ty) {
                                         true -> left_ty,
                                         false -> {
@@ -4732,7 +4825,7 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         }
                                     },
-                                _ if expression.operator in |exprs|::BinaryOperator::BitwiseAnd || expression.operator in |exprs|::BinaryOperator::BitwiseOr || expression.operator in |exprs|::BinaryOperator::BitwiseXor -> {
+                                expression.operator in |exprs|::BinaryOperator::BitwiseAnd || expression.operator in |exprs|::BinaryOperator::BitwiseOr || expression.operator in |exprs|::BinaryOperator::BitwiseXor -> {
                                     let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
                                     match |ops|::integer_operand(resolved, typed, unified) {
                                         true -> unified,
@@ -4742,7 +4835,7 @@ machine finish_expression_type(
                                         }
                                     }
                                 },
-                                _ if left_ty == right_ty && |type_declarations|::policy_integer_parameter(resolved, typed, left_ty) -> left_ty,
+                                left_ty == right_ty && |type_declarations|::policy_integer_parameter(resolved, typed, left_ty) -> left_ty,
                                 _ -> {
                                     // Add, Subtract, Multiply, Divide, Modulo.
                                     let left_info: |dom_queries|::BinaryOperandInfo = make_binary_operand_info(@typed.pool, left_ty);
@@ -5206,6 +5299,23 @@ machine drain_expr_worklist(
                 true -> {
                     let work: ExprWorkItem = stack.items[top_idx];
                     match {
+                        // Keep one cursor per array. Visit the last element first, as for a stacked span.
+                        work.kind == WORK_ARRAY_ELEMENTS -> {
+                            let base: u64 = work.handle.arena_index as u64;
+                            let remaining: u64 = work.index as u64;
+                            let end: u64 = base + remaining;
+                            match {
+                                remaining == 0 -> {},
+                                base > 0 && end >= 2 && end - 2 < tables.expressions.expression_handles.length && end - 2 < tables.expressions.handle_count -> {
+                                    match work.index > 1 {
+                                        true -> push_expr_work(stack, WORK_ARRAY_ELEMENTS, work.handle, 0, work.index - 1, typed),
+                                        false -> {}
+                                    };
+                                    push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.expression_handles[end - 2], 0, 0, typed);
+                                },
+                                _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                            }
+                        },
                         work.kind == WORK_EXPR_EXPAND -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
@@ -5319,7 +5429,8 @@ machine drain_expr_worklist(
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, 0u32, typed);
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, 0u32, typed);
                                                 },
-                                                |exprs|::ExpressionNode::ArrayLiteral { elements } -> push_expr_handle_span(tables, elements, 0, stack, typed),
+                                                |exprs|::ExpressionNode::ArrayLiteral { elements } ->
+                                                    push_expr_work(stack, WORK_ARRAY_ELEMENTS, elements.start, 0, elements.count, typed),
                                                 |exprs|::ExpressionNode::Range { expression } -> {
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.end, 0u32, 0u32, typed);
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.start, 0u32, 0u32, typed);
@@ -6579,6 +6690,132 @@ machine publish_inferred_type(
 }
 
 // Typechecks a machine's statements and nested machine bodies.
+// A concrete call cannot discharge a symbolic width obligation for an
+// entire declaration. Require an entry fact about the exact value binder.
+machine check_widths(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    contract: |rel|::PageHandleSpan,
+    signature: u32,
+    remaining: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+    let end: u64 = first + (remaining as u64);
+    let carrier: u32 = match {
+        remaining == 0 -> |tside|::type_data_c(@typed.pool, signature),
+        end > 0 && end - 1 < typed.pool.args.length && end - 1 < (typed.pool.args_count as u64) -> typed.pool.args[end - 1],
+        _ -> 0
+    };
+    let slot: u64 = |tside|::type_data_b(@typed.pool, carrier) as u64;
+    match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::integer_family(
+            resolved,
+            |tside|::type_data_a(@typed.pool, carrier)
+        ) != 255 {
+        true -> {
+            let binder: u32 = match slot < typed.pool.args_count && slot < typed.pool.args.length {
+                true -> |tside|::type_data_a(@typed.pool, typed.pool.args[slot]),
+                false -> 0
+            };
+            match binder != 0 && positive(tables, resolved, clauses, contract, binder, contract.count) {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, carrier, binder),
+                true -> {}
+            };
+        },
+        false -> {}
+    };
+    transition remaining > 0 && |tside|::is_ok(typed) {
+        true -> check_widths(tables, resolved, clauses, contract, signature, remaining - 1, typed),
+        false -> {}
+    }
+
+    machine positive(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        contract: |rel|::PageHandleSpan,
+        binder: u32,
+        left: u32
+    ) -> bool
+        terminates by left
+    {
+        let index: u64 = (contract.start.arena_index as u64) + (left as u64);
+        transition {
+            left == 0 || contract.start.arena_index == 0 || index < 2 || index - 2 >= clauses.used || index - 2 >= clauses.items.length -> false,
+            _ -> {
+                let clause: |machines|::OperationalClause = clauses.items[index - 2];
+                transition clause.kind in |machines|::ClauseKind::Requires && proves(tables, resolved, clauses, clause.facts, binder, clause.facts.count) {
+                    true -> true,
+                    false -> positive(tables, resolved, clauses, contract, binder, left - 1)
+                }
+            }
+        }
+    }
+
+    machine proves(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        facts: |rel|::PageHandleSpan,
+        binder: u32,
+        left: u32
+    ) -> bool
+        terminates by left
+    {
+        let index: u64 = (facts.start.arena_index as u64) + (left as u64);
+        transition {
+            left == 0 || facts.start.arena_index == 0 || index < 2 || index - 2 >= clauses.fact_count || index - 2 >= clauses.facts.length -> false,
+            _ -> {
+                let fact: |machines|::ProofFact = clauses.facts[index - 2];
+                let handle: |rel|::PageHandle = match fact {
+                    |machines|::ProofFact::Expression { value } -> value,
+                    _ -> |rel|::PageHandle { .. }
+                };
+                let id: u64 = handle.arena_index as u64;
+                let established: bool = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && handle.generation == tables.text.sources[0].generation {
+                    true -> {
+                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+                        match node {
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let greater: bool = expression.operator in |exprs|::BinaryOperator::Greater;
+                                let less: bool = expression.operator in |exprs|::BinaryOperator::Less;
+                                let subject: u64 = match less {
+                                    true -> expression.right.arena_index as u64,
+                                    false -> expression.left.arena_index as u64
+                                };
+                                let bound: u64 = match less {
+                                    true -> expression.left.arena_index as u64,
+                                    false -> expression.right.arena_index as u64
+                                };
+                                match (greater || less) && subject > 0 && subject <= resolved.expr_syms.length && resolved.expr_syms[subject - 1] == binder
+                                        && subject <= tables.expressions.nodes.length && tables.expressions.nodes[subject - 1] in |exprs|::ExpressionNode::Name
+                                        && bound > 0 && bound <= tables.expressions.nodes.length {
+                                    true -> {
+                                        let limit: |exprs|::ExpressionNode = tables.expressions.nodes[bound - 1];
+                                        match limit {
+                                            |exprs|::ExpressionNode::Integer { value,.. } -> !value.negative && !value.is_large && value.magnitude == 0,
+                                            _ -> false
+                                        }
+                                    },
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    false -> false
+                };
+                transition established {
+                    true -> true,
+                    false -> proves(tables, resolved, clauses, facts, binder, left - 1)
+                }
+            }
+        }
+    }
+}
 public machine type_machine_body(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -6688,6 +6925,14 @@ public machine type_machine_body(
             }
         };
         type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
+        match declaration.generics.type_parameters.count > 0 && |tside|::is_ok(typed) {
+            true -> {
+                let signature: u32 = |type_declarations|::get_sym_type(typed, machine_sym);
+                let count: u32 = |tside|::type_data_b(@typed.pool, signature);
+                check_widths(tables, resolved, clauses, declaration.clauses, signature, count, typed);
+            },
+            false -> {}
+        };
         let statements: |rel|::PageHandleSpan = declaration.statements;
         push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, @mutable stack, typed);
         mutable local_ctx: LocalTypeContext;
