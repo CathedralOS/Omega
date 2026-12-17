@@ -3,6 +3,7 @@ use {wire}/hashes/digest_encoder.omg as de;
 use alpha.omg as alpha_art;
 use evidence.omg as ev;
 use hosted_builtins_and_settlement_identity.omg as hbsi;
+use provider_settlements.omg as ps;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
@@ -942,4 +943,275 @@ public machine test_settlement_identity_blake3_domains_and_custody_hashing(
     require_ok(|pi|::bytes32_eq(call_id_unit_1, call_id_unit_2));
     require_ok(!|pi|::bytes32_eq(call_id_unit_1, call_id_scalar));
     require_ok(!|pi|::bytes32_eq(call_id_unit_1, id_imm_1.digest));
+}
+
+public machine test_provider_settlement_inplace_realizations_and_byte_custody(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    let fn_bytes: [u8; 8] = [0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0x80u8, 0x03u8, 0x04u8];
+    let obj_bytes: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x02u8,
+        0xb0u8,
+        0x41u8,
+        0xe6u8,
+        0x80u8,
+        0x03u8,
+        0x04u8
+    ];
+    let img_bytes: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x02u8,
+        0xb0u8,
+        0x41u8,
+        0xe6u8,
+        0x80u8,
+        0x03u8,
+        0x04u8
+    ];
+    let bad_img: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x02u8,
+        0xb0u8,
+        0x41u8,
+        0xe6u8,
+        0xffu8,
+        0x03u8,
+        0x04u8
+    ];
+    let relocs_none: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 0u64, end: 6u64 }];
+    let relocs_hit: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 8u64, end: 12u64 }];
+
+    let base_in: |ps|::ProviderSettlementChildInput = |ps|::ProviderSettlementChildInput {
+        execution_record_kind: |ps|::EXEC_RECORD_ADMITTED_PROVIDER,
+        realization_kind: |ps|::REALIZATION_METADATA_ONLY_PORT,
+        has_sole_terminal_op: true,
+        op_is_boundary_call: true,
+        has_boundary_decl: true,
+        op_boundary: 7u64,
+        occ_boundary: 7u64,
+        settlement_invocation_site: 11u64,
+        occ_invocation_site: 11u64,
+        settlement_boundary: 7u64,
+        decl_identity_matches: true,
+        op_scalar_args_empty: true,
+        structural_args_match: true,
+        completion_receipts_match: true,
+        completion_custody_exact: true,
+        has_object_function: true,
+        function_prov_contains_op: true,
+        metadata_port_effect_ok: true,
+        direct_port_read_ok: true,
+        linux_write_line_exact: true,
+        function_has_unit_stack: true,
+        function_has_scalar_stack: false,
+        op_result_is_unit: true,
+        decl_result_is_unit: true,
+        settlement_scalar_args_empty: true,
+        settlement_runtime_scalar_args_empty: true,
+        settlement_byte_seq_args_empty: true,
+        settlement_native_result_is_unit: true,
+        provider_execution_rejoined: true,
+        function_text_offset: 4u64,
+        settlement_code_offset: 2u64,
+        installed_text_offset: 6u64,
+        byte_count: 4u64
+    };
+
+    // 1. MetadataOnlyPort succeeds and reports has_port_effect = true.
+    let r_meta: |ps|::ProviderSettlementValidation = |ps|::validate_admitted_provider_settlement_child(
+        base_in,
+        @fn_bytes[..],
+        @obj_bytes[..],
+        @img_bytes[..],
+        @relocs_none[..]
+    );
+    require_ok(r_meta.status == |ps|::PS_OK && r_meta.has_port_effect);
+
+    // 2. LinuxWriteLine succeeds with unit stack & no scalar stack, refuses if scalar stack present.
+    mutable wl_in: |ps|::ProviderSettlementChildInput = base_in;
+    wl_in.realization_kind = |ps|::REALIZATION_LINUX_WRITE_LINE;
+    let r_wl: |ps|::ProviderSettlementValidation = |ps|::validate_admitted_provider_settlement_child(
+        wl_in,
+        @fn_bytes[..],
+        @obj_bytes[..],
+        @img_bytes[..],
+        @relocs_none[..]
+    );
+    require_ok(r_wl.status == |ps|::PS_OK && !r_wl.has_port_effect);
+    wl_in.function_has_scalar_stack = true;
+    require_ok(|ps|::validate_admitted_provider_settlement_child(wl_in, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |ps|::PS_ERR_REALIZATION_CUSTODY);
+
+    // 3. ClaimCompletionOnly requires zero byte_count.
+    mutable cc_in: |ps|::ProviderSettlementChildInput = base_in;
+    cc_in.realization_kind = |ps|::REALIZATION_CLAIM_COMPLETION_ONLY;
+    require_ok(|ps|::validate_admitted_provider_settlement_child(cc_in, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |ps|::PS_ERR_REALIZATION_CUSTODY);
+    cc_in.byte_count = 0u64;
+    require_ok(|ps|::validate_admitted_provider_settlement_child(cc_in, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |ps|::PS_OK);
+
+    // 4. Non-admitted execution record skips cleanly; tampered bytes and intersecting relocations fail closed.
+    mutable skip_in: |ps|::ProviderSettlementChildInput = base_in;
+    skip_in.execution_record_kind = |ps|::EXEC_RECORD_OTHER;
+    require_ok(|ps|::validate_admitted_provider_settlement_child(skip_in, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |ps|::PS_SKIP_NOT_APPLICABLE);
+    require_ok(|ps|::validate_admitted_provider_settlement_child(base_in, @fn_bytes[..], @obj_bytes[..], @bad_img[..], @relocs_none[..]).status == |ps|::PS_ERR_BYTES_MISMATCH);
+    require_ok(|ps|::validate_admitted_provider_settlement_child(base_in, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_hit[..]).status == |ps|::PS_ERR_RELOCATION_CONFLICT);
+    require_ok(bufs.id_buf.length == 64u64);
+}
+
+public machine test_admitted_provider_v4_and_v7_settlement_identities(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    mutable occ_id: [u8; 32];
+    mutable plan_id: [u8; 32];
+    mutable contrib_id: [u8; 32];
+    mutable bplan_id: [u8; 32];
+    occ_id[0u64] = 0x11u8;
+    plan_id[0u64] = 0x22u8;
+    contrib_id[0u64] = 0x33u8;
+    bplan_id[0u64] = 0x44u8;
+
+    let req: [u8; 10] = "io.console";
+    let target: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_X86_64,
+        object_format: |hbsi|::OBJ_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let exec_enc: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let set_enc: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let port_enc: [u8; 2] = [0x80u8, 0x41u8];
+    let empty_b: [u8; 0] = [];
+
+    // v4 identity: deterministic, sensitive to port_effect presence.
+    let v4_a: [u8; 32] = |ps|::admitted_provider_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        plan_id,
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        false,
+        @empty_b[..]
+    );
+    let v4_b: [u8; 32] = |ps|::admitted_provider_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        plan_id,
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        false,
+        @empty_b[..]
+    );
+    let v4_port: [u8; 32] = |ps|::admitted_provider_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        plan_id,
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        true,
+        @port_enc[..]
+    );
+    require_ok(|pi|::bytes32_eq(v4_a, v4_b));
+    require_ok(!|pi|::bytes32_eq(v4_a, v4_port));
+
+    // v7 identity: deterministic, distinct across supply kinds and contribution presence, distinct from v4.
+    let v7_plan_1: [u8; 32] = |ps|::admitted_provider_boundary_trait_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        |ps|::SUPPLY_PROVIDER_PLAN,
+        plan_id,
+        @empty_b[..],
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        true,
+        contrib_id,
+        bplan_id,
+        1u64,
+        @port_enc[..],
+        0u64,
+        @empty_b[..]
+    );
+    let v7_plan_2: [u8; 32] = |ps|::admitted_provider_boundary_trait_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        |ps|::SUPPLY_PROVIDER_PLAN,
+        plan_id,
+        @empty_b[..],
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        true,
+        contrib_id,
+        bplan_id,
+        1u64,
+        @port_enc[..],
+        0u64,
+        @empty_b[..]
+    );
+    let v7_binding: [u8; 32] = |ps|::admitted_provider_boundary_trait_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        |ps|::SUPPLY_NATIVE_BINDING,
+        plan_id,
+        @empty_b[..],
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        true,
+        contrib_id,
+        bplan_id,
+        1u64,
+        @port_enc[..],
+        0u64,
+        @empty_b[..]
+    );
+    let v7_fixed: [u8; 32] = |ps|::admitted_provider_boundary_trait_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req[..],
+        |ps|::SUPPLY_FIXED_ACTIVATION,
+        plan_id,
+        @exec_enc[..],
+        target,
+        @exec_enc[..],
+        @set_enc[..],
+        false,
+        contrib_id,
+        bplan_id,
+        1u64,
+        @port_enc[..],
+        0u64,
+        @empty_b[..]
+    );
+    require_ok(|pi|::bytes32_eq(v7_plan_1, v7_plan_2));
+    require_ok(!|pi|::bytes32_eq(v7_plan_1, v7_binding));
+    require_ok(!|pi|::bytes32_eq(v7_plan_1, v7_fixed));
+    require_ok(!|pi|::bytes32_eq(v7_plan_1, v4_a));
 }
