@@ -1,0 +1,515 @@
+// Stage-05 converged per-virtual-register proved integer intervals carried from
+// instruction selection into downstream optimization stages.
+//
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/program/value_ranges.rs`.
+// Uses exact two's-complement 128-bit signed integers (`I128`) matching Rust
+// `i128` intervals bit-for-bit.
+
+public const SVR_MAX_REGISTERS: u64 = 64u64;
+public const SVR_MAX_BLOCKS: u64 = 32u64;
+public const SVR_MAX_BLOCK_OFFSETS: u64 = 33u64;
+public const SVR_MAX_BLOCK_ENTRIES: u64 = 64u64;
+
+public const SVR_OK: u8 = 0u8;
+public const SVR_ERR_CAPACITY_EXCEEDED: u8 = 1u8;
+public const SVR_ERR_INVERTED_BOUNDS: u8 = 2u8;
+public const SVR_ERR_NOT_STRICTLY_SORTED: u8 = 3u8;
+public const SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS: u8 = 4u8;
+public const SVR_ERR_CSR_NONZERO_START: u8 = 5u8;
+public const SVR_ERR_CSR_TERMINAL_MISMATCH: u8 = 6u8;
+public const SVR_ERR_CSR_NON_MONOTONIC_OR_OOB: u8 = 7u8;
+public const SVR_ERR_UNDECLARED_REGISTER: u8 = 8u8;
+public const SVR_ERR_NON_DENSE_BLOCK_IDS: u8 = 9u8;
+public const SVR_ERR_CSR_OFFSET_LEN_MISMATCH: u8 = 10u8;
+public const SVR_ERR_UNDECLARED_BLOCK_REGISTER: u8 = 11u8;
+
+public data I128 [copy] {
+    hi: i64;
+    lo: u64;
+}
+
+public data ValueRange [copy] {
+    min: I128;
+    max: I128;
+}
+
+public data OptValueRange [copy] {
+    some: bool;
+    value: ValueRange;
+}
+
+public data RegisterRangeEntry [copy] {
+    register: u32;
+    range: ValueRange;
+}
+
+public data BlockRangeSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data SelectedValueRanges {
+    register_ranges: [RegisterRangeEntry; 64];
+    register_range_count: u64;
+    block_offsets: [u32; 33];
+    block_offset_count: u64;
+    block_entries: [RegisterRangeEntry; 64];
+    block_entry_count: u64;
+}
+
+public data SelectedFunctionBounds {
+    ids_are_positions: bool;
+    virtual_register_ids: [u32; 64];
+    virtual_register_count: u64;
+    block_ids: [u32; 32];
+    block_count: u64;
+}
+
+public machine i128_from_i64(
+    v: i64
+) -> I128 {
+    match v < 0i64 {
+        true -> {
+            let neg_m1: i64 = -(v + 1i64);
+            let mag_m1: u64 = neg_m1 as u64;
+            I128 { hi: -1i64, lo: 18446744073709551615u64 - mag_m1 }
+        },
+        false -> I128 { hi: 0i64, lo: v as u64 }
+    }
+}
+
+public machine i128_from_u64(
+    v: u64
+) -> I128 {
+    I128 { hi: 0i64, lo: v }
+}
+
+public machine i128_eq(
+    a: I128,
+    b: I128
+) -> bool {
+    a.hi == b.hi && a.lo == b.lo
+}
+
+public machine i128_gt(
+    a: I128,
+    b: I128
+) -> bool {
+    match a.hi == b.hi {
+        true -> a.lo > b.lo,
+        false -> a.hi > b.hi
+    }
+}
+
+public machine i128_lt(
+    a: I128,
+    b: I128
+) -> bool {
+    match a.hi == b.hi {
+        true -> a.lo < b.lo,
+        false -> a.hi < b.hi
+    }
+}
+
+public machine i128_max(
+    a: I128,
+    b: I128
+) -> I128 {
+    match i128_gt(a, b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine i128_min(
+    a: I128,
+    b: I128
+) -> I128 {
+    match i128_lt(a, b) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine value_range_new(
+    min: I128,
+    max: I128
+) -> OptValueRange {
+    match i128_gt(min, max) {
+        true -> OptValueRange { some: false, value: ValueRange { min: min, max: max } },
+        false -> OptValueRange { some: true, value: ValueRange { min: min, max: max } }
+    }
+}
+
+public machine value_range_intersect(
+    a: ValueRange,
+    b: ValueRange
+) -> OptValueRange {
+    let lo: I128 = i128_max(a.min, b.min);
+    let hi: I128 = i128_min(a.max, b.max);
+    value_range_new(lo, hi)
+}
+
+public machine value_range_eq(
+    a: ValueRange,
+    b: ValueRange
+) -> bool {
+    i128_eq(a.min, b.min) && i128_eq(a.max, b.max)
+}
+
+public machine is_empty(
+    ranges: @SelectedValueRanges
+) -> bool {
+    ranges.register_range_count == 0u64 && ranges.block_entry_count == 0u64
+}
+
+machine binary_search_entries(
+    entries: @[RegisterRangeEntry; 64],
+    start: u64,
+    end: u64,
+    register: u32,
+    fuel: u64
+) -> OptValueRange
+    requires end <= SVR_MAX_REGISTERS
+    requires start <= end
+    terminates by fuel
+{
+    match start < end && fuel > 0u64 {
+        false -> OptValueRange {
+                some: false,
+                value: ValueRange {
+                    min: I128 { hi: 0i64, lo: 0u64 },
+                    max: I128 { hi: 0i64, lo: 0u64 }
+                }
+            },
+        true -> {
+            let half: u64 = (end - start) / 2u64;
+            let mid: u64 = start + half;
+            match start <= mid && mid < end {
+                false -> OptValueRange {
+                        some: false,
+                        value: ValueRange {
+                            min: I128 { hi: 0i64, lo: 0u64 },
+                            max: I128 { hi: 0i64, lo: 0u64 }
+                        }
+                    },
+                true -> {
+                    let entry: RegisterRangeEntry = entries[mid];
+                    match entry.register == register {
+                        true -> OptValueRange { some: true, value: entry.range },
+                        false ->
+                            match entry.register < register {
+                                true -> binary_search_entries(entries, mid + 1u64, end, register, fuel - 1u64),
+                                false -> binary_search_entries(entries, start, mid, register, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine register_range(
+    ranges: @SelectedValueRanges,
+    register: u32
+) -> OptValueRange {
+    match ranges.register_range_count <= SVR_MAX_REGISTERS {
+        false -> OptValueRange {
+                some: false,
+                value: ValueRange {
+                    min: I128 { hi: 0i64, lo: 0u64 },
+                    max: I128 { hi: 0i64, lo: 0u64 }
+                }
+            },
+        true -> binary_search_entries(@ranges.register_ranges, 0u64, ranges.register_range_count, register, ranges.register_range_count)
+    }
+}
+
+public machine block_refinements(
+    ranges: @SelectedValueRanges,
+    block_id: u32
+) -> BlockRangeSpan {
+    let block_index: u64 = block_id as u64;
+    match ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES && block_index + 1u64 < ranges.block_offset_count {
+        false -> BlockRangeSpan { start: 0u64, end: 0u64 },
+        true -> {
+            let start_idx: u64 = ranges.block_offsets[block_index] as u64;
+            let end_idx: u64 = ranges.block_offsets[block_index + 1u64] as u64;
+            match start_idx <= end_idx && end_idx <= ranges.block_entry_count {
+                true -> BlockRangeSpan { start: start_idx, end: end_idx },
+                false -> BlockRangeSpan { start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
+
+public machine range_at_block(
+    ranges: @SelectedValueRanges,
+    register: u32,
+    block_id: u32
+) -> OptValueRange {
+    let base_range: OptValueRange = register_range(ranges, register);
+    let span: BlockRangeSpan = block_refinements(ranges, block_id);
+    let refinement: OptValueRange = match span.start <= span.end && span.end <= SVR_MAX_BLOCK_ENTRIES {
+        true -> binary_search_entries(@ranges.block_entries, span.start, span.end, register, span.end - span.start),
+        false -> OptValueRange {
+                some: false,
+                value: ValueRange {
+                    min: I128 { hi: 0i64, lo: 0u64 },
+                    max: I128 { hi: 0i64, lo: 0u64 }
+                }
+            }
+    };
+    match base_range.some {
+        true ->
+            match refinement.some {
+                true -> {
+                    let intersected: OptValueRange = value_range_intersect(base_range.value, refinement.value);
+                    match intersected.some {
+                        true -> intersected,
+                        false -> base_range
+                    }
+                },
+                false -> base_range
+            },
+        false -> refinement
+    }
+}
+
+machine verify_sorted_register_ranges(
+    entries: @[RegisterRangeEntry; 64],
+    start: u64,
+    end: u64
+) -> u8
+    requires end <= SVR_MAX_REGISTERS
+    requires start <= end
+{
+    let bounds_status: u8 = check_bounds(entries, start, end);
+    match bounds_status == SVR_OK {
+        false -> bounds_status,
+        true -> check_strict_order(entries, start, end)
+    }
+
+    machine check_bounds(
+        entries: @[RegisterRangeEntry; 64],
+        idx: u64,
+        end: u64
+    ) -> u8
+        requires end <= SVR_MAX_REGISTERS
+        requires idx <= end
+        terminates by end - idx
+    {
+        match idx < end {
+            false -> SVR_OK,
+            true -> {
+                let r: ValueRange = entries[idx].range;
+                match i128_gt(r.min, r.max) {
+                    true -> SVR_ERR_INVERTED_BOUNDS,
+                    false -> check_bounds(entries, idx + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine check_strict_order(
+        entries: @[RegisterRangeEntry; 64],
+        idx: u64,
+        end: u64
+    ) -> u8
+        requires end <= SVR_MAX_REGISTERS
+        requires idx <= end
+        terminates by end - idx
+    {
+        match idx + 1u64 < end {
+            false -> SVR_OK,
+            true ->
+                match entries[idx].register >= entries[idx + 1u64].register {
+                    true -> SVR_ERR_NOT_STRICTLY_SORTED,
+                    false -> check_strict_order(entries, idx + 1u64, end)
+                }
+        }
+    }
+}
+
+public machine verify_invariants(
+    ranges: @SelectedValueRanges
+) -> u8 {
+    match ranges.register_range_count <= SVR_MAX_REGISTERS && ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES {
+        false -> SVR_ERR_CAPACITY_EXCEEDED,
+        true -> {
+            let reg_status: u8 = verify_sorted_register_ranges(@ranges.register_ranges, 0u64, ranges.register_range_count);
+            match reg_status == SVR_OK {
+                false -> reg_status,
+                true ->
+                    match ranges.block_offset_count == 0u64 {
+                        true ->
+                            match ranges.block_entry_count == 0u64 {
+                                true -> SVR_OK,
+                                false -> SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS
+                            },
+                        false ->
+                            match ranges.block_offsets[0u64] == 0u32 {
+                                false -> SVR_ERR_CSR_NONZERO_START,
+                                true -> {
+                                    let last_offset: u64 = ranges.block_offsets[ranges.block_offset_count - 1u64] as u64;
+                                    match last_offset == ranges.block_entry_count {
+                                        false -> SVR_ERR_CSR_TERMINAL_MISMATCH,
+                                        true -> check_windows(ranges, 0u64)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_windows(
+        ranges: @SelectedValueRanges,
+        idx: u64
+    ) -> u8
+        requires ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS
+        requires ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES
+        requires idx <= ranges.block_offset_count
+        terminates by ranges.block_offset_count - idx
+    {
+        match idx + 1u64 < ranges.block_offset_count {
+            false -> SVR_OK,
+            true -> {
+                let start: u64 = ranges.block_offsets[idx] as u64;
+                let end: u64 = ranges.block_offsets[idx + 1u64] as u64;
+                match start <= end && end <= ranges.block_entry_count && end <= SVR_MAX_REGISTERS {
+                    false -> SVR_ERR_CSR_NON_MONOTONIC_OR_OOB,
+                    true -> {
+                        let slice_status: u8 = verify_sorted_register_ranges(@ranges.block_entries, start, end);
+                        match slice_status == SVR_OK {
+                            false -> slice_status,
+                            true -> check_windows(ranges, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine register_declared(
+    function: @SelectedFunctionBounds,
+    register: u32
+) -> bool {
+    match function.virtual_register_count <= SVR_MAX_REGISTERS {
+        false -> false,
+        true ->
+            match function.ids_are_positions {
+                true -> (register as u64) < function.virtual_register_count,
+                false -> scan(function, register, 0u64)
+            }
+    }
+
+    machine scan(
+        function: @SelectedFunctionBounds,
+        register: u32,
+        idx: u64
+    ) -> bool
+        requires function.virtual_register_count <= SVR_MAX_REGISTERS
+        requires idx <= function.virtual_register_count
+        terminates by function.virtual_register_count - idx
+    {
+        match idx < function.virtual_register_count {
+            false -> false,
+            true ->
+                match function.virtual_register_ids[idx] == register {
+                    true -> true,
+                    false -> scan(function, register, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine blocks_are_dense(
+    function: @SelectedFunctionBounds
+) -> bool {
+    match function.block_count <= SVR_MAX_BLOCKS {
+        false -> false,
+        true -> loop (function, 0u64)
+    }
+
+    machine loop(
+        function: @SelectedFunctionBounds,
+        idx: u64
+    ) -> bool
+        requires function.block_count <= SVR_MAX_BLOCKS
+        requires idx <= function.block_count
+        terminates by function.block_count - idx
+    {
+        match idx < function.block_count {
+            false -> true,
+            true ->
+                match (function.block_ids[idx] as u64) == idx {
+                    false -> false,
+                    true -> loop (function, idx + 1u64)
+                }
+        }
+    }
+}
+
+public machine verify_for_function(
+    ranges: @SelectedValueRanges,
+    function: @SelectedFunctionBounds
+) -> u8 {
+    let inv: u8 = verify_invariants(ranges);
+    match inv == SVR_OK {
+        false -> inv,
+        true ->
+            match function.virtual_register_count <= SVR_MAX_REGISTERS && function.block_count <= SVR_MAX_BLOCKS && ranges.register_range_count <= SVR_MAX_REGISTERS
+                    && ranges.block_entry_count <= SVR_MAX_REGISTERS {
+                false -> SVR_ERR_CAPACITY_EXCEEDED,
+                true ->
+                    match check_entries_declared(@ranges.register_ranges, ranges.register_range_count, function, 0u64) {
+                        false -> SVR_ERR_UNDECLARED_REGISTER,
+                        true -> {
+                            let csr_ok: u8 = match ranges.block_offset_count == 0u64 {
+                                true -> SVR_OK,
+                                false ->
+                                    match blocks_are_dense(function) {
+                                        false -> SVR_ERR_NON_DENSE_BLOCK_IDS,
+                                        true ->
+                                            match ranges.block_offset_count == function.block_count + 1u64 {
+                                                false -> SVR_ERR_CSR_OFFSET_LEN_MISMATCH,
+                                                true -> SVR_OK
+                                            }
+                                    }
+                            };
+                            match csr_ok == SVR_OK {
+                                false -> csr_ok,
+                                true ->
+                                    match check_entries_declared(@ranges.block_entries, ranges.block_entry_count, function, 0u64) {
+                                        true -> SVR_OK,
+                                        false -> SVR_ERR_UNDECLARED_BLOCK_REGISTER
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine check_entries_declared(
+        entries: @[RegisterRangeEntry; 64],
+        count: u64,
+        function: @SelectedFunctionBounds,
+        idx: u64
+    ) -> bool
+        requires count <= SVR_MAX_REGISTERS
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> true,
+            true ->
+                match register_declared(function, entries[idx].register) {
+                    false -> false,
+                    true -> check_entries_declared(entries, count, function, idx + 1u64)
+                }
+        }
+    }
+}
