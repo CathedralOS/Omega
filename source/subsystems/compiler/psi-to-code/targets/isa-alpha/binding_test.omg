@@ -3,6 +3,7 @@
 
 use {backend_target}/alpha_abi.omg as alpha;
 use binding.omg as ab;
+use operands.omg as opd;
 
 public trait AlphaBindingTests {
     machine run()
@@ -128,4 +129,61 @@ public machine test_alpha_binding_frame_spills_arithmetic_and_guards()
 
     // 6. Output buffer too small fails closed.
     require_true(|ab|::bind_alpha_instructions(@code[..], @homes[..], 32u64, @saved[..], @spill_offsets[..], @local_offsets[..], @mutable out[0u64..10u64]).status == |ab|::BIND_ERR_OUTPUT_TOO_SMALL);
+}
+
+public machine test_alpha_operand_description_and_staging_elision()
+    satisfies AlphaBindingTests::run
+    crashes? Trap
+{
+    mutable code: [|ab|::AlphaInst; 11];
+    // 0: EnterFrame -> ignored
+    code[0u64] = |ab|::inst_op0(|ab|::INST_ENTER_FRAME);
+    // 1: Imm(v1, 7) -> write v1, 0 reads
+    code[1u64] = |ab|::inst_reg_imm(|ab|::INST_IMM, |ab|::reg_value(1u64), 7u64);
+    // 2: Parallel-copy staging move Mov(v2, Fixed(128)) -> elided
+    code[2u64] = |ab|::inst_reg2(|ab|::INST_MOV, |ab|::reg_value(2u64), |ab|::reg_fixed(|opd|::FIRST_STAGING_REG));
+    // 3: Regular move Mov(v3, Fixed(16)) -> write v3, 0 reads
+    code[3u64] = |ab|::inst_reg2(|ab|::INST_MOV, |ab|::reg_value(3u64), |ab|::reg_fixed(16u8));
+    // 4: Add(v1, v3) -> reads [v1, v3], write v1
+    code[4u64] = |ab|::inst_reg2(|ab|::INST_ADD, |ab|::reg_value(1u64), |ab|::reg_value(3u64));
+    // 5: Store(v1, Fixed(0)) -> reads [v1], no write
+    code[5u64] = |ab|::inst_reg2(|ab|::INST_STORE, |ab|::reg_value(1u64), |ab|::reg_fixed(0u8));
+    // 6: Call -> is_call = true, 0 reads, no write
+    code[6u64] = |ab|::inst_imm_only(|ab|::INST_CALL, 0u64);
+    // 7: Jump(LABEL_LOCAL, 9) -> ignored (not a block successor)
+    code[7u64] = |ab|::inst_jump_label(|ab|::LABEL_LOCAL, 9u64);
+    // 8: Jump(LABEL_BLOCK, 42) -> successor 42
+    code[8u64] = |ab|::inst_jump_label(|ab|::LABEL_BLOCK, 42u64);
+    // 9: JumpLess(Fixed(3), v3, 5) -> reads [v3], no write
+    code[9u64] = |ab|::inst_reg2_imm(|ab|::INST_JUMP_LESS, |ab|::reg_fixed(3u8), |ab|::reg_value(3u64), 5u64);
+    // 10: Halt(v1) -> reads [v1], no write
+    code[10u64] = |ab|::inst_reg1(|ab|::INST_HALT, |ab|::reg_value(1u64));
+
+    mutable insts: [|opd|::AlphaScalarInstruction; 8];
+    mutable succs: [u64; 4];
+    let desc: |opd|::AlphaBlockDescription = |opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[..]);
+    require_true(desc.status == |opd|::OPERANDS_OK);
+    require_true(desc.source_block == 7u64);
+    require_true(desc.instruction_count == 7u64);
+    require_true(desc.successor_count == 1u64);
+    require_true(succs[0u64] == 42u64);
+
+    // 0: Imm(v1)
+    require_true(insts[0u64].read_count == 0u8 && insts[0u64].has_write && insts[0u64].write_value == 1u64 && !insts[0u64].is_call);
+    // 1: Mov(v3, Fixed(16)) (staging Mov(v2, Fixed(128)) was elided)
+    require_true(insts[1u64].read_count == 0u8 && insts[1u64].has_write && insts[1u64].write_value == 3u64);
+    // 2: Add(v1, v3)
+    require_true(insts[2u64].read_count == 2u8 && insts[2u64].read0 == 1u64 && insts[2u64].read1 == 3u64 && insts[2u64].has_write && insts[2u64].write_value == 1u64);
+    // 3: Store(v1, Fixed(0))
+    require_true(insts[3u64].read_count == 1u8 && insts[3u64].read0 == 1u64 && !insts[3u64].has_write);
+    // 4: Call
+    require_true(insts[4u64].is_call && insts[4u64].read_count == 0u8 && !insts[4u64].has_write);
+    // 5: JumpLess(Fixed(3), v3, 5)
+    require_true(insts[5u64].read_count == 1u8 && insts[5u64].read0 == 3u64 && !insts[5u64].has_write);
+    // 6: Halt(v1)
+    require_true(insts[6u64].read_count == 1u8 && insts[6u64].read0 == 1u64 && !insts[6u64].has_write);
+
+    // Negative fail-closed twins: instruction buffer overflow & successor buffer overflow.
+    require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[0u64..3u64], @mutable succs[..]).status == |opd|::OPERANDS_ERR_INST_OVERFLOW);
+    require_true(|opd|::describe_alpha_block(7u64, @code[..], @mutable insts[..], @mutable succs[0u64..0u64]).status == |opd|::OPERANDS_ERR_SUCC_OVERFLOW);
 }
