@@ -124,6 +124,7 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     machine forward_equal(slot: i32, slot_offset: i32) {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
         return (self.extent_fact(state, before, slot, slot_offset, OmegaSumRelation::Equal, term, width, bindings) == 1) ||
+            (self.slice_term_const_equal(source, state, before, slot, slot_offset, term, first, count, target, guard, truth) == 1) ||
             (((self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, 0), guard, truth) == 1) ||
               (self.statement_arm_stable_goal(state, before,
                   OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, 0)) == 1)) &&
@@ -185,10 +186,49 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
             (self.guard_implies(OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict), guard, truth) == 1) ||
             (self.statement_arm_stable_goal(state, before,
                 OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
+            (self.slice_term_const_floor(source, state, before, slot, slot_offset, term, strict, first, count, target, guard, truth) == 1) ||
             ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1)) ||
             ((slot_offset == 8) && (width == 64) && (self.slice_term_zero_addend(source, state, before, slot, slice, term, strict, first, count, target, guard, truth) == 1)) ||
             ((slot_offset == 8) && (width == 64) && (strict == 0) && (self.slice_term_split_conservation(source, state, before, slot, term, first, count, target) == 1)) ||
             ((slot_offset == 8) && (self.slice_term_monotone_sum(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
+    }
+}
+
+// When a SliceExtent term evaluates to a nonnegative constant at a call site,
+// discharge `term <=/< endpoint` directly from the proved lower bound on the
+// target slice length or scalar parameter.
+machine OmegaScalarCompiler::slice_term_const_floor(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, slot_offset: i32,
+    term: i32, strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    let actual: i32 = self.evaluate_equation_term(term, first, count, target);
+    transition (actual >= 0) && (actual <= 2147483647 - strict) {
+        true -> check_endpoint(actual + strict)
+        _ -> return 0
+    }
+    machine check_endpoint(need: i32) {
+        transition slot_offset {
+            8 -> return self.prove_place_bound(source, state, before, slot, 8, -1, 64, need, -1, guard, truth)
+            0 -> check_scalar(need, self.view_cell_type(slot))
+            _ -> return 0
+        }
+    }
+    machine check_scalar(need: i32, kind: i32) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> return self.prove_place_bound(source, state, before, slot, 0, -1, kind, need, -1, guard, truth)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::slice_term_const_equal(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, slot_offset: i32,
+    term: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    let actual: i32 = self.evaluate_equation_term(term, first, count, target);
+    transition (actual >= 0) && (slot_offset == 8) {
+        true -> return self.prove_place_bound(source, state, before, slot, 8, -1, 64, actual, actual, guard, truth)
+        _ -> return 0
     }
 }
 

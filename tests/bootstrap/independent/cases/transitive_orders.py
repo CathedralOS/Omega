@@ -23790,6 +23790,227 @@ machine main() -> u8 {
     )
 
 
+def slice_term_const_floor_extent_chain_and_sum_order_cases():
+    pos_src = rb"""
+data PathRow [copy] {
+    path_start: u64;
+    path_len: u64;
+}
+
+machine need_64_rem(input: @[u8], off: u64) -> bool
+    requires off <= input.length && 64u64 <= input.length - off
+{
+    input[off + 63u64] >= 0u8
+}
+
+machine need_len_m1(blocks: @[u64], i: u64) -> bool
+    requires blocks.length > 1u64 && i <= blocks.length - 1u64
+{
+    blocks[i] >= 0u64
+}
+
+machine need_eq_plus1(s: @[u64], n: u64) -> u64
+    requires n <= 64u64 && s.length == n + 1u64
+{
+    s[n]
+}
+
+machine check_const_extents(buf: @[u8], blocks: @[u64]) -> u64 {
+    let ok1: bool = buf.length != 64u64 || !need_64_rem(buf, 0u64);
+    let ok2: bool = match blocks.length <= 1u64 {
+        true -> false,
+        _ -> need_len_m1(blocks, 0u64)
+    };
+    let v3: u64 = match blocks.length == 4u64 {
+        true -> need_eq_plus1(blocks, 3u64),
+        false -> 0u64
+    };
+    match !ok1 && ok2 {
+        true -> v3,
+        false -> 0u64
+    }
+}
+
+machine extent_chain_idx(count: u64, out: @mutable [u64], i: u64) -> u64
+    requires count <= 64u64 && count + 1u64 <= out.length && i <= count + 1u64
+{
+    let direct: u64 = match i < count + 1u64 {
+        true -> { out[i] = 11u64; out[i] },
+        _ -> 0u64
+    };
+    let lim: u64 = count + 1u64;
+    let snap: u64 = match i < lim {
+        true -> out[i],
+        _ -> 0u64
+    };
+    match direct <= 100u64 && snap <= 100u64 {
+        true -> direct + snap,
+        false -> 0u64
+    }
+}
+
+machine need_span(seg: @[u8], a_start: u64, len: u64) -> u64
+    requires a_start + len <= seg.length
+{
+    len
+}
+
+machine need_strict_span(seg: @[u8], a_start: u64, len: u64) -> u64
+    requires a_start + len < seg.length
+{
+    seg[a_start + len] as u64
+}
+
+machine sum_order_eq_field(seg: @[u8], a: PathRow, b: PathRow) -> u64 {
+    match a.path_start <= 4096u64 && a.path_len <= 4096u64 && b.path_len <= 4096u64 {
+        false -> 0u64,
+        true -> {
+            let ok: bool = a.path_len == b.path_len;
+            let r1: u64 = match ok {
+                true -> match a.path_start + a.path_len <= seg.length {
+                    true -> need_span(seg, a.path_start, b.path_len),
+                    false -> 0u64
+                },
+                false -> 0u64
+            };
+            let r2: u64 = match a.path_len < b.path_len {
+                true -> match a.path_start + b.path_len <= seg.length {
+                    true -> need_strict_span(seg, a.path_start, a.path_len),
+                    false -> 0u64
+                },
+                false -> 0u64
+            };
+            match r1 <= 100u64 && r2 <= 300u64 {
+                true -> r1 + r2,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let buf: [u8; 64] = [
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8
+    ];
+    let blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let c1: u64 = check_const_extents(@buf[..], @blocks[..]);
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let c2: u64 = extent_chain_idx(3u64, @mutable out[..], 3u64);
+    let seg: [u8; 6] = [5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    let r_eq: u64 = sum_order_eq_field(@seg[..], PathRow { path_start: 1u64, path_len: 2u64 }, PathRow { path_start: 0u64, path_len: 2u64 });
+    let r_lt: u64 = sum_order_eq_field(@seg[..], PathRow { path_start: 1u64, path_len: 2u64 }, PathRow { path_start: 0u64, path_len: 3u64 });
+    transition (c1 == 40u64) && (c2 == 22u64) && (r_eq == 2u64) && (r_lt == 8u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "const-floor-off-by-one-refused",
+            rb"machine need(input: @[u8], off: u64) -> bool requires off <= input.length && 64u64 <= input.length - off { true }" + b"\n"
+            + rb"machine bad(s: @[u8]) -> bool { match s.length == 63u64 { true -> need(s, 0u64), false -> false } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(s, 0u64)",
+        ),
+        neg_case(
+            "const-floor-strict-equal-refused",
+            rb"machine need(s: @[u64], i: u64) -> bool requires s.length > 0u64 && i + 1u64 < s.length { true }" + b"\n"
+            + rb"machine bad(s: @[u64]) -> bool { match s.length == 1u64 { true -> need(s, 0u64), false -> false } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(s, 0u64)",
+        ),
+        neg_case(
+            "const-equal-only-ge-refused",
+            rb"machine need(s: @[u64], n: u64) -> u64 requires n <= 64u64 && s.length == n + 1u64 { n }" + b"\n"
+            + rb"machine bad(s: @[u64]) -> u64 { match s.length >= 4u64 { true -> need(s, 3u64), false -> 0u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(s, 3u64)",
+        ),
+        neg_case(
+            "extent-chain-weak-le-refused",
+            rb"machine bad(count: u64, out: @mutable [u64], i: u64) -> u64 requires count <= 64u64 && count + 1u64 <= out.length {" + b"\n"
+            + rb"    transition i <= count + 1u64 { true -> out[i], _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"out[i]",
+        ),
+        neg_case(
+            "extent-chain-wrong-slice-refused",
+            rb"machine bad(count: u64, a: @[u64], b: @[u64], i: u64) -> u64 requires count <= 64u64 && count + 1u64 <= a.length {" + b"\n"
+            + rb"    transition i < count + 1u64 { true -> b[i], _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"b[i]",
+        ),
+        neg_case(
+            "extent-chain-mutable-count-refused",
+            rb"machine bad(count: u64, out: @[u64], i: u64) -> u64 requires count <= 64u64 && count + 1u64 <= out.length {" + b"\n"
+            + rb"    mutable c: u64 = count;" + b"\n"
+            + rb"    match c <= 64u64 && i < c + 1u64 { true -> { c = 100u64; out[i] }, _ -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"out[i]",
+        ),
+        neg_case(
+            "sum-order-reversed-direction-refused",
+            rb"data P [copy] { s: u64; l: u64; }" + b"\n"
+            + rb"machine need(seg: @[u8], st: u64, ln: u64) -> u64 requires st + ln <= seg.length { ln }" + b"\n"
+            + rb"machine bad(seg: @[u8], a: P, b: P) -> u64 requires a.s <= 4096u64 && a.l <= 4096u64 && b.l <= 4096u64 {" + b"\n"
+            + rb"    match a.l <= b.l && a.s + a.l <= seg.length { true -> need(seg, a.s, b.l), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(seg, a.s, b.l)",
+        ),
+        neg_case(
+            "sum-order-strict-from-le-refused",
+            rb"data P [copy] { s: u64; l: u64; }" + b"\n"
+            + rb"machine need(seg: @[u8], st: u64, ln: u64) -> u64 requires st + ln < seg.length { ln }" + b"\n"
+            + rb"machine bad(seg: @[u8], a: P, b: P) -> u64 requires a.s <= 4096u64 && a.l <= 4096u64 && b.l <= 4096u64 {" + b"\n"
+            + rb"    match b.l <= a.l && a.s + a.l <= seg.length { true -> need(seg, a.s, b.l), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(seg, a.s, b.l)",
+        ),
+        neg_case(
+            "sum-order-mutable-field-refused",
+            rb"data P [copy] { s: u64; l: u64; }" + b"\n"
+            + rb"machine need(seg: @[u8], st: u64, ln: u64) -> u64 requires st + ln <= seg.length { ln }" + b"\n"
+            + rb"machine bad(seg: @[u8], a: P, init: P) -> u64 requires a.s <= 4096u64 && a.l <= 4096u64 {" + b"\n"
+            + rb"    mutable b: P = init;" + b"\n"
+            + rb"    match b.l == a.l && a.s + a.l <= seg.length { true -> { b.l = 99u64; need(seg, a.s, b.l) }, false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need(seg, a.s, b.l)",
+        ),
+    ]
+
+    return (
+        [
+            ("slice-term-const-floor-extent-chain-and-sum-order",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -24162,6 +24383,9 @@ if __name__ == "__main__":
     mg_pr120_pos, mg_pr120_neg = mut_slice_guard_field_slice_upper_wcd_u64_diff_exit_cases()
     programs.extend(mg_pr120_pos)
     refusals.extend(mg_pr120_neg)
+    st_pr121_pos, st_pr121_neg = slice_term_const_floor_extent_chain_and_sum_order_cases()
+    programs.extend(st_pr121_pos)
+    refusals.extend(st_pr121_neg)
     run_cases(__doc__, programs, refusals)
 
 
