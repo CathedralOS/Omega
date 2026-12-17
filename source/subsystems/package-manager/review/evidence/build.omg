@@ -8,6 +8,10 @@ machine build(
     builder.product = BuildProduct::Package { name: "review_evidence" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling-and-signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership-and-acceptance" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery-framing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "rows-and-text" }));
     _ = builder.tests.group::<|rtest|::ReviewEvidenceTests::run, |rtest|::with_review_evidence_bufs>();
     _ = builder.tests.group::<|etest|::EvidenceExtraTests::run>();
 }

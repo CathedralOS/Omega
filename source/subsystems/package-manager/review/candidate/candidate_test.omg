@@ -1,6 +1,7 @@
 use occurrences.omg as occ;
 use review_set.omg as rs;
 use semantic_bindings.omg as sb;
+use candidate_entrypoints.omg as ce;
 
 public data ReviewCandidateBufs {
     closure: |rs|::SourceCustodyClosure;
@@ -673,4 +674,22 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     assert_true(u5.ok && u5.len == 4u64);
     let u_full: |occ|::RetainedReviewUpsert = |occ|::retained_reviews_upsert(@mutable table[..], u5.len, 50u64, 500u64);
     assert_true(!u_full.ok && u_full.len == 4u64);
+}
+
+public machine test_wired_review_candidate_subpackages(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    // 1. candidate-errors-and-timings
+    assert_true(|ce|::cand_has_non_empty_accounting(2u64));
+    assert_true(!|ce|::cand_has_non_empty_accounting(0u64));
+
+    // 2. candidate-review-and-roster
+    let product_only: [u8; 2] = [1u8, 1u8];
+    let with_build: [u8; 2] = [1u8, 2u8];
+    assert_true(|ce|::cand_build_activation_admitted_status(false, @product_only[..], 2u64) == 0u8);
+    assert_true(|ce|::cand_build_activation_admitted_status(false, @with_build[..], 2u64) == 1u8);
+    assert_true(|ce|::cand_build_activation_admitted_status(true, @with_build[..], 2u64) == 0u8);
 }

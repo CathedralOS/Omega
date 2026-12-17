@@ -1,0 +1,21 @@
+// Parent facade wiring both `package-manager/review/decision` child subpackages
+// (`policy-decisions-and-bindings`, `policy-report-summary`) into
+// `package_review_decision`.
+
+use {pm_policy_decisions_and_bindings}/decisions_and_bindings.omg as dec_bind;
+use {pm_policy_report_summary}/policy_report_summary.omg as dec_rep;
+
+public machine dec_candidate_permission_action(
+    is_root: bool,
+    purpose: u8,
+    role: u8
+) -> u8 {
+    |dec_bind|::candidate_permission_action(is_root, purpose, role)
+}
+
+public machine dec_classify_native_execution(
+    loads_native_image: bool,
+    executes_foreign_code: bool
+) -> u8 {
+    |dec_rep|::classify_native_execution(loads_native_image, executes_foreign_code)
+}

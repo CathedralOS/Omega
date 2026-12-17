@@ -8,6 +8,7 @@ use recovery/recovery_calling_and_clauses.omg as rcc;
 use recovery/recovery_policy_components.omg as rpc;
 use encoding/record_contracts_and_expressions.omg as rce;
 use encoding/record_policy_records_and_signatures.omg as rps;
+use evidence_entrypoints.omg as ee;
 
 public trait EvidenceExtraTests {
     machine run()
@@ -749,4 +750,27 @@ public machine test_record_projections_lifetime_scope_and_service_parameter_iden
         alignment: 4u16
     };
     assert_true(|rps|::validate_boundary_value_shape(hfa_bad) == |rps|::RECORD_ERR_INVALID_TARGET_ALIGNMENT);
+}
+
+public machine test_wired_review_evidence_subpackages()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    // 1. calling-and-signatures
+    let uniq_keys: [u64; 3] = [1u64, 5u64, 9u64];
+    let dup_keys: [u64; 3] = [1u64, 5u64, 5u64];
+    assert_true(|ee|::ev_keys_unique_u64(@uniq_keys[..]));
+    assert_true(!|ee|::ev_keys_unique_u64(@dup_keys[..]));
+
+    // 2. membership-and-acceptance
+    assert_true(|ee|::ev_parse_canonical_u32_ordinal("42"));
+    assert_true(!|ee|::ev_parse_canonical_u32_ordinal("042"));
+
+    // 3. recovery-framing
+    assert_true(|ee|::ev_bound_max_depth(64u64) == 64u64);
+    assert_true(|ee|::ev_bound_max_depth(512u64) == 128u64);
+
+    // 4. rows-and-text
+    assert_true(|ee|::ev_is_valid_row_kind_tag(0u8));
+    assert_true(!|ee|::ev_is_valid_row_kind_tag(255u8));
 }
