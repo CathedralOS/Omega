@@ -3948,6 +3948,45 @@ fn lower_scalar_term(
             }
         }
         ExpressionNode::Call(call) => {
+            if let Some((terminal_psi::StorageLocationQuery::Alignment, operand)) =
+                super::storage_location_operand(context, expr_handle, &call)
+                && let Some((root, path, place_type)) =
+                    resolve_contract_place(context, scope, operand)
+            {
+                let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                let scalar_type = ScalarType::Integer(integer);
+                let mut path: Vec<_> = path.into_iter().map(ScalarReadProjection::from).collect();
+                if let ValueType::Record(record, _, _) = place_type {
+                    let owner = context.records.get(record).ok_or_else(|| {
+                        refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("missing record for storage alignment"),
+                        )
+                    })?;
+                    match owner.shape {
+                        StorageShape::Reference { .. } => path.push(ScalarReadProjection::Referent),
+                        StorageShape::ElementView { .. }
+                        | StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                        ) => {
+                            let zero = ScalarTerm::integer(integer, IntegerValue::Unsigned(0))
+                                .expect("0 fits in u64");
+                            path.push(ScalarReadProjection::Index(Box::new(zero)));
+                        }
+                        _ => {}
+                    }
+                }
+                path.push(ScalarReadProjection::Alignment);
+                return Ok((
+                    ScalarTerm::StructuralRead {
+                        root,
+                        path,
+                        scalar_type,
+                    },
+                    scalar_type,
+                ));
+            }
             if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old) {
                 let args = context
                     .syntax
@@ -4112,6 +4151,21 @@ fn resolve_structural_place(
     Vec<CanonicalStructuralPathSegment>,
     StructuralTypeId,
 )> {
+    let (root, path, ValueType::Record(record, _, _)) =
+        resolve_contract_place(context, scope, expr_handle)?
+    else {
+        return None;
+    };
+    Some((root, path, record))
+}
+
+// A borrowed scalar has a place even when it has no record declaration.
+// Keep its type through projections and let the observer choose what to read.
+fn resolve_contract_place(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
@@ -4120,29 +4174,26 @@ fn resolve_structural_place(
             }
             let name = idents[0].as_str(context.syntax);
             if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
-                return resolve_structural_place(context, &caller_scope, substituted);
+                return resolve_contract_place(context, &caller_scope, substituted);
             }
             if name == "self"
                 && let Some((place_id, ref path, record_id)) = scope.self_structural
             {
-                Some((place_id, path.clone(), record_id))
+                Some((place_id, path.clone(), ValueType::record(record_id)))
             } else if name == "result"
                 && let Some((place_id, record_id)) = scope.result_place
             {
-                Some((place_id, Vec::new(), record_id))
+                Some((place_id, Vec::new(), ValueType::record(record_id)))
             } else if let Some(pos) = scope.lookup_formal(name) {
                 let place_id = scope.formal_places.get(pos).copied().flatten()?;
-                let ValueType::Record(record_id, _, _) = scope.formal_types[pos] else {
-                    return None;
-                };
-                Some((place_id, Vec::new(), record_id))
+                Some((place_id, Vec::new(), scope.formal_types[pos]))
             } else if let Some((self_place, ref self_path, owner_record)) = scope.self_structural
-                && let Some((extra_segments, ValueType::Record(field_record_id, _, _))) =
+                && let Some((extra_segments, field_type)) =
                     lookup_record_or_sum_field(context, owner_record, name, scope.active_case)
             {
                 let mut full_path = self_path.clone();
                 full_path.extend(extra_segments);
-                Some((self_place, full_path, field_record_id))
+                Some((self_place, full_path, field_type))
             } else {
                 None
             }
@@ -4155,19 +4206,16 @@ fn resolve_structural_place(
                 .expressions
                 .expression_handles(call.arguments);
             if args.len() == 1 {
-                resolve_structural_place(context, scope, args[0])
+                resolve_contract_place(context, scope, args[0])
             } else {
                 None
             }
         }
-        ExpressionNode::Borrow(borrow) => resolve_structural_place(context, scope, borrow.target),
+        ExpressionNode::Borrow(borrow) => resolve_contract_place(context, scope, borrow.target),
         ExpressionNode::Member(inner) => {
             let ((root_place, inner_path), inner_ty) =
                 resolve_member_place(context, scope, inner.receiver, &inner.member)?;
-            let ValueType::Record(record_id, _, _) = inner_ty else {
-                return None;
-            };
-            Some((root_place, inner_path, record_id))
+            Some((root_place, inner_path, inner_ty))
         }
         ExpressionNode::Indexed(indexed) => {
             if let ExpressionNode::Range(range) =
@@ -4175,17 +4223,14 @@ fn resolve_structural_place(
                 && !range.start.is_valid()
                 && !range.end.is_valid()
             {
-                return resolve_structural_place(context, scope, indexed.collection);
+                return resolve_contract_place(context, scope, indexed.collection);
             }
             let ((root_place, inner_path), inner_ty) =
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
-            let ValueType::Record(record_id, _, _) = inner_ty else {
-                return None;
-            };
-            Some((root_place, inner_path, record_id))
+            Some((root_place, inner_path, inner_ty))
         }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
-            resolve_structural_place(context, scope, unary.operand)
+            resolve_contract_place(context, scope, unary.operand)
         }
         _ => None,
     }
