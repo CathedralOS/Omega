@@ -35,7 +35,7 @@ pub(crate) fn preserve_or_defer_live_units(
     function_index: usize,
     function: &SelectedFunction,
     definitions: &mut [StorageDefinition],
-    definition_anchors: &mut [Option<usize>],
+    definition_anchors: &mut [u32],
     uses: &[BlockUsePositions],
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
@@ -54,7 +54,7 @@ pub(crate) fn preserve_or_defer_live_units(
     for (def_ordinal, inst_id, anchor_idx) in deferred_updates {
         definitions[def_ordinal].position = StoragePosition::AfterInstruction(inst_id);
         if let Some(anchor_slot) = definition_anchors.get_mut(def_ordinal) {
-            *anchor_slot = Some(anchor_idx);
+            *anchor_slot = super::derivation::encode_definition_anchor(Some(anchor_idx))?;
         }
     }
     Ok(())

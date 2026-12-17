@@ -270,7 +270,11 @@ pub(crate) fn apply_runtime_spills_batch(
                             let (registers, sequence) = store.into_streams();
                             virtual_registers.extend(registers);
                             instructions.extend(sequence);
-                        } else if let Some(anchor_idx) = admitted.definition_anchors[def_idx] {
+                        } else if let Some(anchor_idx) =
+                            super::derivation::decode_definition_anchor(
+                                admitted.definition_anchors[def_idx],
+                            )
+                        {
                             after_defs.push((anchor_idx, s_idx, def_idx));
                         }
                     }
@@ -981,13 +985,13 @@ pub(crate) fn apply_runtime_spill(
                             Some((0usize, old_len - 1))
                         }
                     } else {
-                        let mut window = admitted.register_instruction_spans[block_index].map(
-                            |(s, e, interior)| {
+                        let mut window = admitted.register_instruction_spans[block_index]
+                            .as_tuple()
+                            .map(|(s, e, interior)| {
                                 window_has_interior = interior;
                                 (s, e)
-                            },
-                        );
-                        for (definition, &anchor_idx) in admitted
+                            });
+                        for (definition, &anchor_slot) in admitted
                             .definitions
                             .iter()
                             .zip(&admitted.definition_anchors)
@@ -995,7 +999,9 @@ pub(crate) fn apply_runtime_spill(
                             if definition.block_index != block_index {
                                 continue;
                             }
-                            if let Some(idx) = anchor_idx {
+                            if let Some(idx) =
+                                super::derivation::decode_definition_anchor(anchor_slot)
+                            {
                                 window = Some(match window {
                                     Some((s, e)) => {
                                         if idx != s && idx != e {

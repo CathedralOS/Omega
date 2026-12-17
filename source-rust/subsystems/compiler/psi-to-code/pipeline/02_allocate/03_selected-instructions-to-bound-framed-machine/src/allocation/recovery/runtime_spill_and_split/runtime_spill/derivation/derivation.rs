@@ -28,7 +28,7 @@ pub(crate) use uses::is_foreign_call_return_transport;
 #[derive(Debug, Default)]
 pub(crate) struct SparseBlockLists<T> {
     items: Vec<T>,
-    block_ranges: Vec<(usize, usize, usize)>,
+    block_ranges: Vec<(u32, u32, u32)>,
 }
 
 impl<T> SparseBlockLists<T> {
@@ -45,19 +45,22 @@ impl<T> SparseBlockLists<T> {
 
     #[inline]
     pub(crate) fn block_slice(&self, block_index: usize) -> &[T] {
+        let Ok(block_u32) = u32::try_from(block_index) else {
+            return &[];
+        };
         match self.block_ranges.as_slice() {
             [] => &[],
             [(single_block, start, end)] => {
-                if *single_block == block_index {
-                    &self.items[*start..*end]
+                if *single_block == block_u32 {
+                    &self.items[*start as usize..*end as usize]
                 } else {
                     &[]
                 }
             }
-            ranges => match ranges.binary_search_by_key(&block_index, |&(block, _, _)| block) {
+            ranges => match ranges.binary_search_by_key(&block_u32, |&(block, _, _)| block) {
                 Ok(position) => {
                     let (_, start, end) = ranges[position];
-                    &self.items[start..end]
+                    &self.items[start as usize..end as usize]
                 }
                 Err(_) => &[],
             },
@@ -87,13 +90,15 @@ impl<T> SparseBlockLists<T> {
     pub(super) fn finish_block(&mut self, block_index: usize, block_start: usize) {
         let block_end = self.items.len();
         if block_end > block_start {
+            let block_u32 = u32::try_from(block_index).expect("block index fits in u32");
+            let start_u32 = u32::try_from(block_start).expect("block range start fits in u32");
+            let end_u32 = u32::try_from(block_end).expect("block range end fits in u32");
             debug_assert!(
                 self.block_ranges
                     .last()
-                    .is_none_or(|&(prev_block, _, _)| prev_block < block_index)
+                    .is_none_or(|&(prev_block, _, _)| prev_block < block_u32)
             );
-            self.block_ranges
-                .push((block_index, block_start, block_end));
+            self.block_ranges.push((block_u32, start_u32, end_u32));
         }
     }
 }
@@ -126,13 +131,82 @@ impl<T: Ord> SparseBlockLists<T> {
             self.items.truncate(block_start + write_offset);
         }
         let final_end = self.items.len();
+        let block_u32 = u32::try_from(block_index).expect("block index fits in u32");
+        let start_u32 = u32::try_from(block_start).expect("block range start fits in u32");
+        let end_u32 = u32::try_from(final_end).expect("block range end fits in u32");
         debug_assert!(
             self.block_ranges
                 .last()
-                .is_none_or(|&(prev_block, _, _)| prev_block < block_index)
+                .is_none_or(|&(prev_block, _, _)| prev_block < block_u32)
         );
-        self.block_ranges
-            .push((block_index, block_start, final_end));
+        self.block_ranges.push((block_u32, start_u32, end_u32));
+    }
+}
+
+/// Sentinel stored in `definition_anchors` when a definition has no instruction anchor
+/// (e.g. `StoragePosition::BlockStart`).
+pub(crate) const NO_DEFINITION_ANCHOR: u32 = u32::MAX;
+
+#[inline]
+pub(crate) fn encode_definition_anchor(anchor: Option<usize>) -> Result<u32, RuntimeSpillError> {
+    match anchor {
+        None => Ok(NO_DEFINITION_ANCHOR),
+        Some(idx) => u32::try_from(idx)
+            .ok()
+            .filter(|&slot| slot != NO_DEFINITION_ANCHOR)
+            .ok_or(RuntimeSpillError::IdentityOverflow),
+    }
+}
+
+#[inline]
+pub(crate) fn decode_definition_anchor(slot: u32) -> Option<usize> {
+    (slot != NO_DEFINITION_ANCHOR).then_some(slot as usize)
+}
+
+/// Compact per-block register instruction span replacing `Option<(usize, usize, bool)>`
+/// (12 bytes vs 24 bytes). `start == u32::MAX` encodes `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RegisterInstructionSpan {
+    start: u32,
+    end: u32,
+    has_interior: bool,
+}
+
+impl RegisterInstructionSpan {
+    pub(crate) const NONE: Self = Self {
+        start: u32::MAX,
+        end: u32::MAX,
+        has_interior: false,
+    };
+
+    #[inline]
+    pub(crate) fn from_detail(
+        detail: Option<(usize, usize, bool)>,
+    ) -> Result<Self, RuntimeSpillError> {
+        match detail {
+            None => Ok(Self::NONE),
+            Some((start, end, has_interior)) => {
+                let start = u32::try_from(start)
+                    .ok()
+                    .filter(|&slot| slot != u32::MAX)
+                    .ok_or(RuntimeSpillError::IdentityOverflow)?;
+                let end = u32::try_from(end).map_err(|_| RuntimeSpillError::IdentityOverflow)?;
+                Ok(Self {
+                    start,
+                    end,
+                    has_interior,
+                })
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_tuple(self) -> Option<(usize, usize, bool)> {
+        (self.start != u32::MAX).then_some((
+            self.start as usize,
+            self.end as usize,
+            self.has_interior,
+        ))
     }
 }
 
@@ -153,8 +227,8 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub shared_reload: Vec<bool>,
     pub dedicated_tie_uses: SparseBlockLists<(usize, u16)>,
     pub span_closes: SparseBlockLists<usize>,
-    pub register_instruction_spans: Vec<Option<(usize, usize, bool)>>,
-    pub definition_anchors: Vec<Option<usize>>,
+    pub register_instruction_spans: Vec<RegisterInstructionSpan>,
+    pub definition_anchors: Vec<u32>,
     pub crossed_unit_write: bool,
     pub has_established_store_retains: bool,
     pub retained_uses: Vec<(SelectedInstructionId, u16)>,
@@ -298,20 +372,23 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         &spans.shared_reload,
         &spans.span_closes,
     )?;
-    let mut definition_anchors: Vec<Option<usize>> = scanned
+    let mut definition_anchors: Vec<u32> = scanned
         .definitions
         .iter()
-        .map(|definition| match definition.position {
-            super::StoragePosition::AfterInstruction(anchor)
-            | super::StoragePosition::AfterUseDef {
-                instruction: anchor,
-                ..
-            } => function
-                .blocks
-                .instruction_index_in_block(definition.block_index, anchor),
-            super::StoragePosition::BlockStart => None,
+        .map(|definition| {
+            let anchor = match definition.position {
+                super::StoragePosition::AfterInstruction(anchor)
+                | super::StoragePosition::AfterUseDef {
+                    instruction: anchor,
+                    ..
+                } => function
+                    .blocks
+                    .instruction_index_in_block(definition.block_index, anchor),
+                super::StoragePosition::BlockStart => None,
+            };
+            encode_definition_anchor(anchor)
         })
-        .collect();
+        .collect::<Result<Vec<u32>, RuntimeSpillError>>()?;
     let has_established_store_retains = !scanned.retained_uses.is_empty();
     let store_writes_victim_class = {
         let physical = environment.physical().model();
@@ -488,7 +565,7 @@ fn retain_immediate_post_def_uses(
     register: VirtualRegisterId,
     victim: &VirtualRegister,
     definitions: &[StorageDefinition],
-    definition_anchors: &[Option<usize>],
+    definition_anchors: &[u32],
     self_pass_edges: &[SelfPassBackEdge],
     structural_uses: &[StructuralArgumentUse],
     dedicated_tie_uses: &SparseBlockLists<(usize, u16)>,
@@ -586,7 +663,7 @@ fn retain_immediate_post_def_uses(
         let block = &function.blocks[block_index];
         let (use_idx, def_is_fixed) = match definition.position {
             super::StoragePosition::AfterInstruction(_) => {
-                let Some(def_idx) = anchor else {
+                let Some(def_idx) = decode_definition_anchor(anchor) else {
                     continue;
                 };
                 let def_inst = &block.instructions[def_idx];
