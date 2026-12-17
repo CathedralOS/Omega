@@ -533,3 +533,424 @@ public machine batch_resolve_panic(
             }
     }
 }
+
+public const EVENT_TABLE_CAP: u64 = 64u64;
+
+public data EventCountRow [copy] {
+    machine_id: u64;
+    event_tag: u64;
+    count: u64;
+}
+
+public data EventCountTable [copy] {
+    len: u64;
+    rows: [EventCountRow; 64];
+}
+
+public data EventLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data ExperimentSlotState [copy] {
+    active: bool;
+    probing: bool;
+    primary_kind: u32;
+    primary_value: u64;
+    has_companion: bool;
+    companion_kind: u32;
+    companion_value: u64;
+}
+
+public data EventReportState [copy] {
+    reporting: bool;
+    has_trial_capture: bool;
+    events: EventCountTable;
+    trial_events: EventCountTable;
+    experiment: ExperimentSlotState;
+}
+
+public machine event_table_init(
+    table: @mutable EventCountTable
+) {
+    table.len = 0u64;
+}
+
+machine event_key_lt(
+    a_machine: u64,
+    a_tag: u64,
+    b_machine: u64,
+    b_tag: u64
+) -> bool {
+    a_machine < b_machine || (a_machine == b_machine && a_tag < b_tag)
+}
+
+machine event_table_search_step(
+    table: @EventCountTable,
+    machine_id: u64,
+    event_tag: u64,
+    lo: u64,
+    hi: u64,
+    remaining_steps: u64
+) -> EventLookup
+    requires lo <= hi && hi <= table.len && table.len <= EVENT_TABLE_CAP
+    terminates by remaining_steps
+{
+    match lo == hi || remaining_steps == 0u64 {
+        true -> EventLookup { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let row: EventCountRow = table.rows[mid];
+            match row.machine_id == machine_id && row.event_tag == event_tag {
+                true -> EventLookup { found: true, index: mid },
+                false ->
+                    match event_key_lt(row.machine_id, row.event_tag, machine_id, event_tag) {
+                        true -> event_table_search_step(table, machine_id, event_tag, mid + 1u64, hi, remaining_steps - 1u64),
+                        false -> event_table_search_step(table, machine_id, event_tag, lo, mid, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine event_table_lookup(
+    table: @EventCountTable,
+    machine_id: u64,
+    event_tag: u64
+) -> EventLookup {
+    match table.len <= EVENT_TABLE_CAP {
+        true -> event_table_search_step(table, machine_id, event_tag, 0u64, table.len, 64u64),
+        false -> EventLookup { found: false, index: 0u64 }
+    }
+}
+
+public machine event_table_get_count(
+    table: @EventCountTable,
+    machine_id: u64,
+    event_tag: u64
+) -> u64 {
+    let hit: EventLookup = event_table_lookup(table, machine_id, event_tag);
+    match hit.found && hit.index < EVENT_TABLE_CAP {
+        true -> table.rows[hit.index].count,
+        false -> 0u64
+    }
+}
+
+machine event_table_shift_right(
+    table: @mutable EventCountTable,
+    insert_idx: u64,
+    pos: u64
+)
+    requires insert_idx <= pos && pos < EVENT_TABLE_CAP
+    terminates by pos - insert_idx
+{
+    transition pos == insert_idx {
+        true -> {},
+        false -> {
+            let prev: EventCountRow = table.rows[pos - 1u64];
+            table.rows[pos] = prev;
+            event_table_shift_right(table, insert_idx, pos - 1u64)
+        }
+    }
+}
+
+data CheckedAddU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedAddU64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match b <= max_u64 - a {
+        true -> CheckedAddU64 { ok: true, value: a + b },
+        false -> CheckedAddU64 { ok: false, value: 0u64 }
+    }
+}
+
+public machine event_table_add(
+    table: @mutable EventCountTable,
+    machine_id: u64,
+    event_tag: u64,
+    delta: u64
+) -> bool {
+    match delta == 0u64 {
+        true -> true,
+        false ->
+            match table.len <= EVENT_TABLE_CAP {
+                false -> false,
+                true -> {
+                    let hit: EventLookup = event_table_search_step(table, machine_id, event_tag, 0u64, table.len, 64u64);
+                    match hit.found {
+                        true ->
+                            match hit.index < EVENT_TABLE_CAP {
+                                true -> {
+                                    let sum: CheckedAddU64 = checked_add_u64(table.rows[hit.index].count, delta);
+                                    match sum.ok {
+                                        true -> {
+                                            table.rows[hit.index].count = sum.value;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            },
+                        false ->
+                            match table.len < EVENT_TABLE_CAP && hit.index <= table.len {
+                                true -> {
+                                    let cur_len: u64 = table.len;
+                                    event_table_shift_right(table, hit.index, cur_len);
+                                    table.rows[hit.index] = EventCountRow { machine_id: machine_id, event_tag: event_tag, count: delta };
+                                    table.len = cur_len + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine event_table_merge_step(
+    dst: @mutable EventCountTable,
+    src: @EventCountTable,
+    idx: u64
+) -> bool
+    requires idx <= src.len && src.len <= EVENT_TABLE_CAP
+    terminates by src.len - idx
+{
+    match idx == src.len {
+        true -> true,
+        false -> {
+            let row: EventCountRow = src.rows[idx];
+            match event_table_add(dst, row.machine_id, row.event_tag, row.count) {
+                true -> event_table_merge_step(dst, src, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine event_table_merge(
+    dst: @mutable EventCountTable,
+    src: @EventCountTable
+) -> bool {
+    match src.len <= EVENT_TABLE_CAP {
+        true -> event_table_merge_step(dst, src, 0u64),
+        false -> false
+    }
+}
+
+machine event_table_copy_step(
+    dst: @mutable EventCountTable,
+    src: @EventCountTable,
+    idx: u64
+)
+    requires idx <= src.len && src.len <= EVENT_TABLE_CAP
+    terminates by src.len - idx
+{
+    transition idx == src.len {
+        true -> {},
+        false -> {
+            dst.rows[idx] = src.rows[idx];
+            event_table_copy_step(dst, src, idx + 1u64)
+        }
+    }
+}
+
+public machine event_table_copy(
+    dst: @mutable EventCountTable,
+    src: @EventCountTable
+) {
+    match src.len <= EVENT_TABLE_CAP {
+        true -> {
+            event_table_copy_step(dst, src, 0u64);
+            dst.len = src.len;
+        },
+        false -> {
+            dst.len = 0u64;
+        }
+    }
+}
+
+public machine event_report_init(
+    state: @mutable EventReportState
+) {
+    state.reporting = false;
+    state.has_trial_capture = false;
+    event_table_init(@mutable state.events);
+    event_table_init(@mutable state.trial_events);
+    state.experiment.active = false;
+    state.experiment.probing = false;
+    state.experiment.primary_kind = 0u32;
+    state.experiment.primary_value = 0u64;
+    state.experiment.has_companion = false;
+    state.experiment.companion_kind = 0u32;
+    state.experiment.companion_value = 0u64;
+}
+
+public machine event_report_enabled(
+    state: @EventReportState
+) -> bool {
+    state.reporting
+}
+
+public machine begin_event_report(
+    state: @mutable EventReportState
+) -> bool {
+    match state.reporting {
+        true -> false,
+        false -> {
+            state.reporting = true;
+            true
+        }
+    }
+}
+
+public machine take_event_counts(
+    state: @mutable EventReportState,
+    out: @mutable EventCountTable
+) {
+    event_table_copy(out, @state.events);
+    event_table_init(@mutable state.events);
+}
+
+public machine end_event_report(
+    state: @mutable EventReportState
+) {
+    event_table_init(@mutable state.events);
+    state.reporting = false;
+}
+
+public machine begin_experiment(
+    state: @mutable EventReportState,
+    primary_kind: u32,
+    primary_value: u64
+) -> bool {
+    match state.experiment.active {
+        true -> false,
+        false -> {
+            state.experiment.active = true;
+            state.experiment.probing = true;
+            state.experiment.primary_kind = primary_kind;
+            state.experiment.primary_value = primary_value;
+            state.experiment.has_companion = false;
+            state.experiment.companion_kind = 0u32;
+            state.experiment.companion_value = 0u64;
+            true
+        }
+    }
+}
+
+public machine attach_experiment_companion(
+    state: @mutable EventReportState,
+    companion_kind: u32,
+    companion_value: u64
+) -> bool {
+    match !state.experiment.active || state.experiment.primary_kind == companion_kind || state.experiment.has_companion {
+        true -> false,
+        false -> {
+            state.experiment.has_companion = true;
+            state.experiment.companion_kind = companion_kind;
+            state.experiment.companion_value = companion_value;
+            true
+        }
+    }
+}
+
+public machine lookup_experiment_value(
+    state: @EventReportState,
+    kind: u32
+) -> PopTaskResult {
+    match !state.experiment.active {
+        true -> PopTaskResult { found: false, task_id: 0u64 },
+        false ->
+            match state.experiment.primary_kind == kind {
+                true -> PopTaskResult { found: true, task_id: state.experiment.primary_value },
+                false ->
+                    match state.experiment.has_companion && state.experiment.companion_kind == kind {
+                        true -> PopTaskResult { found: true, task_id: state.experiment.companion_value },
+                        false -> PopTaskResult { found: false, task_id: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine capture_events_begin(
+    state: @mutable EventReportState
+) -> bool {
+    match state.reporting {
+        false -> false,
+        true -> {
+            event_table_init(@mutable state.trial_events);
+            state.has_trial_capture = true;
+            true
+        }
+    }
+}
+
+public machine capture_events_finish(
+    state: @mutable EventReportState,
+    out: @mutable EventCountTable
+) {
+    match state.has_trial_capture {
+        true -> {
+            event_table_copy(out, @state.trial_events);
+            event_table_init(@mutable state.trial_events);
+            state.has_trial_capture = false;
+        },
+        false -> {
+            event_table_init(out);
+        }
+    }
+}
+
+public machine record_event(
+    state: @mutable EventReportState,
+    machine_id: u64,
+    event_tag: u64
+) -> bool {
+    match !state.reporting {
+        true -> true,
+        false ->
+            match state.experiment.probing {
+                true ->
+                    match state.has_trial_capture {
+                        true -> event_table_add(@mutable state.trial_events, machine_id, event_tag, 1u64),
+                        false -> true
+                    },
+                false -> event_table_add(@mutable state.events, machine_id, event_tag, 1u64)
+            }
+    }
+}
+
+public machine publish_experiment(
+    state: @mutable EventReportState
+) {
+    state.experiment.probing = false;
+}
+
+public machine publish_events(
+    state: @mutable EventReportState,
+    captured: @EventCountTable
+) -> bool {
+    event_table_merge(@mutable state.events, captured)
+}
+
+public machine end_experiment(
+    state: @mutable EventReportState
+) {
+    event_table_init(@mutable state.trial_events);
+    state.has_trial_capture = false;
+    state.experiment.probing = false;
+    state.experiment.active = false;
+    state.experiment.primary_kind = 0u32;
+    state.experiment.primary_value = 0u64;
+    state.experiment.has_companion = false;
+    state.experiment.companion_kind = 0u32;
+    state.experiment.companion_value = 0u64;
+}
