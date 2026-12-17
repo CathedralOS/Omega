@@ -1,0 +1,18 @@
+// Unified package entrypoints for Stage 01 target-lowering boundary custody,
+// writes, and operation dispatch lowering.
+
+use boundary_custody_and_writes.omg as bcw;
+use operation_dispatch_lowering.omg as odl;
+
+public machine boundary_custody_validate_builtin_call(
+    spec: @|bcw|::BuiltinBoundaryCallSpec
+) -> u8 {
+    |bcw|::validate_builtin_boundary_call(spec)
+}
+
+public machine boundary_custody_lower_establish_scalar_array(
+    site: @mutable |odl|::RowSiteState,
+    spec: @|odl|::EstablishScalarArraySpec
+) -> u8 {
+    |odl|::lower_establish_scalar_array(site, spec)
+}

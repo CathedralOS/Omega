@@ -1,4 +1,5 @@
 use static_interrupts_and_foreign_abi.omg as sifa;
+use static_interrupts_and_foreign_abi_entrypoints.omg as ep;
 use static_interrupts_and_installation_lowering.omg as sil;
 
 public trait StaticInterruptsAndForeignAbiTests {
@@ -585,4 +586,14 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
             _ -> false
         }
     );
+}
+
+public machine test_wired_static_interrupts_and_foreign_abi_entrypoints()
+    satisfies StaticInterruptsAndForeignAbiTests::run
+    crashes? Trap
+{
+    assert_true(|ep|::static_interrupt_is_shared_arrival_frame_ref(true, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
+    assert_true(!|ep|::static_interrupt_is_shared_arrival_frame_ref(false, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
+    assert_true(|ep|::static_interrupt_status_is_ok(|sil|::SiStatus::Ok));
+    assert_true(!|ep|::static_interrupt_status_is_ok(|sil|::SiStatus::Custody));
 }

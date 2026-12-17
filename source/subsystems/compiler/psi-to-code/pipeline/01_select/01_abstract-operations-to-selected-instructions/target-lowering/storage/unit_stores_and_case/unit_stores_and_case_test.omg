@@ -1,5 +1,6 @@
 use storage_operations_lowering.omg as sol;
 use unit_stores_and_case.omg as usc;
+use unit_stores_and_case_entrypoints.omg as ep;
 
 public trait UnitStoresAndCaseTests {
     machine run()
@@ -922,4 +923,18 @@ public machine test_borrowed_windows_and_leaf_copy_lowering()
     mf.copy_spec.endpoint_shape = sh8;
     let mf_ok: |sol|::StorageLoweringOut = |sol|::lower_move_structural_field(@mutable live, @mf);
     require_true(mf_ok.err == |sol|::SOL_OK && mf_ok.result_place == 72u64);
+}
+
+public machine test_wired_unit_stores_and_case_entrypoints()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable locs: [|usc|::PlacementLocation; 1];
+    require_true(!|ep|::unit_stores_has_store_fragments_slices(false, 8u64, @locs[..]));
+    require_true(!|ep|::unit_stores_has_store_fragments_slices(true, 0u64, @locs[..]));
+    let s8: |sol|::ValueShapeKey = |ep|::unit_stores_native_scalar_shape(|sol|::SCALAR_U8);
+    let sbad: |sol|::ValueShapeKey = |ep|::unit_stores_native_scalar_shape(255u8);
+    require_true(s8.valid && s8.byte_size == 1u64);
+    require_true(!sbad.valid);
 }

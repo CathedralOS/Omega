@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 01 static interrupts and foreign ABI lowering.
+
+use static_interrupts_and_foreign_abi.omg as sifa;
+use static_interrupts_and_installation_lowering.omg as sil;
+
+public machine static_interrupt_is_shared_arrival_frame_ref(
+    is_shared_reference: bool,
+    referent_is_fixed_array: bool,
+    array_literal_len: u64,
+    element_is_u64: bool
+) -> bool {
+    |sifa|::is_shared_arrival_frame_reference(is_shared_reference, referent_is_fixed_array, array_literal_len, element_is_u64)
+}
+
+public machine static_interrupt_status_is_ok(
+    status: |sil|::SiStatus
+) -> bool {
+    |sil|::si_status_is_ok(status)
+}

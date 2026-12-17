@@ -1,4 +1,5 @@
 use floats_scalars_and_interrupts.omg as fsi;
+use floats_scalars_and_interrupts_entrypoints.omg as ep;
 use scalar_expressions_and_views.omg as sev;
 
 public trait FloatsScalarsAndInterruptsTests {
@@ -910,4 +911,20 @@ public machine test_descriptor_operands_and_element_view_establishment()
 
     rep_spec.source.access = |fsi|::ACCESS_MUTABLE_BORROW;
     require_true(|sev|::establish_element_view_source(rep_spec, @segs[..], @tables, @runs[0u64..0u64], @good_leaf[..], @good_leaf[..]).err == |sev|::SEV_ERR_UNSUPPORTED_OPERATION);
+}
+
+public machine test_wired_floats_scalars_and_interrupts_entrypoints()
+    satisfies FloatsScalarsAndInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    require_true(|ep|::floats_scalars_can_widen_int(false, 8u16, false, 64u16));
+    require_true(!|ep|::floats_scalars_can_widen_int(false, 64u16, false, 8u16));
+    let empty: |sev|::KnownScalar = |ep|::floats_scalars_empty_known_scalar();
+    require_true(
+        match empty.kind {
+            |sev|::KnownScalarKind::Absent -> true,
+            _ -> false
+        }
+    );
 }

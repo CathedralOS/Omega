@@ -1,0 +1,18 @@
+// Unified package entrypoints for Stage 01 target-lowering function signature,
+// ABI shapes, and contract preparation.
+
+use scalar_and_structural_shapes.omg as abi_shapes;
+use signature_and_contract_preparation.omg as signature_preparation;
+
+public machine fn_sig_empty_value_shape(
+) -> |abi_shapes|::ValueShape {
+    |abi_shapes|::empty_value_shape()
+}
+
+public machine fn_sig_find_structural_param_by_place(
+    parameters: @[|signature_preparation|::PreparedStructuralParameter],
+    parameter_count: u64,
+    place_id: u32
+) -> u64 {
+    |signature_preparation|::find_structural_parameter_by_place(parameters, parameter_count, place_id)
+}

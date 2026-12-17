@@ -1,4 +1,5 @@
 use boundary_custody_and_writes.omg as bcw;
+use boundary_custody_and_writes_entrypoints.omg as ep;
 use operation_dispatch_lowering.omg as odl;
 
 public trait BoundaryCustodyAndWritesTests {
@@ -487,4 +488,16 @@ public machine test_operation_dispatch_boundary_calls_interrupt_install_and_sele
 
     // Duplicate structural result home on same place fails closed
     require_true(|odl|::lower_abstract_operation(@mutable site, @fc) == |odl|::ODL_ERR_UNSUPPORTED_CONTROL_FLOW);
+}
+
+public machine test_wired_boundary_custody_and_writes_entrypoints()
+    satisfies BoundaryCustodyAndWritesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable call_spec: |bcw|::BuiltinBoundaryCallSpec;
+    require_true(|ep|::boundary_custody_validate_builtin_call(@call_spec) != |bcw|::ERR_OK);
+    mutable site: |odl|::RowSiteState;
+    mutable arr_spec: |odl|::EstablishScalarArraySpec;
+    require_true(|ep|::boundary_custody_lower_establish_scalar_array(@mutable site, @arr_spec) != 0u8);
 }
