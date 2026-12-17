@@ -521,4 +521,11 @@ public machine test_wired_source_acquisition_subpackages()
     // 24. storage/snapshot-publication
     require_true(|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 55u64));
     require_true(!|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 56u64));
+
+    // 25. local sibling selection.omg
+    let bad_utf8: [u8; 1] = [255u8];
+    require_true(|ae|::acq_is_valid_utf8("src/main.omg"));
+    require_true(!|ae|::acq_is_valid_utf8(@bad_utf8[..]));
+    require_true(|ae|::acq_canonical_metadata_path_is_canonical("src/main.omg", false));
+    require_true(!|ae|::acq_canonical_metadata_path_is_canonical("../escape.omg", false));
 }

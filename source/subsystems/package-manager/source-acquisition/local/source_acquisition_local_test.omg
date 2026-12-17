@@ -277,4 +277,8 @@ public machine test_wired_local_acquisition_subpackages()
     // 5. tree-traversal-and-batch-request
     assert_true(|le|::local_capture_worker_count(1u64, 8u64, false) == 1u64);
     assert_true(|le|::local_capture_worker_count(4u64, 8u64, false) == 4u64);
+
+    // 6. local sibling local_lineage_and_digests.omg
+    assert_true(|le|::local_valid_source_relative_path("src/lib.omg"));
+    assert_true(!|le|::local_valid_source_relative_path("../escape.omg"));
 }

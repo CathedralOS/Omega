@@ -1122,3 +1122,25 @@ public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     let bad_q_status: u8 = |pth|::build_bfs_paths_csr(80u64, 0u64, @edges[0u64..79u64], @mutable budget2, @mutable parents[..], @mutable tiny_queue[..]);
     assert_true(bad_q_status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
 }
+
+public machine test_wired_compare_sibling_entrypoints(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    mutable enc_a: |dde|::DomainDigestEncoder;
+    |ce|::rc_init_comparison_context(@mutable enc_a, 1u16, true, "old", "new");
+    let dig_a: [u8; 32] = |dde|::dde_finish(@enc_a);
+
+    mutable enc_b: |dde|::DomainDigestEncoder;
+    |ce|::rc_init_comparison_context(@mutable enc_b, 1u16, true, "old", "other");
+    let dig_b: [u8; 32] = |dde|::dde_finish(@enc_b);
+    assert_true(|rep|::digest32_cmp(@dig_a, @dig_b) != 0i8);
+
+    let brk: u8 = |ce|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION);
+    let ok: u8 = |ce|::rc_detect_root_role_contract_break(true, @dig_a, @dig_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_PACKAGE);
+    assert_true(brk == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
+    assert_true(ok == |asm|::BROKEN_CONTRACT_NONE);
+    assert_true(bufs.pkg_summaries.length > 0u64);
+}
