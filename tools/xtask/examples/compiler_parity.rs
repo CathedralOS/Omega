@@ -991,25 +991,27 @@ public machine start() crashes? Trap {
 
         let mut failures = 0;
         let mut baseline = None;
-        let direct = "|helper|::one(x)";
-        for (case, expression, executable, unrelated) in [
-            ("import", direct, false, false),
-            ("unused", direct, false, true),
-            ("executable", direct, true, false),
+        let direct = "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(x) }\n";
+        let nested =
+            "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(|helper|::one(x)) }\n";
+        // An entry without imports must also retain its logical filename.
+        let standalone = "machine compute(x: u64) -> u64 { x }\n";
+        let cases = [
+            ("import", direct, Some(0o644), false),
+            ("unused", direct, Some(0o644), true),
+            ("executable", direct, Some(0o755), false),
             // Only the outer call is in a suspension position.
-            ("nested", "|helper|::one(|helper|::one(x))", false, false),
-        ] {
+            ("nested", nested, Some(0o644), false),
+            ("standalone", standalone, None, false),
+        ];
+        for (case, source, helper_mode, unrelated) in cases {
             let dir = root.join(format!("identity-{case}/source"));
             fs::create_dir_all(&dir).unwrap();
-            fs::write(
-                dir.join("main.omg"),
-                format!("use helper.omg; machine compute(x: u64) -> u64 {{ {expression} }}\n"),
-            )
-            .unwrap();
-            let helper = dir.join("helper.omg");
-            fs::write(&helper, "public machine one(x: u64) -> u64 { x +% 1u64 }\n").unwrap();
-            if executable {
-                fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(dir.join("main.omg"), source).unwrap();
+            if let Some(mode) = helper_mode {
+                let helper = dir.join("helper.omg");
+                fs::write(&helper, "public machine one(x: u64) -> u64 { x +% 1u64 }\n").unwrap();
+                fs::set_permissions(&helper, fs::Permissions::from_mode(mode)).unwrap();
             }
             if unrelated {
                 fs::write(dir.join("other.omg"), "machine other() {}\n").unwrap();
@@ -1039,6 +1041,12 @@ public machine start() crashes? Trap {
             } else if case == "import" {
                 baseline = Some(expected);
             }
+        }
+        if failures == 0 {
+            println!(
+                "All {} source inspection cases matched fingerprints and artifact bytes",
+                cases.len()
+            );
         }
         failures
     }
@@ -1394,7 +1402,7 @@ machine main() {{}}"
     if saved {
         let comparisons = publications * args.len();
         println!(
-            "{publications} saved Psi publications passed all {comparisons} interpreter and native comparisons. All three source identities and artifacts matched."
+            "{publications} saved Psi publications passed all {comparisons} interpreter and native comparisons."
         );
     }
 }
