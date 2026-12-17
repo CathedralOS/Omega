@@ -3,6 +3,7 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {wire}/record_views.omg as views;
 use product_queries.omg;
 use group_providers.omg;
+use product_queries_entrypoints.omg as entry;
 
 public trait BuildEvaluationHostProductQueriesTests {
     machine run()
@@ -431,4 +432,40 @@ public machine test_case_description_uses_checked_field_ids()
     fields[4].id = fields[2].id;
     require_true(!|contents|::project(|product_queries|::QUERY_OPERATION_CASE, 12, names, @fields[..], answer, "12345678901", @mutable result));
     require_true(result.structural_type == 0 && result.count == 0);
+}
+
+public machine test_wired_all_product_queries_entrypoints()
+    satisfies BuildEvaluationHostProductQueriesTests::run
+    crashes? Trap
+{
+    let no_fields: [|contents|::Field; 0] = [];
+    mutable rec: |records|::CaseInfoDescription;
+    mutable agg: |contents|::Aggregate;
+    require_true(!|entry|::product_queries_project_description_contents(
+        |product_queries|::QUERY_OPERATION_ENTRY,
+        1u64,
+        "",
+        @no_fields[..],
+        |contents|::Description::Case { record: rec },
+        "",
+        @mutable agg
+    ));
+
+    let no_keys: [u64; 0] = [];
+    let lv: |group_providers|::OriginalGroupLoanValidation = |entry|::product_queries_validate_original_test_group_loan(
+        false,
+        false,
+        0u64,
+        false,
+        true,
+        true,
+        false,
+        @no_keys[..],
+        0u64,
+        0u64
+    );
+    require_true(lv.status != 0u8);
+
+    require_true(|entry|::product_queries_answer_role_matches(|product_queries|::QUERY_OPERATION_ENTRY, |product_queries|::DESCRIPTION_ROLE_ENTRY));
+    require_true(!|entry|::product_queries_answer_role_matches(|product_queries|::QUERY_OPERATION_ENTRY, |product_queries|::DESCRIPTION_ROLE_CASE));
 }

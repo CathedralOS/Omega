@@ -1,0 +1,88 @@
+// Canonical facade entrypoints for the stage01_types_and_cast_entries package.
+// Wires all 8 sibling modules (arguments, cast_entries_and_suffixes, casts,
+// expression_lists, mathematical_types, references, static_names, type_reference_dispatch).
+
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as types_ir;
+use arguments.omg as args;
+use cast_entries_and_suffixes.omg as cast_suffix;
+use casts.omg as casts_mod;
+use expression_lists.omg as expr_lists;
+use mathematical_types.omg as math_types;
+use references.omg as refs;
+use static_names.omg as snames;
+use type_reference_dispatch.omg as dispatch;
+
+public machine stage01_types_arguments_span(
+    start: u64,
+    count: u64,
+    generation: u32
+) -> |spans|::PageHandleSpan
+    requires start < 4294967295u64, count <= 4294967295u64
+{
+    |args|::span(start, count, generation)
+}
+
+public machine stage01_types_cast_entry_kind(
+    code: u8
+) -> |cast_suffix|::CastEntryMatch {
+    |cast_suffix|::cast_entry_kind(code)
+}
+
+public machine stage01_types_casts_begin(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    value: |spans|::PageHandle,
+    depth: u64,
+    base: u64
+) -> |casts_mod|::Action {
+    |casts_mod|::begin(source, stream, cursor, value, depth, base)
+}
+
+public machine stage01_types_parse_expression_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    kind: |expr_lists|::ListKind,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |expr_lists|::Result {
+    |expr_lists|::parse_expression_list(source, stream, cursor, generation, kind, table)
+}
+
+public machine stage01_types_mathematical_term(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> |math_types|::Read
+    crashes? Trap
+{
+    |math_types|::term(source, stream, cursor, generation, tables)
+}
+
+public machine stage01_types_inline_callable_error(
+) -> |refs|::TypeError {
+    |refs|::inline_callable_error()
+}
+
+public machine stage01_types_parse_static_name(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    allow_members: bool,
+    table: @mutable |types_ir|::TypeReferenceTable
+) -> |snames|::NameResult {
+    |snames|::parse_static_name(stream, cursor, generation, allow_members, table)
+}
+
+public machine stage01_types_requires_named_post_check(
+    code: u8
+) -> bool {
+    |dispatch|::requires_named_post_check(code)
+}

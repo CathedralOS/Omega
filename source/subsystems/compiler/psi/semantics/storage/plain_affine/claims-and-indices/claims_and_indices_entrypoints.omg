@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the psi_semantics_plain_affine_claims_and_indices package.
+// Wires all 3 sibling modules (claims_plan_tables, claims_state_and_bindings,
+// index_relations_and_transfers).
+
+use claims_plan_tables.omg as cpt;
+use claims_state_and_bindings.omg as csb;
+use index_relations_and_transfers.omg as irt;
+
+public machine claims_and_indices_site_cmp(
+    a: |cpt|::InvocationSiteKey,
+    b: |cpt|::InvocationSiteKey
+) -> i8
+    reaches none
+{
+    |cpt|::site_cmp(a, b)
+}
+
+public machine claims_and_indices_paths_equal(
+    a: |csb|::InlinePath,
+    b: |csb|::InlinePath
+) -> bool {
+    |csb|::paths_equal(a, b)
+}
+
+public machine claims_and_indices_atom_eq(
+    a: |irt|::Atom,
+    b: |irt|::Atom
+) -> bool {
+    |irt|::atom_eq(a, b)
+}
