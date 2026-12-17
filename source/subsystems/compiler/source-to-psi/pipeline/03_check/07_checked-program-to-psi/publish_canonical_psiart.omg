@@ -7,6 +7,7 @@ use production/structural_joins.omg as joins;
 use cleanup.omg;
 use production/boundary_calls.omg;
 use production/call_arguments.omg;
+use production/callbacks.omg;
 use production/collection_views.omg;
 use {psi_artifact_codec}/subslice_evidence.omg as suffix;
 use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
@@ -113,6 +114,7 @@ public data CanonicalPsiPublishWorkspace {
     input: |canonical_publish|::CanonicalPublishInput;
     storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
+    callbacks: |callbacks|::Bindings;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
     block_byte_values: [u64; 256];
@@ -1132,14 +1134,15 @@ machine projects_place(
 machine mark_value_uses(
     program: @|lowered_ir|::LoweredProgram,
     needed: @mutable [bool],
-    index: u64
-)
+    index: u64,
+    has_callback: bool
+) -> bool
     requires index <= |lowered_ir|::MAX_LOWERED_INSTS
     terminates by |lowered_ir|::MAX_LOWERED_INSTS - index
 {
     transition {
-        index >= |lowered_ir|::MAX_LOWERED_INSTS -> {},
-        index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> {},
+        index >= |lowered_ir|::MAX_LOWERED_INSTS -> has_callback,
+        index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> has_callback,
         _ -> {
             match index < (program.arg_count as u64) && index < program.args.length {
                 true -> mark(needed, program.args[index]),
@@ -1161,7 +1164,8 @@ machine mark_value_uses(
                 true -> mark(needed, program.blocks[index].term_val_a),
                 false -> {}
             };
-            mark_value_uses(program, needed, index + 1)
+            let selected: bool = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
+            mark_value_uses(program, needed, index + 1, has_callback || selected)
         }
     }
 
@@ -2598,7 +2602,7 @@ public machine append_checked_callable(
         base == 0 || workspace.input.boundary_machine_count != 0 || program.service_closure_count != 0 ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
         _ -> {
-            let translated: u8 = translate_program(resolved, typed, verdict, program, custody, workspace);
+            let translated: u8 = translate_program(resolved, typed, verdict, program, custody, machine_id as u64, workspace);
             transition translated == CANONICAL_PUB_OK {
                 true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
                 false -> {
@@ -2646,7 +2650,7 @@ machine publish_selected(
                                             workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
                                             let translate_error: u8 = match entry_id == 0 {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
-                                                false -> translate_program(resolved, typed, verdict, program, custody, workspace)
+                                                false -> translate_program(resolved, typed, verdict, program, custody, entry_id, workspace)
                                             };
                                             transition {
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
@@ -2716,10 +2720,12 @@ machine translate_program(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     custody: @CanonicalPublicationCustody,
+    entry: u64,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
     let base: u64 = workspace.input.machine_count;
+    workspace.callbacks = |callbacks|::Bindings { entry: entry, .. };
     transition {
         count == 0 || count > |lowered_ir|::MAX_LOWERED_MACHINES || count > |canonical_publish|::CANONICAL_MAX_MACHINES -> CANONICAL_PUB_CAPACITY,
         base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> CANONICAL_PUB_CAPACITY,
@@ -2728,9 +2734,12 @@ machine translate_program(
             workspace.storage_types = zero_value::<|storage|::TypeMap>();
             reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
-            mark_value_uses(program, @mutable workspace.needs_value[..], 0);
+            let selected: bool = mark_value_uses(program, @mutable workspace.needs_value[..], 0, false);
             mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
-            let status: u8 = translate_machines(resolved, typed, verdict, program, custody, 0, count, @mutable calls[..], workspace);
+            let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
+                true -> CANONICAL_PUB_INVALID_OPERAND,
+                false -> translate_machines(resolved, typed, verdict, program, custody, 0, count, @mutable calls[..], workspace)
+            };
             transition {
                 status != CANONICAL_PUB_OK -> status,
                 !|call_arguments|::bind_requirements(@mutable workspace.input, @calls[..count]) -> CANONICAL_PUB_INVALID_OPERAND,
@@ -2839,7 +2848,8 @@ machine translate_program(
                                     && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                     && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                                 let params_error: u8 = match locals_valid {
-                                    true -> emit_params(resolved, typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
+                                    true ->
+                                        emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace),
                                     false -> CANONICAL_PUB_CAPACITY
                                 };
                                 let result_place: u64 = match shape.storage != 0 && params_error == CANONICAL_PUB_OK {
@@ -3039,6 +3049,7 @@ machine translate_program(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
+        machine_slot: u64,
         base: u64,
         offset: u64,
         count: u64,
@@ -3058,6 +3069,11 @@ machine translate_program(
                 let local: |lowered_ir|::LoweredLocal = program.locals[slot];
                 let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
                 let error: u8 = match {
+                    |callbacks|::signature(typed, local.type_id) != 0 ->
+                        match workspace.callbacks.target [slot] != 0 && |callbacks|::private_owner(resolved, program, @workspace.callbacks, machine_slot) {
+                            true -> CANONICAL_PUB_OK,
+                            false -> CANONICAL_PUB_UNSUPPORTED_TYPE
+                        },
                     !is_value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace),
                     at < first_scalar || at >= workspace.input.params.length -> CANONICAL_PUB_CAPACITY,
                     _ -> {
@@ -3073,7 +3089,7 @@ machine translate_program(
                     }
                 };
                 transition error == CANONICAL_PUB_OK {
-                    true -> emit_params(resolved, typed, program, base, offset + 1, count, first_scalar, first_storage, workspace),
+                    true -> emit_params(resolved, typed, program, machine_slot, base, offset + 1, count, first_scalar, first_storage, workspace),
                     false -> error
                 }
             }
@@ -3093,7 +3109,7 @@ machine translate_program(
             offset == count -> CANONICAL_PUB_OK,
             _ -> {
                 let storage: bool = workspace.local_places[base + offset].id != 0;
-                transition |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
+                transition workspace.callbacks.target [base + offset] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
                     true -> emit_order(base, offset + 1, count, workspace),
                     false -> CANONICAL_PUB_CAPACITY
                 }
@@ -3540,9 +3556,15 @@ machine translate_program(
                     original.op == |lowered_ir|::OP_SIZE_OF || original.op == |lowered_ir|::OP_ALIGN_OF ->
                         layout_constant(typed, original, verdict.ranges[inst_slot]),
                     original.op == |lowered_ir|::OP_INDIRECT_CALL -> {
-                        let target: u32 = |lowered_ir|::stored_callee(program, inst_base, inst_slot);
+                        let target: u32 = |callbacks|::resolve_call(typed, program, @workspace.callbacks, inst_base, inst_slot);
                         mutable call: |lowered_ir|::LoweredInst = original;
-                        match target != |lowered_ir|::MACHINE_NONE {
+                        let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
+                        let owner: u64 = state.machine_id -| state.program_base;
+                        let effects: DeclaredCrashes = declared_crashes(program, callee, 0, DeclaredCrashes { .. });
+                        let allowed: DeclaredCrashes = declared_crashes(program, owner, 0, DeclaredCrashes { .. });
+                        match target != |lowered_ir|::MACHINE_NONE && callee > 0 && callee <= program.machines.length && callee != owner && !effects.invalid
+                                && !allowed.invalid && (effects.mask & allowed.mask) == effects.mask && program.reach.counts[callee - 1] == 0
+                                && !program.progress[callee - 1].may_diverge && !program.residual_requires[callee - 1] {
                             true -> {
                                 call.op = |lowered_ir|::OP_CALL;
                                 call.arg_a = target;
@@ -3560,8 +3582,8 @@ machine translate_program(
                     false -> 0u8
                 };
                 match {
-                    (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_MACHINE -> {
-                        transition |call_arguments|::closed_binding(typed, program, inst_slot, local_start, local_count) {
+                    (opcode == |lowered_ir|::OP_MACHINE_VALUE || opcode == |lowered_ir|::OP_PARAM || opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL) && |callbacks|::signature(typed, instruction.type_id) != 0 -> {
+                        transition |callbacks|::erased_operand(program, @workspace.callbacks, instruction, local_start, local_count) {
                             true ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, state, workspace),
                             false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
