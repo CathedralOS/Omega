@@ -31,8 +31,8 @@ use terminal_psi::{
 };
 
 use super::{
-    ALPHA_ARGUMENT_REGISTERS, FIRST_STAGING, Instruction, Label, MachineId, RESULT, Register,
-    Register::Fixed, Register::Value, STRIDE, ValueId, WORD_BYTES,
+    ALPHA_ARGUMENT_REGISTERS, FIRST_STAGING, FRAME, Instruction, Label, MachineId, RESULT,
+    Register, Register::Fixed, Register::Value, STRIDE, ValueId, WORD_BYTES,
 };
 
 pub(super) const SCRATCH: Register = Fixed(3);
@@ -122,10 +122,16 @@ enum AlphaResultPassing {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArgHome {
+    Register(Register),
+    Stack(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OwnedArgPassing {
     ZeroSized,
-    DirectWord { register: Register, byte_size: u32 },
-    IndirectCopy { register: Register, byte_size: u32 },
+    DirectWord { home: ArgHome, byte_size: u32 },
+    IndirectCopy { home: ArgHome, byte_size: u32 },
 }
 
 struct Selector<'a> {
@@ -243,36 +249,47 @@ impl SelectedFunction {
     }
 }
 
-fn placement_register(placement: &ValuePlacement) -> Result<Register, String> {
-    if let [location] = placement.locations.as_slice()
-        && let Some(MachineRegister::Alpha(number)) = location.direct_register()
-    {
-        return Ok(Fixed(number));
+fn argument(placement: &ValuePlacement) -> Result<ArgHome, String> {
+    match placement.locations.as_slice() {
+        [
+            ValueLocation::Register {
+                register: MachineRegister::Alpha(number),
+                value_byte_offset: 0,
+                ..
+            },
+        ] if ALPHA_ARGUMENT_REGISTERS.contains(number) => Ok(ArgHome::Register(Fixed(*number))),
+        [
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset: 0,
+                ..
+            },
+        ] if stack_byte_offset.is_multiple_of(8) => Ok(ArgHome::Stack(*stack_byte_offset)),
+        _ => Err("Alpha argument outside the ABI register bank or stack area".into()),
     }
-    Err("Alpha requires a single direct register placement".into())
 }
 
-fn argument(placement: &ValuePlacement) -> Result<Register, String> {
-    let register = placement_register(placement)?;
-    if matches!(register, Fixed(number) if ALPHA_ARGUMENT_REGISTERS.contains(&number)) {
-        return Ok(register);
+fn borrowed_argument(placement: &ValuePlacement) -> Result<ArgHome, String> {
+    match placement.locations.as_slice() {
+        [
+            ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
+                copy_stack_byte_offset: None,
+                ..
+            },
+        ] if ALPHA_ARGUMENT_REGISTERS.contains(number) => Ok(ArgHome::Register(Fixed(*number))),
+        [
+            ValueLocation::Indirect {
+                pointer:
+                    IndirectPointerLocation::Stack {
+                        stack_byte_offset, ..
+                    },
+                copy_stack_byte_offset: None,
+                ..
+            },
+        ] if stack_byte_offset.is_multiple_of(8) => Ok(ArgHome::Stack(*stack_byte_offset)),
+        _ => Err("Alpha borrowed argument requires an ABI pointer register or stack slot".into()),
     }
-    Err("Alpha argument outside the ABI register bank".into())
-}
-
-fn borrowed_argument(placement: &ValuePlacement) -> Result<Register, String> {
-    if let [
-        ValueLocation::Indirect {
-            pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
-            copy_stack_byte_offset: None,
-            ..
-        },
-    ] = placement.locations.as_slice()
-        && ALPHA_ARGUMENT_REGISTERS.contains(number)
-    {
-        return Ok(Fixed(*number));
-    }
-    Err("Alpha borrowed argument requires a single ABI pointer register".into())
 }
 
 fn owned_argument(placement: &ValuePlacement) -> Result<OwnedArgPassing, String> {
@@ -286,7 +303,20 @@ fn owned_argument(placement: &ValuePlacement) -> Result<OwnedArgPassing, String>
             },
         ] if ALPHA_ARGUMENT_REGISTERS.contains(number) && (1..=8).contains(byte_size) => {
             Ok(OwnedArgPassing::DirectWord {
-                register: Fixed(*number),
+                home: ArgHome::Register(Fixed(*number)),
+                byte_size: *byte_size,
+            })
+        }
+        [
+            ValueLocation::Stack {
+                stack_byte_offset,
+                value_byte_offset: 0,
+                byte_size,
+                ..
+            },
+        ] if stack_byte_offset.is_multiple_of(8) && (1..=8).contains(byte_size) => {
+            Ok(OwnedArgPassing::DirectWord {
+                home: ArgHome::Stack(*stack_byte_offset),
                 byte_size: *byte_size,
             })
         }
@@ -298,11 +328,25 @@ fn owned_argument(placement: &ValuePlacement) -> Result<OwnedArgPassing, String>
                 ..
             },
         ] if ALPHA_ARGUMENT_REGISTERS.contains(number) => Ok(OwnedArgPassing::IndirectCopy {
-            register: Fixed(*number),
+            home: ArgHome::Register(Fixed(*number)),
+            byte_size: *byte_size,
+        }),
+        [
+            ValueLocation::Indirect {
+                pointer:
+                    IndirectPointerLocation::Stack {
+                        stack_byte_offset, ..
+                    },
+                copy_stack_byte_offset: Some(_),
+                byte_size,
+                ..
+            },
+        ] if stack_byte_offset.is_multiple_of(8) => Ok(OwnedArgPassing::IndirectCopy {
+            home: ArgHome::Stack(*stack_byte_offset),
             byte_size: *byte_size,
         }),
         _ => Err(
-            "Alpha owned structural argument requires an ABI register or indirect-copy register"
+            "Alpha owned structural argument requires an ABI register, stack slot, or indirect copy"
                 .into(),
         ),
     }
@@ -922,7 +966,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     let mut scalar_ref_descriptors: Vec<PlaceId> = Vec::new();
     let mut primitive_locals: Vec<(PlaceId, ClosedScalarType)> = Vec::new();
     let mut block_structural_params: Vec<(PlaceId, BlockParamKind)> = Vec::new();
-    let mut structural_param_moves: Vec<(PlaceId, Register)> = Vec::new();
+    let mut structural_param_moves: Vec<(PlaceId, ArgHome)> = Vec::new();
     let mut place_types: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
     let mut structural_arrays: Vec<(PlaceId, StructuralArrayLayout)> = Vec::new();
@@ -950,7 +994,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                         ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference
                     ) =>
                 {
-                    let reg = borrowed_argument(&parameter.target.placement)?;
+                    let home = borrowed_argument(&parameter.target.placement)?;
                     reserve_words(parameter.target.place, WORD_BYTES as usize)?;
                     param_pointers.push(parameter.target.place);
                     if parameter.target.shape.class == ValueClass::BorrowedScalarReference {
@@ -959,21 +1003,21 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     if parameter.target.access == StructuralAccess::SharedBorrow {
                         readonly_param_places.push(parameter.target.place);
                     }
-                    structural_param_moves.push((parameter.target.place, reg));
+                    structural_param_moves.push((parameter.target.place, home));
                 }
                 StructuralAccess::Owned if parameter.target.shape.class == ValueClass::Integer => {
                     match owned_argument(&parameter.target.placement)? {
                         OwnedArgPassing::ZeroSized => {
                             reserve_words(parameter.target.place, 0)?;
                         }
-                        OwnedArgPassing::DirectWord { register, .. } => {
+                        OwnedArgPassing::DirectWord { home, .. } => {
                             reserve_words(parameter.target.place, WORD_BYTES as usize)?;
-                            structural_param_moves.push((parameter.target.place, register));
+                            structural_param_moves.push((parameter.target.place, home));
                         }
-                        OwnedArgPassing::IndirectCopy { register, .. } => {
+                        OwnedArgPassing::IndirectCopy { home, .. } => {
                             reserve_words(parameter.target.place, WORD_BYTES as usize)?;
                             param_pointers.push(parameter.target.place);
-                            structural_param_moves.push((parameter.target.place, register));
+                            structural_param_moves.push((parameter.target.place, home));
                         }
                     }
                     if is_scalar_reference_type(parameter.target.structural_type) {
@@ -1496,16 +1540,37 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
             Instruction::Store(SCRATCH, RESULT),
         ]);
     }
-    for (place, reg) in structural_param_moves {
-        selector.raw_local_slot_address(place)?;
-        selector.code.push(Instruction::Store(SCRATCH, reg));
+    for (place, home) in structural_param_moves {
+        match home {
+            ArgHome::Register(reg) => {
+                selector.raw_local_slot_address(place)?;
+                selector.code.push(Instruction::Store(SCRATCH, reg));
+            }
+            ArgHome::Stack(offset) => {
+                selector.code.extend([
+                    Instruction::IncomingStackAddress(u64::from(offset)),
+                    Instruction::Load(TEMP1, SCRATCH),
+                ]);
+                selector.raw_local_slot_address(place)?;
+                selector.code.push(Instruction::Store(SCRATCH, TEMP1));
+            }
+        }
     }
-    selector.parallel_copy(
-        function
-            .parameters
-            .iter()
-            .map(|parameter| Ok((Value(parameter.value), argument(&parameter.placement)?))),
-    )?;
+    let mut reg_param_copies = Vec::new();
+    let mut stack_param_loads = Vec::new();
+    for parameter in &function.parameters {
+        match argument(&parameter.placement)? {
+            ArgHome::Register(reg) => reg_param_copies.push((Value(parameter.value), reg)),
+            ArgHome::Stack(offset) => stack_param_loads.push((parameter.value, offset)),
+        }
+    }
+    selector.parallel_copy(reg_param_copies.into_iter().map(Ok))?;
+    for (value, offset) in stack_param_loads {
+        selector.code.extend([
+            Instruction::IncomingStackAddress(u64::from(offset)),
+            Instruction::Load(Value(value), SCRATCH),
+        ]);
+    }
     if function
         .blocks
         .first()
@@ -5968,21 +6033,90 @@ impl<'a> Selector<'a> {
             return Err("unsupported Alpha call contract".into());
         }
         let call_result = alpha_result_passing(call.result_placement.as_ref())?;
-        if call.arguments.len() > 256 - usize::from(FIRST_STAGING) {
-            return Err("Alpha staging register bank exhausted".into());
+        let mut max_stack_end = 0u64;
+        for operand in &call.arguments {
+            let home = match operand {
+                Argument::Scalar { placement, .. } => Some(argument(placement)?),
+                Argument::Structural { target, .. } => match target.access {
+                    StructuralAccess::Owned if target.shape.class == ValueClass::Integer => {
+                        match owned_argument(&target.destination)? {
+                            OwnedArgPassing::ZeroSized => None,
+                            OwnedArgPassing::DirectWord { home, .. }
+                            | OwnedArgPassing::IndirectCopy { home, .. } => Some(home),
+                        }
+                    }
+                    StructuralAccess::SharedBorrow
+                    | StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow
+                        if matches!(
+                            target.shape.class,
+                            ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference
+                        ) =>
+                    {
+                        Some(borrowed_argument(&target.destination)?)
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(ArgHome::Stack(offset)) = home {
+                let end = u64::from(offset)
+                    .checked_add(WORD_BYTES)
+                    .ok_or("Alpha outgoing stack argument offset overflow")?;
+                max_stack_end = max_stack_end.max(end);
+            }
         }
-        let mut writes = Vec::with_capacity(call.arguments.len());
+        let outgoing_stack_bytes = max_stack_end
+            .checked_add(15)
+            .map(|value| value & !15u64)
+            .ok_or("Alpha outgoing stack area overflow")?;
+
+        let mut writes = Vec::with_capacity(ALPHA_ARGUMENT_REGISTERS.len());
+        let mut reg_staging_index = 0u8;
         let mut has_structural_args = false;
         let mut descriptor_cursor = 0usize;
         let mut copy_cursor = 0usize;
-        for (index, operand) in call.arguments.iter().enumerate() {
-            let staging = Fixed(FIRST_STAGING + index as u8);
+        let stage_outgoing = |selector: &mut Self,
+                              home: ArgHome,
+                              source: Register,
+                              reg_index: &mut u8,
+                              writes: &mut Vec<Instruction>|
+         -> Result<(), String> {
+            match home {
+                ArgHome::Register(destination) => {
+                    if usize::from(*reg_index) >= 256 - usize::from(FIRST_STAGING) {
+                        return Err("Alpha staging register bank exhausted".into());
+                    }
+                    let staging = Fixed(FIRST_STAGING + *reg_index);
+                    *reg_index += 1;
+                    selector.code.push(Instruction::Mov(staging, source));
+                    writes.push(Instruction::Mov(destination, staging));
+                }
+                ArgHome::Stack(offset) => {
+                    let disp = outgoing_stack_bytes
+                        .checked_sub(WORD_BYTES)
+                        .and_then(|top| top.checked_sub(u64::from(offset)))
+                        .ok_or("Alpha outgoing stack argument offset out of range")?;
+                    selector.code.extend([
+                        Instruction::Mov(TEMP1, source),
+                        Instruction::Imm(SCRATCH, disp),
+                        Instruction::Add(SCRATCH, FRAME),
+                        Instruction::Store(SCRATCH, TEMP1),
+                    ]);
+                }
+            }
+            Ok(())
+        };
+        for operand in &call.arguments {
             match operand {
                 Argument::Scalar { source, placement } => {
-                    let destination = argument(placement)?;
-                    self.code
-                        .push(Instruction::Mov(staging, Value(source.value)));
-                    writes.push(Instruction::Mov(destination, staging));
+                    let home = argument(placement)?;
+                    stage_outgoing(
+                        self,
+                        home,
+                        Value(source.value),
+                        &mut reg_staging_index,
+                        &mut writes,
+                    )?;
                 }
                 Argument::Structural {
                     semantic,
@@ -6036,18 +6170,18 @@ impl<'a> Selector<'a> {
                         StructuralAccess::Owned if target.shape.class == ValueClass::Integer => {
                             match owned_argument(&target.destination)? {
                                 OwnedArgPassing::ZeroSized => {}
-                                OwnedArgPassing::DirectWord {
-                                    register,
-                                    byte_size,
-                                } => {
+                                OwnedArgPassing::DirectWord { home, byte_size } => {
                                     resolve_arg_address(self)?;
-                                    self.load_packed_bytes_to(staging, byte_size)?;
-                                    writes.push(Instruction::Mov(register, staging));
+                                    self.load_packed_bytes_to(AUXILIARY, byte_size)?;
+                                    stage_outgoing(
+                                        self,
+                                        home,
+                                        AUXILIARY,
+                                        &mut reg_staging_index,
+                                        &mut writes,
+                                    )?;
                                 }
-                                OwnedArgPassing::IndirectCopy {
-                                    register,
-                                    byte_size,
-                                } => {
+                                OwnedArgPassing::IndirectCopy { home, byte_size } => {
                                     let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
                                     if copy_cursor + words > self.call_copy_words {
                                         return Err(
@@ -6063,11 +6197,14 @@ impl<'a> Selector<'a> {
                                         Instruction::Mov(TEMP1, SCRATCH),
                                     ]);
                                     self.emit_copy_ptr_bytes(byte_size);
-                                    self.code.extend([
-                                        Instruction::LocalAddress(slot_word),
-                                        Instruction::Mov(staging, SCRATCH),
-                                    ]);
-                                    writes.push(Instruction::Mov(register, staging));
+                                    self.code.push(Instruction::LocalAddress(slot_word));
+                                    stage_outgoing(
+                                        self,
+                                        home,
+                                        SCRATCH,
+                                        &mut reg_staging_index,
+                                        &mut writes,
+                                    )?;
                                 }
                             }
                         }
@@ -6092,7 +6229,7 @@ impl<'a> Selector<'a> {
                                         .into(),
                                 );
                             }
-                            let destination = borrowed_argument(&target.destination)?;
+                            let home = borrowed_argument(&target.destination)?;
                             if target.shape.class == ValueClass::BorrowedScalarReference {
                                 if semantic.path.is_empty()
                                     && indices.is_empty()
@@ -6169,8 +6306,13 @@ impl<'a> Selector<'a> {
                                     ]);
                                 }
                             }
-                            self.code.push(Instruction::Mov(staging, SCRATCH));
-                            writes.push(Instruction::Mov(destination, staging));
+                            stage_outgoing(
+                                self,
+                                home,
+                                SCRATCH,
+                                &mut reg_staging_index,
+                                &mut writes,
+                            )?;
                         }
                         _ => {
                             return Err(format!(
@@ -6190,8 +6332,10 @@ impl<'a> Selector<'a> {
             self.code.push(Instruction::Mov(RESULT, SCRATCH));
         }
         // Never tear down the caller frame before a call carrying borrowed
-        // pointers, caller-owned indirect argument copies, or structural results.
-        let tail = !has_structural_args
+        // pointers, caller-owned indirect argument copies, outgoing stack
+        // arguments, or structural results.
+        let tail = outgoing_stack_bytes == 0
+            && !has_structural_args
             && call.structural_result.is_none()
             && match next {
                 Some(Terminator::Return(returned)) => match returned.value {
@@ -6207,7 +6351,19 @@ impl<'a> Selector<'a> {
                 Instruction::Jump(Label::Function(callee)),
             ]);
         } else {
+            if outgoing_stack_bytes != 0 {
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, outgoing_stack_bytes),
+                    Instruction::Add(FRAME, SCRATCH),
+                ]);
+            }
             self.code.push(Instruction::Call(Label::Function(callee)));
+            if outgoing_stack_bytes != 0 {
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, outgoing_stack_bytes),
+                    Instruction::Sub(FRAME, SCRATCH),
+                ]);
+            }
             if let Some(value) = result {
                 self.code.push(Instruction::Mov(Value(value), RESULT));
             } else if let Some(structural_result) = &call.structural_result

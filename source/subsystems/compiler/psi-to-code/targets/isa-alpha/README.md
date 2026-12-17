@@ -67,8 +67,9 @@ products use the same minimum and maximum instructions as narrow sums, while
 splitting. Service calls and Abort exits fail emission.
 
 The encoder uses the bound program limits of 128 functions, 2,048 blocks
-and 8,192 instructions. Each function can receive eight register arguments.
-The source bridge has separate tables for 1,024 parameters and 1,024
-argument references across the entire program. The [bootstrap
-roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the package and runtime
-support needed to build the compiler itself.
+and 8,192 instructions. Each function can receive up to 64 arguments (the first
+eight in R16 through R23, with overflow words passed in 8-byte stack slots
+below the callee's entry `R1`). The source bridge has separate tables for 1,024
+parameters and 1,024 argument references across the entire program. The
+[bootstrap roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the package and
+runtime support needed to build the compiler itself.

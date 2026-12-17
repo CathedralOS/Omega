@@ -66,7 +66,7 @@ machine test_spills_do_not_overlap_saved_homes()
     program.functions[0].frame_size_bytes = 24;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
     program.functions[0].frame_size_bytes = 16;
-    program.functions[0].parameter_count = 9;
+    program.functions[0].parameter_count = |bound|::MAX_PARAMETERS + 1;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
 }
 
@@ -224,8 +224,8 @@ machine eval_alpha_tape(
 ) -> AlphaRunOutcome
     requires len <= code.length
 {
-    mutable regs: [u64; 32];
-    mutable mem: [u8; 256];
+    mutable regs: [u64; 256];
+    mutable mem: [u8; 512];
     regs[16] = r16_init;
     regs[17] = r17_init;
     step(code, len, @mutable regs[..], @mutable mem[..], 256u64, 0u64, target_reg, 2000u64)
@@ -306,6 +306,15 @@ machine eval_alpha_tape(
         }
     }
 
+    machine map_addr(
+        raw: u64
+    ) -> u64 {
+        match raw >= 268435456u64 {
+            true -> 256u64 +% (raw - 268435456u64),
+            false -> raw
+        }
+    }
+
     machine step(
         buf: @[u8],
         limit: u64,
@@ -316,7 +325,7 @@ machine eval_alpha_tape(
         out_reg: u8,
         budget: u64
     ) -> AlphaRunOutcome
-        requires limit <= buf.length && r.length == 32u64 && m.length == 256u64
+        requires limit <= buf.length && r.length == 256u64 && m.length == 512u64
         terminates by budget
     {
         transition budget == 0u64 || pc >= limit {
@@ -390,7 +399,7 @@ machine eval_alpha_tape(
                                     true ->
                                         match op {
                                             |tape|::LOADB -> {
-                                                let addr: u64 = r[s];
+                                                let addr: u64 = map_addr(r[s]);
                                                 match addr < m.length {
                                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                                     true -> {
@@ -400,7 +409,7 @@ machine eval_alpha_tape(
                                                 }
                                             },
                                             |tape|::STOREB -> {
-                                                let addr: u64 = r[d];
+                                                let addr: u64 = map_addr(r[d]);
                                                 match addr < m.length {
                                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                                     true -> {
@@ -410,7 +419,7 @@ machine eval_alpha_tape(
                                                 }
                                             },
                                             |tape|::LOAD -> {
-                                                let addr: u64 = r[s];
+                                                let addr: u64 = map_addr(r[s]);
                                                 match addr <= m.length - 8u64 {
                                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                                     true -> {
@@ -420,7 +429,7 @@ machine eval_alpha_tape(
                                                 }
                                             },
                                             _ -> {
-                                                let addr: u64 = r[d];
+                                                let addr: u64 = map_addr(r[d]);
                                                 match addr <= m.length - 8u64 {
                                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                                     true -> {
@@ -1968,5 +1977,267 @@ machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
     require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
     prog.terminators[3].taken_target_block = 300u64;
     prog.instructions[0].call_target_id = 99u64;
+    require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+}
+
+machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable prog: |bound|::BoundFramedMachineProgram;
+    prog.admitted = true;
+    prog.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    prog.entry_machine_id = 1u64;
+    prog.function_count = 2u64;
+    prog.block_count = 2u64;
+    prog.instruction_count = 15u64;
+
+    // Function 0 (entry, machine_id 1): stages 10 distinct values (one spilled)
+    // and calls function 1 (machine_id 2) with 16 bytes of outgoing stack area,
+    // then adds its own preserved spill slot to verify R1 was restored.
+    prog.functions[0] = |bound|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 10u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 16u64,
+        spill_slot_count: 1u64,
+        has_calls: true,
+        ..
+    };
+    // Function 1 (callee, machine_id 2): 10 parameters.
+    // Arg 8 (stack_offset 0) moves into callee-saved R24;
+    // Arg 9 (stack_offset 8) moves into spill slot 1.
+    // Returns arg0 (R16) + arg7 (R23) + arg8 (R24) + arg9 (spill 1).
+    prog.functions[1] = |bound|::BoundFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 20u64,
+        parameter_count: 10u64,
+        parameter_move_mask: (1u64 << 8u64) | (1u64 << 9u64),
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 16u64,
+        spill_slot_count: 1u64,
+        callee_saved_mask: 1u32 << 24u32,
+        callee_saved_count: 1u64,
+        ..
+    };
+    prog.parameter_moves[|bound|::MAX_PARAMETERS + 8u64] = |bound|::ParameterMove {
+        stack_offset: 0u16,
+        stack_bytes: 8u8,
+        source: |bound|::PHYS_REG_NONE,
+        destination: 24u8,
+        spill_slot: 0u16,
+        ..
+    };
+    prog.parameter_moves[|bound|::MAX_PARAMETERS + 9u64] = |bound|::ParameterMove {
+        stack_offset: 8u16,
+        stack_bytes: 8u8,
+        source: |bound|::PHYS_REG_NONE,
+        destination: |bound|::PHYS_REG_NONE,
+        spill_slot: 1u16,
+        ..
+    };
+
+    prog.blocks[0] = |bound|::BoundBlockEntry {
+        block_id: 10u64,
+        instructions_start: 0u64,
+        instructions_len: 12u64
+    };
+    prog.blocks[1] = |bound|::BoundBlockEntry {
+        block_id: 20u64,
+        instructions_start: 12u64,
+        instructions_len: 3u64
+    };
+
+    // Caller loads: R16=1, R17=2, R18=3, R19=4, R20=5, R21=6, R22=7, R23=8, R24=90, spill1=100.
+    prog.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 16u8,
+        immediate_value: 1u64,
+        ..
+    };
+    prog.instructions[1] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 17u8,
+        immediate_value: 2u64,
+        ..
+    };
+    prog.instructions[2] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 18u8,
+        immediate_value: 3u64,
+        ..
+    };
+    prog.instructions[3] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 19u8,
+        immediate_value: 4u64,
+        ..
+    };
+    prog.instructions[4] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 20u8,
+        immediate_value: 5u64,
+        ..
+    };
+    prog.instructions[5] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 21u8,
+        immediate_value: 6u64,
+        ..
+    };
+    prog.instructions[6] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 22u8,
+        immediate_value: 7u64,
+        ..
+    };
+    prog.instructions[7] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 23u8,
+        immediate_value: 8u64,
+        ..
+    };
+    prog.instructions[8] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: 24u8,
+        immediate_value: 90u64,
+        ..
+    };
+    prog.instructions[9] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        destination_spill_slot: 1u16,
+        immediate_value: 100u64,
+        ..
+    };
+    prog.instructions[10] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        destination_preg: 16u8,
+        call_target_id: 2u64,
+        outgoing_bytes: 16u16,
+        call_arg_start: 0u64,
+        call_arg_count: 10u64,
+        ..
+    };
+    // Add caller's spill1 (100) to call result (1 + 8 + 90 + 100 = 199) => 299.
+    prog.instructions[11] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        source_right_spill_slot: 1u16,
+        ..
+    };
+
+    prog.arguments.count = 10u64;
+    prog.arguments.rows[0] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 16u8, bytes: 8u8, .. },
+        preg: 16u8,
+        ..
+    };
+    prog.arguments.rows[1] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 17u8, bytes: 8u8, .. },
+        preg: 17u8,
+        ..
+    };
+    prog.arguments.rows[2] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 18u8, bytes: 8u8, .. },
+        preg: 18u8,
+        ..
+    };
+    prog.arguments.rows[3] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 19u8, bytes: 8u8, .. },
+        preg: 19u8,
+        ..
+    };
+    prog.arguments.rows[4] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 20u8, bytes: 8u8, .. },
+        preg: 20u8,
+        ..
+    };
+    prog.arguments.rows[5] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 21u8, bytes: 8u8, .. },
+        preg: 21u8,
+        ..
+    };
+    prog.arguments.rows[6] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 22u8, bytes: 8u8, .. },
+        preg: 22u8,
+        ..
+    };
+    prog.arguments.rows[7] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 23u8, bytes: 8u8, .. },
+        preg: 23u8,
+        ..
+    };
+    prog.arguments.rows[8] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: |bound|::PHYS_REG_NONE, offset: 0u16, bytes: 8u8 },
+        preg: 24u8,
+        ..
+    };
+    prog.arguments.rows[9] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: |bound|::PHYS_REG_NONE, offset: 8u16, bytes: 8u8 },
+        preg: |bound|::PHYS_REG_NONE,
+        spill_slot: 1u16
+    };
+
+    // Callee body: R16 = R16 + R23; R16 = R16 + R24; R16 = R16 + spill1.
+    prog.instructions[12] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: 23u8,
+        ..
+    };
+    prog.instructions[13] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: 24u8,
+        ..
+    };
+    prog.instructions[14] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_ADD_RR,
+        destination_preg: 16u8,
+        source_left_preg: 16u8,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        source_right_spill_slot: 1u16,
+        ..
+    };
+
+    prog.terminators[0] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+    prog.terminators[1] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 16u8,
+        ..
+    };
+
+    mutable out: [u8; 4096];
+    match |encoding|::encode(@prog, @mutable out[..]) {
+        |encoding|::Outcome::Ready { length } -> {
+            match length <= out.length {
+                true -> {
+                    let r: AlphaRunOutcome = eval_alpha_tape(@out[..], length, 0u64, 0u64, 0u8);
+                    require_true(r.ok && r.value == 299u64);
+                },
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: outgoing_bytes too small for offset 8 fails closed.
+    prog.instructions[10].outgoing_bytes = 0u16;
     require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
 }

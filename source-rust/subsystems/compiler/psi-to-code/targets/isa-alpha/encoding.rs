@@ -130,7 +130,8 @@ impl Tape {
                 Instruction::Trap => self.bytes.push(0xff),
                 Instruction::EnterFrame
                 | Instruction::LeaveFrame
-                | Instruction::LocalAddress(_) => {
+                | Instruction::LocalAddress(_)
+                | Instruction::IncomingStackAddress(_) => {
                     return Err(format!(
                         "unbound Alpha frame operation {instruction:?} reached the encoder"
                     ));

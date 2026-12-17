@@ -133,6 +133,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
             false,
         ),
         ("alpha-byte-and-view-fields", BYTE_AND_VIEW_FIELDS, false),
+        ("alpha-wide-arguments", WIDE_ARGUMENTS, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -168,12 +169,12 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
 }
 
 #[test]
-fn ninth_argument_rejects_only_alpha_without_publishing_a_tape() {
+fn float_argument_rejects_only_alpha_without_publishing_a_tape() {
     let Some(host) = TargetProfile::host_if_supported() else {
         return;
     };
-    let case = "alpha-call-arity";
-    let directory = project::stage(case, &[("main.omg", NINE_ARGUMENTS)]);
+    let case = "alpha-float-abi";
+    let directory = project::stage(case, &[("main.omg", FLOAT_ARGUMENT)]);
     let root = directory.path();
     let result = build_pair(root, host);
     assert_eq!(result.status.code(), Some(1), "{result:?}");
@@ -292,16 +293,76 @@ machine main() crashes? Trap {
 }
 "#;
 
-const NINE_ARGUMENTS: &str = r#"
-machine too_many(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64) -> u64 {
-    a +% b +% c +% d +% e +% f +% g +% h +% i
+const FLOAT_ARGUMENT: &str = r#"
+machine double_float(x: f64) -> f64 {
+    x + x
 }
 
 machine main() crashes? Trap {
-    transition too_many(1, 2, 3, 4, 5, 6, 7, 8, 9) == 45 {
+    let value: f64 = double_float(1.5f64);
+    transition value == 3.0f64 {
         true -> {},
         false -> { crash Trap; }
     }
+}
+"#;
+
+const WIDE_ARGUMENTS: &str = r#"
+data Small [copy] {
+    a: u32;
+    b: u16;
+}
+
+data Wide {
+    x: u64;
+    y: u64;
+    z: u64;
+}
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine sum_nine(
+    a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64
+) -> u64 {
+    a +% b +% c +% d +% e +% f +% g +% h +% i
+}
+
+machine combine_twelve(
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+    e: u64,
+    f: u64,
+    g: u64,
+    h: u64,
+    ninth: u64,
+    small: Small,
+    wide: Wide,
+    acc: @mutable u64
+) -> u64 {
+    let prefix: u64 = sum_nine(a, b, c, d, e, f, g, h, ninth);
+    let total: u64 = prefix +% (small.a as u64) +% (small.b as u64) +% wide.x +% wide.y +% wide.z;
+    $acc = $acc +% total;
+    total
+}
+
+machine main() crashes? Trap {
+    let guard: u64 = 777;
+    expect(sum_nine(1, 2, 3, 4, 5, 6, 7, 8, 9) == 45);
+    mutable acc: u64 = 10;
+    let s: Small = Small { a: 100u32, b: 20u16 };
+    let w: Wide = Wide { x: 1000, y: 2000, z: 3000 };
+    let res: u64 = combine_twelve(1, 2, 3, 4, 5, 6, 7, 8, 9, s, w, @mutable acc);
+    // 45 + 100 + 20 + 1000 + 2000 + 3000 = 6165
+    expect(res == 6165);
+    expect(acc == 6175);
+    expect(guard == 777);
 }
 "#;
 

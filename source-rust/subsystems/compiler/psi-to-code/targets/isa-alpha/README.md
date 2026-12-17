@@ -34,17 +34,20 @@ then runs the same stage sequence as x86-64 and AArch64.
 
 ## Calling convention
 
-The [Alpha calling convention](../calling-conventions/src/lib.rs) assigns up
-to eight scalar, borrowed-reference, or owned structural arguments to R16
-through R23. Owned structural values up to 8 bytes pass directly in one
-register; larger owned structural values pass indirectly via a pointer to a
-caller-staged copy slot. Those registers are volatile. The callee saves and
-restores any registers it uses in R24 through R31. R0 carries scalar and
-direct (up to 8-byte) structural results, and carries the caller-supplied sret
-pointer for indirect (greater than 8-byte) structural results. R1 points just
-past the frame and R2 holds the word stride. The frame grows up from the seed's
-initial stack pointer while return addresses grow down. Parallel copies use
-temporary registers starting at R128.
+The [Alpha calling convention](../calling-conventions/src/lib.rs) assigns the
+first eight scalar, borrowed-reference, or owned structural arguments to R16
+through R23, and passes additional arguments in 8-byte stack slots immediately
+below the callee's entry frame pointer (`R1_entry - 8 - offset`, with the caller
+advancing `R1` by the 16-byte-aligned outgoing area across `CALL`). Owned
+structural values up to 8 bytes pass directly in one register or stack slot;
+larger owned structural values pass indirectly via a pointer to a caller-staged
+copy slot. R16 through R23 are volatile. The callee saves and restores any
+registers it uses in R24 through R31. R0 carries scalar and direct (up to
+8-byte) structural results, and carries the caller-supplied sret pointer for
+indirect (greater than 8-byte) structural results. R1 points just past the
+frame and R2 holds the word stride. The frame grows up from the seed's initial
+stack pointer while return addresses grow down. Parallel copies use temporary
+registers starting at R128.
 
 ## Current coverage
 

@@ -333,31 +333,31 @@ pub(crate) fn validate_call_plan_structure(
             .iter()
             .filter(|value| !value.locations.is_empty())
         {
-            let Some(number) = arguments.next() else {
-                return Err(PlanDiagnostic(
-                    "Alpha call exceeds the argument register bank".into(),
-                ));
-            };
+            let expected_register = arguments.next();
             for location in &placement.locations {
                 match location {
                     ValueLocation::Register { register, .. }
                     | ValueLocation::Indirect {
                         pointer: IndirectPointerLocation::Register(register),
                         ..
-                    } if *register != MachineRegister::Alpha(number) => {
-                        return Err(PlanDiagnostic(
-                            "Alpha argument uses the wrong register".into(),
-                        ));
+                    } => {
+                        if expected_register.map(MachineRegister::Alpha) != Some(*register) {
+                            return Err(PlanDiagnostic(
+                                "Alpha argument uses the wrong register".into(),
+                            ));
+                        }
                     }
                     ValueLocation::Indirect {
                         pointer: IndirectPointerLocation::Stack { .. },
                         ..
                     } => {
-                        return Err(PlanDiagnostic(
-                            "Alpha argument uses the wrong register".into(),
-                        ));
+                        if expected_register.is_some() {
+                            return Err(PlanDiagnostic(
+                                "Alpha argument uses the wrong register".into(),
+                            ));
+                        }
                     }
-                    _ => {}
+                    ValueLocation::Stack { .. } => {}
                 }
             }
         }
@@ -1177,36 +1177,62 @@ fn evaluate_alpha_call(signature: &CallSignature) -> Result<CallPlan, PlanDiagno
         })
     }
 
-    fn argument(shape: ValueShape, number: u8) -> Result<ValuePlacement, PlanDiagnostic> {
-        if borrowed_class(shape.class) {
-            return Ok(ValuePlacement {
-                shape,
-                locations: vec![ValueLocation::Indirect {
+    fn argument(
+        shape: ValueShape,
+        register: Option<u8>,
+        stack_offset: &mut u32,
+    ) -> Result<ValuePlacement, PlanDiagnostic> {
+        let is_borrowed = borrowed_class(shape.class);
+        if !is_borrowed && shape.class != ValueClass::Integer {
+            return Err(PlanDiagnostic(
+                "Alpha calls require integer, aggregate, or borrowed-reference values".into(),
+            ));
+        }
+        let location = if let Some(number) = register {
+            if is_borrowed || shape.byte_size > 8 {
+                ValueLocation::Indirect {
                     pointer: IndirectPointerLocation::Register(MachineRegister::Alpha(number)),
                     copy_stack_byte_offset: None,
                     byte_size: shape.byte_size,
                     alignment: shape.alignment,
-                }],
-            });
-        }
-        value_location(shape, number)
+                }
+            } else {
+                ValueLocation::register(MachineRegister::Alpha(number), 0, shape.byte_size)
+            }
+        } else {
+            let slot_offset = align_up(*stack_offset, 8)?;
+            *stack_offset = stack_end(slot_offset, 8)?;
+            if is_borrowed || shape.byte_size > 8 {
+                ValueLocation::Indirect {
+                    pointer: IndirectPointerLocation::Stack {
+                        stack_byte_offset: slot_offset,
+                        alignment: 8,
+                    },
+                    copy_stack_byte_offset: None,
+                    byte_size: shape.byte_size,
+                    alignment: shape.alignment,
+                }
+            } else {
+                ValueLocation::stack(slot_offset, 0, shape.byte_size, 8)
+            }
+        };
+        Ok(ValuePlacement {
+            shape,
+            locations: vec![location],
+        })
     }
 
-    if signature.parameters.len() > crate::ALPHA_ARGUMENT_REGISTERS.len() {
-        return Err(PlanDiagnostic(
-            "Alpha call exceeds the argument register bank".into(),
-        ));
-    }
+    let mut registers = crate::ALPHA_ARGUMENT_REGISTERS;
+    let mut stack_offset = 0u32;
     let mut parameters = signature
         .parameters
         .iter()
         .copied()
-        .zip(crate::ALPHA_ARGUMENT_REGISTERS)
-        .map(|(shape, number)| argument(shape, number))
+        .map(|shape| argument(shape, registers.next(), &mut stack_offset))
         .collect::<Result<Vec<_>, _>>()?;
     reserve_indirect_copies(
         &mut parameters,
-        0,
+        stack_offset,
         |alignment| u32::from(alignment.clamp(8, 16)),
         16,
     )?;

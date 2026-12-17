@@ -107,7 +107,7 @@ machine place_inputs(
     inputs.stack_bytes = 0;
     transition {
         count > |bound_ir|::MAX_PARAMETERS || layout.register_count > layout.registers.length -> false,
-        count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) ->
+        count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 || abi == |frame_proto|::ABI_ALPHA) ->
             direct && |frame_proto|::direct_inputs(abi, widths, inputs),
         _ -> bank(@layout.registers[..layout.register_count], inputs, count, 0)
     }
@@ -1916,10 +1916,7 @@ public machine allocate_selected_instructions(
                     false -> {
                         init_vreg_state(selected_abi, state);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
-                        let capacity: u64 = match src.target_arch == |selected_ir|::SEL_ARCH_ALPHA {
-                            true -> out_prog.scalar_calls.register_count,
-                            false -> |bound_ir|::MAX_PARAMETERS
-                        };
+                        let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool = func.parameter_count <= capacity && parameter_inputs(
                             @func,
                             selected_abi,

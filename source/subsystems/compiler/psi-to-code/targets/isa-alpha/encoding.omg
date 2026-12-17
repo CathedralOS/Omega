@@ -351,13 +351,14 @@ machine instructions(
                     transition {
                         callee >= program.functions.length || program.functions[callee].parameter_count != op.call_arg_count -> false,
                         !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
-                        !|frame|::marshal(t, out, func, @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count], 0) -> false,
+                        !|frame|::marshal(t, out, func, @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count], op.outgoing_bytes) ->
+                            false,
                         _ -> {
                             let address: u64 = t.functions[callee];
                             let unit: bool = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
                             let forwards_result: bool = term.terminator_kind == |selected|::SEL_TERM_RETURN_VALUE && term.condition_preg == op.destination_preg
                                 && term.condition_spill_slot == op.destination_spill_slot;
-                            transition remaining == 1 && (forwards_result || (unit && term.terminator_kind == |selected|::SEL_TERM_RETURN_UNIT)) {
+                            transition op.outgoing_bytes == 0 && remaining == 1 && (forwards_result || (unit && term.terminator_kind == |selected|::SEL_TERM_RETURN_UNIT)) {
                                 true -> {
                                     |frame|::leave(t, out, func);
                                     |tape|::byte(t, out, |tape|::JMP);
@@ -365,8 +366,22 @@ machine instructions(
                                     true
                                 },
                                 false -> {
+                                    match op.outgoing_bytes != 0 {
+                                        true -> {
+                                            |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
+                                            |tape|::pair(t, out, |tape|::ADD, 1, 3);
+                                        },
+                                        false -> {}
+                                    };
                                     |tape|::byte(t, out, |tape|::CALL);
                                     |tape|::word(t, out, address);
+                                    match op.outgoing_bytes != 0 {
+                                        true -> {
+                                            |tape|::immediate(t, out, 3, op.outgoing_bytes as u64);
+                                            |tape|::pair(t, out, |tape|::SUB, 1, 3);
+                                        },
+                                        false -> {}
+                                    };
                                     transition unit || |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0) {
                                         true -> instructions(t, out, program, func, blocks_sorted, term, index + 1, remaining - 1),
                                         false -> false
