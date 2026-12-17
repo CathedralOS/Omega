@@ -177,11 +177,14 @@ public machine establishes_entry(
         id == 0 -> false,
         kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::type_data_b(@typed.pool, instance) == domain,
         kind != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, instance) == 0 -> false,
-        domain > resolved.symbol_count || id > resolved.symbol_kind.length || id > resolved.symbol_parent.length || resolved.symbol_kind[id - 1] != |rside|::KIND_DOMAIN ->
-            false,
+        domain > resolved.symbol_count || id > resolved.symbol_kind.length || id > resolved.symbol_parent.length -> false,
+        resolved.symbol_kind[id - 1] != |rside|::KIND_DOMAIN -> false,
         _ -> {
             let owner: u64 = resolved.symbol_parent[id - 1] as u64;
-            owner > 0 && owner <= typed.numeric_policy_modules.length && typed.numeric_policy_modules[owner - 1]
+            transition owner > 0 && owner <= typed.numeric_policy_modules.length {
+                true -> typed.numeric_policy_modules[owner - 1],
+                false -> false
+            }
         }
     }
 }
