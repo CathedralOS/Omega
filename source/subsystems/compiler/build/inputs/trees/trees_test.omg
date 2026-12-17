@@ -7,6 +7,7 @@ use captured_source.omg as cs;
 use namespace_and_memory_tree.omg as nmt;
 use source_snapshot_rows.omg as ssr;
 use required_outputs_roster.omg as ror;
+use trees_entrypoints.omg as tep;
 
 public trait BuildInputTreesTests {
     machine run()
@@ -783,4 +784,43 @@ public machine test_toolchain_tree_identity()
     entries[2] = catalog;
     entries[1].kind = |sot|::ENTRY_SYMLINK;
     require_true(!|cs|::toolchain_tree_identity(@entries[..], @paths[..], @payloads[..]).ok);
+}
+
+public machine test_wired_all_trees_entrypoints()
+    satisfies BuildInputTreesTests::run
+    crashes? Trap
+{
+    // 1. captured_source.omg
+    require_true(|tep|::trees_snapshot_path_is_canonical("src/main.omg", false));
+    require_true(!|tep|::trees_snapshot_path_is_canonical("", false));
+    require_true(|tep|::trees_snapshot_path_is_canonical("", true));
+
+    // 2. namespace_and_memory_tree.omg (positive root dir + fail-closed duplicate)
+    let pool: [u8; 3] = "src";
+    let span: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
+    mutable rows: [|nmt|::NamespaceEntry; 2];
+    let r1: |nmt|::NamespaceInsertResult = |tep|::trees_admit_namespace_entry(@pool[..], @mutable rows[..], 0u64, span, |nmt|::NS_KIND_DIR);
+    require_true(r1.status == |nmt|::NS_OK && r1.new_len == 1u64);
+    let r2: |nmt|::NamespaceInsertResult = |tep|::trees_admit_namespace_entry(@pool[..], @mutable rows[..], 1u64, span, |nmt|::NS_KIND_DIR);
+    require_true(r2.status == |nmt|::NS_ERR_DUPLICATE);
+
+    // 3. portable_paths.omg
+    require_true(|tep|::trees_validate_canonical_relative_path("a/b.omg") == |pp|::PATH_OK);
+    require_true(|tep|::trees_validate_canonical_relative_path("../escape") != |pp|::PATH_OK);
+
+    // 4. required_outputs_roster.omg
+    let reqs: [|nmt|::PathSpan; 1] = [span];
+    let empty_spans: [|nmt|::PathSpan; 0] = [];
+    require_true(|tep|::trees_all_required_outputs_produced(@pool[..], @reqs[..], 1u64, @reqs[..], 1u64));
+    require_true(!|tep|::trees_all_required_outputs_produced(@pool[..], @reqs[..], 1u64, @empty_spans[..], 0u64));
+
+    // 5. source_snapshot_rows.omg (positive within ceiling vs fail-closed over ceiling)
+    let c_ok: |ssr|::CeilingChargeResult = |tep|::trees_charge_capture_path_bytes(10u64, 5u64, 20u64);
+    let c_over: |ssr|::CeilingChargeResult = |tep|::trees_charge_capture_path_bytes(18u64, 5u64, 20u64);
+    require_true(c_ok.ok && c_ok.total == 15u64);
+    require_true(!c_over.ok);
+
+    // 6. staged_output_tree.omg
+    let zc: |sot|::BuildStagedOutputTreeCommitment = |tep|::trees_zero_commitment();
+    require_true(zc.digest[0u64] == 0u8 && zc.digest[31u64] == 0u8 && zc.entry_count == 0u64);
 }

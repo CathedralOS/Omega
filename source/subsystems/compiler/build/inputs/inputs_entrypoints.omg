@@ -1,6 +1,13 @@
-// Parent facade wiring `trees` (`build_input_trees`) into `build_inputs`.
+// Unified parent facade wiring `trees` (`build_input_trees`) and all 5 direct
+// `build_inputs` modules (`build_handoffs`, `dependency_graph`,
+// `input_identity`, `inputs_subpackages`, and `package_construction`).
 
 use {build_input_trees}/portable_paths.omg as pp;
+use build_handoffs.omg as bh;
+use dependency_graph.omg as dg;
+use input_identity.omg as id;
+use inputs_subpackages.omg as isub;
+use package_construction.omg as pc;
 
 public machine validate_input_relative_path(
     path: @[u8]
@@ -13,4 +20,45 @@ public machine validate_input_symlink_target(
     link_relative_path: @[u8]
 ) -> u8 {
     |pp|::validate_symlink_target(target, link_relative_path)
+}
+
+// 1. build_handoffs.omg
+public machine inputs_resolve_instance_purpose(
+    compilation_purpose: u8,
+    import_scope: u8
+) -> u8
+    reaches none
+{
+    |bh|::resolve_instance_purpose(compilation_purpose, import_scope)
+}
+
+// 2. dependency_graph.omg
+public machine inputs_is_snake_case(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
+    |dg|::is_snake_case(bytes)
+}
+
+// 3. input_identity.omg
+public machine inputs_handoff_digest_domain(
+) -> [u8; 32] {
+    |id|::handoff_digest_domain()
+}
+
+// 4. inputs_subpackages.omg
+public machine inputs_snapshot_capture_mode(
+    dependency_activation: bool
+) -> u8 {
+    |isub|::inputs_snapshot_capture_mode(dependency_activation)
+}
+
+// 5. package_construction.omg
+public machine inputs_is_local_package_root_excluded(
+    component: @[u8]
+) -> bool
+    reaches none
+{
+    |pc|::is_local_package_root_excluded(component)
 }

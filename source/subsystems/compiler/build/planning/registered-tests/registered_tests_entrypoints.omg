@@ -1,0 +1,65 @@
+// Unified entrypoints for all 6 `build_registered_tests_observations` modules:
+// `bindings_inventory`, `execution_scheduling`, `file_observations`,
+// `orchestration_contracts`, `plan_and_wasm`, and `result_assessment`.
+
+use bindings_inventory.omg as bi;
+use execution_scheduling.omg as es;
+use file_observations.omg as fo;
+use orchestration_contracts.omg as oc;
+use plan_and_wasm.omg as pw;
+use result_assessment.omg as ra;
+
+// 1. bindings_inventory.omg
+public machine reg_tests_validate_binding_inventory_receipt(
+    has_runtime: bool,
+    has_artifact: bool
+) -> u8 {
+    |bi|::validate_binding_inventory_receipt(has_runtime, has_artifact)
+}
+
+// 2. execution_scheduling.omg
+public machine reg_tests_cohort_worker_count(
+    bucket_len: u64,
+    on_budget_worker: bool,
+    budget_workers: u64,
+    available_parallelism: u64
+) -> u64 {
+    |es|::cohort_worker_count(bucket_len, on_budget_worker, budget_workers, available_parallelism)
+}
+
+// 3. file_observations.omg
+public machine reg_tests_lookup_observed_file(
+    obs_pool: @[u8],
+    observed: @[|fo|::ObservedFileEntry],
+    target_pool: @[u8],
+    target: |fo|::ByteSpan
+) -> |fo|::LookupResult
+    requires target.start <= target_pool.length
+    requires target.len <= target_pool.length - target.start
+{
+    |fo|::lookup_observed_file(obs_pool, observed, target_pool, target)
+}
+
+// 4. orchestration_contracts.omg
+public machine reg_tests_validate_native_capture_budget(
+    budget: |oc|::NativeCaptureBudgetSpec,
+    observed_stdout_bytes: u64,
+    observed_stderr_bytes: u64
+) -> u8 {
+    |oc|::validate_native_capture_budget(budget, observed_stdout_bytes, observed_stderr_bytes)
+}
+
+// 5. plan_and_wasm.omg
+public machine reg_tests_clamp_cohort_worker_count(
+    available_workers: u64,
+    bucket_length: u64
+) -> u64 {
+    |pw|::clamp_cohort_worker_count(available_workers, bucket_length)
+}
+
+// 6. result_assessment.omg
+public machine reg_tests_trap_presentation(
+    profile: u8
+) -> |ra|::ProcessExitObservation {
+    |ra|::trap_presentation(profile)
+}

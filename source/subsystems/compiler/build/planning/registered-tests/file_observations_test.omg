@@ -4,6 +4,7 @@ use execution_scheduling.omg as es;
 use file_observations.omg as fo;
 use orchestration_contracts.omg as oc;
 use plan_and_wasm.omg as pw;
+use registered_tests_entrypoints.omg as rte;
 use result_assessment.omg as ra;
 
 public trait FileObservationsTests {
@@ -973,4 +974,50 @@ public machine test_registered_tests_fail_closed_and_utf8_parity()
     require_true(|oc|::validate_wasi_private_relative_path(@utf8_cafe[..]) == |oc|::WASI_PATH_OK);
     let invalid_utf8: [u8; 3] = [97u8, 195u8, 40u8];
     require_true(|oc|::validate_wasi_private_relative_path(@invalid_utf8[..]) == |oc|::WASI_PATH_ERR_INVALID_UTF8);
+}
+
+public machine test_wired_all_registered_tests_entrypoints()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    // 1. bindings_inventory.omg (positive vs fail-closed missing runtime/artifact)
+    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
+    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(false, true) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
+    require_true(|rte|::reg_tests_validate_binding_inventory_receipt(true, false) == |bi|::INVENTORY_LOST_PSI_INVENTORY);
+
+    // 2. execution_scheduling.omg
+    require_true(|rte|::reg_tests_cohort_worker_count(4u64, false, 1u64, 8u64) == 4u64);
+    require_true(|rte|::reg_tests_cohort_worker_count(4u64, true, 2u64, 8u64) == 2u64);
+
+    // 3. file_observations.omg (fail-closed lookup on empty observations)
+    let obs_empty: [|fo|::ObservedFileEntry; 0] = [];
+    let pool: [u8; 4] = "a.tx";
+    let target: |fo|::ByteSpan = |fo|::ByteSpan { start: 0u64, len: 4u64 };
+    require_true(!|rte|::reg_tests_lookup_observed_file(@pool[..], @obs_empty[..], @pool[..], target).found);
+
+    // 4. orchestration_contracts.omg (positive budget vs fail-closed zero/overflow)
+    let ok_budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+        stdout_bytes: 1024u64,
+        stderr_bytes: 1024u64,
+        combined_output_bytes: 1536u64,
+        file_capture_bytes: 4096u64
+    };
+    let bad_budget: |oc|::NativeCaptureBudgetSpec = |oc|::NativeCaptureBudgetSpec {
+        stdout_bytes: 0u64,
+        stderr_bytes: 1024u64,
+        combined_output_bytes: 1024u64,
+        file_capture_bytes: 4096u64
+    };
+    require_true(|rte|::reg_tests_validate_native_capture_budget(ok_budget, 512u64, 512u64) == |es|::CAPTURE_ERR_NONE);
+    require_true(|rte|::reg_tests_validate_native_capture_budget(ok_budget, 2048u64, 0u64) == |es|::CAPTURE_ERR_OUTPUT_OVERFLOW);
+    require_true(|rte|::reg_tests_validate_native_capture_budget(bad_budget, 0u64, 0u64) == |es|::CAPTURE_ERR_INVALID_LIMITS);
+
+    // 5. plan_and_wasm.omg
+    require_true(|rte|::reg_tests_clamp_cohort_worker_count(8u64, 3u64) == 3u64);
+    require_true(|rte|::reg_tests_clamp_cohort_worker_count(0u64, 3u64) == 1u64);
+
+    // 6. result_assessment.omg (positive hosted Linux x64 trap vs fail-closed UEFI)
+    let trap_obs: |ra|::ProcessExitObservation = |rte|::reg_tests_trap_presentation(|pw|::TARGET_PROFILE_LINUX_X64);
+    require_true(trap_obs.kind == |ra|::EXIT_OBS_SIGNALED);
+    require_true(|rte|::reg_tests_trap_presentation(|pw|::TARGET_PROFILE_UEFI_X64).kind == |ra|::EXIT_OBS_NONE);
 }
