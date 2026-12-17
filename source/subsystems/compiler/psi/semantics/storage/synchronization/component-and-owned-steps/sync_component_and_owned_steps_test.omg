@@ -1,5 +1,6 @@
 use component_translation.omg as ct;
 use selected_forwarding_and_owned_steps.omg as sf;
+use sync_component_and_owned_steps_entrypoints.omg as entrypoints;
 
 public trait SyncComponentAndOwnedStepsTests {
     machine run()
@@ -639,4 +640,21 @@ public machine test_owned_activation_prepare_and_step_transfers()
     mutable unk_act: |sf|::OwnedTransferSpec = non_act;
     unk_act.action = 99u64;
     assert_true(|sf|::classify_owned_step_transfer(unk_act) == |sf|::TRANSFER_UNPROVED);
+}
+
+public machine test_wired_all_sync_component_and_owned_steps_entrypoints()
+    satisfies SyncComponentAndOwnedStepsTests::run
+    crashes? Trap
+{
+    let fail_tr: |ct|::TranslateOutcome = |entrypoints|::sync_component_empty_translate_fail();
+    assert_true(!fail_tr.ok && fail_tr.len == 0u64);
+
+    let local_call: |sf|::SelectedCallSpec = |sf|::SelectedCallSpec {
+        kind: |sf|::CALL_LOCAL,
+        effects_require_progress: false,
+        lock_order_has_progress: false
+    };
+    assert_true(!|entrypoints|::sync_component_owes_import_progress(local_call));
+    assert_true(|entrypoints|::sync_component_is_owned_activation_step(|sf|::ACT_STEP_FIXED));
+    assert_true(!|entrypoints|::sync_component_is_owned_activation_step(|sf|::ACT_PREPARE));
 }

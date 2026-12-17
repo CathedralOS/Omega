@@ -1,5 +1,6 @@
 use affine_schedule_and_transfers.omg as ast;
 use prepared_owner_invocation.omg as poi;
+use affine_schedule_and_prepared_owner_entrypoints.omg as entrypoints;
 
 public trait AffineScheduleAndPreparedOwnerTests {
     machine run()
@@ -257,4 +258,15 @@ public machine test_prepared_owner_invocation_planning()
     assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, true) == |poi|::FWD_SKIP);
     assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, false) == |poi|::FWD_REJECT);
     assert_true(|poi|::forward_target_for_arg(|poi|::XFER_OPEN_LEASE, 1u64, false) == |poi|::FWD_OPEN_LEASE_PERMIT);
+}
+
+public machine test_wired_all_affine_schedule_and_prepared_owner_entrypoints()
+    satisfies AffineScheduleAndPreparedOwnerTests::run
+    crashes? Trap
+{
+    let outcome: |ast|::VerifyClaimsOutcome = |entrypoints|::affine_schedule_route_verify_with_claims(true, true, true, false, true, false);
+    assert_true(outcome.plan_ok && outcome.claims_ok);
+
+    assert_true(|entrypoints|::affine_schedule_classify_activation_transfer(|poi|::ACT_PREPARE) == |poi|::XFER_PREPARE);
+    assert_true(|entrypoints|::affine_schedule_forward_target_for_arg(|poi|::XFER_PREPARE, 0u64, false) == |poi|::FWD_PREPARE_ARGS);
 }

@@ -1,0 +1,22 @@
+// Canonical package entrypoint facade for synchronization/component-and-owned-steps.
+// Wires component_translation and selected_forwarding_and_owned_steps through one package boundary.
+
+use component_translation.omg as translation;
+use selected_forwarding_and_owned_steps.omg as forwarding;
+
+public machine sync_component_empty_translate_fail(
+) -> |translation|::TranslateOutcome {
+    |translation|::empty_translate_fail()
+}
+
+public machine sync_component_owes_import_progress(
+    spec: |forwarding|::SelectedCallSpec
+) -> bool {
+    |forwarding|::owes_import_progress(spec)
+}
+
+public machine sync_component_is_owned_activation_step(
+    action: u64
+) -> bool {
+    |forwarding|::is_owned_activation_step(action)
+}

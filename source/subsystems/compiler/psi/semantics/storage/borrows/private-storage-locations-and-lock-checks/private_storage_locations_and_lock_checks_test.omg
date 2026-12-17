@@ -1,5 +1,6 @@
 use branch_conditions_and_witnesses.omg as bcw;
 use storage_locations.omg as sl;
+use private_storage_locations_and_lock_checks_entrypoints.omg as entrypoints;
 
 public trait PrivateStorageLocationsAndLockChecksTests {
     machine run()
@@ -219,4 +220,20 @@ public machine test_active_conditions_common_select_and_join()
     let only_ng0: |bcw|::ActiveCondSet = |bcw|::witness_include(|bcw|::unrestricted_conds(), q_bad);
     let joined: |bcw|::ActiveCondSet = |bcw|::active_join(only_g0, only_ng0);
     assert_true(joined.len == 0u64);
+}
+
+public machine test_wired_all_private_storage_locations_and_lock_checks_entrypoints()
+    satisfies PrivateStorageLocationsAndLockChecksTests::run
+    crashes? Trap
+{
+    let u: |bcw|::ActiveCondSet = |entrypoints|::private_storage_unrestricted_conds();
+    assert_true(u.len == 0u64);
+
+    let g_pos: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 0u64 };
+    let g_neg: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 0u64, neg_mask: 1u64 };
+    assert_true(!|entrypoints|::private_storage_guards_compatible(g_pos, g_neg));
+    assert_true(|entrypoints|::private_storage_guards_compatible(g_pos, g_pos));
+
+    let h: |sl|::HomeSpec = |entrypoints|::private_storage_empty_home();
+    assert_true(h.alloc_kind == |sl|::ALLOC_PRIVATE);
 }

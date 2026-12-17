@@ -1,5 +1,6 @@
 use async_worker_mutations.omg as awm;
 use sorted_branch_facts.omg as sbf;
+use sync_facts_and_async_workers_entrypoints.omg as entrypoints;
 
 public trait SyncFactsAndAsyncWorkersTests {
     machine run()
@@ -213,4 +214,16 @@ public machine test_block_reach_states_and_callee_transitions()
     assert_true(|awm|::callee_reach_state(|awm|::REACH_CONDITIONAL, true, false) == |awm|::REACH_CONDITIONAL);
     assert_true(|awm|::callee_reach_state(7u64, true, false) == |awm|::REACH_UNREACHABLE);
     assert_true(|awm|::merge_reach_state(7u64, |awm|::REACH_CONDITIONAL) == |awm|::REACH_UNREACHABLE);
+}
+
+public machine test_wired_all_sync_facts_and_async_workers_entrypoints()
+    satisfies SyncFactsAndAsyncWorkersTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::sync_facts_callee_reach_state(|awm|::REACH_ENTRY_MUST, true, true) == |awm|::REACH_ENTRY_MUST);
+    assert_true(|entrypoints|::sync_facts_merge_reach_state(7u64, |awm|::REACH_CONDITIONAL) == |awm|::REACH_UNREACHABLE);
+
+    let pg: |sbf|::SortedPage = |entrypoints|::sync_facts_empty_page();
+    assert_true(pg.len == 0u64);
+    assert_true(|entrypoints|::sync_facts_page_of_key(64u64) == 2u64);
 }

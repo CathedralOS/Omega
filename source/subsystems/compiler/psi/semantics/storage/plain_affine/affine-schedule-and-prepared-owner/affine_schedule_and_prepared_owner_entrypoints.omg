@@ -1,0 +1,37 @@
+// Canonical package entrypoint facade for plain_affine/affine-schedule-and-prepared-owner.
+// Wires affine_schedule_and_transfers and prepared_owner_invocation through one package boundary.
+
+use affine_schedule_and_transfers.omg as affine_schedule;
+use prepared_owner_invocation.omg as prepared_owner;
+
+public machine affine_schedule_route_verify_with_claims(
+    has_owned_cleanup: bool,
+    walk_with_claims_ok: bool,
+    walk_without_claims_ok: bool,
+    has_unavailable: bool,
+    has_claims_plan: bool,
+    stops_without_claims: bool
+) -> |affine_schedule|::VerifyClaimsOutcome {
+    |affine_schedule|::route_verify_with_claims(
+        has_owned_cleanup,
+        walk_with_claims_ok,
+        walk_without_claims_ok,
+        has_unavailable,
+        has_claims_plan,
+        stops_without_claims
+    )
+}
+
+public machine affine_schedule_classify_activation_transfer(
+    op: u64
+) -> u64 {
+    |prepared_owner|::classify_activation_transfer(op)
+}
+
+public machine affine_schedule_forward_target_for_arg(
+    transfer_kind: u64,
+    source_position: u64,
+    step_has_rejected: bool
+) -> u64 {
+    |prepared_owner|::forward_target_for_arg(transfer_kind, source_position, step_has_rejected)
+}

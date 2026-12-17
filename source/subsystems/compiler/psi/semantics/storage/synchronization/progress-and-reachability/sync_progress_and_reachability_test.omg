@@ -1,5 +1,6 @@
 use progress_comparison_and_conditions.omg as pcc;
 use spin_reachability_and_boundaries.omg as srb;
+use sync_progress_and_reachability_entrypoints.omg as entrypoints;
 
 public trait SyncProgressAndReachabilityTests {
     machine run()
@@ -682,4 +683,19 @@ public machine test_spin_reachability()
         terminates: false
     };
     assert_true(|srb|::may_any_machine_spin(@m_fwd[..], @e_dag[..]));
+}
+
+public machine test_wired_all_sync_progress_and_reachability_entrypoints()
+    satisfies SyncProgressAndReachabilityTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::sync_progress_reverse_order(|pcc|::ORDER_LESS) == |pcc|::ORDER_GREATER);
+    assert_true(|entrypoints|::sync_progress_compare_u64(3u64, 5u64) == |pcc|::ORDER_LESS);
+
+    let empty_machines: [|srb|::MachineNode; 0] = [];
+    let empty_edges: [|srb|::CallEdge; 0] = [];
+    assert_true(!|entrypoints|::sync_progress_may_any_machine_spin(@empty_machines[..], @empty_edges[..]));
+
+    let empty_types: [|srb|::TypeNode; 0] = [];
+    assert_true(|entrypoints|::sync_progress_structural_type_may_contain_atomic(@empty_types[..], 0u64));
 }

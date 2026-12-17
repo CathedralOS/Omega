@@ -1,5 +1,6 @@
 use continuation_and_readiness.omg as cr;
 use private_wait_classification.omg as pwc;
+use private_cell_waits_and_continuations_entrypoints.omg as entrypoints;
 
 public trait PrivateCellWaitsAndContinuationsTests {
     machine run()
@@ -185,4 +186,15 @@ public machine test_cycle_obligations_and_readiness_validation()
         caller_is_local_machine: false
     };
     assert_true(!|cr|::validate_paused_call_site(bad_park));
+}
+
+public machine test_wired_all_private_cell_waits_and_continuations_entrypoints()
+    satisfies PrivateCellWaitsAndContinuationsTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::private_cell_check_callee_cycle_obligation(|cr|::CYCLE_NONE, 0u64, 0u64) == |cr|::CONT_OK);
+    assert_true(|entrypoints|::private_cell_check_callable_import_obligation(false, false, true, false) == |cr|::CONT_OK);
+
+    assert_true(|entrypoints|::private_cell_require_progress(|pwc|::OBS_KNOWN_FALSE, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_NONE);
+    assert_true(|entrypoints|::private_cell_require_progress(|pwc|::OBS_KNOWN_TRUE, |pwc|::SCOPE_EXECUTABLE) == |pwc|::FAIL_DEADLOCK);
 }

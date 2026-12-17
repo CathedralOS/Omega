@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for borrows/private-storage-locations-and-lock-checks.
+// Wires branch_conditions_and_witnesses and storage_locations through one package boundary.
+
+use branch_conditions_and_witnesses.omg as branch_conds;
+use storage_locations.omg as locations;
+
+public machine private_storage_unrestricted_conds(
+) -> |branch_conds|::ActiveCondSet
+    ensures result.len <= 16u64
+{
+    |branch_conds|::unrestricted_conds()
+}
+
+public machine private_storage_guards_compatible(
+    a: |branch_conds|::GuardConj,
+    b: |branch_conds|::GuardConj
+) -> bool {
+    |branch_conds|::compatible(a, b)
+}
+
+public machine private_storage_empty_home(
+) -> |locations|::HomeSpec {
+    |locations|::empty_home()
+}
+
+public machine private_storage_includes_shared(
+    loc: |locations|::LocationSpec
+) -> bool {
+    |locations|::includes_shared(loc)
+}

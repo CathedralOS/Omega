@@ -1,5 +1,6 @@
 use sparse_indices_and_views.omg as siv;
 use stored_contents_and_defaults.omg as scd;
+use private_storage_contents_and_views_entrypoints.omg as entrypoints;
 
 public trait PrivateStorageContentsAndViewsTests {
     machine run()
@@ -121,4 +122,19 @@ public machine test_view_windows_subslice_and_fixed_element()
     let elem_ok: |siv|::FixedElemRes = |siv|::window_fixed_element(wins[0u64], 3u64);
     assert_true(elem_ok.valid && elem_ok.index == 5u64);
     assert_true(!|siv|::window_fixed_element(wins[0u64], 4u64).valid);
+}
+
+public machine test_wired_all_private_storage_contents_and_views_entrypoints()
+    satisfies PrivateStorageContentsAndViewsTests::run
+    crashes? Trap
+{
+    let w: |siv|::ViewWindow = |siv|::ViewWindow { backing_id: 1u64, start: 2u64, end: 6u64 };
+    let sub: |siv|::SubsliceRes = |entrypoints|::private_storage_window_subslice(w, 1u64, 3u64);
+    assert_true(sub.valid && sub.start == 3u64 && sub.end == 5u64);
+
+    let elem: |siv|::FixedElemRes = |entrypoints|::private_storage_window_fixed_element(w, 3u64);
+    assert_true(elem.valid && elem.index == 5u64);
+
+    assert_true(|entrypoints|::private_storage_field_default_join(|scd|::FILL_ZERO, |scd|::FILL_ZERO) == |scd|::FILL_ZERO);
+    assert_true(|entrypoints|::private_storage_field_default_join(|scd|::FILL_ZERO, |scd|::FILL_PENDING_PROVIDER) == |scd|::FILL_PENDING_OR_ZERO);
 }
