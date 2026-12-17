@@ -1,0 +1,59 @@
+// Canonical entrypoint facade for `interpreter_call_frames`, wiring all 5
+// direct modules (`call_arguments_and_references`, `call_frames`,
+// `component_contents`, `component_scalar_args`, and
+// `owned_cleanup_and_opened_contracts`).
+
+use call_arguments_and_references.omg as cf_car;
+use call_frames.omg as cf_core;
+use component_contents.omg as cf_cc;
+use component_scalar_args.omg as cf_csa;
+use owned_cleanup_and_opened_contracts.omg as cf_oc;
+
+public machine cf_call_access_covers(
+    source_access: u32,
+    required_access: u32
+) -> bool {
+    |cf_car|::call_access_covers(source_access, required_access)
+}
+
+public machine cf_validate_structural_result_call(
+    result_type: u64,
+    callee_type: u64,
+    result_mult: u64,
+    callee_mult: u64,
+    quals_match: bool,
+    proj_quals_match: bool,
+    dest_has_structural: bool,
+    dest_has_scalar_array: bool
+) -> u64 {
+    |cf_core|::validate_structural_result_call(
+        result_type,
+        callee_type,
+        result_mult,
+        callee_mult,
+        quals_match,
+        proj_quals_match,
+        dest_has_structural,
+        dest_has_scalar_array
+    )
+}
+
+public machine cf_check_nominal_owner(
+    source_owner: u64,
+    dest_owner: u64
+) -> bool {
+    |cf_cc|::check_nominal_owner(source_owner, dest_owner)
+}
+
+public machine cf_loan_is_writable(
+    borrow: u64,
+    is_atomic: bool
+) -> bool {
+    |cf_csa|::loan_is_writable(borrow, is_atomic)
+}
+
+public machine cf_validate_owned_cleanup_target(
+    check: |cf_oc|::OwnedCleanupTargetCheck
+) -> u8 {
+    |cf_oc|::validate_owned_cleanup_target(check)
+}

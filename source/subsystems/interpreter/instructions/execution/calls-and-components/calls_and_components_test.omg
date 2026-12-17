@@ -3,6 +3,7 @@ use call_dispatch.omg as cd;
 use component_arguments.omg as carg;
 use component_contents_and_scalars.omg as ccs;
 use component_dispatch.omg as comp;
+use calls_and_components_entrypoints.omg as cc_ep;
 
 public trait CallsAndComponentsTests {
     machine run()
@@ -562,4 +563,30 @@ public machine test_component_arguments_custody_overlaps_and_lent_inputs()
         parent_depth_matches: true
     };
     assert_true(|ccs|::validate_component_scalar_establish_cell(cell_ok, bad_cell_access) == |ccs|::ESTABLISH_MALFORMED);
+}
+
+public machine test_wired_all_calls_and_components_entrypoints()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    // 1. boundary_completion
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(true, false) == |bc|::EFFECT_DISPATCH_LAYOUT_SNAPSHOT);
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, true) == |bc|::EFFECT_DISPATCH_WASM_GUEST_MEMORY);
+    assert_true(|cc_ep|::cc_select_boundary_effect_dispatch(false, false) == |bc|::EFFECT_DISPATCH_HOST_BUFFERS);
+
+    // 2. call_dispatch
+    assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_UNIT, |cd|::ROLE_UNIT) == |cd|::ROLE_OK);
+    assert_true(|cc_ep|::cc_direct_call_role_matches(|cd|::ROLE_STRUCTURAL, |cd|::ROLE_UNIT) != |cd|::ROLE_OK);
+
+    // 3. component_arguments
+    let req: |carg|::ComponentPreparationRequest = |cc_ep|::cc_component_preparation_request_new();
+    assert_true(req.argument_count == 0u64 && req.receiver_parameter_count == 0u64);
+
+    // 4. component_contents_and_scalars
+    assert_true(|cc_ep|::cc_component_contents_leaves_capturable(false, false, false, false));
+    assert_true(!|cc_ep|::cc_component_contents_leaves_capturable(false, true, false, false));
+
+    // 5. component_dispatch
+    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK);
+    assert_true(|cc_ep|::cc_shared_empty_argument_prepare(false, false, false) == |comp|::EMPTY_ARG_SKIP);
 }

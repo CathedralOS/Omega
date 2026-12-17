@@ -7,6 +7,7 @@ use call_frames.omg as cf;
 use component_contents.omg as cc;
 use component_scalar_args.omg as csa;
 use owned_cleanup_and_opened_contracts.omg as oc;
+use call_frames_entrypoints.omg as cf_ep;
 
 public trait InterpreterCallFramesTests {
     machine run()
@@ -607,4 +608,32 @@ public machine test_scalar_address_table_rehash_and_conflict()
     assert_true(addresses.use_slots && addresses.entry_count == 30u64);
     verify_scalar_addresses_loop(@addresses, 0u64, 30u64);
     assert_true(!|csa|::scalar_address_table_get(@addresses, 999999u64).found);
+}
+
+public machine test_wired_all_call_frames_entrypoints()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+{
+    // 1. call_arguments_and_references
+    assert_true(|cf_ep|::cf_call_access_covers(|car|::ARG_ACCESS_OWNED, |car|::ARG_ACCESS_OWNED));
+    assert_true(!|cf_ep|::cf_call_access_covers(99u32, |car|::ARG_ACCESS_OWNED));
+
+    // 2. call_frames
+    assert_true(|cf_ep|::cf_validate_structural_result_call(1u64, 1u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) == 0u64);
+    assert_true(|cf_ep|::cf_validate_structural_result_call(1u64, 2u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) != 0u64);
+
+    // 3. component_contents
+    assert_true(|cf_ep|::cf_check_nominal_owner(7u64, 7u64));
+    assert_true(!|cf_ep|::cf_check_nominal_owner(7u64, 8u64));
+
+    // 4. component_scalar_args
+    assert_true(|cf_ep|::cf_loan_is_writable(|csa|::BORROW_MUTABLE, false));
+    assert_true(!|cf_ep|::cf_loan_is_writable(|csa|::BORROW_SHARED, false));
+
+    // 5. owned_cleanup_and_opened_contracts
+    mutable chk: |oc|::OwnedCleanupTargetCheck;
+    chk.has_nominal_cleanup_selection = false;
+    chk.subject_access = |oc|::ACCESS_OWNED;
+    chk.declaration_multiplicity = |oc|::MULT_AFFINE;
+    assert_true(|cf_ep|::cf_validate_owned_cleanup_target(chk) == |oc|::CLEANUP_NO_SELECTION);
 }
