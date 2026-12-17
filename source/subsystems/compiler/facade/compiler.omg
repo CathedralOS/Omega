@@ -12,6 +12,7 @@ use runtime_consent.omg as consent;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {build_inputs}/dependency_graph.omg as build_dep_graph;
 use {psi_artifact_codec}/publication/closed_module.omg as psi_closed;
+use {psi_artifact_codec}/publication/synchronization.omg as psi_sync;
 use {psi_artifact_codec}/inspection/inspection_records.omg as psi_records;
 use {psi_artifact_codec}/inspection/module_inspection.omg as psi_module_inspect;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg as psi_scalar_inspect;
@@ -30,6 +31,8 @@ public const MAX_PENDING_PACKAGES: u64 = 32u64;
 public const MAX_DIRECT_SUPPLIERS: u64 = 16u64;
 public const MAX_VALIDATION_ROWS: u64 = 16u64;
 public const MAX_COHORT_ENTRIES: u64 = 16u64;
+public const MAX_SIDE_TABLE_PROVIDER_WORK: u64 = 8u64;
+public const MAX_SIDE_TABLE_PROVIDER_SELECTIONS: u64 = 16u64;
 
 public const COMPILE_REQUEST_PSI: u8 = 0u8;
 public const COMPILE_REQUEST_RUNTIME: u8 = 1u8;
@@ -39,6 +42,10 @@ public const PROGRAM_KIND_SOURCE: u8 = 0u8;
 public const PROGRAM_KIND_CHECKED_SOURCE: u8 = 1u8;
 public const PROGRAM_KIND_PSI: u8 = 2u8;
 public const PROGRAM_KIND_CONTAINED_PSI: u8 = 3u8;
+public const PROGRAM_KIND_SIDE_TABLE_CHECKED_SOURCE: u8 = 4u8;
+
+public const SIDE_TABLE_PROVIDER_WORK_READY: u8 = 0u8;
+public const SIDE_TABLE_PROVIDER_WORK_PREPARE_LAYOUTS: u8 = 1u8;
 
 public const ARTIFACT_KIND_NONE: u8 = 0u8;
 public const ARTIFACT_KIND_PSI: u8 = 1u8;
@@ -74,6 +81,8 @@ public const COMPILER_ERROR_RUNTIME_ADMISSION_FAILED: u32 = 212u32;
 public const COMPILER_ERROR_NATIVE_EMISSION_FAILED: u32 = 213u32;
 public const COMPILER_ERROR_COHORT_CALLBACK_FAILED: u32 = 214u32;
 public const COMPILER_ERROR_MISSING_TARGET_SUPPLIES: u32 = 215u32;
+public const COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE: u32 = 216u32;
+public const COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER: u32 = 217u32;
 
 public data PackageSearchResult [copy] {
     found: bool;
@@ -124,6 +133,58 @@ public data CheckedPackageSource [copy] {
     emits_component_description: bool;
 }
 
+public data SideTableProviderWorkRow [copy] {
+    target_profile_id: u64;
+    work_kind: u8;
+}
+
+public data SideTableProviderSelectionRow [copy] {
+    target_profile_id: u64;
+    is_independent_composition: bool;
+    has_provider_package: bool;
+    provider_package: |consent|::Digest32;
+}
+
+public data SideTableStageSourceSummary [copy] {
+    has_subject: bool;
+    subject: |consent|::Digest32;
+    product_stage_eligible: bool;
+    compile_ok: bool;
+    compile_error: |outcome|::DiagnosticRecord;
+    compile_duration_us: u64;
+    accepted_summary_id: u64;
+    published_artifact_id: u64;
+    runtime_declarations_id: u64;
+    artifact_producer_trusted: bool;
+    external_provider_count: u64;
+    unsafe_service_count: u64;
+    has_reach_policy_edges: bool;
+    emits_component_description: bool;
+    provider_work_count: u64;
+    provider_work: [SideTableProviderWorkRow; 8];
+    provider_selection_count: u64;
+    provider_selections: [SideTableProviderSelectionRow; 16];
+}
+
+// Source-free package review output produced directly by the zero-`TypedTrees`
+// additive side-table pipeline (`review_package_source_via_side_tables`).
+public data SideTableCheckedPackageSource [copy] {
+    ok: bool;
+    subject: |consent|::Digest32;
+    accepted_summary_id: u64;
+    published_artifact_id: u64;
+    runtime_declarations_id: u64;
+    artifact_producer_trusted: bool;
+    external_provider_count: u64;
+    unsafe_service_count: u64;
+    emits_component_description: bool;
+    provider_work_count: u64;
+    provider_work: [SideTableProviderWorkRow; 8];
+    provider_selection_count: u64;
+    provider_selections: [SideTableProviderSelectionRow; 16];
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
 public data ReviewedPackageProviders {
     ok: bool;
     provider_selection_id: u64;
@@ -141,6 +202,20 @@ public data ReviewedPackage {
     declarations_id: u64;
     provider_selection_id: u64;
     direct_imported_count: u64;
+    has_component_description: bool;
+    component_assumptions: |consent|::ComponentAssumptionList;
+    diagnostic: |outcome|::DiagnosticRecord;
+}
+
+// End-to-end zero-`TypedTrees` package review output combining
+// `SideTableCheckedPackageSource` with native provider selection and
+// portable component assumptions.
+public data SideTableReviewedPackage {
+    ok: bool;
+    checked: SideTableCheckedPackageSource;
+    provider_selection_id: u64;
+    direct_imported_count: u64;
+    direct_imported: [ImportedPackageEntry; 16];
     has_component_description: bool;
     component_assumptions: |consent|::ComponentAssumptionList;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -975,6 +1050,429 @@ public machine review_checked_package(
     }
 }
 
+// 1:1 port of `compiler::verify_runtime_consent`: collects component assumptions
+// and verifies locked runtime permission consent against checked declarations.
+public machine verify_runtime_consent(
+    accepted: @|consent|::TerminalPermissionAcceptance,
+    accepted_text_pool: @[u8],
+    has_subject: bool,
+    subject: |consent|::Digest32,
+    target_profile_id: u64,
+    component_inputs: @[|consent|::ComponentAssumptionInput],
+    selected_grants: @[|consent|::RootProviderGrantRow],
+    authored_root_grants: @[|consent|::RootProviderGrantRow],
+    proposal_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    proposal_identities: @[|consent|::TextSpan],
+    proposal_text_pool: @[u8],
+    bindings: @[|consent|::AcceptedSemanticBinding],
+    binding_identities: @[|consent|::TextSpan],
+    binding_text_pool: @[u8],
+    service_declarations: @[|consent|::RuntimeServiceDeclarationRecord],
+    declaration_text_pool: @[u8]
+) -> |consent|::ConsentComparisonResult
+    reaches none
+{
+    mutable collected_assumptions: |consent|::ComponentAssumptionList;
+    collected_assumptions.row_count = 0u64;
+    let assumption_diagnostic: |outcome|::DiagnosticRecord = |consent|::collect_component_assumptions(component_inputs, @mutable collected_assumptions);
+    match |outcome|::diagnostic_is_error(assumption_diagnostic) {
+        true ->
+            |consent|::ConsentComparisonResult {
+                ok: false,
+                matched_permission_count: 0u64,
+                matched_assumption_count: 0u64,
+                diagnostic: assumption_diagnostic
+            },
+        false ->
+            |consent|::compare_runtime_consent(
+                accepted,
+                accepted_text_pool,
+                has_subject,
+                subject,
+                target_profile_id,
+                selected_grants,
+                authored_root_grants,
+                proposal_permissions,
+                proposal_identities,
+                proposal_text_pool,
+                @collected_assumptions,
+                bindings,
+                binding_identities,
+                binding_text_pool,
+                service_declarations,
+                declaration_text_pool
+            )
+    }
+}
+
+// 1:1 port of `side_table_psi_has_no_external_providers`.
+public machine side_table_psi_has_no_external_providers(
+    checked: @SideTableCheckedPackageSource
+) -> bool
+    reaches none
+{
+    checked.external_provider_count == 0u64
+}
+
+// 1:1 port of `side_table_provider_work_ready`: returns false when the target
+// still has pending `PrepareLayouts` work in the side-table compilation output.
+public machine side_table_provider_work_ready(
+    checked: @SideTableCheckedPackageSource,
+    target_profile_id: u64
+) -> bool
+    reaches none
+{
+    let work_count: u64 = checked.provider_work_count;
+    match work_count <= MAX_SIDE_TABLE_PROVIDER_WORK {
+        false -> false,
+        true -> scan_provider_work(checked, target_profile_id, 0u64, work_count)
+    }
+
+    machine scan_provider_work(
+        source_checked: @SideTableCheckedPackageSource,
+        requested_target: u64,
+        work_index: u64,
+        total_work: u64
+    ) -> bool
+        reaches none
+        requires work_index <= total_work && total_work <= MAX_SIDE_TABLE_PROVIDER_WORK
+        terminates by total_work - work_index
+    {
+        match work_index < total_work {
+            false -> true,
+            true -> {
+                let row: SideTableProviderWorkRow = source_checked.provider_work[work_index];
+                match row.target_profile_id == requested_target && row.work_kind == SIDE_TABLE_PROVIDER_WORK_PREPARE_LAYOUTS {
+                    true -> false,
+                    false -> scan_provider_work(source_checked, requested_target, work_index + 1u64, total_work)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `review_package_source_via_side_tables`: checks subject match,
+// side-table eligibility, and compilation status without constructing `TypedTrees`.
+public machine review_package_source_via_side_tables(
+    source: @SideTableStageSourceSummary,
+    root_package: |consent|::Digest32,
+    timings: @mutable CompileTimingsRecorder,
+    output: @mutable SideTableCheckedPackageSource
+)
+    reaches none
+{
+    output.ok = false;
+    output.subject = |consent|::digest32_zero();
+    output.accepted_summary_id = 0u64;
+    output.published_artifact_id = 0u64;
+    output.runtime_declarations_id = 0u64;
+    output.artifact_producer_trusted = false;
+    output.external_provider_count = 0u64;
+    output.unsafe_service_count = 0u64;
+    output.emits_component_description = false;
+    output.provider_work_count = 0u64;
+    output.provider_selection_count = 0u64;
+    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
+
+    match source.has_subject && |consent|::digest32_equals(source.subject, root_package) {
+        false -> {
+            output.diagnostic = orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH);
+        },
+        true ->
+            match source.product_stage_eligible {
+                false -> {
+                    output.diagnostic = orchestration_error(COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE);
+                },
+                true -> {
+                    timings_record_source_compile(timings, source.compile_duration_us);
+                    match source.compile_ok {
+                        false -> {
+                            output.diagnostic = source.compile_error;
+                        },
+                        true ->
+                            match source.provider_work_count <= MAX_SIDE_TABLE_PROVIDER_WORK && source.provider_selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS {
+                                false -> {
+                                    output.diagnostic = orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
+                                },
+                                true -> {
+                                    output.ok = true;
+                                    output.subject = root_package;
+                                    output.accepted_summary_id = source.accepted_summary_id;
+                                    output.published_artifact_id = source.published_artifact_id;
+                                    output.runtime_declarations_id = source.runtime_declarations_id;
+                                    output.artifact_producer_trusted = source.artifact_producer_trusted;
+                                    output.external_provider_count = source.external_provider_count;
+                                    output.unsafe_service_count = source.unsafe_service_count;
+                                    output.emits_component_description = source.emits_component_description;
+                                    output.provider_work_count = source.provider_work_count;
+                                    output.provider_work = source.provider_work;
+                                    output.provider_selection_count = source.provider_selection_count;
+                                    output.provider_selections = source.provider_selections;
+                                    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `review_package_providers_via_side_tables`: filters direct
+// independent provider selections for `target_profile_id`, fails closed if any
+// independent supplier lacks a package owner, sorts and deduplicates direct
+// suppliers, then runs canonical transitive closure & direct retention review.
+public machine review_package_providers_via_side_tables(
+    checked: @SideTableCheckedPackageSource,
+    target_profile_id: u64,
+    root_package: |consent|::Digest32,
+    descriptions: @[ExportedComponentDescription],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    output: @mutable ReviewedPackageProviders
+)
+    reaches none
+{
+    output.ok = false;
+    output.provider_selection_id = 0u64;
+    output.direct_imported_count = 0u64;
+    output.has_component_description = false;
+    output.component_root = |consent|::digest32_zero();
+    output.component_subject = |consent|::digest32_zero();
+    output.component_assumptions.row_count = 0u64;
+    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
+
+    match checked.ok && |consent|::digest32_equals(checked.subject, root_package) {
+        false -> {
+            output.diagnostic = orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH);
+        },
+        true ->
+            match checked.provider_selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS {
+                false -> {
+                    output.diagnostic = orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
+                },
+                true -> {
+                    mutable lowered_checked: CheckedPackageSource;
+                    lowered_checked.has_subject = true;
+                    lowered_checked.subject = checked.subject;
+                    lowered_checked.declarations_id = checked.accepted_summary_id;
+                    lowered_checked.published_artifact_id = checked.published_artifact_id;
+                    lowered_checked.artifact_producer_trusted = checked.artifact_producer_trusted;
+                    lowered_checked.independent_packages_valid = true;
+                    lowered_checked.direct_supplier_count = 0u64;
+                    lowered_checked.emits_component_description = checked.emits_component_description;
+
+                    let extract_status: u32 = collect_direct_suppliers(
+                        checked,
+                        target_profile_id,
+                        0u64,
+                        checked.provider_selection_count,
+                        @mutable lowered_checked
+                    );
+                    match extract_status == COMPILER_OK {
+                        false -> {
+                            output.diagnostic = orchestration_error(extract_status);
+                        },
+                        true -> {
+                            let collected_count: u64 = lowered_checked.direct_supplier_count;
+                            match collected_count > 1u64 && collected_count <= MAX_DIRECT_SUPPLIERS {
+                                true -> {
+                                    sort_direct_suppliers_ascending(@mutable lowered_checked, 1u64, collected_count);
+                                    dedup_direct_suppliers(@mutable lowered_checked, 1u64, 1u64, collected_count);
+                                },
+                                false -> {}
+                            };
+                            review_package_providers(lowered_checked, root_package, descriptions, assumption_pool, provider_selection_id, output);
+                        }
+                    }
+                }
+            }
+    }
+
+    machine collect_direct_suppliers(
+        source_checked: @SideTableCheckedPackageSource,
+        requested_target: u64,
+        selection_index: u64,
+        selection_count: u64,
+        destination: @mutable CheckedPackageSource
+    ) -> u32
+        reaches none
+        requires selection_index <= selection_count && selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS
+        terminates by selection_count - selection_index
+    {
+        match selection_index < selection_count {
+            false -> COMPILER_OK,
+            true -> {
+                let selection: SideTableProviderSelectionRow = source_checked.provider_selections[selection_index];
+                match selection.target_profile_id == requested_target && selection.is_independent_composition {
+                    false -> collect_direct_suppliers(source_checked, requested_target, selection_index + 1u64, selection_count, destination),
+                    true ->
+                        match selection.has_provider_package {
+                            false -> COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER,
+                            true -> {
+                                let write_slot: u64 = destination.direct_supplier_count;
+                                match write_slot < MAX_DIRECT_SUPPLIERS {
+                                    false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                                    true -> {
+                                        destination.direct_suppliers[write_slot] = selection.provider_package;
+                                        destination.direct_supplier_count = write_slot + 1u64;
+                                        collect_direct_suppliers(source_checked, requested_target, selection_index + 1u64, selection_count, destination)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_direct_suppliers_ascending(
+        target_checked: @mutable CheckedPackageSource,
+        sorted_count: u64,
+        total_count: u64
+    )
+        reaches none
+        requires sorted_count <= total_count && total_count <= MAX_DIRECT_SUPPLIERS
+        terminates by total_count - sorted_count
+    {
+        match sorted_count < total_count {
+            false -> {},
+            true -> {
+                sift_supplier_ascending(target_checked, sorted_count);
+                sort_direct_suppliers_ascending(target_checked, sorted_count + 1u64, total_count)
+            }
+        }
+    }
+
+    machine sift_supplier_ascending(
+        target_checked: @mutable CheckedPackageSource,
+        cursor: u64
+    )
+        reaches none
+        requires cursor < MAX_DIRECT_SUPPLIERS
+        terminates by cursor
+    {
+        match cursor > 0u64 {
+            false -> {},
+            true -> {
+                let previous_index: u64 = cursor - 1u64;
+                let previous_supplier: |consent|::Digest32 = target_checked.direct_suppliers[previous_index];
+                let current_supplier: |consent|::Digest32 = target_checked.direct_suppliers[cursor];
+                match |consent|::compare_digest32(previous_supplier, current_supplier) == |consent|::ORDERING_GREATER {
+                    false -> {},
+                    true -> {
+                        target_checked.direct_suppliers[previous_index] = current_supplier;
+                        target_checked.direct_suppliers[cursor] = previous_supplier;
+                        sift_supplier_ascending(target_checked, previous_index)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_direct_suppliers(
+        target_checked: @mutable CheckedPackageSource,
+        read_index: u64,
+        write_index: u64,
+        total_count: u64
+    )
+        reaches none
+        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_DIRECT_SUPPLIERS
+        terminates by total_count - read_index
+    {
+        match read_index < total_count {
+            false -> {
+                target_checked.direct_supplier_count = write_index;
+            },
+            true -> {
+                let previous_written: |consent|::Digest32 = target_checked.direct_suppliers[write_index - 1u64];
+                let candidate: |consent|::Digest32 = target_checked.direct_suppliers[read_index];
+                match |consent|::digest32_equals(previous_written, candidate) {
+                    true -> dedup_direct_suppliers(target_checked, read_index + 1u64, write_index, total_count),
+                    false -> {
+                        target_checked.direct_suppliers[write_index] = candidate;
+                        dedup_direct_suppliers(target_checked, read_index + 1u64, write_index + 1u64, total_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `review_package_via_side_tables`: reviews package source
+// declarations, target providers, and component assumptions end-to-end without
+// constructing legacy `TypedTrees`.
+public machine review_package_via_side_tables(
+    source: @SideTableStageSourceSummary,
+    target_profile_id: u64,
+    root_package: |consent|::Digest32,
+    descriptions: @[ExportedComponentDescription],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    timings: @mutable CompileTimingsRecorder,
+    output: @mutable SideTableReviewedPackage
+)
+    reaches none
+{
+    output.ok = false;
+    output.provider_selection_id = 0u64;
+    output.direct_imported_count = 0u64;
+    output.has_component_description = false;
+    output.component_assumptions.row_count = 0u64;
+    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
+
+    review_package_source_via_side_tables(source, root_package, timings, @mutable output.checked);
+    match output.checked.ok {
+        false -> {
+            output.diagnostic = output.checked.diagnostic;
+        },
+        true -> {
+            mutable reviewed_providers: ReviewedPackageProviders;
+            review_package_providers_via_side_tables(
+                @output.checked,
+                target_profile_id,
+                root_package,
+                descriptions,
+                assumption_pool,
+                provider_selection_id,
+                @mutable reviewed_providers
+            );
+            output.ok = reviewed_providers.ok;
+            output.provider_selection_id = reviewed_providers.provider_selection_id;
+            output.direct_imported_count = reviewed_providers.direct_imported_count;
+            output.direct_imported = reviewed_providers.direct_imported;
+            output.has_component_description = reviewed_providers.has_component_description;
+            output.component_assumptions.row_count = 0u64;
+            let total_assumptions: u64 = reviewed_providers.component_assumptions.row_count;
+            match total_assumptions <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
+                true -> copy_side_table_assumptions(@reviewed_providers.component_assumptions, @mutable output.component_assumptions, 0u64, total_assumptions),
+                false -> {}
+            };
+            output.diagnostic = reviewed_providers.diagnostic;
+        }
+    }
+
+    machine copy_side_table_assumptions(
+        source_list: @|consent|::ComponentAssumptionList,
+        destination: @mutable |consent|::ComponentAssumptionList,
+        row_index: u64,
+        row_count: u64
+    )
+        reaches none
+        requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
+        terminates by row_count - row_index
+    {
+        match row_index < row_count {
+            false -> {
+                destination.row_count = row_count;
+            },
+            true -> {
+                destination.rows[row_index] = source_list.rows[row_index];
+                copy_side_table_assumptions(source_list, destination, row_index + 1u64, row_count)
+            }
+        }
+    }
+}
+
 // 1:1 port of `CheckedTargetRow::require_complete`.
 public machine checked_target_row_require_complete(
     row: CheckedTargetRow
@@ -1104,7 +1602,7 @@ machine prepare_program_internal(
     ) -> CheckedTargetRow
         reaches none
     {
-        let needs_authorization: bool = descriptor.kind == PROGRAM_KIND_SOURCE || descriptor.kind == PROGRAM_KIND_CHECKED_SOURCE;
+        let needs_authorization: bool = descriptor.kind == PROGRAM_KIND_SOURCE || descriptor.kind == PROGRAM_KIND_CHECKED_SOURCE || descriptor.kind == PROGRAM_KIND_SIDE_TABLE_CHECKED_SOURCE;
         let auth_diag: |outcome|::DiagnosticRecord = match needs_authorization {
             true -> authorize_current_compilation(descriptor.artifact_producer_trusted),
             false -> |outcome|::diagnostic_note(COMPILER_OK)
@@ -1646,6 +2144,9 @@ public const COMPILER_ERROR_PSI_CUSTODY_ADMISSION_FAILED: u32 = 227u32;
 public const COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL: u32 = 228u32;
 public const COMPILER_ERROR_FINGERPRINT_MISMATCH: u32 = 229u32;
 public const COMPILER_ERROR_INVALID_REQUEST_KIND: u32 = 230u32;
+public const COMPILER_ERROR_PSI_SYNCHRONIZATION_REFUSED: u32 = 231u32;
+public const COMPILER_ERROR_CALLING_POLICY_REFUSED: u32 = 232u32;
+public const COMPILER_ERROR_PACKAGE_POLICY_REVIEW_FAILED: u32 = 233u32;
 
 // Caller-owned off-stack scratch workspace for saved `PSIART` v4 inspection.
 public data SavedPsiInspectionWorkspace {
@@ -2419,6 +2920,168 @@ public machine compile_planned_saved_psi_product(
                 consent_decision: consent_decision
             };
             compile_saved_psi_program(artifact_bytes, compile_request, workspace, image_output)
+        }
+    }
+}
+
+public data FacadeSyncAdmissionResult [copy] {
+    ok: bool;
+    outcome: |outcome|::CompilerRequestOutcome;
+    halt_value: u8;
+    diagnostic: |outcome|::DiagnosticRecord;
+    sync_review: |psi_sync|::SyncReviewResult;
+}
+
+public data FacadePolicyReviewResult [copy] {
+    ok: bool;
+    outcome: |outcome|::CompilerRequestOutcome;
+    halt_value: u8;
+    diagnostic: |outcome|::DiagnosticRecord;
+    policy_review: |psi_sync|::PolicyReviewResult;
+}
+
+// Independent Terminal Psi synchronization publication admission through
+// `{psi_artifact_codec}/publication/synchronization.omg`. Fails closed on any
+// unreviewed synchronization row.
+public machine admit_facade_psi_publication(
+    summary: @|psi_sync|::SyncModuleSummary,
+    boundaries: @[|psi_sync|::BoundaryDeclRow],
+    machines: @[|psi_sync|::SyncMachineRow],
+    blocks: @[|psi_sync|::SyncBlockRow],
+    operations: @[|psi_sync|::SyncOperationRow]
+) -> FacadeSyncAdmissionResult {
+    let sync_review: |psi_sync|::SyncReviewResult = |psi_sync|::admit_psi_publication(summary, boundaries, machines, blocks, operations);
+    match sync_review.admitted {
+        true -> {
+            let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
+            FacadeSyncAdmissionResult {
+                ok: true,
+                outcome: complete_outcome,
+                halt_value: |outcome|::outcome_halt_value(complete_outcome),
+                diagnostic: |outcome|::diagnostic_note(COMPILER_OK),
+                sync_review: sync_review
+            }
+        },
+        false -> {
+            let refusal_diagnostic: |outcome|::DiagnosticRecord = orchestration_error(COMPILER_ERROR_PSI_SYNCHRONIZATION_REFUSED);
+            let refusal_outcome: |outcome|::CompilerRequestOutcome = outcome_for_single_diagnostic(refusal_diagnostic);
+            FacadeSyncAdmissionResult {
+                ok: false,
+                outcome: refusal_outcome,
+                halt_value: |outcome|::outcome_halt_value(refusal_outcome),
+                diagnostic: refusal_diagnostic,
+                sync_review: sync_review
+            }
+        }
+    }
+}
+
+// Declared calling-policy admission before provider selection (`#19349`) via
+// `{psi_artifact_codec}/publication/synchronization.omg`.
+public machine admit_facade_published_calling_policy(
+    requires_host_trust: bool,
+    summary: @|psi_sync|::SyncModuleSummary,
+    boundaries: @[|psi_sync|::BoundaryDeclRow],
+    machines: @[|psi_sync|::SyncMachineRow],
+    blocks: @[|psi_sync|::SyncBlockRow],
+    operations: @[|psi_sync|::SyncOperationRow],
+    declared_policies: @[|psi_sync|::DeclaredPolicyRow],
+    entry_machine_id: u64,
+    seen_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> FacadeSyncAdmissionResult {
+    let admitted: bool = match machines.length <= seen_scratch.length {
+        false -> false,
+        true ->
+            |psi_sync|::admits_published_policy(
+                requires_host_trust,
+                summary,
+                boundaries,
+                machines,
+                blocks,
+                operations,
+                declared_policies,
+                entry_machine_id,
+                seen_scratch,
+                queue_scratch
+            )
+    };
+    match admitted {
+        true -> {
+            let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
+            FacadeSyncAdmissionResult {
+                ok: true,
+                outcome: complete_outcome,
+                halt_value: |outcome|::outcome_halt_value(complete_outcome),
+                diagnostic: |outcome|::diagnostic_note(COMPILER_OK),
+                sync_review: |psi_sync|::SyncReviewResult {
+                    admitted: true,
+                    machine_id: entry_machine_id,
+                    tag: |psi_sync|::TAG_ORDINARY
+                }
+            }
+        },
+        false -> {
+            let refusal_diagnostic: |outcome|::DiagnosticRecord = orchestration_error(COMPILER_ERROR_CALLING_POLICY_REFUSED);
+            let refusal_outcome: |outcome|::CompilerRequestOutcome = outcome_for_single_diagnostic(refusal_diagnostic);
+            FacadeSyncAdmissionResult {
+                ok: false,
+                outcome: refusal_outcome,
+                halt_value: |outcome|::outcome_halt_value(refusal_outcome),
+                diagnostic: refusal_diagnostic,
+                sync_review: |psi_sync|::SyncReviewResult {
+                    admitted: false,
+                    machine_id: entry_machine_id,
+                    tag: |psi_sync|::TAG_MISSING_ENTRY_OR_EMPTY
+                }
+            }
+        }
+    }
+}
+
+// Entryless package calling-policy inventory and direct-call closure review
+// (`#19349`) via `{psi_artifact_codec}/publication/synchronization.omg`.
+public machine review_facade_package_policies(
+    summary: @|psi_sync|::SyncModuleSummary,
+    boundaries: @[|psi_sync|::BoundaryDeclRow],
+    machines: @[|psi_sync|::SyncMachineRow],
+    blocks: @[|psi_sync|::SyncBlockRow],
+    operations: @[|psi_sync|::SyncOperationRow],
+    declared_policies: @[|psi_sync|::DeclaredPolicyRow],
+    roots_out: @mutable [u64],
+    seen_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> FacadePolicyReviewResult {
+    let policy_review: |psi_sync|::PolicyReviewResult = match machines.length <= seen_scratch.length {
+        false -> |psi_sync|::PolicyReviewResult {
+                status: |psi_sync|::POLICY_ERR_SCRATCH_OVERFLOW,
+                machine_id: 0u64,
+                tag: 0u8,
+                root_count: 0u64
+            },
+        true -> |psi_sync|::package_policies(summary, boundaries, machines, blocks, operations, declared_policies, roots_out, seen_scratch, queue_scratch)
+    };
+    match policy_review.status == |psi_sync|::POLICY_OK {
+        true -> {
+            let complete_outcome: |outcome|::CompilerRequestOutcome = |outcome|::outcome_complete();
+            FacadePolicyReviewResult {
+                ok: true,
+                outcome: complete_outcome,
+                halt_value: |outcome|::outcome_halt_value(complete_outcome),
+                diagnostic: |outcome|::diagnostic_note(COMPILER_OK),
+                policy_review: policy_review
+            }
+        },
+        false -> {
+            let refusal_diagnostic: |outcome|::DiagnosticRecord = orchestration_error(COMPILER_ERROR_PACKAGE_POLICY_REVIEW_FAILED);
+            let refusal_outcome: |outcome|::CompilerRequestOutcome = outcome_for_single_diagnostic(refusal_diagnostic);
+            FacadePolicyReviewResult {
+                ok: false,
+                outcome: refusal_outcome,
+                halt_value: |outcome|::outcome_halt_value(refusal_outcome),
+                diagnostic: refusal_diagnostic,
+                policy_review: policy_review
+            }
         }
     }
 }

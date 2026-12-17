@@ -77,6 +77,18 @@ public data TraitDeclarationRecord [copy] {
     package_identity: Digest32;
 }
 
+// Source-free metadata describing one checked Product boundary service candidate
+// so review and locked execution can match `AcceptedSemanticBinding` without `TypedTrees`.
+public data ReviewedServiceCandidate [copy] {
+    service_id: u64;
+    declaration_path: TextSpan;
+    is_boundary: bool;
+    in_product_scope: bool;
+    is_process_exit_service: bool;
+    has_package_identity: bool;
+    package_identity: Digest32;
+}
+
 public data AcceptedSemanticBinding [copy] {
     role: u8;
     package_identity: Digest32;
@@ -483,6 +495,115 @@ public machine nominal_identity_equals(
     )
 }
 
+// Source-free matcher for `AcceptedSemanticBinding` over checked Product
+// service candidates without requiring `TypedTrees`.
+public machine reviewed_service_declaration_from(
+    candidates: @[ReviewedServiceCandidate],
+    candidate_text_pool: @[u8],
+    binding: AcceptedSemanticBinding,
+    binding_text_pool: @[u8]
+) -> ReviewedServiceDeclarationResult
+    reaches none
+{
+    scan_candidates(candidates, candidate_text_pool, binding, binding_text_pool, 0u64, 0u64, 0u64)
+
+    machine scan_candidates(
+        entries: @[ReviewedServiceCandidate],
+        candidate_pool: @[u8],
+        target_binding: AcceptedSemanticBinding,
+        binding_pool: @[u8],
+        candidate_index: u64,
+        match_count: u64,
+        matched_service_id: u64
+    ) -> ReviewedServiceDeclarationResult
+        reaches none
+        requires candidate_index <= entries.length
+        terminates by entries.length - candidate_index
+    {
+        match candidate_index < entries.length {
+            false ->
+                match match_count == 1u64 {
+                    true -> ReviewedServiceDeclarationResult {
+                            ok: true,
+                            symbol_id: matched_service_id,
+                            diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
+                        },
+                    false ->
+                        ReviewedServiceDeclarationResult {
+                            ok: false,
+                            symbol_id: 0u64,
+                            diagnostic: consent_error_diagnostic(CONSENT_ERROR_NO_UNIQUE_SERVICE_DECLARATION)
+                        }
+                },
+            true -> {
+                let candidate: ReviewedServiceCandidate = entries[candidate_index];
+                let identity_matches: bool = match target_binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                    true -> candidate.is_process_exit_service,
+                    false -> candidate.has_package_identity && digest32_equals(candidate.package_identity, target_binding.package_identity)
+                };
+                let service_matches: bool = candidate.is_boundary && candidate.in_product_scope && text_spans_equal(
+                    candidate_pool,
+                    candidate.declaration_path,
+                    binding_pool,
+                    target_binding.declaration_path
+                ) && identity_matches;
+                match service_matches {
+                    false -> scan_candidates(entries, candidate_pool, target_binding, binding_pool, candidate_index + 1u64, match_count, matched_service_id),
+                    true ->
+                        match match_count == 0u64 {
+                            true -> scan_candidates(entries, candidate_pool, target_binding, binding_pool, candidate_index + 1u64, 1u64, candidate.service_id),
+                            false ->
+                                ReviewedServiceDeclarationResult {
+                                    ok: false,
+                                    symbol_id: 0u64,
+                                    diagnostic: consent_error_diagnostic(CONSENT_ERROR_NO_UNIQUE_SERVICE_DECLARATION)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Source-free nominal coordinate validator matching `reviewed_nominal_identity`
+// without requiring `TypedTrees`.
+public machine reviewed_nominal_identity_from(
+    owner_kind: u8,
+    owner_digest: Digest32,
+    authored_path: TextSpan
+) -> ReviewedNominalIdentityResult
+    reaches none
+{
+    let valid_owner: bool = owner_kind == NOMINAL_OWNER_PACKAGE || owner_kind == NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    match valid_owner {
+        false ->
+            ReviewedNominalIdentityResult {
+                ok: false,
+                identity: nominal_identity_empty(),
+                diagnostic: consent_error_diagnostic(CONSENT_ERROR_NO_PACKAGE_OR_TOOLCHAIN_CUSTODY)
+            },
+        true ->
+            match authored_path.length == 0u32 {
+                true ->
+                    ReviewedNominalIdentityResult {
+                        ok: false,
+                        identity: nominal_identity_empty(),
+                        diagnostic: consent_error_diagnostic(CONSENT_ERROR_EMPTY_DECLARATION_PATH)
+                    },
+                false ->
+                    ReviewedNominalIdentityResult {
+                        ok: true,
+                        identity: PackageReviewNominalIdentity {
+                            owner_kind: owner_kind,
+                            owner_digest: owner_digest,
+                            path: authored_path
+                        },
+                        diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
+                    }
+            }
+    }
+}
+
 // Review and locked execution resolve the same Product declaration. Core declares
 // ProcessExit even when a dependency supplies its selected implementation.
 public machine reviewed_service_declaration(
@@ -612,25 +733,7 @@ public machine reviewed_nominal_identity(
                     identity: nominal_identity_empty(),
                     diagnostic: consent_error_diagnostic(CONSENT_ERROR_AUTHORED_PATH_FAILED)
                 },
-            true ->
-                match authored_path.length == 0u32 {
-                    true ->
-                        ReviewedNominalIdentityResult {
-                            ok: false,
-                            identity: nominal_identity_empty(),
-                            diagnostic: consent_error_diagnostic(CONSENT_ERROR_EMPTY_DECLARATION_PATH)
-                        },
-                    false ->
-                        ReviewedNominalIdentityResult {
-                            ok: true,
-                            identity: PackageReviewNominalIdentity {
-                                owner_kind: owner_kind,
-                                owner_digest: owner_digest,
-                                path: authored_path
-                            },
-                            diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
-                        }
-                }
+            true -> reviewed_nominal_identity_from(owner_kind, owner_digest, authored_path)
         }
     }
 }
