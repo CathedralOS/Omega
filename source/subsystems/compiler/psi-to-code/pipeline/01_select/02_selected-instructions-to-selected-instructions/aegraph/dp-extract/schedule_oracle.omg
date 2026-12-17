@@ -1,0 +1,1235 @@
+// Exact Pareto-dominance schedule oracle for small pure expression DAGs.
+// Mirrors `source-rust/.../aegraph/schedule_oracle.rs` 1:1 using a flat
+// intrusive `u32` frontier bucket arena (zero per-bucket heap allocations).
+
+use cost_model.omg as cm;
+
+public const SCHED_CLASS_LIMIT: u64 = 16u64;
+public const SCHED_NODE_LIMIT: u64 = 128u64;
+public const SCHED_WORK_LIMIT: u64 = 32768u64;
+public const SCHED_NONE_U32: u32 = 4294967295u32;
+
+public const SCHED_OK: u8 = 0u8;
+public const SCHED_ERR_WORK_LIMIT: u8 = 1u8;
+public const SCHED_ERR_NO_COVER: u8 = 2u8;
+public const SCHED_ERR_INVALID_SCHEDULE: u8 = 3u8;
+public const SCHED_ERR_INCOMPLETE_SCHEDULE: u8 = 4u8;
+public const SCHED_ERR_GRAPH_LIMIT: u8 = 5u8;
+
+public data ScheduleTile [copy] {
+    id: u32;
+    latency: u32;
+    spacing: u32;
+    bytes: u32;
+    inputs: u16;
+    integer_product: u16;
+}
+
+public data ScheduleClassSpan [copy] {
+    tiles_start: u32;
+    tiles_len: u32;
+}
+
+public data ScheduleState [copy] {
+    consumer: [u32; 16];
+    distance: u32;
+    product_work: u32;
+    other_work: u32;
+    bytes: u32;
+    peak_scalar: u32;
+    peak_vector: u32;
+    defined: u16;
+    pending: u16;
+}
+
+public data ScheduleScore [copy] {
+    primary: u32;
+    bytes: u32;
+}
+
+public data ScheduleScorePair [copy] {
+    latency: ScheduleScore;
+    throughput: ScheduleScore;
+}
+
+public data SchedulePrependResult [copy] {
+    state: ScheduleState;
+    ok: u32;
+}
+
+public data ScheduleSolution [copy] {
+    latency: ScheduleScore;
+    throughput: ScheduleScore;
+    peak_scalar: u32;
+    peak_vector: u32;
+    order_len: u32;
+    valid: u32;
+}
+
+public data ScheduleOptima [copy] {
+    for_latency: ScheduleSolution;
+    for_throughput: ScheduleSolution;
+    status: u32;
+}
+
+public data ScheduleFrontierNode [copy] {
+    state: ScheduleState;
+    next: u32;
+}
+
+data ScheduleDfsFrame [copy] {
+    state: ScheduleState;
+    next_tile: u32;
+    next_class: u16;
+    flags: u16;
+}
+
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left > SCHED_NONE_U32 - right {
+        true -> SCHED_NONE_U32,
+        false -> left + right
+    }
+}
+
+machine sat_sub_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left <= right {
+        true -> 0u32,
+        false -> left - right
+    }
+}
+
+machine sat_mul_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    let prod: u64 = (left as u64) * (right as u64);
+    match prod > 4294967295u64 {
+        true -> SCHED_NONE_U32,
+        false -> prod as u32
+    }
+}
+
+machine max_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let max64: u64 = 18446744073709551615u64;
+    match left > max64 - right {
+        true -> max64,
+        false -> left + right
+    }
+}
+
+public machine schedule_bit_u16(
+    index: u64
+) -> u16
+    requires index < 16u64
+{
+    1u16 <<% (index as u16)
+}
+
+machine popcount_u16_loop(
+    mask: u16,
+    bit: u64,
+    acc: u32
+) -> u32
+    requires bit <= 16u64 && (acc as u64) <= bit
+    terminates by 16u64 - bit
+{
+    transition bit < 16u64 {
+        false -> acc,
+        true -> {
+            let b: u16 = schedule_bit_u16(bit);
+            let next_acc: u32 = match (mask & b) != 0u16 {
+                true -> acc + 1u32,
+                false -> acc
+            };
+            popcount_u16_loop(mask, bit + 1u64, next_acc)
+        }
+    }
+}
+
+public machine schedule_popcount_u16(
+    mask: u16
+) -> u32 {
+    popcount_u16_loop(mask, 0u64, 0u32)
+}
+
+public machine schedule_score_lt(
+    left: ScheduleScore,
+    right: ScheduleScore
+) -> bool {
+    left.primary < right.primary || (left.primary == right.primary && left.bytes < right.bytes)
+}
+
+public machine schedule_state_empty(
+) -> ScheduleState {
+    mutable zero_consumer: [u32; 16];
+    ScheduleState {
+        consumer: zero_consumer,
+        distance: 0u32,
+        product_work: 0u32,
+        other_work: 0u32,
+        bytes: 0u32,
+        peak_scalar: 0u32,
+        peak_vector: 0u32,
+        defined: 0u16,
+        pending: 0u16
+    }
+}
+
+public machine schedule_state_observe(
+    state: ScheduleState,
+    vectors: u16
+) -> ScheduleState {
+    let scalar_live: u32 = schedule_popcount_u16(state.pending & (vectors ^ 65535u16));
+    let vector_live: u32 = schedule_popcount_u16(state.pending & vectors);
+    ScheduleState {
+        consumer: state.consumer,
+        distance: state.distance,
+        product_work: state.product_work,
+        other_work: state.other_work,
+        bytes: state.bytes,
+        peak_scalar: max_u32(state.peak_scalar, scalar_live),
+        peak_vector: max_u32(state.peak_vector, vector_live),
+        defined: state.defined,
+        pending: state.pending
+    }
+}
+
+public machine schedule_state_initial(
+    roots: u16,
+    vectors: u16
+) -> ScheduleState {
+    mutable zero_consumer: [u32; 16];
+    let base: ScheduleState = ScheduleState {
+        consumer: zero_consumer,
+        distance: 0u32,
+        product_work: 0u32,
+        other_work: 0u32,
+        bytes: 0u32,
+        peak_scalar: 0u32,
+        peak_vector: 0u32,
+        defined: 0u16,
+        pending: roots
+    };
+    schedule_state_observe(base, vectors)
+}
+
+machine update_consumers_loop(
+    consumer: @mutable [u32],
+    inputs: u16,
+    dist: u32,
+    bit: u64
+)
+    requires consumer.length == 16u64 && bit <= 16u64
+    terminates by 16u64 - bit
+{
+    transition bit < 16u64 {
+        false -> {},
+        true -> {
+            let b: u16 = schedule_bit_u16(bit);
+            match (inputs & b) != 0u16 {
+                true -> {
+                    consumer[bit] = dist;
+                },
+                false -> {}
+            };
+            update_consumers_loop(consumer, inputs, dist, bit + 1u64)
+        }
+    }
+}
+
+// Mirrors `schedule_oracle.rs::State::prepend` 1:1.
+public machine schedule_state_prepend(
+    state: ScheduleState,
+    class_index: u64,
+    tile: ScheduleTile,
+    vectors: u16
+) -> SchedulePrependResult {
+    match class_index >= 16u64 {
+        true -> SchedulePrependResult { state: state, ok: 0u32 },
+        false -> {
+            let bit: u16 = schedule_bit_u16(class_index);
+            match (state.pending & bit) == 0u16 || (tile.inputs & (state.defined | bit)) != 0u16 {
+                true -> SchedulePrependResult { state: state, ok: 0u32 },
+                false -> {
+                    let dist_by_spacing: u32 = sat_add_u32(state.distance, tile.spacing);
+                    let dist_by_consumer: u32 = sat_add_u32(state.consumer[class_index], tile.latency);
+                    let next_dist: u32 = max_u32(dist_by_spacing, dist_by_consumer);
+                    let next_prod: u32 = match tile.integer_product != 0u16 {
+                        true -> sat_add_u32(state.product_work, tile.spacing),
+                        false -> state.product_work
+                    };
+                    let next_other: u32 = match tile.integer_product != 0u16 {
+                        true -> state.other_work,
+                        false -> sat_add_u32(state.other_work, tile.spacing)
+                    };
+                    mutable next_consumer: [u32; 16] = state.consumer;
+                    update_consumers_loop(@mutable next_consumer[..], tile.inputs, next_dist, 0u64);
+                    let next_state: ScheduleState = ScheduleState {
+                        consumer: next_consumer,
+                        distance: next_dist,
+                        product_work: next_prod,
+                        other_work: next_other,
+                        bytes: sat_add_u32(state.bytes, tile.bytes),
+                        peak_scalar: state.peak_scalar,
+                        peak_vector: state.peak_vector,
+                        defined: state.defined | bit,
+                        pending: (state.pending & (bit ^ 65535u16)) | tile.inputs
+                    };
+                    SchedulePrependResult { state: schedule_state_observe(next_state, vectors), ok: 1u32 }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `schedule_oracle.rs::State::scores` 1:1.
+public machine schedule_state_scores(
+    state: ScheduleState,
+    model: |cm|::TargetCostModel
+) -> ScheduleScorePair {
+    let scalar: u32 = sat_sub_u32(state.peak_scalar, model.target_reg_budget as u32);
+    let vector: u32 = sat_sub_u32(state.peak_vector, model.target_vec_reg_budget as u32);
+    let penalty: u32 = sat_add_u32(sat_mul_u32(scalar, model.spill_penalty_per_reg), sat_mul_u32(vector, model.vec_spill_penalty_per_reg));
+    let penalty_q4: u32 = sat_mul_u32(4u32, penalty);
+    let lat_primary: u32 = sat_add_u32(state.distance, penalty_q4);
+    let tput_primary: u32 = sat_add_u32(max_u32(state.product_work, state.other_work), penalty_q4);
+    ScheduleScorePair {
+        latency: ScheduleScore { primary: lat_primary, bytes: state.bytes },
+        throughput: ScheduleScore { primary: tput_primary, bytes: state.bytes }
+    }
+}
+
+machine consumers_dominate_loop(
+    left: @[u32],
+    right: @[u32],
+    pending: u16,
+    bit: u64
+) -> bool
+    requires left.length == 16u64 && right.length == 16u64 && bit <= 16u64
+    terminates by 16u64 - bit
+{
+    transition bit < 16u64 {
+        false -> true,
+        true -> {
+            let b: u16 = schedule_bit_u16(bit);
+            match (pending & b) != 0u16 && left[bit] > right[bit] {
+                true -> false,
+                false -> consumers_dominate_loop(left, right, pending, bit + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `schedule_oracle.rs::State::dominates` 1:1.
+public machine schedule_state_dominates(
+    left: ScheduleState,
+    right: ScheduleState
+) -> bool {
+    left.defined == right.defined && left.pending == right.pending && left.distance <= right.distance && left.product_work <= right.product_work
+        && left.other_work <= right.other_work && left.bytes <= right.bytes && left.peak_scalar <= right.peak_scalar && left.peak_vector <= right.peak_vector
+        && consumers_dominate_loop(@left.consumer[..], @right.consumer[..], left.pending, 0u64)
+}
+
+machine class_has_external_tile_loop(
+    tiles: @[ScheduleTile],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= 4294967295u64 && len <= 4294967295u64 && offset <= len
+    terminates by len - offset
+{
+    transition offset < len {
+        false -> false,
+        true -> {
+            let pos: u64 = start + offset;
+            match pos < tiles.length && tiles[pos].bytes == 0u32 {
+                true -> true,
+                false -> class_has_external_tile_loop(tiles, start, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine compute_external_mask_loop(
+    class_count: u64,
+    classes: @[ScheduleClassSpan],
+    tiles: @[ScheduleTile],
+    class_index: u64,
+    acc: u16
+) -> u16
+    requires class_count <= 16u64 && class_count <= classes.length && class_index <= class_count
+    terminates by class_count - class_index
+{
+    transition class_index < class_count {
+        false -> acc,
+        true -> {
+            let span: ScheduleClassSpan = classes[class_index];
+            let has_ext: bool = class_has_external_tile_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, 0u64);
+            let next_acc: u16 = match has_ext {
+                true -> acc | schedule_bit_u16(class_index),
+                false -> acc
+            };
+            compute_external_mask_loop(class_count, classes, tiles, class_index + 1u64, next_acc)
+        }
+    }
+}
+
+machine init_u32_buf_loop(
+    buf: @mutable [u32],
+    limit: u64,
+    val: u32,
+    idx: u64
+)
+    requires limit <= buf.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            init_u32_buf_loop(buf, limit, val, idx + 1u64)
+        }
+    }
+}
+
+machine bucket_count_for_classes(
+    class_count: u64
+) -> u64
+    requires class_count <= 16u64
+    ensures result >= 1u64 && result <= 1024u64
+{
+    match class_count {
+        0u64 -> 1u64,
+        1u64 -> 2u64,
+        2u64 -> 4u64,
+        3u64 -> 8u64,
+        4u64 -> 16u64,
+        5u64 -> 32u64,
+        6u64 -> 64u64,
+        7u64 -> 128u64,
+        8u64 -> 256u64,
+        9u64 -> 512u64,
+        _ -> 1024u64
+    }
+}
+
+machine frontier_is_dominated_loop(
+    cur_u32: u32,
+    state: ScheduleState,
+    frontier_nodes: @[ScheduleFrontierNode],
+    frontier_count: u64,
+    steps_left: u64
+) -> bool
+    requires frontier_count <= frontier_nodes.length
+    terminates by steps_left
+{
+    let cur: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && cur < frontier_count {
+        false -> false,
+        true -> {
+            let node: ScheduleFrontierNode = frontier_nodes[cur];
+            match schedule_state_dominates(node.state, state) {
+                true -> true,
+                false -> frontier_is_dominated_loop(node.next, state, frontier_nodes, frontier_count, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+machine frontier_prune_dominated_loop(
+    bucket: u64,
+    prev_u32: u32,
+    cur_u32: u32,
+    state: ScheduleState,
+    bucket_head: @mutable [u32],
+    bucket_len: @mutable [u32],
+    frontier_nodes: @mutable [ScheduleFrontierNode],
+    frontier_count: u64,
+    steps_left: u64
+)
+    requires bucket < bucket_head.length && bucket < bucket_len.length && frontier_count <= frontier_nodes.length
+    terminates by steps_left
+{
+    let cur: u64 = cur_u32 as u64;
+    transition steps_left > 0u64 && cur_u32 != SCHED_NONE_U32 && cur < frontier_count {
+        false -> {},
+        true -> {
+            let node: ScheduleFrontierNode = frontier_nodes[cur];
+            let next_u32: u32 = node.next;
+            match schedule_state_dominates(state, node.state) {
+                true -> {
+                    match prev_u32 == SCHED_NONE_U32 {
+                        true -> {
+                            bucket_head[bucket] = next_u32;
+                        },
+                        false -> {
+                            let prev: u64 = prev_u32 as u64;
+                            match prev < frontier_count {
+                                true -> {
+                                    frontier_nodes[prev].next = next_u32;
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                    match bucket_len[bucket] > 0u32 {
+                        true -> {
+                            bucket_len[bucket] = bucket_len[bucket] - 1u32;
+                        },
+                        false -> {}
+                    };
+                    frontier_prune_dominated_loop(bucket, prev_u32, next_u32, state, bucket_head, bucket_len, frontier_nodes, frontier_count, steps_left - 1u64)
+                },
+                false ->
+                    frontier_prune_dominated_loop(bucket, cur_u32, next_u32, state, bucket_head, bucket_len, frontier_nodes, frontier_count, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+machine copy_reversed_suffix_loop(
+    suffix: @[u32],
+    suffix_len: u64,
+    dst: @mutable [u32],
+    idx: u64
+)
+    requires suffix_len <= suffix.length && suffix_len <= dst.length && idx <= suffix_len
+    terminates by suffix_len - idx
+{
+    transition idx < suffix_len {
+        false -> {},
+        true -> {
+            let src_pos: u64 = suffix_len - 1u64 - idx;
+            dst[idx] = suffix[src_pos];
+            copy_reversed_suffix_loop(suffix, suffix_len, dst, idx + 1u64)
+        }
+    }
+}
+
+machine schedule_empty_solution(
+) -> ScheduleSolution {
+    ScheduleSolution {
+        latency: ScheduleScore { primary: SCHED_NONE_U32, bytes: SCHED_NONE_U32 },
+        throughput: ScheduleScore { primary: SCHED_NONE_U32, bytes: SCHED_NONE_U32 },
+        peak_scalar: 0u32,
+        peak_vector: 0u32,
+        order_len: 0u32,
+        valid: 0u32
+    }
+}
+
+machine schedule_dfs_loop(
+    class_count: u64,
+    classes: @[ScheduleClassSpan],
+    tiles: @[ScheduleTile],
+    vectors: u16,
+    external_mask: u16,
+    model: |cm|::TargetCostModel,
+    bucket_count: u64,
+    bucket_head: @mutable [u32],
+    bucket_len: @mutable [u32],
+    frontier_nodes: @mutable [ScheduleFrontierNode],
+    frontier_count: @mutable u64,
+    dfs_stack: @mutable [ScheduleDfsFrame],
+    dfs_len: @mutable u64,
+    suffix: @mutable [u32],
+    suffix_len: @mutable u64,
+    remaining_work: @mutable u64,
+    has_best: @mutable bool,
+    best_lat: @mutable ScheduleSolution,
+    best_tput: @mutable ScheduleSolution,
+    best_lat_order: @mutable [u32],
+    best_tput_order: @mutable [u32],
+    steps_left: u64
+) -> u8
+    requires class_count <= 16u64 && class_count <= classes.length
+    requires bucket_count >= 1u64 && bucket_count <= bucket_head.length && bucket_count <= bucket_len.length
+    requires dfs_stack.length == 17u64
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && $dfs_len > 0u64 && $dfs_len <= 17u64 {
+        false ->
+            match $dfs_len > 0u64 {
+                true -> SCHED_ERR_WORK_LIMIT,
+                false -> SCHED_OK
+            },
+        true -> {
+            let top: u64 = $dfs_len - 1u64;
+            let frame: ScheduleDfsFrame = dfs_stack[top];
+            let entered: bool = (frame.flags & 1u16) != 0u16;
+            let pushed_suffix: bool = (frame.flags & 2u16) != 0u16;
+            match !entered {
+                true -> {
+                    dfs_stack[top].flags = frame.flags | 1u16;
+                    let bucket: u64 = (frame.state.pending as u64) % bucket_count;
+                    let blen: u64 = bucket_len[bucket] as u64;
+                    let work_cost: u64 = 1u64 + blen;
+                    match work_cost > $remaining_work {
+                        true -> SCHED_ERR_WORK_LIMIT,
+                        false -> {
+                            $remaining_work = $remaining_work - work_cost;
+                            let cur_fcount: u64 = $frontier_count;
+                            match cur_fcount > frontier_nodes.length {
+                                true -> SCHED_ERR_GRAPH_LIMIT,
+                                false -> {
+                                    let dom_steps: u64 = sat_add_u64(blen, 1u64);
+                                    let dominated: bool = frontier_is_dominated_loop(
+                                        bucket_head[bucket],
+                                        frame.state,
+                                        @frontier_nodes[..],
+                                        cur_fcount,
+                                        dom_steps
+                                    );
+                                    match dominated {
+                                        true -> {
+                                            $dfs_len = top;
+                                            match pushed_suffix && $suffix_len > 0u64 {
+                                                true -> {
+                                                    $suffix_len = $suffix_len - 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            schedule_dfs_loop(
+                                                class_count,
+                                                classes,
+                                                tiles,
+                                                vectors,
+                                                external_mask,
+                                                model,
+                                                bucket_count,
+                                                bucket_head,
+                                                bucket_len,
+                                                frontier_nodes,
+                                                frontier_count,
+                                                dfs_stack,
+                                                dfs_len,
+                                                suffix,
+                                                suffix_len,
+                                                remaining_work,
+                                                has_best,
+                                                best_lat,
+                                                best_tput,
+                                                best_lat_order,
+                                                best_tput_order,
+                                                steps_left - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            frontier_prune_dominated_loop(
+                                                bucket,
+                                                SCHED_NONE_U32,
+                                                bucket_head[bucket],
+                                                frame.state,
+                                                bucket_head,
+                                                bucket_len,
+                                                frontier_nodes,
+                                                cur_fcount,
+                                                dom_steps
+                                            );
+                                            match cur_fcount >= frontier_nodes.length || cur_fcount >= 4294967294u64 || bucket_len[bucket] == SCHED_NONE_U32 {
+                                                true -> SCHED_ERR_GRAPH_LIMIT,
+                                                false -> {
+                                                    frontier_nodes[cur_fcount] = ScheduleFrontierNode { state: frame.state, next: bucket_head[bucket] };
+                                                    bucket_head[bucket] = cur_fcount as u32;
+                                                    bucket_len[bucket] = bucket_len[bucket] + 1u32;
+                                                    $frontier_count = cur_fcount + 1u64;
+                                                    match (frame.state.pending & (external_mask ^ 65535u16)) == 0u16 {
+                                                        true -> {
+                                                            let sc: ScheduleScorePair = schedule_state_scores(frame.state, model);
+                                                            let slen: u64 = $suffix_len;
+                                                            let order_ok: bool = slen <= suffix.length && slen <= best_lat_order.length && slen <= best_tput_order.length
+                                                                && slen <= 4294967294u64;
+                                                            match order_ok {
+                                                                true -> {
+                                                                    let cand: ScheduleSolution = ScheduleSolution {
+                                                                        latency: sc.latency,
+                                                                        throughput: sc.throughput,
+                                                                        peak_scalar: frame.state.peak_scalar,
+                                                                        peak_vector: frame.state.peak_vector,
+                                                                        order_len: slen as u32,
+                                                                        valid: 1u32
+                                                                    };
+                                                                    match !$has_best {
+                                                                        true -> {
+                                                                            $best_lat = cand;
+                                                                            $best_tput = cand;
+                                                                            copy_reversed_suffix_loop(@suffix[..], slen, best_lat_order, 0u64);
+                                                                            copy_reversed_suffix_loop(@suffix[..], slen, best_tput_order, 0u64);
+                                                                            $has_best = true;
+                                                                        },
+                                                                        false -> {
+                                                                            match schedule_score_lt(sc.latency, best_lat.latency) {
+                                                                                true -> {
+                                                                                    $best_lat = cand;
+                                                                                    copy_reversed_suffix_loop(@suffix[..], slen, best_lat_order, 0u64);
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                            match schedule_score_lt(sc.throughput, best_tput.throughput) {
+                                                                                true -> {
+                                                                                    $best_tput = cand;
+                                                                                    copy_reversed_suffix_loop(@suffix[..], slen, best_tput_order, 0u64);
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                        }
+                                                                    };
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    schedule_dfs_loop(
+                                                        class_count,
+                                                        classes,
+                                                        tiles,
+                                                        vectors,
+                                                        external_mask,
+                                                        model,
+                                                        bucket_count,
+                                                        bucket_head,
+                                                        bucket_len,
+                                                        frontier_nodes,
+                                                        frontier_count,
+                                                        dfs_stack,
+                                                        dfs_len,
+                                                        suffix,
+                                                        suffix_len,
+                                                        remaining_work,
+                                                        has_best,
+                                                        best_lat,
+                                                        best_tput,
+                                                        best_lat_order,
+                                                        best_tput_order,
+                                                        steps_left - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let cls: u64 = frame.next_class as u64;
+                    match cls >= class_count {
+                        true -> {
+                            $dfs_len = top;
+                            match pushed_suffix && $suffix_len > 0u64 {
+                                true -> {
+                                    $suffix_len = $suffix_len - 1u64;
+                                },
+                                false -> {}
+                            };
+                            schedule_dfs_loop(
+                                class_count,
+                                classes,
+                                tiles,
+                                vectors,
+                                external_mask,
+                                model,
+                                bucket_count,
+                                bucket_head,
+                                bucket_len,
+                                frontier_nodes,
+                                frontier_count,
+                                dfs_stack,
+                                dfs_len,
+                                suffix,
+                                suffix_len,
+                                remaining_work,
+                                has_best,
+                                best_lat,
+                                best_tput,
+                                best_lat_order,
+                                best_tput_order,
+                                steps_left - 1u64
+                            )
+                        },
+                        false -> {
+                            let cbit: u16 = schedule_bit_u16(cls);
+                            match (frame.state.pending & cbit) == 0u16 {
+                                true -> {
+                                    dfs_stack[top].next_class = (cls + 1u64) as u16;
+                                    dfs_stack[top].next_tile = 0u32;
+                                    schedule_dfs_loop(
+                                        class_count,
+                                        classes,
+                                        tiles,
+                                        vectors,
+                                        external_mask,
+                                        model,
+                                        bucket_count,
+                                        bucket_head,
+                                        bucket_len,
+                                        frontier_nodes,
+                                        frontier_count,
+                                        dfs_stack,
+                                        dfs_len,
+                                        suffix,
+                                        suffix_len,
+                                        remaining_work,
+                                        has_best,
+                                        best_lat,
+                                        best_tput,
+                                        best_lat_order,
+                                        best_tput_order,
+                                        steps_left - 1u64
+                                    )
+                                },
+                                false -> {
+                                    let span: ScheduleClassSpan = classes[cls];
+                                    let tidx: u32 = frame.next_tile;
+                                    match tidx >= span.tiles_len || tidx == SCHED_NONE_U32 {
+                                        true -> {
+                                            dfs_stack[top].next_class = (cls + 1u64) as u16;
+                                            dfs_stack[top].next_tile = 0u32;
+                                            schedule_dfs_loop(
+                                                class_count,
+                                                classes,
+                                                tiles,
+                                                vectors,
+                                                external_mask,
+                                                model,
+                                                bucket_count,
+                                                bucket_head,
+                                                bucket_len,
+                                                frontier_nodes,
+                                                frontier_count,
+                                                dfs_stack,
+                                                dfs_len,
+                                                suffix,
+                                                suffix_len,
+                                                remaining_work,
+                                                has_best,
+                                                best_lat,
+                                                best_tput,
+                                                best_lat_order,
+                                                best_tput_order,
+                                                steps_left - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            dfs_stack[top].next_tile = tidx + 1u32;
+                                            let tile_pos: u64 = (span.tiles_start as u64) + (tidx as u64);
+                                            match tile_pos >= tiles.length {
+                                                true -> SCHED_ERR_GRAPH_LIMIT,
+                                                false -> {
+                                                    let tile: ScheduleTile = tiles[tile_pos];
+                                                    match tile.bytes == 0u32 {
+                                                        true ->
+                                                            schedule_dfs_loop(
+                                                                class_count,
+                                                                classes,
+                                                                tiles,
+                                                                vectors,
+                                                                external_mask,
+                                                                model,
+                                                                bucket_count,
+                                                                bucket_head,
+                                                                bucket_len,
+                                                                frontier_nodes,
+                                                                frontier_count,
+                                                                dfs_stack,
+                                                                dfs_len,
+                                                                suffix,
+                                                                suffix_len,
+                                                                remaining_work,
+                                                                has_best,
+                                                                best_lat,
+                                                                best_tput,
+                                                                best_lat_order,
+                                                                best_tput_order,
+                                                                steps_left - 1u64
+                                                            ),
+                                                        false ->
+                                                            match $remaining_work == 0u64 {
+                                                                true -> SCHED_ERR_WORK_LIMIT,
+                                                                false -> {
+                                                                    $remaining_work = $remaining_work - 1u64;
+                                                                    let prep: SchedulePrependResult = schedule_state_prepend(frame.state, cls, tile, vectors);
+                                                                    match prep.ok == 0u32 {
+                                                                        true ->
+                                                                            schedule_dfs_loop(
+                                                                                class_count,
+                                                                                classes,
+                                                                                tiles,
+                                                                                vectors,
+                                                                                external_mask,
+                                                                                model,
+                                                                                bucket_count,
+                                                                                bucket_head,
+                                                                                bucket_len,
+                                                                                frontier_nodes,
+                                                                                frontier_count,
+                                                                                dfs_stack,
+                                                                                dfs_len,
+                                                                                suffix,
+                                                                                suffix_len,
+                                                                                remaining_work,
+                                                                                has_best,
+                                                                                best_lat,
+                                                                                best_tput,
+                                                                                best_lat_order,
+                                                                                best_tput_order,
+                                                                                steps_left - 1u64
+                                                                            ),
+                                                                        false ->
+                                                                            match $dfs_len >= 17u64 || $suffix_len >= suffix.length {
+                                                                                true -> SCHED_ERR_GRAPH_LIMIT,
+                                                                                false -> {
+                                                                                    suffix[$suffix_len] = tile.id;
+                                                                                    $suffix_len = $suffix_len + 1u64;
+                                                                                    dfs_stack[$dfs_len] = ScheduleDfsFrame {
+                                                                                        state: prep.state,
+                                                                                        next_tile: 0u32,
+                                                                                        next_class: 0u16,
+                                                                                        flags: 2u16
+                                                                                    };
+                                                                                    $dfs_len = $dfs_len + 1u64;
+                                                                                    schedule_dfs_loop(
+                                                                                        class_count,
+                                                                                        classes,
+                                                                                        tiles,
+                                                                                        vectors,
+                                                                                        external_mask,
+                                                                                        model,
+                                                                                        bucket_count,
+                                                                                        bucket_head,
+                                                                                        bucket_len,
+                                                                                        frontier_nodes,
+                                                                                        frontier_count,
+                                                                                        dfs_stack,
+                                                                                        dfs_len,
+                                                                                        suffix,
+                                                                                        suffix_len,
+                                                                                        remaining_work,
+                                                                                        has_best,
+                                                                                        best_lat,
+                                                                                        best_tput,
+                                                                                        best_lat_order,
+                                                                                        best_tput_order,
+                                                                                        steps_left - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `schedule_oracle.rs::Problem::solve` 1:1 over caller-supplied intrusive frontier buffers.
+// Never returns an incumbent on budget exhaustion (`SCHED_ERR_WORK_LIMIT`).
+public machine schedule_solve_exact(
+    class_count: u64,
+    classes: @[ScheduleClassSpan],
+    tiles: @[ScheduleTile],
+    roots: u16,
+    vectors: u16,
+    model: |cm|::TargetCostModel,
+    budget: u64,
+    bucket_head: @mutable [u32],
+    bucket_len: @mutable [u32],
+    frontier_nodes: @mutable [ScheduleFrontierNode],
+    suffix: @mutable [u32],
+    best_lat_order: @mutable [u32],
+    best_tput_order: @mutable [u32]
+) -> ScheduleOptima {
+    let empty_sol: ScheduleSolution = schedule_empty_solution();
+    match class_count > SCHED_CLASS_LIMIT || class_count > classes.length || suffix.length < class_count || best_lat_order.length < class_count
+            || best_tput_order.length < class_count {
+        true -> ScheduleOptima {
+                for_latency: empty_sol,
+                for_throughput: empty_sol,
+                status: SCHED_ERR_GRAPH_LIMIT as u32
+            },
+        false -> {
+            let bucket_count: u64 = bucket_count_for_classes(class_count);
+            match bucket_head.length < bucket_count || bucket_len.length < bucket_count {
+                true -> ScheduleOptima {
+                        for_latency: empty_sol,
+                        for_throughput: empty_sol,
+                        status: SCHED_ERR_GRAPH_LIMIT as u32
+                    },
+                false -> {
+                    init_u32_buf_loop(bucket_head, bucket_count, SCHED_NONE_U32, 0u64);
+                    init_u32_buf_loop(bucket_len, bucket_count, 0u32, 0u64);
+                    let external_mask: u16 = compute_external_mask_loop(class_count, classes, tiles, 0u64, 0u16);
+                    mutable dfs_stack: [ScheduleDfsFrame; 17];
+                    dfs_stack[0u64] = ScheduleDfsFrame {
+                        state: schedule_state_initial(roots, vectors),
+                        next_tile: 0u32,
+                        next_class: 0u16,
+                        flags: 0u16
+                    };
+                    mutable dfs_len: u64 = 1u64;
+                    mutable frontier_count: u64 = 0u64;
+                    mutable suffix_len: u64 = 0u64;
+                    mutable remaining_work: u64 = budget;
+                    mutable has_best: bool = false;
+                    mutable best_lat: ScheduleSolution = empty_sol;
+                    mutable best_tput: ScheduleSolution = empty_sol;
+                    let max_steps: u64 = match budget > 1000000u64 {
+                        true -> 64000000u64,
+                        false -> sat_add_u64(budget * 64u64, 1024u64)
+                    };
+                    let status: u8 = schedule_dfs_loop(
+                        class_count,
+                        classes,
+                        tiles,
+                        vectors,
+                        external_mask,
+                        model,
+                        bucket_count,
+                        bucket_head,
+                        bucket_len,
+                        frontier_nodes,
+                        @mutable frontier_count,
+                        @mutable dfs_stack[..],
+                        @mutable dfs_len,
+                        suffix,
+                        @mutable suffix_len,
+                        @mutable remaining_work,
+                        @mutable has_best,
+                        @mutable best_lat,
+                        @mutable best_tput,
+                        best_lat_order,
+                        best_tput_order,
+                        max_steps
+                    );
+                    match status != SCHED_OK {
+                        true -> ScheduleOptima {
+                                for_latency: empty_sol,
+                                for_throughput: empty_sol,
+                                status: status as u32
+                            },
+                        false ->
+                            match has_best {
+                                true -> ScheduleOptima {
+                                        for_latency: best_lat,
+                                        for_throughput: best_tput,
+                                        status: SCHED_OK as u32
+                                    },
+                                false -> ScheduleOptima {
+                                        for_latency: empty_sol,
+                                        for_throughput: empty_sol,
+                                        status: SCHED_ERR_NO_COVER as u32
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_tile_by_id_loop(
+    tiles: @[ScheduleTile],
+    start: u64,
+    len: u64,
+    target_id: u32,
+    offset: u64
+) -> u64
+    requires start <= 4294967295u64 && len <= 4294967295u64 && offset <= len
+    ensures result <= tiles.length
+    terminates by len - offset
+{
+    transition offset < len {
+        false -> tiles.length,
+        true -> {
+            let pos: u64 = start + offset;
+            match pos < tiles.length && tiles[pos].id == target_id {
+                true -> pos,
+                false -> find_tile_by_id_loop(tiles, start, len, target_id, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine eval_plan_reverse_loop(
+    class_count: u64,
+    classes: @[ScheduleClassSpan],
+    tiles: @[ScheduleTile],
+    vectors: u16,
+    schedule_classes: @[u32],
+    chosen_tile_ids: @[u32],
+    remaining_steps: u64,
+    state: @mutable ScheduleState,
+    live_ins: @mutable u16,
+    emitted_count: @mutable u32
+) -> u8
+    requires class_count <= 16u64 && class_count <= classes.length
+    requires remaining_steps <= schedule_classes.length && remaining_steps <= chosen_tile_ids.length
+    terminates by remaining_steps
+{
+    transition remaining_steps > 0u64 {
+        false -> SCHED_OK,
+        true -> {
+            let pos: u64 = remaining_steps - 1u64;
+            let cls: u64 = schedule_classes[pos] as u64;
+            match cls >= class_count || cls >= 16u64 {
+                true -> SCHED_ERR_INVALID_SCHEDULE,
+                false -> {
+                    let span: ScheduleClassSpan = classes[cls];
+                    let tile_pos: u64 = find_tile_by_id_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, chosen_tile_ids[pos], 0u64);
+                    match tile_pos >= tiles.length {
+                        true -> SCHED_ERR_INVALID_SCHEDULE,
+                        false -> {
+                            let tile: ScheduleTile = tiles[tile_pos];
+                            match tile.bytes == 0u32 {
+                                true -> {
+                                    let bit: u16 = schedule_bit_u16(cls);
+                                    match (state.pending & bit) == 0u16 || ($live_ins & bit) != 0u16 {
+                                        true -> SCHED_ERR_INVALID_SCHEDULE,
+                                        false -> {
+                                            $live_ins = $live_ins | bit;
+                                            eval_plan_reverse_loop(
+                                                class_count,
+                                                classes,
+                                                tiles,
+                                                vectors,
+                                                schedule_classes,
+                                                chosen_tile_ids,
+                                                pos,
+                                                state,
+                                                live_ins,
+                                                emitted_count
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let prep: SchedulePrependResult = schedule_state_prepend($state, cls, tile, vectors);
+                                    match prep.ok == 0u32 {
+                                        true -> SCHED_ERR_INVALID_SCHEDULE,
+                                        false -> {
+                                            $state = prep.state;
+                                            $emitted_count = sat_add_u32($emitted_count, 1u32);
+                                            eval_plan_reverse_loop(
+                                                class_count,
+                                                classes,
+                                                tiles,
+                                                vectors,
+                                                schedule_classes,
+                                                chosen_tile_ids,
+                                                pos,
+                                                state,
+                                                live_ins,
+                                                emitted_count
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `schedule_oracle.rs::compare`'s schedule replay & scoring (lines 327-363) 1:1.
+public machine schedule_evaluate_plan(
+    class_count: u64,
+    classes: @[ScheduleClassSpan],
+    tiles: @[ScheduleTile],
+    roots: u16,
+    vectors: u16,
+    model: |cm|::TargetCostModel,
+    schedule_classes: @[u32],
+    chosen_tile_ids: @[u32]
+) -> ScheduleOptima {
+    let empty_sol: ScheduleSolution = schedule_empty_solution();
+    match class_count > SCHED_CLASS_LIMIT || class_count > classes.length || schedule_classes.length != chosen_tile_ids.length {
+        true -> ScheduleOptima {
+                for_latency: empty_sol,
+                for_throughput: empty_sol,
+                status: SCHED_ERR_INVALID_SCHEDULE as u32
+            },
+        false -> {
+            mutable state: ScheduleState = schedule_state_initial(roots, vectors);
+            mutable live_ins: u16 = 0u16;
+            mutable emitted_count: u32 = 0u32;
+            let status: u8 = eval_plan_reverse_loop(
+                class_count,
+                classes,
+                tiles,
+                vectors,
+                schedule_classes,
+                chosen_tile_ids,
+                schedule_classes.length,
+                @mutable state,
+                @mutable live_ins,
+                @mutable emitted_count
+            );
+            match status != SCHED_OK {
+                true -> ScheduleOptima {
+                        for_latency: empty_sol,
+                        for_throughput: empty_sol,
+                        status: status as u32
+                    },
+                false ->
+                    match state.pending != live_ins {
+                        true -> ScheduleOptima {
+                                for_latency: empty_sol,
+                                for_throughput: empty_sol,
+                                status: SCHED_ERR_INCOMPLETE_SCHEDULE as u32
+                            },
+                        false -> {
+                            let sc: ScheduleScorePair = schedule_state_scores(state, model);
+                            let sol: ScheduleSolution = ScheduleSolution {
+                                latency: sc.latency,
+                                throughput: sc.throughput,
+                                peak_scalar: state.peak_scalar,
+                                peak_vector: state.peak_vector,
+                                order_len: emitted_count,
+                                valid: 1u32
+                            };
+                            ScheduleOptima {
+                                for_latency: sol,
+                                for_throughput: sol,
+                                status: SCHED_OK as u32
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

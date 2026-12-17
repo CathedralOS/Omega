@@ -8,6 +8,7 @@ use noltis_cover.omg as nc;
 use byte_placement.omg as bp;
 use byte_cost.omg as bc;
 use dag_oracle_and_calibrator.omg as doc;
+use schedule_oracle.omg as so;
 use dp_extract_entrypoints.omg as dpe;
 
 public data TestBufs {
@@ -4214,4 +4215,289 @@ public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
         @mutable left_side[..]
     );
     require_true(!bad_odd_cycle);
+}
+
+public machine test_schedule_oracle_arm64_diamond_fusion_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. ARM64 diamond fusion (`arm64_diamond_compares_the_actual_priced_extractor_with_fusion` 1:1):
+    // c0..c3 external inputs; c4 = Mul(c0, c1);
+    // c5 = Add(c4, c2) | Madd(c0, c1, c2);
+    // c6 = Add(c4, c3) | Madd(c0, c1, c3);
+    // c7 = Xor(c5, c6).
+    let model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let tiles: [|so|::ScheduleTile; 10] = [
+        |so|::ScheduleTile {
+            id: 0u32,
+            latency: 0u32,
+            spacing: 0u32,
+            bytes: 0u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 1u32,
+            latency: 0u32,
+            spacing: 0u32,
+            bytes: 0u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 2u32,
+            latency: 0u32,
+            spacing: 0u32,
+            bytes: 0u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 3u32,
+            latency: 0u32,
+            spacing: 0u32,
+            bytes: 0u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 4u32,
+            latency: 12u32,
+            spacing: 2u32,
+            bytes: 4u32,
+            inputs: 3u16,
+            integer_product: 1u16
+        },
+        |so|::ScheduleTile {
+            id: 5u32,
+            latency: 4u32,
+            spacing: 1u32,
+            bytes: 4u32,
+            inputs: 20u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 6u32,
+            latency: 12u32,
+            spacing: 2u32,
+            bytes: 4u32,
+            inputs: 7u16,
+            integer_product: 1u16
+        },
+        |so|::ScheduleTile {
+            id: 7u32,
+            latency: 4u32,
+            spacing: 1u32,
+            bytes: 4u32,
+            inputs: 24u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 8u32,
+            latency: 12u32,
+            spacing: 2u32,
+            bytes: 4u32,
+            inputs: 11u16,
+            integer_product: 1u16
+        },
+        |so|::ScheduleTile {
+            id: 9u32,
+            latency: 4u32,
+            spacing: 1u32,
+            bytes: 4u32,
+            inputs: 96u16,
+            integer_product: 0u16
+        }
+    ];
+    let classes: [|so|::ScheduleClassSpan; 8] = [
+        |so|::ScheduleClassSpan { tiles_start: 0u32, tiles_len: 1u32 },
+        |so|::ScheduleClassSpan { tiles_start: 1u32, tiles_len: 1u32 },
+        |so|::ScheduleClassSpan { tiles_start: 2u32, tiles_len: 1u32 },
+        |so|::ScheduleClassSpan { tiles_start: 3u32, tiles_len: 1u32 },
+        |so|::ScheduleClassSpan { tiles_start: 4u32, tiles_len: 1u32 },
+        |so|::ScheduleClassSpan { tiles_start: 5u32, tiles_len: 2u32 },
+        |so|::ScheduleClassSpan { tiles_start: 7u32, tiles_len: 2u32 },
+        |so|::ScheduleClassSpan { tiles_start: 9u32, tiles_len: 1u32 }
+    ];
+
+    mutable bucket_head: [u32; 256];
+    mutable bucket_len: [u32; 256];
+    mutable frontier_nodes: [|so|::ScheduleFrontierNode; 512];
+    mutable suffix: [u32; 8];
+    mutable best_lat_order: [u32; 8];
+    mutable best_tput_order: [u32; 8];
+
+    // Root = {c7} (bit 7 = 128): latency optimum is two MADDs + XOR = (18, 12), peak [4, 0], len 3;
+    // throughput optimum is shared Mul + two Adds + XOR = (3, 16), len 4.
+    let opt: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        8u64,
+        @classes[..],
+        @tiles[..],
+        128u16,
+        0u16,
+        model,
+        |so|::SCHED_WORK_LIMIT,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable frontier_nodes[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(opt.status == (|so|::SCHED_OK as u32));
+    require_true(opt.for_latency.latency.primary == 18u32 && opt.for_latency.latency.bytes == 12u32);
+    require_true(opt.for_latency.order_len == 3u32 && opt.for_latency.peak_scalar == 4u32 && opt.for_latency.peak_vector == 0u32);
+    require_true(opt.for_throughput.throughput.primary == 3u32 && opt.for_throughput.throughput.bytes == 16u32);
+    require_true(opt.for_throughput.order_len == 4u32);
+
+    // Evaluate the fused schedule explicitly through the facade and confirm exact score match.
+    let sched_cls: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 5u32, 6u32, 7u32];
+    let sched_ids: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 6u32, 8u32, 9u32];
+    let eval_fused: |so|::ScheduleOptima = |dpe|::dpe_schedule_evaluate_plan(
+        8u64,
+        @classes[..],
+        @tiles[..],
+        128u16,
+        0u16,
+        model,
+        @sched_cls[..],
+        @sched_ids[..]
+    );
+    require_true(eval_fused.status == (|so|::SCHED_OK as u32));
+    require_true(eval_fused.for_latency.latency.primary == 18u32 && eval_fused.for_latency.latency.bytes == 12u32);
+    require_true(eval_fused.for_latency.throughput.primary == 4u32 && eval_fused.for_latency.throughput.bytes == 12u32);
+    require_true(eval_fused.for_latency.peak_scalar == 4u32 && eval_fused.for_latency.order_len == 3u32);
+
+    // Roots = {c7, c4} (128 | 16 = 144): shared product is demanded, forcing Mul (id 4) into latency optimum.
+    let opt_shared: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        8u64,
+        @classes[..],
+        @tiles[..],
+        144u16,
+        0u16,
+        model,
+        |so|::SCHED_WORK_LIMIT,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable frontier_nodes[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(opt_shared.status == (|so|::SCHED_OK as u32) && opt_shared.for_latency.order_len == 4u32);
+    require_true(opt_shared.for_latency.latency.primary == 18u32 && opt_shared.for_latency.latency.bytes == 16u32);
+    require_true(best_lat_order[0u64] == 4u32 || best_lat_order[1u64] == 4u32 || best_lat_order[2u64] == 4u32 || best_lat_order[3u64] == 4u32);
+
+    // 2. Negative twin: exhaustion after a feasible plan never certifies an optimum (`SCHED_ERR_WORK_LIMIT`).
+    let single_tiles: [|so|::ScheduleTile; 2] = [
+        |so|::ScheduleTile {
+            id: 0u32,
+            latency: 8u32,
+            spacing: 1u32,
+            bytes: 4u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        },
+        |so|::ScheduleTile {
+            id: 1u32,
+            latency: 4u32,
+            spacing: 1u32,
+            bytes: 4u32,
+            inputs: 0u16,
+            integer_product: 0u16
+        }
+    ];
+    let single_classes: [|so|::ScheduleClassSpan; 1] = [|so|::ScheduleClassSpan { tiles_start: 0u32, tiles_len: 2u32 }];
+    let exhausted: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        1u64,
+        @single_classes[..],
+        @single_tiles[..],
+        1u16,
+        0u16,
+        model,
+        3u64,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable frontier_nodes[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(exhausted.status == (|so|::SCHED_ERR_WORK_LIMIT as u32));
+
+    let solved_single: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        1u64,
+        @single_classes[..],
+        @single_tiles[..],
+        1u16,
+        0u16,
+        model,
+        |so|::SCHED_WORK_LIMIT,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable frontier_nodes[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(solved_single.status == (|so|::SCHED_OK as u32));
+    require_true(solved_single.for_latency.latency.primary == 4u32 && solved_single.for_latency.latency.bytes == 4u32);
+
+    // 3. Negative twin: empty class choices -> `SCHED_ERR_NO_COVER`.
+    let empty_classes: [|so|::ScheduleClassSpan; 1] = [|so|::ScheduleClassSpan { tiles_start: 0u32, tiles_len: 0u32 }];
+    let no_cov: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        1u64,
+        @empty_classes[..],
+        @single_tiles[..],
+        1u16,
+        0u16,
+        model,
+        |so|::SCHED_WORK_LIMIT,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable frontier_nodes[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(no_cov.status == (|so|::SCHED_ERR_NO_COVER as u32));
+
+    // 4. Negative twins: incomplete schedule, invalid schedule, and undersized frontier arena fail closed.
+    let empty_u32: [u32; 1] = [0u32];
+    let incomplete: |so|::ScheduleOptima = |dpe|::dpe_schedule_evaluate_plan(
+        8u64,
+        @classes[..],
+        @tiles[..],
+        128u16,
+        0u16,
+        model,
+        @empty_u32[0u64..0u64],
+        @empty_u32[0u64..0u64]
+    );
+    require_true(incomplete.status == (|so|::SCHED_ERR_INCOMPLETE_SCHEDULE as u32));
+
+    let bad_cls: [u32; 1] = [9u32];
+    let bad_id: [u32; 1] = [9u32];
+    let invalid_sched: |so|::ScheduleOptima = |dpe|::dpe_schedule_evaluate_plan(8u64, @classes[..], @tiles[..], 128u16, 0u16, model, @bad_cls[..], @bad_id[..]);
+    require_true(invalid_sched.status == (|so|::SCHED_ERR_INVALID_SCHEDULE as u32));
+
+    mutable tiny_frontier: [|so|::ScheduleFrontierNode; 1];
+    let bad_arena: |so|::ScheduleOptima = |dpe|::dpe_schedule_solve_exact(
+        8u64,
+        @classes[..],
+        @tiles[..],
+        128u16,
+        0u16,
+        model,
+        |so|::SCHED_WORK_LIMIT,
+        @mutable bucket_head[..],
+        @mutable bucket_len[..],
+        @mutable tiny_frontier[..],
+        @mutable suffix[..],
+        @mutable best_lat_order[..],
+        @mutable best_tput_order[..]
+    );
+    require_true(bad_arena.status == (|so|::SCHED_ERR_GRAPH_LIMIT as u32));
 }

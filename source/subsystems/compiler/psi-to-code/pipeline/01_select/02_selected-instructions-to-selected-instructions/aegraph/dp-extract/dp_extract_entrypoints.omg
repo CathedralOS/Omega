@@ -1,7 +1,7 @@
-// Package facade wiring all 8 Stage 02 `selected_aegraph_dp_extract` modules
+// Package facade wiring all 9 Stage 02 `selected_aegraph_dp_extract` modules
 // (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `cost_model`,
-// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`) behind a single
-// package entrypoint.
+// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`, `schedule_oracle`)
+// behind a single package entrypoint.
 
 use bounded.omg as bd;
 use byte_cost.omg as bc;
@@ -11,6 +11,7 @@ use cost_model.omg as cm;
 use dag_oracle_and_calibrator.omg as doc;
 use dp_extract.omg as dp;
 use noltis_cover.omg as nc;
+use schedule_oracle.omg as so;
 
 public machine dpe_mask128_zero(
 ) -> |bd|::Mask128 {
@@ -109,4 +110,49 @@ public machine dpe_noltis_tile(
     ws: @mutable |nc|::NoltisCoverWorkspace
 ) -> bool {
     |nc|::noltis_tile(class_count, classes, choices, child_edges, interior, roots, fixed, reverse_ties, ws)
+}
+
+public machine dpe_schedule_solve_exact(
+    class_count: u64,
+    classes: @[|so|::ScheduleClassSpan],
+    tiles: @[|so|::ScheduleTile],
+    roots: u16,
+    vectors: u16,
+    model: |cm|::TargetCostModel,
+    budget: u64,
+    bucket_head: @mutable [u32],
+    bucket_len: @mutable [u32],
+    frontier_nodes: @mutable [|so|::ScheduleFrontierNode],
+    suffix: @mutable [u32],
+    best_lat_order: @mutable [u32],
+    best_tput_order: @mutable [u32]
+) -> |so|::ScheduleOptima {
+    |so|::schedule_solve_exact(
+        class_count,
+        classes,
+        tiles,
+        roots,
+        vectors,
+        model,
+        budget,
+        bucket_head,
+        bucket_len,
+        frontier_nodes,
+        suffix,
+        best_lat_order,
+        best_tput_order
+    )
+}
+
+public machine dpe_schedule_evaluate_plan(
+    class_count: u64,
+    classes: @[|so|::ScheduleClassSpan],
+    tiles: @[|so|::ScheduleTile],
+    roots: u16,
+    vectors: u16,
+    model: |cm|::TargetCostModel,
+    schedule_classes: @[u32],
+    chosen_tile_ids: @[u32]
+) -> |so|::ScheduleOptima {
+    |so|::schedule_evaluate_plan(class_count, classes, tiles, roots, vectors, model, schedule_classes, chosen_tile_ids)
 }
