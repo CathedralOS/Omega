@@ -3,6 +3,7 @@
 
 mod domain_indices;
 mod packages;
+mod recasts;
 
 use arena::{Handle, IdTable};
 use language_core::sealed_intrinsics::CollectionPrimitive;
@@ -1638,6 +1639,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 expr.kind,
                 ExpressionKind::CollectionView { .. }
                     | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
                     | ExpressionKind::Call { .. }
             ) {
                 return expr;
@@ -4415,58 +4417,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return self.remove_marker(&cast);
                 }
-                if let Some(recast_access) = cast.form.recast_access() {
+                if let Some(access) = cast.form.recast_access() {
                     let operand = self.lower_expression(cast.value)?;
-                    let (place, home, window) = match operand.kind {
-                        ExpressionKind::Borrow {
-                            place,
-                            home,
-                            window,
-                            ..
-                        } => (place, home, window),
-                        _ => (Box::new(operand), None, None),
-                    };
-                    let structural_access = match recast_access {
-                        language_core::ReferenceAccess::Shared => {
-                            terminal_psi::StructuralAccess::SharedBorrow
-                        }
-                        language_core::ReferenceAccess::Mutable => {
-                            terminal_psi::StructuralAccess::MutableBorrow
-                        }
-                        language_core::ReferenceAccess::WriteOnly => {
-                            terminal_psi::StructuralAccess::WriteOnlyBorrow
-                        }
-                    };
-                    let recast_result = match result_type {
-                        Some(ValueType::Record(rec_id, _, _))
-                            if matches!(
-                                self.context.records.get(rec_id).map(|rec| &rec.shape),
-                                Some(StorageShape::Reference { .. })
-                            ) =>
-                        {
-                            Some(ValueType::record(rec_id))
-                        }
-                        Some(referent_ty) => {
-                            let ref_record_id = self.context.intern_reference_record(
-                                self.machine_id,
-                                referent_ty,
-                                structural_access,
-                            )?;
-                            Some(ValueType::record(ref_record_id))
-                        }
-                        None => None,
-                    };
-                    return Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Borrow {
-                            access: recast_access,
-                            place,
-                            home,
-                            window,
-                        },
-                        result: recast_result,
-                        source,
-                    });
+                    return self.recast_reference(operand, result_type, access, source);
                 }
                 let mut operand = self.lower_expression(cast.value)?;
                 if let language_core::cast_form::CastForm::Entry(entry) = cast.form
