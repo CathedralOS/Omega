@@ -1,5 +1,6 @@
 use control_flow_and_terminators.omg as cft;
 use branch_plan.omg as bp;
+use control_flow_lowering.omg as cfl;
 
 public trait ControlFlowAndTerminatorsTests {
     machine run()
@@ -313,4 +314,474 @@ public machine test_value_definition_table_and_pinned_integer_operands()
     assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_SOURCE_VALUE) == |cft|::PINNED_OPERAND_ACTION_COPY_SOURCE_VALUE);
     assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_TRANSPORT_OR_ADDRESS) == |cft|::PINNED_OPERAND_ACTION_COPY_SCRATCH);
     assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_ACTIVATION_OWNER) == |cft|::PINNED_OPERAND_ACTION_REJECT);
+}
+
+machine mk_cf_keys(
+) -> |cfl|::CfConstraintKeys {
+    |cfl|::CfConstraintKeys {
+        materialize_i64: 1u32,
+        copy_i64: 2u32,
+        copy_float64: 3u32,
+        arith_bridge_to_float64: 4u32,
+        outgoing_float_transfer: 5u32,
+        frame_address: 6u32,
+        place_pointer: 7u32,
+        byte_view_address: 8u32,
+        cross_ref: 9u32,
+        scale_index: 10u32,
+        transport_offset: 11u32,
+        load_tag: 12u32,
+        compare_i64: 13u32,
+        compare_i64_zero: 14u32,
+        jump: 15u32,
+        conditional_branch: 16u32,
+        crash: 17u32,
+        return_i64: 18u32,
+        return_float: 19u32,
+        return_unit: 20u32,
+        call_unit: 21u32,
+        invoke_no_normal: 22u32,
+        normalized_foreign: 23u32,
+        hosted_exit_process_i32: 24u32,
+        priv_irq_ret: 25u32,
+        priv_irq_ret_full: 26u32,
+        priv_sys_ret: 27u32,
+        priv_sys_ret_full: 28u32,
+        wide_edge_copy: 29u32
+    }
+}
+
+machine mk_cf_state(
+    arch: u64
+) -> |cfl|::CfEmitState {
+    |cfl|::CfEmitState {
+        arch: arch,
+        next_vreg: 20u32,
+        next_block: 10u64,
+        inst_len: 0u64,
+        block_len: 0u64,
+        slot_len: 0u64,
+        fp_len: 0u64,
+        settlement_len: 0u64,
+        def_len: 0u64,
+        ptr_len: 0u64,
+        pending_op_len: 0u64,
+        has_open_block: true,
+        open_block_id: 1u64,
+        open_block_origin: |cfl|::BLOCK_ORIGIN_SOURCE,
+        open_block_source: 1u64,
+        open_block_aux: 0u64,
+        open_block_start: 0u64,
+        has_block_body_end: false,
+        block_body_end: 0u64,
+        branch_compare_inverted: false,
+        has_static_branch_result: false,
+        static_branch_result: false,
+        keys: mk_cf_keys()
+    }
+}
+
+public machine test_no_normal_process_exit_op_control_and_structural_case_lowering()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    mutable st: |cfl|::CfEmitState = mk_cf_state(|cft|::ARCH_X86_64);
+    mutable insts: [|cfl|::CfInst; 64];
+    mutable blocks: [|cfl|::CfClosedBlock; 16];
+    mutable slots: [|cfl|::CfLocalSlot; 8];
+    mutable fps: [|cfl|::CfFootprint; 8];
+    mutable settlements: [|cfl|::CfSettlement; 8];
+    mutable defs: [|cfl|::CfScalarDef; 8];
+    defs[0u64] = |cfl|::CfScalarDef {
+        value: 1u64,
+        vreg: 5u32,
+        definition_site: 0u32,
+        scalar_type: |cfl|::SCALAR_I32,
+        is_address: false,
+        is_float64_reg: false,
+        is_live_vec_float: false
+    };
+    st.def_len = 1u64;
+
+    // 1. InvokeNoNormal indirect result: pushes InvocationResult slot + FrameAddress + InvokeNoNormal; rejects duplicate edge.
+    let nn_ind: |cfl|::InvokeNoNormalSpec = |cfl|::InvokeNoNormalSpec {
+        psi_edge: 77u64,
+        target_machine: 9u64,
+        shape_valid: true,
+        source_valid: true,
+        abi_valid: true,
+        arg_count: 1u8,
+        arg0_vreg: 5u32,
+        arg1_vreg: 0u32,
+        has_result_placement: true,
+        is_indirect_result: true,
+        result_byte_size: 32u32,
+        result_alignment: 8u32,
+        location_count: 0u8,
+        all_defs_valid: true
+    };
+    let r_nn: |cfl|::CfTermRes = |cfl|::emit_invoke_no_normal(@mutable st, @mutable insts[..], @mutable slots[..], nn_ind);
+    assert_true(r_nn.status == |cfl|::CF_OK && st.slot_len == 1u64 && st.inst_len == 2u64 && insts[1u64].operand_count == 2u8);
+    assert_true(|cfl|::emit_invoke_no_normal(@mutable st, @mutable insts[..], @mutable slots[..], nn_ind).status == |cfl|::CF_ERR_CUSTODY);
+
+    // 2. ProcessExit: CheckedCall (+CallUnit +Crash) and HostedBuiltin (+Settlement +HostedExitProcessI32).
+    let pe_chk: |cfl|::ProcessExitSpec = |cfl|::ProcessExitSpec {
+        psi_edge: 80u64,
+        block_id: 1u32,
+        block_start: 0u64,
+        boundary: 500u64,
+        execution: 600u64,
+        source_value: 1u64,
+        is_process_exit: true,
+        arg_count: 1u64,
+        structural_arg_count: 0u64,
+        has_checked_call: true,
+        checked_call_target: 12u64,
+        boundary_matches: true,
+        execution_admitted: true,
+        is_normalized_foreign: false,
+        is_hosted_builtin: false
+    };
+    assert_true(|cfl|::emit_process_exit(@mutable st, @mutable insts[..], @mutable settlements[..], @mutable defs[..], pe_chk).status == |cfl|::CF_OK);
+    assert_true(st.inst_len == 4u64 && st.settlement_len == 0u64);
+
+    let pe_host: |cfl|::ProcessExitSpec = |cfl|::ProcessExitSpec {
+        psi_edge: 81u64,
+        block_id: 2u32,
+        block_start: 1u64,
+        boundary: 500u64,
+        execution: 600u64,
+        source_value: 1u64,
+        is_process_exit: true,
+        arg_count: 1u64,
+        structural_arg_count: 0u64,
+        has_checked_call: false,
+        checked_call_target: 0u64,
+        boundary_matches: true,
+        execution_admitted: true,
+        is_normalized_foreign: false,
+        is_hosted_builtin: true
+    };
+    assert_true(|cfl|::emit_process_exit(@mutable st, @mutable insts[..], @mutable settlements[..], @mutable defs[..], pe_host).status == |cfl|::CF_OK);
+    assert_true(st.inst_len == 5u64 && st.settlement_len == 1u64 && settlements[0u64].instruction_index == 3u32);
+
+    // 3. Operation control: when_nonzero (with pending op settlement) + require_nonzero + while_nonzero + refusal_region.
+    st = mk_cf_state(|cft|::ARCH_X86_64);
+    st.pending_op_len = 2u64;
+    let wreg: |cft|::OpControlRegion = |cfl|::op_when_nonzero_begin(@mutable st, @mutable insts[..], @mutable blocks[..], 42u64, 5u32);
+    assert_true(wreg.ok && st.pending_op_len == 0u64 && st.block_len == 1u64 && st.open_block_id == wreg.body_block);
+    assert_true(|cfl|::op_when_nonzero_end(@mutable st, @mutable insts[..], @mutable blocks[..], 1u64, 42u64, wreg.continuation_block) == |cfl|::CF_OK);
+    assert_true(st.block_len == 2u64 && st.open_block_id == wreg.continuation_block);
+    assert_true(|cfl|::op_require_nonzero(@mutable st, @mutable insts[..], @mutable blocks[..], 43u64, 5u32) == |cfl|::CF_OK);
+    assert_true(st.block_len == 4u64);
+
+    let lreg: |cft|::OpControlRegion = |cfl|::op_while_nonzero_begin(@mutable st, @mutable insts[..], @mutable blocks[..], 44u64);
+    assert_true(lreg.ok && st.open_block_id == lreg.test_block);
+    assert_true(|cfl|::op_while_nonzero_branch(@mutable st, @mutable insts[..], @mutable blocks[..], 44u64, 5u32, lreg) == |cfl|::CF_OK);
+    assert_true(st.open_block_id == lreg.body_block);
+    assert_true(|cfl|::op_while_nonzero_end(@mutable st, @mutable insts[..], @mutable blocks[..], 44u64, lreg) == |cfl|::CF_OK);
+    assert_true(st.open_block_id == lreg.continuation_block);
+
+    let rreg: |cfl|::CfRefusalRegion = |cfl|::op_begin_refusal_region(@mutable st, @mutable insts[..], 45u64);
+    assert_true(rreg.ok);
+    assert_true(|cfl|::op_refuse_unless(@mutable st, @mutable insts[..], @mutable blocks[..], rreg, 45u64, 5u32) == |cfl|::CF_OK);
+    // Finish refusal region rejects while open block is still active; succeeds once closed.
+    assert_true(|cfl|::op_finish_refusal_region(@mutable st, rreg) == |cfl|::CF_ERR_CUSTODY);
+    st.has_open_block = false;
+    assert_true(|cfl|::op_finish_refusal_region(@mutable st, rreg) == |cfl|::CF_OK && st.open_block_id == rreg.continuation_block);
+
+    // 4. StructuralCase: aliased-vs-local dispatch (mirrors Rust unit test) + 3-case multi-way dispatch chain.
+    let ptrs: [|cfl|::CfPtrEntry; 1] = [|cfl|::CfPtrEntry { place: 11u64, vreg: 3u32 }];
+    let disp_alias: |cfl|::CfCaseDispatchSource = |cfl|::resolve_operation_result_dispatch(7u64, 11u64, 16u32, @ptrs[..], 1u64);
+    let disp_local: |cfl|::CfCaseDispatchSource = |cfl|::resolve_operation_result_dispatch(7u64, 12u64, 16u32, @ptrs[..], 1u64);
+    assert_true(!disp_alias.is_local && disp_alias.pointer_vreg == 3u32 && disp_local.is_local);
+    assert_true(|cfl|::classify_case_payload_transport(true, 128u16, true, false, false, false) == |cfl|::PAYLOAD_TRANSPORT_UNUSED);
+    assert_true(|cfl|::classify_case_payload_transport(false, 0u16, true, true, true, true) == |cfl|::PAYLOAD_TRANSPORT_UNMATERIALIZED);
+
+    st = mk_cf_state(|cft|::ARCH_X86_64);
+    st.ptr_len = 1u64;
+    let arms: [|cfl|::StructuralCaseArm; 3] = [
+        |cfl|::StructuralCaseArm { case_tag: 0u64, edge: 100u64, target_block: 20u64 },
+        |cfl|::StructuralCaseArm { case_tag: 1u64, edge: 101u64, target_block: 21u64 },
+        |cfl|::StructuralCaseArm { case_tag: 2u64, edge: 102u64, target_block: 22u64 }
+    ];
+    let sc_spec: |cfl|::StructuralCaseSpec = |cfl|::StructuralCaseSpec {
+        psi_block: 1u64,
+        source_block_id: 1u64,
+        source_kind: |cfl|::CASE_SRC_OP_RESULT,
+        source_owner_id: 7u64,
+        source_place: 11u64,
+        root_byte_size: 16u32,
+        region_byte_size: 16u32,
+        byte_offset: 0u32,
+        discriminant_kind: |cfl|::DISCRIMINANT_TAGGED,
+        tag_byte_offset: 0u32,
+        tag_byte_size: 1u32,
+        layout_shape_bytes: 16u32,
+        case_tags_match_layout: true,
+        has_pointer_slots: false,
+        has_runtime_indices: false,
+        local_slot_verified: true
+    };
+    let r_sc: |cfl|::CfTermRes = |cfl|::emit_structural_case(
+        @mutable st,
+        @mutable insts[..],
+        @mutable blocks[..],
+        @mutable fps[..],
+        @ptrs[..],
+        @arms[..],
+        sc_spec
+    );
+    // LoadTag + (CompareI64Zero + CondBr) + (MaterializeI64(1) + CompareI64 + CondBr) = 6 insts, 1 CaseDispatch block, 1 ReadPlace fp.
+    assert_true(r_sc.status == |cfl|::CF_OK && st.inst_len == 6u64 && st.block_len == 1u64 && st.fp_len == 1u64 && st.has_block_body_end);
+    assert_true(r_sc.terminator.fallthrough_block == 20u64 && r_sc.terminator.taken_block == 10u64);
+    assert_true(blocks[0u64].block_id == 10u64 && blocks[0u64].terminator.fallthrough_block == 21u64 && blocks[0u64].terminator.taken_block == 22u64);
+}
+
+public machine test_terminators_edge_bindings_and_storage_projection_lowering()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    mutable st: |cfl|::CfEmitState = mk_cf_state(|cft|::ARCH_X86_64);
+    mutable insts: [|cfl|::CfInst; 64];
+    mutable fps: [|cfl|::CfFootprint; 8];
+    mutable defs: [|cfl|::CfScalarDef; 8];
+    defs[0u64] = |cfl|::CfScalarDef {
+        value: 1u64,
+        vreg: 2u32,
+        definition_site: 0u32,
+        scalar_type: |cfl|::SCALAR_U64,
+        is_address: false,
+        is_float64_reg: false,
+        is_live_vec_float: false
+    };
+    defs[1u64] = |cfl|::CfScalarDef {
+        value: 2u64,
+        vreg: 3u32,
+        definition_site: 0u32,
+        scalar_type: |cfl|::SCALAR_F64,
+        is_address: false,
+        is_float64_reg: false,
+        is_live_vec_float: true
+    };
+    defs[2u64] = |cfl|::CfScalarDef {
+        value: 3u64,
+        vreg: 4u32,
+        definition_site: 0u32,
+        scalar_type: |cfl|::SCALAR_BOOL,
+        is_address: false,
+        is_float64_reg: false,
+        is_live_vec_float: false
+    };
+    defs[3u64] = |cfl|::CfScalarDef {
+        value: 4u64,
+        vreg: 5u32,
+        definition_site: 1u32,
+        scalar_type: |cfl|::SCALAR_F64,
+        is_address: false,
+        is_float64_reg: true,
+        is_live_vec_float: false
+    };
+    st.def_len = 4u64;
+
+    // 1. PrivilegeExit full context -> emits PlacePointer + 120-byte ReadPlace footprint + PrivilegeExit (2 ops).
+    let priv: |cfl|::TerminatorSpec = |cfl|::TerminatorSpec {
+        term_kind: |cfl|::TERM_KIND_PRIVILEGE_EXIT,
+        psi_edge: 10u64,
+        priv_kind: |cfl|::PRIV_EXIT_IRQ_RET_FULL,
+        has_restored_regs: true,
+        restored_regs_place: 9u64,
+        restored_regs_offset: 0u32,
+        restored_regs_indices_match: true,
+        restored_regs_has_scalar_desc: false,
+        operand_count: 1u8,
+        op0_value: 1u64,
+        op1_value: 0u64,
+        cleanup_count: 0u8,
+        cleanup_edges_match: false,
+        has_scalar_return: false,
+        return_value: 0u64,
+        return_scalar_type: 0u8,
+        return_shape_matches: false,
+        return_is_register_float: false,
+        target_true_block: 0u64,
+        target_false_block: 0u64,
+        cond_source: 0u8,
+        cond_base_value: 0u64,
+        cond_inverted: false,
+        int_predicate: 0u64,
+        int_signed: false,
+        float_cmp: 0u64
+    };
+    assert_true(|cfl|::emit_terminator(@mutable st, @mutable insts[..], @mutable fps[..], @mutable defs[..], priv).status == |cfl|::CF_OK);
+    assert_true(st.inst_len == 2u64 && st.fp_len == 1u64 && fps[0u64].byte_count == 120u32 && insts[1u64].operand_count == 2u8);
+
+    // 2. Return live vec128 float -> ArithBridgeToFloat64 + ReturnScalar.
+    let ret_f: |cfl|::TerminatorSpec = |cfl|::TerminatorSpec {
+        term_kind: |cfl|::TERM_KIND_RETURN,
+        psi_edge: 11u64,
+        priv_kind: 0u8,
+        has_restored_regs: false,
+        restored_regs_place: 0u64,
+        restored_regs_offset: 0u32,
+        restored_regs_indices_match: false,
+        restored_regs_has_scalar_desc: false,
+        operand_count: 0u8,
+        op0_value: 0u64,
+        op1_value: 0u64,
+        cleanup_count: 0u8,
+        cleanup_edges_match: false,
+        has_scalar_return: true,
+        return_value: 2u64,
+        return_scalar_type: |cfl|::SCALAR_F64,
+        return_shape_matches: true,
+        return_is_register_float: true,
+        target_true_block: 0u64,
+        target_false_block: 0u64,
+        cond_source: 0u8,
+        cond_base_value: 0u64,
+        cond_inverted: false,
+        int_predicate: 0u64,
+        int_signed: false,
+        float_cmp: 0u64
+    };
+    assert_true(|cfl|::emit_terminator(@mutable st, @mutable insts[..], @mutable fps[..], @mutable defs[..], ret_f).status == |cfl|::CF_OK);
+    assert_true(st.inst_len == 4u64 && insts[2u64].op0 == 3u32 && insts[3u64].op0 == insts[2u64].op1);
+
+    // 3. Return direct trailing MaterializeI64 -> zero CopyI64 emitted (inst_len grows by 1, not 2!).
+    insts[4u64] = |cfl|::CfInst {
+        kind: |cfl|::CfInstKind::MaterializeI64,
+        constraint_key: 1u32,
+        aux_u64: 42u64,
+        byte_offset: 0u32,
+        byte_width: 0u32,
+        sub_kind: 0u8,
+        operand_count: 1u8,
+        op0: 2u32,
+        op1: 0u32,
+        op2: 0u32,
+        op3: 0u32
+    };
+    st.inst_len = 5u64;
+    let ret_lit: |cfl|::TerminatorSpec = |cfl|::TerminatorSpec {
+        term_kind: |cfl|::TERM_KIND_RETURN,
+        psi_edge: 12u64,
+        priv_kind: 0u8,
+        has_restored_regs: false,
+        restored_regs_place: 0u64,
+        restored_regs_offset: 0u32,
+        restored_regs_indices_match: false,
+        restored_regs_has_scalar_desc: false,
+        operand_count: 0u8,
+        op0_value: 0u64,
+        op1_value: 0u64,
+        cleanup_count: 0u8,
+        cleanup_edges_match: false,
+        has_scalar_return: true,
+        return_value: 1u64,
+        return_scalar_type: |cfl|::SCALAR_U64,
+        return_shape_matches: true,
+        return_is_register_float: false,
+        target_true_block: 0u64,
+        target_false_block: 0u64,
+        cond_source: 0u8,
+        cond_base_value: 0u64,
+        cond_inverted: false,
+        int_predicate: 0u64,
+        int_signed: false,
+        float_cmp: 0u64
+    };
+    assert_true(|cfl|::emit_terminator(@mutable st, @mutable insts[..], @mutable fps[..], @mutable defs[..], ret_lit).status == |cfl|::CF_OK);
+    assert_true(st.inst_len == 6u64 && insts[5u64].op0 == 2u32);
+
+    // 4. Conditional: live MaterializeBooleanI64LessThan flag reuse (no CompareI64Zero emitted -> +1 inst, BR_I64_LT).
+    insts[6u64] = |cfl|::CfInst {
+        kind: |cfl|::CfInstKind::MaterializeBooleanI64LessThan,
+        constraint_key: 16u32,
+        aux_u64: 0u64,
+        byte_offset: 0u32,
+        byte_width: 0u32,
+        sub_kind: 0u8,
+        operand_count: 1u8,
+        op0: 4u32,
+        op1: 0u32,
+        op2: 0u32,
+        op3: 0u32
+    };
+    st.inst_len = 7u64;
+    let cond_live: |cfl|::TerminatorSpec = |cfl|::TerminatorSpec {
+        term_kind: |cfl|::TERM_KIND_CONDITIONAL,
+        psi_edge: 13u64,
+        priv_kind: 0u8,
+        has_restored_regs: false,
+        restored_regs_place: 0u64,
+        restored_regs_offset: 0u32,
+        restored_regs_indices_match: false,
+        restored_regs_has_scalar_desc: false,
+        operand_count: 0u8,
+        op0_value: 0u64,
+        op1_value: 0u64,
+        cleanup_count: 0u8,
+        cleanup_edges_match: false,
+        has_scalar_return: false,
+        return_value: 0u64,
+        return_scalar_type: 0u8,
+        return_shape_matches: false,
+        return_is_register_float: false,
+        target_true_block: 30u64,
+        target_false_block: 31u64,
+        cond_source: |cfl|::COND_SRC_BOOLEAN_VALUE,
+        cond_base_value: 3u64,
+        cond_inverted: false,
+        int_predicate: 0u64,
+        int_signed: false,
+        float_cmp: 0u64
+    };
+    let r_live: |cfl|::CfTermRes = |cfl|::emit_terminator(@mutable st, @mutable insts[..], @mutable fps[..], @mutable defs[..], cond_live);
+    assert_true(r_live.status == |cfl|::CF_OK && st.inst_len == 8u64 && r_live.terminator.branch_kind == |cft|::BR_I64_LT);
+    assert_true(r_live.terminator.taken_block == 30u64 && r_live.terminator.fallthrough_block == 31u64);
+
+    // 5. Edge value binding (known static condition materializes constant; GPR -> float64 emits OutgoingFloatTransfer).
+    let eb_known: |cfl|::EdgeValueBindingSpec = |cfl|::EdgeValueBindingSpec {
+        edge: 20u64,
+        is_required: true,
+        is_wide_param: false,
+        argument_value: 99u64,
+        parameter_value: 3u64,
+        expected_scalar_type: |cfl|::SCALAR_BOOL,
+        has_known_condition: true,
+        known_condition_value: 99u64,
+        known_condition_bool: true
+    };
+    let r_eb1: |cfl|::EdgeValueBindingRes = |cfl|::classify_edge_value_binding(@mutable st, @mutable insts[..], @mutable defs[..], eb_known);
+    assert_true(r_eb1.status == |cfl|::CF_OK && r_eb1.transport_kind == |cfl|::VALUE_TRANSPORT_REGISTERS && insts[8u64].aux_u64 == 1u64);
+
+    let eb_flt: |cfl|::EdgeValueBindingSpec = |cfl|::EdgeValueBindingSpec {
+        edge: 21u64,
+        is_required: true,
+        is_wide_param: false,
+        argument_value: 2u64,
+        parameter_value: 4u64,
+        expected_scalar_type: |cfl|::SCALAR_F64,
+        has_known_condition: false,
+        known_condition_value: 0u64,
+        known_condition_bool: false
+    };
+    let r_eb2: |cfl|::EdgeValueBindingRes = |cfl|::classify_edge_value_binding(@mutable st, @mutable insts[..], @mutable defs[..], eb_flt);
+    assert_true(r_eb2.status == |cfl|::CF_OK && r_eb2.transport_kind == |cfl|::VALUE_TRANSPORT_REGISTERS && r_eb2.param_vreg == 5u32 && st.inst_len == 10u64);
+
+    // 6. project_block_storage: Local + base_byte_offset + pointer_slots + indices -> FrameAddress + ByteViewAddress + CrossRef + ScaleIndex (+4 insts).
+    let proj: |cfl|::StorageProjectionSpec = |cfl|::StorageProjectionSpec {
+        edge: 22u64,
+        place: 9u64,
+        transport_kind: |cfl|::STRUCT_TRANSPORT_ADDRESS_LOCAL,
+        base_vreg: 0u32,
+        local_slot_id: 5u64,
+        has_base_byte_offset: true,
+        base_byte_offset: 16u32,
+        has_pointer_slots: true,
+        has_indices: true
+    };
+    let r_pr: |cfl|::StorageProjectionRes = |cfl|::project_block_storage(@mutable st, @mutable insts[..], proj);
+    assert_true(r_pr.status == |cfl|::CF_OK && r_pr.transport_kind == |cfl|::STRUCT_TRANSPORT_ADDRESS_REG && st.inst_len == 14u64);
 }
