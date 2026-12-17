@@ -1,0 +1,34 @@
+// Unified package entrypoints for interpreter memory materialization.
+use field_codec.omg;
+use fragment_writes.omg;
+use materialization.omg;
+
+public machine stage_scalar_field(
+    entries: @[|fragment_writes|::LayoutEntry],
+    entry_count: u64,
+    layout_byte_len: u64,
+    field_key: u64,
+    width_bits: u64,
+    value: u64,
+    byte_order: u8,
+    destination: @mutable [u8]
+) -> u8 {
+    |field_codec|::stage_scalar_field(entries, entry_count, layout_byte_len, field_key, width_bits, value, byte_order, destination)
+}
+
+public machine low_mask(
+    width: u64
+) -> u64 {
+    |fragment_writes|::low_mask(width)
+}
+
+public machine zero_bytes_loop(
+    buf: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    |materialization|::zero_bytes_loop(buf, len, idx)
+}

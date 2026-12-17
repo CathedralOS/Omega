@@ -1,0 +1,16 @@
+// Unified package entrypoints for interpreter storage access.
+use authorization.omg;
+use storage_access.omg;
+
+public machine ordering_valid_for_load(
+    ordering: u8
+) -> bool {
+    |authorization|::ordering_valid_for_load(ordering)
+}
+
+public machine mask_contains_all(
+    superset: u64,
+    subset: u64
+) -> bool {
+    |storage_access|::mask_contains_all(superset, subset)
+}
