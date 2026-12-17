@@ -217,7 +217,7 @@ impl PackageHandoffDeclarations {
                 return Err(invalid("native binding lost its checked formation"));
             }
             let (target, path) = lookup(operand)?;
-            let selected = services.named(target, &path).map_err(invalid)?;
+            let mut selected = services.named(target, &path).map_err(invalid)?;
             let span = selected.span;
             let file = files
                 .file_at(span)
@@ -237,22 +237,15 @@ impl PackageHandoffDeclarations {
                         && row.resolution_stratum == producer.source().resolution_stratum
                 })
                 .ok_or_else(|| invalid("native binding has no checked author and occurrence"))?;
-            let mut identity = selected.identity().to_owned();
             let application = if let Some(graph) = &operand.application {
-                let arguments = graph
-                    .names
-                    .iter()
-                    .filter(|(_, name)| {
-                        name.source_span.span.start >= operand.source_span.span.start
-                    })
-                    .map(|(_, name)| name.text.as_str())
-                    .collect::<Vec<_>>();
-                identity.push_str(&format!("<{}>", arguments.join("::")));
+                services
+                    .apply_arguments(&mut selected, graph, producer.source().source_id)
+                    .map_err(invalid)?;
                 Some(
                     retained_application::capture_from_side_tables(
                         (**graph).clone(),
                         authors,
-                        identity.clone(),
+                        selected.identity().to_owned(),
                     )
                     .map_err(invalid)?,
                 )
@@ -269,7 +262,7 @@ impl PackageHandoffDeclarations {
                 application,
                 source: formation.seal(package).map_err(invalid)?,
                 requirement,
-                requirement_identity: identity,
+                requirement_identity: selected.identity().to_owned(),
                 service_declaration: selected.service.commitment(),
                 dependency_alias: None,
             });

@@ -1371,6 +1371,79 @@ fn search_sorted_by<T>(
 }
 
 #[cfg(test)]
+mod bundled_review_tests {
+    use super::*;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn bundled_system_review_reproduces_the_stored_program_fingerprint() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        package_compilation::toolchain_library::configure(
+            &manifest.join("../../../source/library"),
+        )
+        .unwrap();
+        let fixture = manifest.join("tests/fixtures/bundled_review/pass/system");
+        let project = TemporaryDirectory::create("bundled-system-review", false).unwrap();
+        for name in ["build.omg", "main.omg"] {
+            std::fs::copy(fixture.join(name), project.path().join(name)).unwrap();
+        }
+        let workspace = TemporaryDirectory::create("bundled-session", false).unwrap();
+        let mut session = PackageBuildSession::create(workspace.path()).unwrap();
+        let preparation = crate::operations::begin_local_project_preparation(
+            &project.path().join("main.omg"),
+            &[TargetProfile::host_if_supported().unwrap()],
+            true,
+        )
+        .unwrap();
+        let resolved = resolve_build_sources(
+            &mut session,
+            preparation.acquire_root().unwrap(),
+            &mut preparation.source_acquisitions().unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        use crate::resolution::graph::PackageRootSourceRequest;
+        let context = resolved
+            .builds
+            .0
+            .iter()
+            .filter_map(|entry| entry.bundled_context.as_ref())
+            .find(|context| {
+                matches!(context.source.root_request(),
+                PackageRootSourceRequest::Bundled { name } if name.as_str() == "system")
+            })
+            .expect("system should be eligible for the bundled store");
+        let stored = bundled_store::load_record(context.bundled_store_key).unwrap();
+        let encoded =
+            bundled_store::encode_verified_entry(context.bundled_store_key, &stored).unwrap();
+        let stored =
+            bundled_store::decode_verified_entry(context.bundled_store_key, &encoded).unwrap();
+        let restored = project_build::SettledDependency::from_restored_bundled(
+            stored.evaluated.clone(),
+            stored.inputs.clone(),
+        );
+        let live = materialize_bundled_live_build(context, &restored, &mut session).unwrap();
+        assert!(live.has_live_source());
+
+        let mut altered = stored.evaluated;
+        let config = Arc::make_mut(&mut altered.configuration);
+        let evaluation = Arc::make_mut(config.config.native_binding_evaluation.as_mut().unwrap());
+        evaluation.terminal_code.program_fingerprint =
+            terminal_psi::SemanticFingerprint::from_bytes([0; 32]);
+        let tampered =
+            project_build::SettledDependency::from_restored_bundled(altered, stored.inputs);
+        let failure = materialize_bundled_live_build(context, &tampered, &mut session)
+            .err()
+            .expect("a different program fingerprint must be refused");
+        assert!(
+            failure.into_diagnostics()[0]
+                .message
+                .contains("differs from its restored build-store entry")
+        );
+    }
+}
+
+#[cfg(test)]
 mod owed_recheck_tests {
     use super::{OwedRechecks, ProjectProducts};
     use artifacts::compile_timings::CompileTimings;

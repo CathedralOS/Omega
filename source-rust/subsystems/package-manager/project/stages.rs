@@ -32,21 +32,15 @@ impl SourceHost<'_, '_> {
         };
         let mut path = entry.to_path_buf();
         let mut preparations = Vec::new();
-        // A store hit imports the bundled Product's handoff, never the files
-        // used to evaluate its Build. Give a live evaluation the same boundary
-        // so its temporary source IDs cannot shift the caller's Product IDs.
-        // Successor stages must keep using the same private catalogue.
-        let bundled_preparation = match dependency {
-            Some((
-                package_compilation::build_declarations::DependencyPurpose::Product,
-                backing,
-            )) if !self.keep_live_bundled_builds
-                && super::bundled_store::is_eligible_bundled_child(acquired, backing) =>
-            {
-                Some(project_build::SourcePreparation::default())
-            }
-            _ => None,
-        };
+        // The store key is independent of the caller's source catalogue.
+        // Start every eligible Build in its own catalogue, including live
+        // review and lazy materialization, so prior imports cannot change
+        // its Psi fingerprint. Successor stages share that same catalogue.
+        let bundled_preparation = dependency
+            .filter(|(_, backing)| {
+                super::bundled_store::is_eligible_bundled_child(acquired, backing)
+            })
+            .map(|_| project_build::SourcePreparation::default());
         loop {
             let child_snapshot = match (snapshot.take(), dependency) {
                 (Some(request), _) => Some(request),
