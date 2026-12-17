@@ -134,31 +134,65 @@ impl State {
     }
 }
 
+const NONE_FRONTIER: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct FrontierNode {
+    state: State,
+    next: u32,
+}
+
 struct Search<'a> {
     problem: &'a Problem,
     model: &'a TargetCostModel,
     external: u16,
     remaining: usize,
-    // Index by the low bits of the pending set. Check the full state before
-    // pruning, including all pending bits when there are more than ten.
-    frontiers: Vec<Vec<State>>,
+    // Index by the low bits of the pending set into a flat intrusive u32 arena.
+    // Check the full state before pruning, including all pending bits when > 10.
+    bucket_head: Vec<u32>,
+    bucket_len: Vec<u32>,
+    frontier_nodes: Vec<FrontierNode>,
     suffix: Vec<ENodeId>,
     best: Option<Optima>,
 }
 
 impl Search<'_> {
     fn visit(&mut self, state: State) -> Result<(), &'static str> {
-        let bucket = state.pending as usize % self.frontiers.len();
-        let frontier = &mut self.frontiers[bucket];
-        self.remaining = self
-            .remaining
-            .checked_sub(1 + frontier.len())
-            .ok_or("work_limit")?;
-        if frontier.iter().any(|known| known.dominates(&state)) {
-            return Ok(());
+        let bucket = state.pending as usize % self.bucket_head.len();
+        let len = self.bucket_len[bucket] as usize;
+        self.remaining = self.remaining.checked_sub(1 + len).ok_or("work_limit")?;
+        let mut cur = self.bucket_head[bucket];
+        while cur != NONE_FRONTIER {
+            let node = &self.frontier_nodes[cur as usize];
+            if node.state.dominates(&state) {
+                return Ok(());
+            }
+            cur = node.next;
         }
-        frontier.retain(|known| !state.dominates(known));
-        frontier.push(state);
+        // Unlink any frontier states dominated by the new state in place.
+        let mut prev = NONE_FRONTIER;
+        let mut cur = self.bucket_head[bucket];
+        while cur != NONE_FRONTIER {
+            let next = self.frontier_nodes[cur as usize].next;
+            if state.dominates(&self.frontier_nodes[cur as usize].state) {
+                if prev == NONE_FRONTIER {
+                    self.bucket_head[bucket] = next;
+                } else {
+                    self.frontier_nodes[prev as usize].next = next;
+                }
+                self.bucket_len[bucket] -= 1;
+            } else {
+                prev = cur;
+            }
+            cur = next;
+        }
+        let new_idx = self.frontier_nodes.len() as u32;
+        self.frontier_nodes.push(FrontierNode {
+            state,
+            next: self.bucket_head[bucket],
+        });
+        self.bucket_head[bucket] = new_idx;
+        self.bucket_len[bucket] += 1;
 
         // Inputs have no issue event. Leaving them pending counts them as
         // live all the way to entry, even when their last use was late.
@@ -221,12 +255,15 @@ impl Problem {
     }
 
     fn solve(&self, model: &TargetCostModel, budget: usize) -> Result<Optima, &'static str> {
+        let bucket_count = 1 << self.choices.len().min(10);
         let mut search = Search {
             problem: self,
             model,
             external: self.external(),
             remaining: budget,
-            frontiers: vec![Vec::new(); 1 << self.choices.len().min(10)],
+            bucket_head: vec![NONE_FRONTIER; bucket_count],
+            bucket_len: vec![0; bucket_count],
+            frontier_nodes: Vec::with_capacity(bucket_count),
             suffix: Vec::with_capacity(self.choices.len()),
             best: None,
         };
