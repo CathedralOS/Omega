@@ -1772,13 +1772,15 @@ fn conditional_fallthrough_block(term: &SelectedTerminator) -> Option<SelectedBl
 /// `encoding-and-layout::ordinary::derive_order` (no self-loop, no fallthrough
 /// into `entry_block`, unique fallthrough predecessor per block, and acyclic
 /// fallthrough chains).
+const NO_FALLTHROUGH: u32 = u32::MAX;
+
 fn can_assign_folded_fallthrough(
     b1_idx: usize,
     b2_idx: usize,
     target_idx: usize,
     entry_idx: Option<usize>,
     dead_blocks: &[bool],
-    fallthrough_next: &[Option<usize>],
+    fallthrough_next: &[u32],
     fallthrough_pred_counts: &[usize],
 ) -> bool {
     if target_idx == b1_idx
@@ -1788,16 +1790,23 @@ fn can_assign_folded_fallthrough(
     {
         return false;
     }
-    let released = usize::from(fallthrough_next[b1_idx] == Some(target_idx))
-        + usize::from(fallthrough_next[b2_idx] == Some(target_idx));
+    let Ok(target_u32) = u32::try_from(target_idx) else {
+        return false;
+    };
+    if target_u32 == NO_FALLTHROUGH {
+        return false;
+    }
+    let released = usize::from(fallthrough_next[b1_idx] == target_u32)
+        + usize::from(fallthrough_next[b2_idx] == target_u32);
     if fallthrough_pred_counts[target_idx].saturating_sub(released) != 0 {
         return false;
     }
-    let mut cursor = Some(target_idx);
+    let mut cursor = target_u32;
     for _ in 0..fallthrough_next.len() {
-        let Some(cur) = cursor else {
+        if cursor == NO_FALLTHROUGH {
             return true;
-        };
+        }
+        let cur = cursor as usize;
         if cur == b1_idx {
             return false;
         }
@@ -1909,7 +1918,7 @@ fn fold_branch_range_checks(
             function.entry_block,
         );
         let mut pred_counts = vec![0usize; block_count];
-        let mut fallthrough_next: Vec<Option<usize>> = vec![None; block_count];
+        let mut fallthrough_next: Vec<u32> = vec![NO_FALLTHROUGH; block_count];
         let mut fallthrough_pred_counts = vec![0usize; block_count];
         for (idx, block) in function.blocks.iter().enumerate() {
             for succ in terminator_successors(&block.terminator) {
@@ -1922,8 +1931,10 @@ fn fold_branch_range_checks(
             if let Some(ft_block) = conditional_fallthrough_block(&block.terminator)
                 && let Some(ft_idx) =
                     lookup_block_pos(&function.blocks, sorted_positions.as_deref(), ft_block)
+                && let Ok(ft_u32) = u32::try_from(ft_idx)
+                && ft_u32 != NO_FALLTHROUGH
             {
-                fallthrough_next[idx] = Some(ft_idx);
+                fallthrough_next[idx] = ft_u32;
                 fallthrough_pred_counts[ft_idx] += 1;
             }
         }
@@ -2212,15 +2223,17 @@ fn fold_branch_range_checks(
                     when_not_less: shared_succ,
                 }
             };
-            if let Some(old_ft1) = fallthrough_next[b1_idx].take() {
-                fallthrough_pred_counts[old_ft1] =
-                    fallthrough_pred_counts[old_ft1].saturating_sub(1);
+            let old_ft1 = std::mem::replace(&mut fallthrough_next[b1_idx], NO_FALLTHROUGH);
+            if old_ft1 != NO_FALLTHROUGH {
+                fallthrough_pred_counts[old_ft1 as usize] =
+                    fallthrough_pred_counts[old_ft1 as usize].saturating_sub(1);
             }
-            if let Some(old_ft2) = fallthrough_next[b2_idx].take() {
-                fallthrough_pred_counts[old_ft2] =
-                    fallthrough_pred_counts[old_ft2].saturating_sub(1);
+            let old_ft2 = std::mem::replace(&mut fallthrough_next[b2_idx], NO_FALLTHROUGH);
+            if old_ft2 != NO_FALLTHROUGH {
+                fallthrough_pred_counts[old_ft2 as usize] =
+                    fallthrough_pred_counts[old_ft2 as usize].saturating_sub(1);
             }
-            fallthrough_next[b1_idx] = Some(new_ft_idx);
+            fallthrough_next[b1_idx] = new_ft_idx as u32;
             fallthrough_pred_counts[new_ft_idx] += 1;
             dead_blocks[b2_idx] = true;
             folded_one = true;

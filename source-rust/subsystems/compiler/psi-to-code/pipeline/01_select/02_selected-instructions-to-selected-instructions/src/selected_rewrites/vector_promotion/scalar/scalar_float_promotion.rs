@@ -846,7 +846,8 @@ pub(super) fn promote_scalar_floats(
     let mut block_float_params: Vec<FloatBlockParam> = Vec::new();
     const MAX_FLOAT_PARAMS_PER_BLOCK: usize = 6;
     if sf.scalar_copy.is_some() && any_float_used {
-        let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; block_count];
+        const NO_PARAM: u32 = u32::MAX;
+        let mut max_existing_param_by_block: Vec<u32> = vec![NO_PARAM; block_count];
         let mut all_float_candidates: Vec<(usize, usize, VirtualRegisterId, bool)> = Vec::new();
         for r in &function.virtual_registers {
             let VirtualRegisterOrigin::BlockParameter {
@@ -860,8 +861,13 @@ pub(super) fn promote_scalar_floats(
             let Some(&b_pos) = block_index_by_id.get(block.0) else {
                 continue;
             };
+            let param_u32 = u32::try_from(parameter_index).unwrap_or(NO_PARAM - 1);
             let slot_max = &mut max_existing_param_by_block[b_pos];
-            *slot_max = Some(slot_max.map_or(parameter_index, |prev| prev.max(parameter_index)));
+            *slot_max = if *slot_max == NO_PARAM {
+                param_u32
+            } else {
+                (*slot_max).max(param_u32)
+            };
             if float_used_vregs.contains(r.id.0)
                 && let ScalarType::IeeeFloat(fmt) = r.scalar_type
             {
@@ -933,8 +939,8 @@ pub(super) fn promote_scalar_floats(
                     block_float_param_offsets.push(block_float_params.len());
                     continue;
                 };
-                let existing_params_ok =
-                    max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
+                let max_slot = max_existing_param_by_block[b];
+                let existing_params_ok = max_slot == NO_PARAM || (max_slot as usize) < base_len;
                 if !existing_params_ok {
                     block_float_param_offsets.push(block_float_params.len());
                     continue;

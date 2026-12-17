@@ -1853,7 +1853,8 @@ fn promote_function(
     // Unique-predecessor unconditional `Jump` chains forward their symbolic/pending
     // state directly across blocks without needing `BlockParameter`s (including
     // `Operation` blocks produced by call inlining).
-    let mut linear_forward_target: Vec<Option<usize>> = vec![None; n];
+    const NO_INDEX: u32 = u32::MAX;
+    let mut linear_forward_target: Vec<u32> = vec![NO_INDEX; n];
     let mut has_linear_pred = vec![false; n];
     for p in 0..n {
         if !cfg.reachable[p] {
@@ -1879,8 +1880,10 @@ fn promote_function(
                 && s != p
                 && cfg.incoming_edges(s).len() == 1
                 && structural_ok
+                && let Ok(s_u32) = u32::try_from(s)
+                && s_u32 != NO_INDEX
             {
-                linear_forward_target[p] = Some(s);
+                linear_forward_target[p] = s_u32;
                 has_linear_pred[s] = true;
             }
         }
@@ -1900,7 +1903,7 @@ fn promote_function(
     if !chunks.is_empty() && packed_keys.copy_128_reg.is_some() {
         block_vec_param_offsets.reserve(n + 1);
         if parameter_budget.per_block > 0 {
-            let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; n];
+            let mut max_existing_param_by_block: Vec<u32> = vec![NO_INDEX; n];
             for r in &function.virtual_registers {
                 if let VirtualRegisterOrigin::BlockParameter {
                     block,
@@ -1909,9 +1912,13 @@ fn promote_function(
                 } = r.origin
                     && let Some(b_pos) = function.block_index(block)
                 {
+                    let param_u32 = u32::try_from(parameter_index).unwrap_or(NO_INDEX - 1);
                     let slot_max = &mut max_existing_param_by_block[b_pos];
-                    *slot_max =
-                        Some(slot_max.map_or(parameter_index, |prev| prev.max(parameter_index)));
+                    *slot_max = if *slot_max == NO_INDEX {
+                        param_u32
+                    } else {
+                        (*slot_max).max(param_u32)
+                    };
                 }
             }
 
@@ -1968,8 +1975,8 @@ fn promote_function(
                     block_vec_param_offsets.push(block_vec_params.len());
                     continue;
                 };
-                let existing_params_ok =
-                    max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
+                let max_slot = max_existing_param_by_block[b];
+                let existing_params_ok = max_slot == NO_INDEX || (max_slot as usize) < base_len;
                 if !existing_params_ok {
                     block_vec_param_offsets.push(block_vec_params.len());
                     continue;
@@ -2145,8 +2152,9 @@ fn promote_function(
         let mut block = function.blocks[block_idx].clone();
         let mut out = ctx.promote_block_body(&block)?;
 
-        if let Some(target_idx) = linear_forward_target[block_idx] {
-            forwarded_state[target_idx] = Some(ctx.save_state());
+        let target_slot = linear_forward_target[block_idx];
+        if target_slot != NO_INDEX {
+            forwarded_state[target_slot as usize] = Some(ctx.save_state());
             ctx.pending_vec_writes.clear();
         } else {
             let mut epilogue: Vec<SelectedInstruction> = Vec::new();
