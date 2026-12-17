@@ -81,6 +81,7 @@ pub(crate) struct StructuralDomains {
 /// Binds evaluated domain access rules once callable declarations exist.
 
 const QUALIFICATION_INLINE_THRESHOLD: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 fn qualification_hash<K: std::hash::Hash + ?Sized>(key: &K) -> usize {
     use std::hash::BuildHasher;
@@ -94,12 +95,17 @@ fn open_slot_capacity(entry_count: usize) -> usize {
     required.next_power_of_two()
 }
 
-fn insert_open_slot(slots: &mut [Option<usize>], hash: usize, entry_index: usize) {
+fn insert_open_slot(slots: &mut [u32], hash: usize, entry_index: usize) {
+    let entry_slot = u32::try_from(entry_index).expect("qualification table entry index fits u32");
+    assert!(
+        entry_slot != EMPTY_SLOT,
+        "qualification table entry index collides with empty slot sentinel"
+    );
     let mask = slots.len() - 1;
     let mut slot_position = hash & mask;
     loop {
-        if slots[slot_position].is_none() {
-            slots[slot_position] = Some(entry_index);
+        if slots[slot_position] == EMPTY_SLOT {
+            slots[slot_position] = entry_slot;
             return;
         }
         slot_position = (slot_position + 1) & mask;
@@ -114,12 +120,12 @@ enum AccessPlanDomainLookup {
 }
 
 struct AccessPlanDomainIndex {
-    slots: Box<[Option<usize>]>,
+    slots: Box<[u32]>,
 }
 
 impl AccessPlanDomainIndex {
     fn build(rows: &[StructuralDomainDeclaration]) -> Self {
-        let mut slots = vec![None; open_slot_capacity(rows.len())].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; open_slot_capacity(rows.len())].into_boxed_slice();
         for (row_index, row) in rows.iter().enumerate() {
             let hash = qualification_hash(&(row.identity, row.carrier));
             insert_open_slot(&mut slots, hash, row_index);
@@ -136,7 +142,12 @@ impl AccessPlanDomainIndex {
         let mask = self.slots.len() - 1;
         let mut slot_position = qualification_hash(&(identity, carrier)) & mask;
         let mut found: Option<usize> = None;
-        while let Some(row_index) = self.slots[slot_position] {
+        loop {
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                break;
+            }
+            let row_index = entry_slot as usize;
             let row = &rows[row_index];
             if row.identity == identity && row.carrier == carrier {
                 if found.is_some() {
@@ -158,7 +169,7 @@ impl AccessPlanDomainIndex {
 /// `result.domains`, or `result.issuers`.
 struct PrimitiveMirrorIndex {
     carrier_semantic_pairs: Vec<(StructuralTypeId, DomainSemanticId)>,
-    pair_slots: Option<Box<[Option<usize>]>>,
+    pair_slots: Option<Box<[u32]>>,
     instance_by_scalar_domain: Vec<Option<DomainInstance>>,
     issuer_offsets: Vec<usize>,
     issuer_rows: Vec<(MachineId, u32)>,
@@ -176,8 +187,8 @@ impl PrimitiveMirrorIndex {
             carrier_semantic_pairs.push((row.carrier, row.semantic_domain));
         }
         let pair_slots = if carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
-            let mut slots =
-                vec![None; open_slot_capacity(carrier_semantic_pairs.len())].into_boxed_slice();
+            let mut slots = vec![EMPTY_SLOT; open_slot_capacity(carrier_semantic_pairs.len())]
+                .into_boxed_slice();
             for (entry_index, pair) in carrier_semantic_pairs.iter().enumerate() {
                 insert_open_slot(&mut slots, qualification_hash(pair), entry_index);
             }
@@ -244,13 +255,16 @@ impl PrimitiveMirrorIndex {
         if let Some(slots) = &self.pair_slots {
             let mask = slots.len() - 1;
             let mut slot_position = qualification_hash(&key) & mask;
-            while let Some(entry_index) = slots[slot_position] {
-                if self.carrier_semantic_pairs[entry_index] == key {
+            loop {
+                let entry_slot = slots[slot_position];
+                if entry_slot == EMPTY_SLOT {
+                    return false;
+                }
+                if self.carrier_semantic_pairs[entry_slot as usize] == key {
                     return true;
                 }
                 slot_position = (slot_position + 1) & mask;
             }
-            false
         } else {
             self.carrier_semantic_pairs.contains(&key)
         }
@@ -266,8 +280,9 @@ impl PrimitiveMirrorIndex {
         self.carrier_semantic_pairs.push(key);
         if let Some(slots) = &mut self.pair_slots {
             if self.carrier_semantic_pairs.len() * 2 >= slots.len() {
-                let mut rebuilt = vec![None; open_slot_capacity(self.carrier_semantic_pairs.len())]
-                    .into_boxed_slice();
+                let mut rebuilt =
+                    vec![EMPTY_SLOT; open_slot_capacity(self.carrier_semantic_pairs.len())]
+                        .into_boxed_slice();
                 for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
                     insert_open_slot(&mut rebuilt, qualification_hash(pair), row_index);
                 }
@@ -276,7 +291,7 @@ impl PrimitiveMirrorIndex {
                 insert_open_slot(slots, qualification_hash(&key), entry_index);
             }
         } else if self.carrier_semantic_pairs.len() > QUALIFICATION_INLINE_THRESHOLD {
-            let mut slots = vec![None; open_slot_capacity(self.carrier_semantic_pairs.len())]
+            let mut slots = vec![EMPTY_SLOT; open_slot_capacity(self.carrier_semantic_pairs.len())]
                 .into_boxed_slice();
             for (row_index, pair) in self.carrier_semantic_pairs.iter().enumerate() {
                 insert_open_slot(&mut slots, qualification_hash(pair), row_index);
@@ -302,7 +317,7 @@ impl PrimitiveMirrorIndex {
 }
 
 fn ensure_open_slots(
-    slots: &mut Vec<Option<usize>>,
+    slots: &mut Vec<u32>,
     entry_count: usize,
     hash_entry: impl Fn(usize) -> usize,
 ) {
@@ -311,7 +326,7 @@ fn ensure_open_slots(
     }
     if slots.is_empty() {
         let capacity = open_slot_capacity(entry_count);
-        *slots = vec![None; capacity];
+        *slots = vec![EMPTY_SLOT; capacity];
         for entry_index in 0..entry_count {
             insert_open_slot(slots, hash_entry(entry_index), entry_index);
         }
@@ -319,7 +334,7 @@ fn ensure_open_slots(
     }
     if entry_count.saturating_mul(4) >= slots.len().saturating_mul(3) {
         let capacity = (slots.len().saturating_mul(2)).max(open_slot_capacity(entry_count));
-        *slots = vec![None; capacity];
+        *slots = vec![EMPTY_SLOT; capacity];
         for entry_index in 0..entry_count {
             insert_open_slot(slots, hash_entry(entry_index), entry_index);
         }
@@ -336,18 +351,18 @@ pub(crate) struct Qualifications {
     pub domain_sources: arena::IdTable<DomainSemanticId, DomainSource>,
     last_semantic_domain: u64,
     domains: Vec<(DomainInstance, ScalarDomainId)>,
-    domain_slots: Vec<Option<usize>>,
+    domain_slots: Vec<u32>,
     policies: Vec<(ScalarType, Policy, ScalarDomainId)>,
     issuers: Vec<(MachineId, ScalarDomainId, u32)>,
-    issuer_slots: Vec<Option<usize>>,
+    issuer_slots: Vec<u32>,
     /// Structural domain catalog in ID order.
     pub structural: Vec<StructuralDomainDeclaration>,
     /// Used record domains keyed by source instance and structural type.
     structural_domains: Vec<(DomainInstance, StructuralTypeId, StructuralDomainId)>,
-    structural_domain_slots: Vec<Option<usize>>,
+    structural_domain_slots: Vec<u32>,
     structural_issuers: Vec<(MachineId, StructuralDomainId, u32)>,
-    structural_issuer_slots: Vec<Option<usize>>,
-    scalar_set_slots: Vec<Option<usize>>,
+    structural_issuer_slots: Vec<u32>,
+    scalar_set_slots: Vec<u32>,
     /// Explicit structural casts in machine and edge order.
     pub structural_changes: Vec<StructuralQualificationChange>,
 }
@@ -544,8 +559,11 @@ impl Qualifications {
         let mask = self.issuer_slots.len() - 1;
         let mut slot_position = qualification_hash(&(machine, domain)) & mask;
         loop {
-            let entry_index = self.issuer_slots[slot_position]?;
-            let (issuer, declared, route) = self.issuers[entry_index];
+            let entry_slot = self.issuer_slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (issuer, declared, route) = self.issuers[entry_slot as usize];
             if issuer == machine && declared == domain {
                 return Some(route);
             }
@@ -568,8 +586,11 @@ impl Qualifications {
         let mask = self.structural_issuer_slots.len() - 1;
         let mut slot_position = qualification_hash(&(machine, domain)) & mask;
         loop {
-            let entry_index = self.structural_issuer_slots[slot_position]?;
-            let (issuer, declared, route) = self.structural_issuers[entry_index];
+            let entry_slot = self.structural_issuer_slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (issuer, declared, route) = self.structural_issuers[entry_slot as usize];
             if issuer == machine && declared == domain {
                 return Some(route);
             }
@@ -589,8 +610,11 @@ impl Qualifications {
         let mask = self.scalar_set_slots.len() - 1;
         let mut slot_position = qualification_hash(resolved) & mask;
         loop {
-            let entry_index = self.scalar_set_slots[slot_position]?;
-            let set = &self.catalog.sets[entry_index];
+            let entry_slot = self.scalar_set_slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let set = &self.catalog.sets[entry_slot as usize];
             if set.domains.as_slice() == resolved {
                 return Some(set.id);
             }
@@ -609,8 +633,11 @@ impl Qualifications {
         let mask = self.domain_slots.len() - 1;
         let mut slot_position = qualification_hash(&instance) & mask;
         loop {
-            let entry_index = self.domain_slots[slot_position]?;
-            let (declared, id) = self.domains[entry_index];
+            let entry_slot = self.domain_slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (declared, id) = self.domains[entry_slot as usize];
             if declared == instance {
                 return Some(id);
             }
@@ -634,8 +661,11 @@ impl Qualifications {
         let mask = self.structural_domain_slots.len() - 1;
         let mut slot_position = qualification_hash(&(instance, carrier)) & mask;
         loop {
-            let entry_index = self.structural_domain_slots[slot_position]?;
-            let (declared, actual, id) = self.structural_domains[entry_index];
+            let entry_slot = self.structural_domain_slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (declared, actual, id) = self.structural_domains[entry_slot as usize];
             if declared == instance && actual == carrier {
                 return Some(id);
             }
@@ -664,8 +694,11 @@ impl Qualifications {
                 let mask = self.domain_slots.len() - 1;
                 let mut slot_position = qualification_hash(&instance) & mask;
                 loop {
-                    let entry_index = self.domain_slots[slot_position]?;
-                    let (declared, id) = self.domains[entry_index];
+                    let entry_slot = self.domain_slots[slot_position];
+                    if entry_slot == EMPTY_SLOT {
+                        return None;
+                    }
+                    let (declared, id) = self.domains[entry_slot as usize];
                     if declared == instance
                         && let Some(row) = self
                             .scalar_domain_row(id)
