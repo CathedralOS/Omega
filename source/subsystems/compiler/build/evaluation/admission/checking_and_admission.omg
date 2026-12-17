@@ -951,3 +951,56 @@ public machine validate_admit_build_program_with_receiver(
             )
     }
 }
+
+public data SideTableSliceSettlement [copy] {
+    status: u8;
+    refusal_count: u64;
+    used_noop_fast_path: bool;
+}
+
+// Mirrors `checking.rs::settle_rejoined_build_slice_from_side_tables`
+// (`#19819`/`#19873`/`#19982`): settles a rejoined Build slice directly from
+// `SideTableBuildInvocation`'s `rejoinable_constants` and `evaluated_constants`
+// without constructing legacy `TypedTrees`.
+public machine settle_rejoined_build_slice_from_side_tables(
+    folded_under_providers: bool,
+    subject_validation: u8,
+    rejoinable_family: @[ConstDeclFamilyRow],
+    original_reads: @[ConstantReadRow],
+    current_reads: @[ConstantReadRow],
+    orig_buf: @mutable [ResolvedConstantValue],
+    curr_buf: @mutable [ResolvedConstantValue]
+) -> SideTableSliceSettlement {
+    let pre: SettlePrecheckOutcome = precheck_rejoined_build_slice(folded_under_providers, subject_validation, original_reads);
+    transition pre.status == CHECK_OK_NOOP {
+        true -> SideTableSliceSettlement {
+                status: CHECK_OK,
+                refusal_count: 0u64,
+                used_noop_fast_path: true
+            },
+        false -> {
+            transition pre.status != CHECK_OK_SETTLE {
+                true -> SideTableSliceSettlement {
+                        status: pre.status,
+                        refusal_count: pre.refusal_count,
+                        used_noop_fast_path: false
+                    },
+                false -> {
+                    let cmp_status: u8 = compare_rejoined_constants(rejoinable_family, original_reads, current_reads, orig_buf, curr_buf);
+                    match cmp_status == CHECK_OK {
+                        true -> SideTableSliceSettlement {
+                                status: CHECK_OK,
+                                refusal_count: 0u64,
+                                used_noop_fast_path: false
+                            },
+                        false -> SideTableSliceSettlement {
+                                status: cmp_status,
+                                refusal_count: 1u64,
+                                used_noop_fast_path: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
