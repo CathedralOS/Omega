@@ -1,0 +1,35 @@
+// Parent facade wiring `stage06_storage_places` (which itself wires all 11
+// storage leaf subpackages) into `stage06_storage`.
+
+use {stage06_storage_places}/storage_entrypoints.omg as places;
+
+public machine places_backing_is_plain_byte(
+    has_requires: bool,
+    has_scalar_restriction: bool,
+    is_primitive_int: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bit_width: u64
+) -> bool {
+    |places|::backing_is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bit_width)
+}
+
+public machine places_binding_segment_is_canonical(
+    segment_kind: u64
+) -> bool {
+    |places|::binding_segment_kind_is_canonical(segment_kind)
+}
+
+public machine places_views_access_covers(
+    available_access: u64,
+    requested_access: u64
+) -> bool {
+    |places|::views_structural_access_covers(available_access, requested_access)
+}
+
+public machine places_structure_has_declaration(
+    declared_id: u64,
+    query_id: u64
+) -> bool {
+    |places|::structure_has_declaration_at_id(declared_id, query_id)
+}

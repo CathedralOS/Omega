@@ -1,0 +1,39 @@
+// Parent facade wiring `stage06_verdict_publication`
+// (`advisories_and_math`, `verdict_publication`) into `stage06_publication`.
+
+use {stage06_verdict_publication}/advisories_and_math.omg as vp_adv;
+use {stage06_verdict_publication}/verdict_publication.omg as vp_pub;
+
+public machine verdict_classify_goal_form_provision(
+    cause: u64,
+    has_obligation: bool
+) -> u64 {
+    |vp_pub|::classify_goal_form_provision(cause, has_obligation)
+}
+
+public machine verdict_reclassifies_optimization_defect(
+    severity: u64,
+    refusal_kind: u64,
+    has_exceeded_provision: bool
+) -> bool {
+    let summary: |vp_adv|::DiagnosticSummary = |vp_adv|::DiagnosticSummary {
+        severity: severity,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 1u64,
+        refusal_kind: refusal_kind,
+        has_exceeded_provision: has_exceeded_provision
+    };
+    |vp_pub|::reclassifies_as_optimization_recheck_defect(summary)
+}
+
+public machine verdict_merge_uniform_arg_state(
+    initial_state: u8,
+    initial_value: u64,
+    has_arg: bool,
+    incoming_value: u64
+) -> u8 {
+    let slot: |vp_pub|::UniformArgSlot = |vp_pub|::UniformArgSlot { state: initial_state, value_id: initial_value };
+    let merged: |vp_pub|::UniformArgSlot = |vp_pub|::merge_uniform_arg_slot(slot, has_arg, incoming_value);
+    merged.state
+}

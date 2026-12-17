@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use publication_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_publication" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict_publication" }));
     _ = builder.tests.group::<|publication_test|::Stage06PublicationTests::run>();
 }

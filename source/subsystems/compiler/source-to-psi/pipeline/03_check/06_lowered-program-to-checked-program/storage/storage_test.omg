@@ -3,6 +3,7 @@
 use generic_storage.omg as gsto;
 use owned_cleanup.omg as own;
 use loan_tables.omg as lt;
+use storage_parent_entrypoints.omg as entrypoints;
 
 public data Trap {}
 
@@ -868,4 +869,18 @@ public machine test_loan_tables_fail_closed_on_overflow_and_corrupt_inputs()
     };
     fail_if(|lt|::seen_lineage_table_insert(@mutable seen_small, @mutable tiny_overflow[..], spill_key) != |lt|::LINEAGE_INSERT_FULL);
     fail_if(seen_small.spilled);
+}
+
+public machine test_wired_storage_places_entrypoints()
+    satisfies Stage06StorageTests::run
+    crashes? Trap
+{
+    fail_if(!|entrypoints|::places_backing_is_plain_byte(false, false, true, true, false, 8u64));
+    fail_if(|entrypoints|::places_backing_is_plain_byte(true, false, true, true, false, 8u64));
+    fail_if(!|entrypoints|::places_binding_segment_is_canonical(0u64));
+    fail_if(|entrypoints|::places_binding_segment_is_canonical(5u64));
+    fail_if(!|entrypoints|::places_views_access_covers(2u64, 1u64));
+    fail_if(|entrypoints|::places_views_access_covers(1u64, 2u64));
+    fail_if(!|entrypoints|::places_structure_has_declaration(1u64, 1u64));
+    fail_if(|entrypoints|::places_structure_has_declaration(1u64, 2u64));
 }

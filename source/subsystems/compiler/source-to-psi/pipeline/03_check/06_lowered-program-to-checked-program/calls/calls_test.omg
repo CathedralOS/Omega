@@ -3,6 +3,7 @@
 use nominal_calls.omg as nc;
 use generic_storage.omg as gs;
 use machine_inputs.omg as mi;
+use calls_entrypoints.omg as entrypoints;
 
 public trait Stage06CallsTests {
     machine run()
@@ -546,4 +547,24 @@ public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
         @const_args[..]
     );
     expect(r_orph.status == |nc|::NOMINAL_ERR_ORPHANED_CORRESPONDENCE);
+}
+
+public machine test_wired_arrivals_and_captured_contracts_entrypoints()
+    satisfies Stage06CallsTests::run
+    crashes? Trap
+{
+    // arrivals::block_exists positive + negative twins
+    expect(|entrypoints|::arrival_block_exists_in_dense_table(3u64, 2u64));
+    expect(!|entrypoints|::arrival_block_exists_in_dense_table(3u64, 0u64));
+    expect(!|entrypoints|::arrival_block_exists_in_dense_table(3u64, 4u64));
+
+    // callable_arrivals::check_witness positive + negative twins
+    expect(|entrypoints|::callable_witness_status(false, false) == 0u64);
+    expect(|entrypoints|::callable_witness_status(true, false) == 1u64);
+    expect(|entrypoints|::callable_witness_status(false, true) == 3u64);
+
+    // captured::checking_header positive + negative twins
+    expect(|entrypoints|::captured_header_status(false, 0u64, 0u64, true) == 0u64);
+    expect(|entrypoints|::captured_header_status(false, 0u64, 1u64, false) == 1u64);
+    expect(|entrypoints|::captured_header_status(false, 0u64, 9u64, true) == 2u64);
 }
