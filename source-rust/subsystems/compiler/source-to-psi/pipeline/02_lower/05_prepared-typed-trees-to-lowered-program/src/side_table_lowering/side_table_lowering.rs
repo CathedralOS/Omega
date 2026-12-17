@@ -1680,6 +1680,7 @@ fn lower_from_side_tables_internal(
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut machine_envelopes = Vec::with_capacity(signatures.len());
     let mut derived_invokes_machines: Vec<MachineId> = Vec::new();
+    let mut inferred_callable_parameters = Vec::new();
     for (machine_id, signature) in signatures.iter() {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
@@ -1783,8 +1784,15 @@ fn lower_from_side_tables_internal(
             }
             // A checked body forwards synchronous entry demands even across a public API.
             // A bodyless requirement with no clause promises no re-entry.
-            if machine_decl.invokes.is_empty() && !machine_decl.bodyless {
+            let infer_entries = machine_decl.invokes.is_empty() && !machine_decl.bodyless;
+            let infer_parameters = infer_entries
+                && !machine_decl.boundary
+                && matches!(plan.source, self::context::MachineSource::Item(_));
+            if infer_entries {
                 derived_invokes_machines.push(machine_id);
+            }
+            if infer_parameters {
+                inferred_callable_parameters.push(machine_id);
             }
             if !machine_decl.invokes.is_empty()
                 && let Some(state_node) = context.machine_state(plan.source, plan.state_index)
@@ -1847,9 +1855,7 @@ fn lower_from_side_tables_internal(
                         }
                     }
                 }
-            } else if machine_decl.invokes.is_empty()
-                && !machine_decl.is_public
-                && matches!(plan.source, self::context::MachineSource::Item(_))
+            } else if infer_parameters
                 && signature
                     .parameters
                     .iter()
@@ -2307,28 +2313,14 @@ fn lower_from_side_tables_internal(
             }
         }
 
-        // Infer callable-parameter invocations (`Parameter(coord)`) for private
-        // non-conformance machines with omitted `invokes` clauses by tracking SSA
-        // parameter origins through block arguments, `CallMachine`, and direct calls.
-        let private_derived_invokes: Vec<MachineId> = context
-            .machine_plans
-            .iter()
-            .filter_map(|plan| {
-                if !derived_invokes_machines.contains(&plan.machine_id)
-                    || !matches!(plan.source, self::context::MachineSource::Item(_))
-                {
-                    return None;
-                }
-                let decl = context.machine_decl(plan.source)?;
-                (!decl.is_public).then_some(plan.machine_id)
-            })
-            .collect();
+        // Follow callable parameters through block arguments and direct calls.
+        // Public and private bodies publish the same inferred invocation row.
         let mut machine_param_origins: Vec<(
             MachineId,
             Vec<(semantic_vocabulary::ValueId, Vec<u32>)>,
         )> = Vec::new();
         for machine in &elaboration.module.machines {
-            if !private_derived_invokes.contains(&machine.id) {
+            if !inferred_callable_parameters.contains(&machine.id) {
                 continue;
             }
             let scalar_coords: Vec<u32> = if machine.contract.parameter_order.is_empty() {
@@ -2431,7 +2423,7 @@ fn lower_from_side_tables_internal(
                 })
                 .collect();
             for machine in &elaboration.module.machines {
-                if !private_derived_invokes.contains(&machine.id) {
+                if !inferred_callable_parameters.contains(&machine.id) {
                     continue;
                 }
                 let Some((_, origins)) = machine_param_origins

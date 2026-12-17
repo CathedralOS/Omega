@@ -1,0 +1,32 @@
+data Transform = machine(value: u64) -> u64 reaches none;
+
+machine increment(
+    value: u64
+) -> u64
+    reaches none
+{
+    value +% 1u64
+}
+
+machine apply(
+    encode: Transform,
+    value: u64
+) -> u64
+    reaches none
+{
+    encode(value)
+}
+
+machine encode(
+    value: u64
+) -> u64
+    reaches none
+{
+    let result: u64 = apply(increment, value);
+    result
+}
+
+machine main(
+) -> bool {
+    encode(9u64) == 10u64
+}
