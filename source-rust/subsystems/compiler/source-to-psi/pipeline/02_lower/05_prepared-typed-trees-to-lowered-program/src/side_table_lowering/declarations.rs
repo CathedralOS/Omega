@@ -235,6 +235,13 @@ pub(crate) fn lower_declarations_and_signatures(
         if !machine_decl.type_parameters.is_empty() {
             continue;
         }
+        // Recursive inductives have no runtime ABI. Calls in proof terms
+        // retain their declaration and immutable arguments in the law.
+        if machine_decl.boundary
+            && super::structural_laws::recursive_result(context, machine_decl).is_some()
+        {
+            continue;
+        }
         let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
         let is_imported_boundary = has_multiple_sources
             && Some(machine_decl.name.source_span().source_id) != primary_source_id;
@@ -393,7 +400,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     continue;
                 }
                 if entry.type_args.is_empty()
-                    && (!decl.type_parameters.is_empty()
+                    && (needs_static_arguments(context, decl)
                         || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
                         || machine_has_uninstantiated_generic_param(context, decl, spec_type_args))
                 {
@@ -445,7 +452,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             if let Some(decl) = context.machine_decl(source)
-                && (!decl.type_parameters.is_empty()
+                && (needs_static_arguments(context, decl)
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -526,7 +533,7 @@ pub(crate) fn lower_declarations_and_signatures(
     } else {
         for &(symbol_id, source) in &machine_sources {
             if let Some(decl) = context.machine_decl(source)
-                && (!decl.type_parameters.is_empty()
+                && (needs_static_arguments(context, decl)
                     || matches!(
                         source,
                         MachineSource::ConformanceMember {
@@ -614,6 +621,56 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    for &(symbol, item) in &data_items {
+        let Item::Data(definition) = context.syntax.items.item(item) else {
+            continue;
+        };
+        let Some(selection) = definition.cleanup_selection.as_deref() else {
+            continue;
+        };
+        let Some(record) = context.record_for_symbol(symbol) else {
+            continue;
+        };
+        let invalid = || {
+            refuse(
+                bootstrap_machine,
+                Construct::Machine,
+                Unserved::Declaration(
+                    "cleanup needs one owned parameter of the selected type and no result",
+                ),
+            )
+        };
+        let name = selection
+            .selected_members(context.syntax)
+            .last()
+            .ok_or_else(invalid)?
+            .as_str(context.syntax);
+        let mut candidates = context.machine_plans.iter().filter(|plan| {
+            context.machine_decl(plan.source).is_some_and(|machine| {
+                machine.name.as_str(context.syntax) == name
+                    && machine.name.source_span().source_id
+                        == definition.name.source_span().source_id
+            })
+        });
+        let Some(target) = candidates.next() else {
+            continue;
+        };
+        let machine = target.machine_id;
+        let signature = signatures.get(machine).ok_or_else(invalid)?;
+        if candidates.next().is_some()
+            || !matches!(signature.parameters.as_slice(),[crate::body::ValueType::Record(owner,..)] if *owner==record)
+            || !signature.borrowed.is_empty()
+            || !signature.erased.is_empty()
+            || signature.result.is_some()
+        {
+            return Err(invalid());
+        }
+        let declaration = context.records.get_mut(record).ok_or_else(invalid)?;
+        declaration.cleanup = Some(crate::body::RecordCleanup {
+            declaration_identity: declaration.identity.clone(),
+            machine,
+        });
+    }
     Ok(signatures)
 }
 
@@ -948,6 +1005,23 @@ fn index_item_tree(
     }
 }
 
+pub(super) fn needs_static_arguments(
+    context: &SideTableContext<'_>,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    context
+        .syntax
+        .items
+        .type_parameters(machine.type_parameters)
+        .iter()
+        .any(|parameter| {
+            !matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn plan_machine_states(
     context: &mut SideTableContext<'_>,
@@ -965,6 +1039,14 @@ fn plan_machine_states(
         return Ok(());
     }
     let states = context.syntax.items.state_handles(machine_decl.states);
+    if super::structural_laws::lower(
+        context,
+        machine_decl,
+        declaration_symbol_id,
+        MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
+    )? {
+        return Ok(());
+    }
     let state_count = states.len().max(1);
     let machine_name = machine_decl.name.as_str(context.syntax).to_owned();
 
@@ -1611,7 +1693,7 @@ pub(crate) fn substitute_generic_param_type(
 
 /// Returns `true` for proof-only directly recursive inductive types (such as `core/math/nat.omg`'s
 /// `data Nat { case Zero; case Succ(prev: Nat); }`) that have no runtime Terminal Psi layout.
-fn is_directly_recursive_proof_data(
+pub(super) fn is_directly_recursive_proof_data(
     context: &SideTableContext<'_>,
     data_symbol_id: u32,
     definition: &syntax_trees::item::DataDefinition,

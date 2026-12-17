@@ -150,8 +150,90 @@ pub fn prepare_syntax_side_table_with_options(
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
     let mut worklist: Vec<SpecId> = Vec::with_capacity(index.machines.len() + requests.len());
+    for item in syntax.root_items() {
+        let Item::TypeAlias(alias) = item else {
+            continue;
+        };
+        if !alias.expansion.is_valid() {
+            continue;
+        }
+        let TypeReferenceNode::Callable { signature } =
+            syntax.type_references.type_reference(alias.expansion)
+        else {
+            continue;
+        };
+        let signature = syntax.items.state_signature(*signature);
+        let Some(values) = finite_arguments(
+            syntax,
+            syntax.items.type_parameters(signature.type_parameters),
+            syntax.items.capability_contracts(signature.contracts),
+        ) else {
+            continue;
+        };
+        let Some(ty) = dense_index
+            .type_reference_slot(alias.expansion)
+            .and_then(|slot| typed.type_reference_type(slot))
+        else {
+            continue;
+        };
+        for value in values {
+            let argument =
+                encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(value)));
+            prepared
+                .finite_callable_rows
+                .push((ty.raw(), value, argument));
+        }
+    }
     for record in &index.machines {
-        if record.generic_param_count == 0
+        if !prepared.finite_callable_rows.is_empty()
+            && record.generic_param_count == 1
+            && !record.is_bodyless
+            && matches!(
+                record.body_source,
+                MachineBodySource::ConformanceMember { .. }
+            )
+            && let Some(machine) = index.machine_syntax(syntax, *record)
+            && let Some(values) = finite_arguments(
+                syntax,
+                syntax.items.type_parameters(machine.type_parameters),
+                syntax.items.capability_contracts(machine.contracts),
+            )
+        {
+            for value in values {
+                let Some(&(_, _, argument)) = prepared
+                    .finite_callable_rows
+                    .iter()
+                    .find(|(_, width, _)| *width == value)
+                else {
+                    continue;
+                };
+                let previous = prepared.specialization_count();
+                if let Some(spec_id) = prepared.register_specialization(
+                    record.symbol_id,
+                    record.declaration_index,
+                    record.is_nested,
+                    &[argument],
+                    record.body_expression_base,
+                    record.body_expression_count,
+                ) && previous < prepared.specialization_count()
+                {
+                    worklist.push(spec_id);
+                }
+            }
+        }
+        // Value parameters travel as ordinary trailing formals. A provider
+        // with no static parameters also needs its nested calls closed.
+        let runtime_only = record.generic_param_count > 0
+            && index
+                .machine_syntax(syntax, *record)
+                .is_some_and(|machine| {
+                    let parameters = syntax.items.type_parameters(machine.type_parameters);
+                    parameters.len() == record.generic_param_count
+                        && parameters.iter().all(|parameter| {
+                            matches!(parameter.kind, TypeParameterKind::Value { .. })
+                        })
+                });
+        if (record.generic_param_count == 0 || runtime_only)
             && record.enclosing_generic_param_count == 0
             && !record.is_bodyless
             && let Some(spec_id) = prepared.register_monomorphic_specialization(
@@ -850,6 +932,66 @@ impl DeclarationIndex {
             } => conformance_member_machine(syntax, conformance_item, member_index),
         }
     }
+}
+
+// A closed disjunction of constant equalities enumerates the ABI rows of
+// a finite callable family. Other predicates remain ordinary obligations.
+fn finite_arguments(
+    syntax: &SyntaxTrees,
+    parameters: &[TypeParameter],
+    contracts: &[syntax_trees::item::CapabilityContract],
+) -> Option<Vec<u64>> {
+    let [parameter] = parameters else { return None };
+    if !matches!(parameter.kind, TypeParameterKind::Const { .. }) {
+        return None;
+    }
+    let name = parameter.name.as_str(syntax);
+    let mut facts = contracts
+        .iter()
+        .filter(|contract| contract.kind == syntax_trees::item::CapabilityContractKind::Requires)
+        .flat_map(|contract| syntax.items.proof_facts(contract.facts));
+    let ProofFact::Expression(root) = facts.next()? else {
+        return None;
+    };
+    if facts.next().is_some() {
+        return None;
+    }
+    let mut work = vec![*root];
+    let mut values = Vec::new();
+    while let Some(handle) = work.pop() {
+        let ExpressionNode::Binary(binary) = syntax.expressions.expression(handle) else {
+            return None;
+        };
+        match binary.operator {
+            BinaryOperator::Or => {
+                work.push(binary.right);
+                work.push(binary.left);
+            }
+            BinaryOperator::Equal => {
+                let (members, literal) = match (
+                    syntax.expressions.expression(binary.left),
+                    syntax.expressions.expression(binary.right),
+                ) {
+                    (ExpressionNode::Name { members, .. }, ExpressionNode::Integer(literal))
+                    | (ExpressionNode::Integer(literal), ExpressionNode::Name { members, .. }) => {
+                        (members, literal)
+                    }
+                    _ => return None,
+                };
+                let [formal] = syntax.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                if formal.as_str(syntax) != name {
+                    return None;
+                }
+                values.push(literal.value_u64()?);
+            }
+            _ => return None,
+        }
+    }
+    values.sort_unstable();
+    values.dedup();
+    Some(values)
 }
 
 /// Computes the dense `[base, base + count)` expression slot range spanned by a

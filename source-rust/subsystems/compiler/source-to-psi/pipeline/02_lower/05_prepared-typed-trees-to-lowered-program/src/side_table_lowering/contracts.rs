@@ -546,6 +546,130 @@ fn maybe_synthesize_byte_observation_primitive_contract(
 }
 
 /// Lowers `requires`, `ensures`, and `crashes` clauses on `machine_decl` and `state` into `signature`.
+fn indexed_signature(context: &SideTableContext<'_>, signature: &Signature) -> bool {
+    signature.parameters.iter().chain(signature.result.iter()).any(|value|matches!(value,ValueType::Record(record,..) if context.records.get(*record).is_some_and(|row|row.erased.iter().any(|field|field.value_index))))
+}
+
+fn bind_signature_indices(
+    context: &SideTableContext<'_>,
+    parameters: impl Iterator<Item = syntax_trees::types::TypeReferenceHandle>,
+    result: syntax_trees::types::TypeReferenceHandle,
+    requires_scope: &ClauseScope<'_>,
+    ensures_scope: &ClauseScope<'_>,
+    requires: &mut Vec<Proposition>,
+    ensures: &mut Vec<Proposition>,
+) -> Checked<()> {
+    for (slot, reference) in parameters.enumerate() {
+        if let Some(ValueType::Record(record, ..)) = requires_scope.formal_types.get(slot)
+            && let Some(place) = requires_scope.formal_places.get(slot).copied().flatten()
+        {
+            bind_value_indices(context, requires_scope, place, *record, reference, requires)?;
+        }
+    }
+    if let Some((place, record)) = ensures_scope.result_place {
+        bind_value_indices(context, ensures_scope, place, record, result, ensures)?;
+    }
+    Ok(())
+}
+
+fn bind_value_indices(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    place: PlaceId,
+    record: StructuralTypeId,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    clauses: &mut Vec<Proposition>,
+) -> Checked<()> {
+    use syntax_trees::types::TypeReferenceNode;
+    let invalid = || {
+        refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Contract("unresolved value index in signature"),
+        )
+    };
+    let syntax = context.syntax;
+    let definition = context.records.get(record).ok_or_else(invalid)?;
+    for field in definition.erased.iter().filter(|field| field.value_index) {
+        if !reference.is_valid() {
+            return Err(invalid());
+        }
+        let TypeReferenceNode::Generic { arguments, .. } =
+            syntax.type_references.type_reference(reference)
+        else {
+            return Err(invalid());
+        };
+        let owner = context
+            .type_reference_type(reference)
+            .and_then(|ty| context.typed.type_pool.row(ty))
+            .and_then(|row| context.item_for_symbol(row.data_first))
+            .ok_or_else(invalid)?;
+        let Item::Data(data) = syntax.items.item(owner) else {
+            return Err(invalid());
+        };
+        let name = field
+            .identity
+            .strip_prefix("value_index::")
+            .ok_or_else(invalid)?;
+        let position = syntax
+            .items
+            .type_parameters(data.type_parameters)
+            .iter()
+            .position(|parameter| parameter.name.as_str(syntax) == name)
+            .ok_or_else(invalid)?;
+        let argument = *syntax
+            .type_references
+            .type_reference_handles(*arguments)
+            .get(position)
+            .ok_or_else(invalid)?;
+        let ValueType::Scalar(scalar, ..) = field.value_type else {
+            return Err(invalid());
+        };
+        let expected = match syntax.type_references.type_reference(argument) {
+            TypeReferenceNode::Named(name) => {
+                let slot = scope
+                    .formal_names
+                    .iter()
+                    .position(|formal| formal == name.as_str(syntax))
+                    .ok_or_else(invalid)?;
+                if scope.formal_types.get(slot) != Some(&field.value_type) {
+                    return Err(invalid());
+                }
+                ScalarTerm::value(
+                    scope
+                        .formal_values
+                        .get(slot)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(invalid)?,
+                    scalar,
+                )
+            }
+            TypeReferenceNode::ConstExpression(handle) => {
+                lower_scalar_term(context, scope, *handle, Some(scalar))?.0
+            }
+            _ => return Err(invalid()),
+        };
+        let path = vec![CanonicalStructuralPathSegment::Field(field.id)];
+        let actual = match scalar {
+            ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: place,
+                path,
+                scalar_type,
+            },
+            ScalarType::Boolean => ScalarTerm::BooleanField {
+                version: ContentPlaceVersion::Current,
+                root: place,
+                path,
+            },
+            _ => return Err(invalid()),
+        };
+        clauses.push(crate::canonical::equal(actual, expected, scope.machine_id)?);
+    }
+    Ok(())
+}
+
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -555,7 +679,7 @@ pub(crate) fn lower_machine_contracts(
     signature: &mut Signature,
 ) -> Checked<()> {
     let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
-    let has_type_params = !machine_decl.type_parameters.is_empty()
+    let has_type_params = super::declarations::needs_static_arguments(context, machine_decl)
         || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
     if has_type_params && spec_type_args.is_empty() {
         return Ok(());
@@ -589,7 +713,11 @@ pub(crate) fn lower_machine_contracts(
                 && type_reference_has_non_policy_domain(context, state_node.return_type))
     });
     let has_satisfies = !machine_decl.satisfies.is_empty() || enclosing_conf_type_params.is_some();
-    if contracts.is_empty() && !has_param_or_return_domains && !has_satisfies {
+    if contracts.is_empty()
+        && !has_param_or_return_domains
+        && !has_satisfies
+        && !indexed_signature(context, signature)
+    {
         maybe_synthesize_byte_observation_primitive_contract(
             context,
             machine_id,
@@ -746,6 +874,24 @@ pub(crate) fn lower_machine_contracts(
 
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
+    if indexed_signature(context, signature)
+        && let Some(header) = state
+    {
+        bind_signature_indices(
+            context,
+            context
+                .syntax
+                .items
+                .state_parameters(header.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle).type_reference),
+            header.return_type,
+            &requires_scope,
+            &ensures_scope,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+        )?;
+    }
     let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
 
     if let Some(state_node) = state {
@@ -899,7 +1045,7 @@ pub(crate) fn lower_state_signature_contracts(
         .items
         .capability_contracts(state_sig.contracts)
         .to_vec();
-    if contracts.is_empty() {
+    if contracts.is_empty() && !indexed_signature(context, signature) {
         return Ok(());
     }
     let requires_scope = ClauseScope::from_state_signature(
@@ -920,6 +1066,22 @@ pub(crate) fn lower_state_signature_contracts(
     );
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
+    if indexed_signature(context, signature) {
+        bind_signature_indices(
+            context,
+            context
+                .syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle).type_reference),
+            state_sig.return_type,
+            &requires_scope,
+            &ensures_scope,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+        )?;
+    }
     let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -1776,7 +1938,7 @@ fn inherit_satisfies_trait_contracts(
         }
         let mut sat_req_scope = requires_scope.clone();
         let mut sat_ens_scope = ensures_scope.clone();
-        let sig_param_names: Vec<String> = context
+        let mut sig_param_names: Vec<String> = context
             .syntax
             .items
             .state_parameters(state_sig.parameters)
@@ -1791,6 +1953,22 @@ fn inherit_satisfies_trait_contracts(
                     .to_owned()
             })
             .collect();
+        sig_param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(state_sig.type_parameters)
+                .iter()
+                .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
+                .map(|parameter| parameter.name.as_str(context.syntax).to_owned()),
+        );
+        let bindings = const_bindings_from_type_params(
+            context,
+            state_sig.type_parameters,
+            sat_req_scope.spec_type_args,
+        );
+        sat_req_scope.const_bindings.extend_from_slice(&bindings);
+        sat_ens_scope.const_bindings.extend(bindings);
         if sig_param_names.len() == sat_req_scope.formal_names.len() {
             sat_req_scope.formal_names = sig_param_names.clone();
             sat_ens_scope.formal_names = sig_param_names;
@@ -2135,7 +2313,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             sat_ens_scope.composite_const_bindings.extend(mach_comp);
                         }
                     }
-                    let sig_param_names: Vec<String> = context
+                    let mut sig_param_names: Vec<String> = context
                         .syntax
                         .items
                         .state_parameters(state_sig.parameters)
@@ -2150,6 +2328,17 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 .to_owned()
                         })
                         .collect();
+                    sig_param_names.extend(
+                        context
+                            .syntax
+                            .items
+                            .type_parameters(state_sig.type_parameters)
+                            .iter()
+                            .filter(|parameter| {
+                                matches!(parameter.kind, TypeParameterKind::Value { .. })
+                            })
+                            .map(|parameter| parameter.name.as_str(context.syntax).to_owned()),
+                    );
                     if sig_param_names.len() == signature.parameters.len() {
                         sat_req_scope.formal_names = sig_param_names.clone();
                         sat_ens_scope.formal_names = sig_param_names;
@@ -4371,7 +4560,7 @@ fn type_param_bindings_from_type_params(
     bindings
 }
 
-fn call_leaf_name<'a>(
+pub(super) fn call_leaf_name<'a>(
     context: &'a SideTableContext<'a>,
     call: &'a syntax_trees::expression::TableCallExpression,
 ) -> &'a str {
@@ -4434,7 +4623,11 @@ fn is_integer_math_expr(
             matches!(leaf, "embed" | "quotient" | "remainder")
         }
         ExpressionNode::Binary(bin) => {
-            is_integer_math_expr(context, scope, bin.left)
+            (bin.operator == BinaryOperator::Modulo
+                && bin.policy == numerics::arithmetic::ArithmeticDomain::Exact
+                && infer_operand_arithmetic_policy(context, scope, bin.left).is_none()
+                && infer_operand_arithmetic_policy(context, scope, bin.right).is_none())
+                || is_integer_math_expr(context, scope, bin.left)
                 || is_integer_math_expr(context, scope, bin.right)
         }
         ExpressionNode::Unary(unary) => is_integer_math_expr(context, scope, unary.operand),
@@ -4580,6 +4773,24 @@ fn lower_integer_math_term(
             Ok(IntegerMathTerm::IntegerLiteral(math_lit))
         }
         ExpressionNode::Binary(bin) => {
+            if bin.operator == BinaryOperator::Modulo
+                && !is_integer_math_expr(context, scope, bin.left)
+                && !is_integer_math_expr(context, scope, bin.right)
+            {
+                let (left, ty) = lower_scalar_term(context, scope, bin.left, None)?;
+                let (right, _) = lower_scalar_term(context, scope, bin.right, Some(ty))?;
+                let invalid = || {
+                    refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("non-integer remainder operand"),
+                    )
+                };
+                return Ok(IntegerMathTerm::Remainder(
+                    Box::new(IntegerMathTerm::embed(left).ok_or_else(invalid)?),
+                    Box::new(IntegerMathTerm::embed(right).ok_or_else(invalid)?),
+                ));
+            }
             let left = lower_integer_math_term(context, scope, bin.left)?;
             let right = lower_integer_math_term(context, scope, bin.right)?;
             match bin.operator {
@@ -5874,7 +6085,7 @@ fn try_lower_inline_call_struct_member(
     lower_scalar_term(context, &inlined_scope, field_expr, expected_scalar).map(Some)
 }
 
-fn find_inline_machine_by_name<'a>(
+pub(super) fn find_inline_machine_by_name<'a>(
     context: &'a SideTableContext<'a>,
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,

@@ -4190,6 +4190,77 @@ machine main() -> u64 { 0 }
 }
 
 #[test]
+fn use_import_tail_structural_law_refusals() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let mut failures = Vec::new();
+    for (program, premise, tautology) in [
+        (
+            "math_proofs",
+            "Bag(items) == Bag(before)",
+            "Bag(items) == Bag(items)",
+        ),
+        ("structural_proofs", "Succ { prev: b }", "Succ { prev: a }"),
+    ] {
+        let path = format!("samples/programs/verification/{program}/main.omg");
+        let source = std::fs::read_to_string(root.join(path)).unwrap();
+        let invalid = source.replacen(premise, tautology, 1);
+        assert_ne!(invalid, source);
+        let directory =
+            std::env::temp_dir().join(format!("omega_{program}_{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let entry = directory.join("main.omg");
+        std::fs::write(&entry, invalid).unwrap();
+        let result = publish_sample_entry_with_imports(&directory, "main.omg", &library);
+        std::fs::remove_file(entry).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+        match result {
+            Err(errors)
+                if errors
+                    .iter()
+                    .any(|error| error.message.contains("cannot prove")) => {}
+            result => failures.push(format!("{program}: {:?}", result.err())),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn use_import_tail_structural_laws() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let mut failures = Vec::new();
+    for program in ["math_proofs", "structural_proofs"] {
+        let path = format!("samples/programs/verification/{program}/main.omg");
+        if let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) {
+            failures.push(format!("{path} {errors:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn use_import_tail_finite_families() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let mut failures = Vec::new();
+    for family in [
+        "finite_family_exclusive_result",
+        "finite_family_input_index",
+        "finite_family_static_inline_result",
+    ] {
+        for placement in ["local", "invalid_local"] {
+            let path = format!("samples/spec/language/{family}/{placement}/main.omg");
+            let result = publish_sample_entry_with_imports(&root, &path, &library);
+            if result.is_ok() != (placement == "local") {
+                failures.push(format!("{path} unexpected verdict {:?}", result.err()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn use_import_tail_applied_callable_and_float_meaning_twins() {
     let root = repo_root();
     let library = root.join("source/library");

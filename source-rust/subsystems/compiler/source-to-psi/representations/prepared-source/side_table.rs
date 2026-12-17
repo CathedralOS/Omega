@@ -523,6 +523,8 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
 /// `HashMap`/`BTreeMap` and pure `u32` slot indexing.
 #[derive(Debug, Clone, Default)]
 pub struct PreparedSideTable {
+    /// Callable TypeId, closed unsigned argument and its encoded specialization argument.
+    pub finite_callable_rows: Vec<(u32, u64, u32)>,
     /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
     pub const_values: Vec<PreparedConstValue>,
     /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].

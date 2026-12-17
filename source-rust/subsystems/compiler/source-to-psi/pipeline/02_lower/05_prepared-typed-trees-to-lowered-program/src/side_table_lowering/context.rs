@@ -105,6 +105,7 @@ pub(crate) struct LoweredMachinePlan {
 /// arguments inside nested `GenericInstance` arguments (e.g. `Choice<'storage, N>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CanonicalGenericArg {
+    ValueIndex,
     Raw(u32),
     ConstU64(u64),
     GenericInstance {
@@ -116,6 +117,8 @@ enum CanonicalGenericArg {
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
+    pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
+    pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     pub(super) address_type: IntegerType,
     pub(super) indexed: crate::read::IndexedDeclarations,
     pub syntax: &'a SyntaxTrees,
@@ -245,6 +248,8 @@ impl<'a> SideTableContext<'a> {
         let initial_symbol_capacity = typed.symbol_types.len().max(64);
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
+            finite_contracts: Vec::new(),
+            structural_laws: Vec::new(),
             address_type: IntegerType::supported_address_representation(),
             indexed: Default::default(),
             syntax,
@@ -3266,6 +3271,170 @@ impl<'a> SideTableContext<'a> {
     /// Lowers a canonical `TypeId` from `TypedSideTable::type_pool` to a Stage 05 `Option<ValueType>`
     /// (`None` for `Unit`/`Never`, `Some(ValueType)` for scalars, records, sums, arrays, slices,
     /// strings, tuples, and instantiated generic data types).
+    fn lower_callable_row(
+        &mut self,
+        machine_id: MachineId,
+        type_id: TypeId,
+        spec_type_args: &[u32],
+    ) -> Checked<CallableContractId> {
+        let row = self.typed.type_pool.row(type_id).expect("machine type");
+        let raw_params: Vec<u32> = self
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .to_vec();
+        let mut parameters = Vec::with_capacity(raw_params.len());
+        let mut borrowed = Vec::new();
+        for raw_param_id in raw_params {
+            if let Some(param_type_id) = TypeId::new(raw_param_id)
+                && let Some(value_type) =
+                    self.lower_type(machine_id, param_type_id, spec_type_args)?
+            {
+                let position = parameters.len();
+                if let Some(access) = self.reference_access(param_type_id) {
+                    let home = match value_type {
+                        ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        ValueType::Record(..) | ValueType::Rigid(_) => None,
+                    };
+                    borrowed.push(Borrowed {
+                        position,
+                        proof_fields: Vec::new(),
+                        access,
+                        referent: BorrowedReferent::Value,
+                        regions: Regions::NONE,
+                        home,
+                    });
+                }
+                parameters.push(value_type);
+            }
+        }
+        let result = if let Some(ret_type_id) = TypeId::new(row.data_third) {
+            self.lower_type(machine_id, ret_type_id, spec_type_args)?
+        } else {
+            None
+        };
+        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+            let tparam_span = self
+                .syntax
+                .items
+                .state_signature(sig_handle)
+                .type_parameters;
+            let value_type_refs: Vec<TypeReferenceHandle> = self
+                .syntax
+                .items
+                .type_parameters(tparam_span)
+                .iter()
+                .filter_map(|tparam| match tparam.kind {
+                    syntax_trees::item::TypeParameterKind::Value { type_reference } => {
+                        Some(type_reference)
+                    }
+                    _ => None,
+                })
+                .collect();
+            for value_type_ref in value_type_refs {
+                let Some(val_ty_id) = self.type_reference_type(value_type_ref) else {
+                    return Err(refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type(
+                            "callable value type parameter missing TypeId in TypedSideTable",
+                        ),
+                    ));
+                };
+                if let Some(lowered_val_ty) =
+                    self.lower_type(machine_id, val_ty_id, spec_type_args)?
+                {
+                    parameters.push(lowered_val_ty);
+                }
+            }
+        }
+        let mut contract_sig = Signature {
+            operational: OperationalCeilings {
+                suspension: Some(false),
+                blocking: Some(false),
+                must_suspend: false,
+                must_block: false,
+                must_crash: false,
+            },
+            parameters,
+            erased: Vec::new(),
+            borrowed,
+            result,
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
+            content_ensures: Vec::new(),
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            crashes: CrashCeiling::Authored(Vec::new()),
+            reaches: Ceiling::Authored(Vec::new()),
+            invokes: Ceiling::Authored(Vec::new()),
+            termination: Termination::Promised,
+            ranking: None,
+        };
+        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+            let reaches_span = self
+                .syntax
+                .items
+                .state_signature(sig_handle)
+                .service_reaches;
+            if !reaches_span.is_empty() {
+                contract_sig.reaches = Ceiling::Authored(self.lower_service_reaches(reaches_span));
+            }
+            super::contracts::lower_state_signature_contracts(
+                self,
+                machine_id,
+                spec_type_args,
+                sig_handle,
+                &mut contract_sig,
+            )?;
+        }
+        let mut lifetime_inputs = Vec::new();
+        if let Some(handle) = self.callable_signature_for_type(type_id) {
+            let signature = self.syntax.items.state_signature(handle);
+            let lifetime = |reference: TypeReferenceHandle| {
+                if reference.is_valid()
+                    && let syntax_trees::types::TypeReferenceNode::Generic {
+                        lifetime_arguments,
+                        ..
+                    } = self.syntax.type_references.type_reference(reference)
+                    && let [name] = lifetime_arguments.as_slice()
+                {
+                    Some(name.as_str(self.syntax))
+                } else {
+                    None
+                }
+            };
+            if let Some(result_lifetime) = lifetime(signature.return_type) {
+                let mut lane = 0;
+                for (position, &parameter) in self
+                    .syntax
+                    .items
+                    .state_parameters(signature.parameters)
+                    .iter()
+                    .enumerate()
+                {
+                    if contract_sig.is_place(position) {
+                        let ty = self.syntax.items.state_parameter(parameter).type_reference;
+                        if lifetime(ty) == Some(result_lifetime)
+                            && contract_sig.borrowed(position).is_none()
+                        {
+                            lifetime_inputs.push(lane);
+                        }
+                        lane += 1;
+                    }
+                }
+            }
+        }
+        let contract_id =
+            self.intern_callable_contract(format!("callable#{}", type_id.raw()), contract_sig);
+        if !lifetime_inputs.is_empty() {
+            self.callables
+                .stored_result_sources
+                .push((contract_id, lifetime_inputs));
+        }
+        Ok(contract_id)
+    }
     pub(crate) fn lower_type(
         &mut self,
         machine_id: MachineId,
@@ -3821,120 +3990,52 @@ impl<'a> SideTableContext<'a> {
                 if let Some(contract_id) = self.callable_contract_for_type(type_id) {
                     return Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))));
                 }
-                let raw_params: Vec<u32> = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(row.data_first, row.data_second)
-                    .to_vec();
-                let mut parameters = Vec::with_capacity(raw_params.len());
-                let mut borrowed = Vec::new();
-                for raw_param_id in raw_params {
-                    if let Some(param_type_id) = TypeId::new(raw_param_id)
-                        && let Some(value_type) =
-                            self.lower_type(machine_id, param_type_id, spec_type_args)?
-                    {
-                        let position = parameters.len();
-                        if let Some(access) = self.reference_access(param_type_id) {
-                            let home = match value_type {
-                                ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
-                                ValueType::Record(..) | ValueType::Rigid(_) => None,
-                            };
-                            borrowed.push(Borrowed {
-                                position,
-                                proof_fields: Vec::new(),
-                                access,
-                                referent: BorrowedReferent::Value,
-                                regions: Regions::NONE,
-                                home,
-                            });
-                        }
-                        parameters.push(value_type);
-                    }
+                if let Some(existing) = self.record_for_type(type_id) {
+                    return Ok(Some(ValueType::record(existing)));
                 }
-                let result = if let Some(ret_type_id) = TypeId::new(row.data_third) {
-                    self.lower_type(machine_id, ret_type_id, spec_type_args)?
-                } else {
-                    None
-                };
-                if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
-                    let tparam_span = self
-                        .syntax
-                        .items
-                        .state_signature(sig_handle)
-                        .type_parameters;
-                    let value_type_refs: Vec<TypeReferenceHandle> = self
-                        .syntax
-                        .items
-                        .type_parameters(tparam_span)
-                        .iter()
-                        .filter_map(|tparam| match tparam.kind {
-                            syntax_trees::item::TypeParameterKind::Value { type_reference } => {
-                                Some(type_reference)
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    for value_type_ref in value_type_refs {
-                        let Some(val_ty_id) = self.type_reference_type(value_type_ref) else {
-                            return Err(refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type(
-                                    "callable value type parameter missing TypeId in TypedSideTable",
-                                ),
-                            ));
-                        };
-                        if let Some(lowered_val_ty) =
-                            self.lower_type(machine_id, val_ty_id, spec_type_args)?
-                        {
-                            parameters.push(lowered_val_ty);
-                        }
+                let rows: Vec<_> = self
+                    .prepared
+                    .finite_callable_rows
+                    .iter()
+                    .filter_map(|&(raw, value, argument)| {
+                        (raw == type_id.raw()).then_some((value, argument))
+                    })
+                    .collect();
+                if !rows.is_empty() {
+                    let mut fields = Vec::with_capacity(rows.len());
+                    let mut field_names = Vec::with_capacity(rows.len());
+                    let mut contracts = Vec::with_capacity(rows.len());
+                    for (value, argument) in rows {
+                        let contract = self.lower_callable_row(machine_id, type_id, &[argument])?;
+                        contracts.push((value, contract));
+                        field_names.push(value.to_string());
+                        fields.push(RecordField {
+                            id: self.allocate_field_id(),
+                            identity: format!("row_{value}"),
+                            value_type: ValueType::plain(ScalarType::Callable(contract)),
+                            byte_predicates: ByteSequencePredicateSet::EMPTY,
+                        });
                     }
+                    let record_id = self.records.push(RecordType {
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        cleanup: None,
+                        identity: format!("family#{}", type_id.raw()),
+                        shape: StorageShape::Record(fields),
+                        requires: Vec::new(),
+                        authored_layout: None,
+                        has_erased_lifetimes: false,
+                        erased: Vec::new(),
+                    });
+                    self.record_metadata.push(LoweredRecordMetadata {
+                        field_names,
+                        case_names: Vec::new(),
+                        case_field_names: Vec::new(),
+                    });
+                    self.finite_contracts.push((record_id, contracts));
+                    self.bind_type_record(type_id, record_id);
+                    return Ok(Some(ValueType::record(record_id)));
                 }
-                let mut contract_sig = Signature {
-                    operational: OperationalCeilings {
-                        suspension: Some(false),
-                        blocking: Some(false),
-                        must_suspend: false,
-                        must_block: false,
-                        must_crash: false,
-                    },
-                    parameters,
-                    erased: Vec::new(),
-                    borrowed,
-                    result,
-                    membership_requires: Vec::new(),
-                    membership_ensures: Vec::new(),
-                    termination_premises: Vec::new(),
-                    content_ensures: Vec::new(),
-                    requires: Vec::new(),
-                    ensures: Vec::new(),
-                    crashes: CrashCeiling::Authored(Vec::new()),
-                    reaches: Ceiling::Authored(Vec::new()),
-                    invokes: Ceiling::Authored(Vec::new()),
-                    termination: Termination::Promised,
-                    ranking: None,
-                };
-                if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
-                    let reaches_span = self
-                        .syntax
-                        .items
-                        .state_signature(sig_handle)
-                        .service_reaches;
-                    if !reaches_span.is_empty() {
-                        contract_sig.reaches =
-                            Ceiling::Authored(self.lower_service_reaches(reaches_span));
-                    }
-                    super::contracts::lower_state_signature_contracts(
-                        self,
-                        machine_id,
-                        spec_type_args,
-                        sig_handle,
-                        &mut contract_sig,
-                    )?;
-                }
-                let contract_id = self
-                    .intern_callable_contract(format!("callable#{}", type_id.raw()), contract_sig);
+                let contract_id = self.lower_callable_row(machine_id, type_id, spec_type_args)?;
                 self.bind_type_callable_contract(type_id, contract_id);
                 Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))))
             }
@@ -4316,7 +4417,21 @@ impl<'a> SideTableContext<'a> {
         spec_type_args: &[u32],
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        let (canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        let (mut canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        // Value indices travel as erased witnesses. The names of the caller and
+        // callee slots that carry them do not distinguish the storage layout.
+        for (argument, parameter) in canonical_args.iter_mut().zip(
+            self.syntax
+                .items
+                .type_parameters(definition.type_parameters),
+        ) {
+            if matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            ) {
+                *argument = CanonicalGenericArg::ValueIndex;
+            }
+        }
         if !canonical_args.is_empty()
             && let Some(&(_, _, id)) = self
                 .data_instances
