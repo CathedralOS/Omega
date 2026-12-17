@@ -424,3 +424,317 @@ public machine reviewed_service_lookup(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 4. Source-free service declaration join (`#19982`, `services.rs::identities_from_declarations`)
+// ---------------------------------------------------------------------------
+
+public const SERVICE_JOIN_OK: u8 = 0u8;
+public const SERVICE_JOIN_ERR_MISSING_DECL_TEXT: u8 = 1u8;
+public const SERVICE_JOIN_ERR_DUPLICATE_SURFACE: u8 = 2u8;
+public const SERVICE_JOIN_ERR_MISSING_SCHEMA: u8 = 3u8;
+public const SERVICE_JOIN_ERR_MISSING_APP_TEXT: u8 = 4u8;
+public const SERVICE_JOIN_ERR_RECEIVER_MISMATCH: u8 = 5u8;
+public const SERVICE_JOIN_ERR_DUPLICATE_DECL: u8 = 6u8;
+public const SERVICE_JOIN_ERR_UNSORTED_DECLS: u8 = 7u8;
+public const SERVICE_JOIN_ERR_CAPACITY: u8 = 8u8;
+
+public data ReviewedServiceDeclarationSummary [copy] {
+    exact_identity_key: u64;
+    owner_symbol: u32;
+    is_applied: bool;
+}
+
+public data ServiceSchemaSurfaceRow [copy] {
+    application_id: u64;
+    has_declaration_text: bool;
+    declaration_key_id: u64;
+    root_application_matches: bool;
+}
+
+public data ExportedServiceRow [copy] {
+    service_id: u32;
+    identity_application_id: u64;
+    has_application_text: bool;
+}
+
+public data ServiceIdentitiesJoinResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+data ServiceDeclMatch [copy] {
+    // 0 = Missing, 1 = Unique, 2 = Duplicate
+    kind: u8;
+    decl_index: u64;
+}
+
+machine service_decls_are_sorted(
+    decls: @[ReviewedServiceDeclarationSummary],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match decls.length > 1u64 && idx < decls.length - 1u64 {
+        false -> true,
+        true ->
+            match decls[idx].exact_identity_key <= decls[idx + 1u64].exact_identity_key {
+                false -> false,
+                true -> service_decls_are_sorted(decls, idx + 1u64)
+            }
+    }
+}
+
+machine service_decl_lower_bound(
+    decls: @[ReviewedServiceDeclarationSummary],
+    target: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= decls.length && span <= decls.length - lo
+    ensures result <= decls.length
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                false -> lo,
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= decls.length - lo {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            match decls[mid].exact_identity_key < target {
+                                true -> service_decl_lower_bound(decls, target, mid + 1u64, rem - 1u64),
+                                false -> service_decl_lower_bound(decls, target, lo, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_service_decl_by_key(
+    decls: @[ReviewedServiceDeclarationSummary],
+    key: u64
+) -> ServiceDeclMatch {
+    let pos: u64 = service_decl_lower_bound(decls, key, 0u64, decls.length);
+    match pos < decls.length && decls[pos].exact_identity_key == key {
+        false -> ServiceDeclMatch { kind: 0u8, decl_index: 0u64 },
+        true -> {
+            let has_dup: bool = match pos + 1u64 < decls.length {
+                true -> decls[pos + 1u64].exact_identity_key == key,
+                false -> false
+            };
+            match has_dup {
+                true -> ServiceDeclMatch { kind: 2u8, decl_index: pos },
+                false -> ServiceDeclMatch { kind: 1u8, decl_index: pos }
+            }
+        }
+    }
+}
+
+machine prior_matched_schema_has_app(
+    decls: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    limit: u64,
+    app_id: u64,
+    idx: u64
+) -> bool
+    requires limit <= schemas.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> false,
+        true -> {
+            let prior: ServiceSchemaSurfaceRow = schemas[idx];
+            let prior_match: ServiceDeclMatch = lookup_service_decl_by_key(decls, prior.declaration_key_id);
+            match prior_match.kind != 0u8 && prior.application_id == app_id {
+                true -> true,
+                false -> prior_matched_schema_has_app(decls, schemas, limit, app_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_schemas_loop(
+    decls: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    idx: u64
+) -> u8
+    requires idx <= schemas.length
+    terminates by schemas.length - idx
+{
+    transition idx < schemas.length {
+        false -> SERVICE_JOIN_OK,
+        true -> {
+            let schema: ServiceSchemaSurfaceRow = schemas[idx];
+            transition !schema.has_declaration_text {
+                true -> SERVICE_JOIN_ERR_MISSING_DECL_TEXT,
+                false -> {
+                    let matched: ServiceDeclMatch = lookup_service_decl_by_key(decls, schema.declaration_key_id);
+                    transition matched.kind != 0u8 && prior_matched_schema_has_app(decls, schemas, idx, schema.application_id, 0u64) {
+                        true -> SERVICE_JOIN_ERR_DUPLICATE_SURFACE,
+                        false -> validate_schemas_loop(decls, schemas, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data MatchedSurfaceLookup [copy] {
+    found: bool;
+    root_application_matches: bool;
+    decl_kind: u8;
+    decl_index: u64;
+}
+
+machine find_matched_surface_loop(
+    decls: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    app_id: u64,
+    idx: u64
+) -> MatchedSurfaceLookup
+    requires idx <= schemas.length
+    terminates by schemas.length - idx
+{
+    transition idx < schemas.length {
+        false -> MatchedSurfaceLookup {
+                found: false,
+                root_application_matches: false,
+                decl_kind: 0u8,
+                decl_index: 0u64
+            },
+        true -> {
+            let schema: ServiceSchemaSurfaceRow = schemas[idx];
+            let matched: ServiceDeclMatch = lookup_service_decl_by_key(decls, schema.declaration_key_id);
+            match matched.kind != 0u8 && schema.application_id == app_id {
+                true ->
+                    MatchedSurfaceLookup {
+                        found: true,
+                        root_application_matches: schema.root_application_matches,
+                        decl_kind: matched.kind,
+                        decl_index: matched.decl_index
+                    },
+                false -> find_matched_surface_loop(decls, schemas, app_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_services_loop(
+    decls: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    services: @[ExportedServiceRow],
+    idx: u64
+) -> u8
+    requires idx <= services.length
+    terminates by services.length - idx
+{
+    transition idx < services.length {
+        false -> SERVICE_JOIN_OK,
+        true -> {
+            let svc: ExportedServiceRow = services[idx];
+            let surface: MatchedSurfaceLookup = find_matched_surface_loop(decls, schemas, svc.identity_application_id, 0u64);
+            transition !surface.found {
+                true -> SERVICE_JOIN_ERR_MISSING_SCHEMA,
+                false -> {
+                    transition !svc.has_application_text {
+                        true -> SERVICE_JOIN_ERR_MISSING_APP_TEXT,
+                        false -> {
+                            transition !surface.root_application_matches {
+                                true -> SERVICE_JOIN_ERR_RECEIVER_MISMATCH,
+                                false -> {
+                                    transition surface.decl_kind != 1u8 || surface.decl_index >= decls.length {
+                                        true -> SERVICE_JOIN_ERR_DUPLICATE_DECL,
+                                        false -> validate_services_loop(decls, schemas, services, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_joined_services_loop(
+    decls: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    services: @[ExportedServiceRow],
+    idx: u64,
+    out: @mutable [ReviewedServiceRow]
+)
+    requires services.length <= out.length
+    requires idx <= services.length
+    terminates by services.length - idx
+{
+    transition idx < services.length {
+        false -> {},
+        true -> {
+            let svc: ExportedServiceRow = services[idx];
+            let surface: MatchedSurfaceLookup = find_matched_surface_loop(decls, schemas, svc.identity_application_id, 0u64);
+            match surface.found && surface.decl_kind == 1u8 && surface.decl_index < decls.length {
+                true -> {
+                    let owner: ReviewedServiceDeclarationSummary = decls[surface.decl_index];
+                    out[idx] = ReviewedServiceRow {
+                        service_id: svc.service_id,
+                        owner_symbol: owner.owner_symbol,
+                        is_applied: owner.is_applied
+                    };
+                },
+                false -> {}
+            };
+            write_joined_services_loop(decls, schemas, services, idx + 1u64, out)
+        }
+    }
+}
+
+// Mirrors `services.rs::identities_from_declarations` (`#19982`):
+// joins each published service in `TerminalModule` to its exact source-free
+// declaration metadata without legacy `TypedTrees`, leaving `out` untouched on error.
+public machine join_service_identities_from_declarations(
+    declarations: @[ReviewedServiceDeclarationSummary],
+    schemas: @[ServiceSchemaSurfaceRow],
+    services: @[ExportedServiceRow],
+    out: @mutable [ReviewedServiceRow]
+) -> ServiceIdentitiesJoinResult {
+    transition services.length == 0u64 {
+        true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_OK, count: 0u64 },
+        false -> {
+            transition !service_decls_are_sorted(declarations, 0u64) {
+                true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_ERR_UNSORTED_DECLS, count: 0u64 },
+                false -> {
+                    transition services.length > out.length {
+                        true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_ERR_CAPACITY, count: 0u64 },
+                        false -> {
+                            let schema_status: u8 = validate_schemas_loop(declarations, schemas, 0u64);
+                            transition schema_status != SERVICE_JOIN_OK {
+                                true -> ServiceIdentitiesJoinResult { status: schema_status, count: 0u64 },
+                                false -> {
+                                    let svc_status: u8 = validate_services_loop(declarations, schemas, services, 0u64);
+                                    transition svc_status != SERVICE_JOIN_OK {
+                                        true -> ServiceIdentitiesJoinResult { status: svc_status, count: 0u64 },
+                                        false -> {
+                                            write_joined_services_loop(declarations, schemas, services, 0u64, out);
+                                            ServiceIdentitiesJoinResult { status: SERVICE_JOIN_OK, count: services.length }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

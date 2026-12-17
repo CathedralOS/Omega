@@ -2299,3 +2299,115 @@ public machine test_package_review_fail_closed_soundness(
     );
     require_true(exp_err.status == |dom|::DOMAIN_ERR_MISSING_REQUIRED_DECL && exp_err.atom_count == 0u64 && dom_atoms[0u64].symbol_id == 555u32);
 }
+
+public machine test_join_service_identities_from_declarations(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let _: u64 = bufs.carried.supplier_count;
+    let decls: [|dr|::ReviewedServiceDeclarationSummary; 4] = [
+        |dr|::ReviewedServiceDeclarationSummary {
+            exact_identity_key: 10u64,
+            owner_symbol: 101u32,
+            is_applied: false
+        },
+        |dr|::ReviewedServiceDeclarationSummary {
+            exact_identity_key: 20u64,
+            owner_symbol: 202u32,
+            is_applied: true
+        },
+        // Duplicate key 30 -> rejected only if an exported service selects it.
+        |dr|::ReviewedServiceDeclarationSummary {
+            exact_identity_key: 30u64,
+            owner_symbol: 301u32,
+            is_applied: false
+        },
+        |dr|::ReviewedServiceDeclarationSummary {
+            exact_identity_key: 30u64,
+            owner_symbol: 302u32,
+            is_applied: false
+        }
+    ];
+    let schemas: [|dr|::ServiceSchemaSurfaceRow; 3] = [
+        |dr|::ServiceSchemaSurfaceRow {
+            application_id: 1000u64,
+            has_declaration_text: true,
+            declaration_key_id: 10u64,
+            root_application_matches: true
+        },
+        |dr|::ServiceSchemaSurfaceRow {
+            application_id: 2000u64,
+            has_declaration_text: true,
+            declaration_key_id: 20u64,
+            root_application_matches: true
+        },
+        |dr|::ServiceSchemaSurfaceRow {
+            application_id: 3000u64,
+            has_declaration_text: true,
+            declaration_key_id: 30u64,
+            root_application_matches: true
+        }
+    ];
+    let services: [|dr|::ExportedServiceRow; 2] = [
+        |dr|::ExportedServiceRow {
+            service_id: 1u32,
+            identity_application_id: 1000u64,
+            has_application_text: true
+        },
+        |dr|::ExportedServiceRow {
+            service_id: 2u32,
+            identity_application_id: 2000u64,
+            has_application_text: true
+        }
+    ];
+    mutable out: [|dr|::ReviewedServiceRow; 4] = [
+        |dr|::ReviewedServiceRow { service_id: 99u32, owner_symbol: 999u32, is_applied: false },
+        |dr|::ReviewedServiceRow { service_id: 0u32, owner_symbol: 0u32, is_applied: false },
+        |dr|::ReviewedServiceRow { service_id: 0u32, owner_symbol: 0u32, is_applied: false },
+        |dr|::ReviewedServiceRow { service_id: 0u32, owner_symbol: 0u32, is_applied: false }
+    ];
+
+    // Positive 1: empty services succeeds immediately without checking schemas.
+    let empty_svcs: [|dr|::ExportedServiceRow; 0] = [];
+    let empty_res: |dr|::ServiceIdentitiesJoinResult = |dr|::join_service_identities_from_declarations(
+        @decls[..],
+        @schemas[..],
+        @empty_svcs[..],
+        @mutable out[..]
+    );
+    require_true(empty_res.status == |dr|::SERVICE_JOIN_OK && empty_res.count == 0u64);
+
+    // Positive 2: unique declarations join cleanly to exported services.
+    let ok_res: |dr|::ServiceIdentitiesJoinResult = |dr|::join_service_identities_from_declarations(@decls[..], @schemas[..], @services[..], @mutable out[..]);
+    require_true(ok_res.status == |dr|::SERVICE_JOIN_OK && ok_res.count == 2u64);
+    require_true(out[0u64].service_id == 1u32 && out[0u64].owner_symbol == 101u32 && !out[0u64].is_applied);
+    require_true(out[1u64].service_id == 2u32 && out[1u64].owner_symbol == 202u32 && out[1u64].is_applied);
+
+    // Negative twin 1: exported service selecting duplicate declaration key fails closed without mutating out.
+    let dup_svc: [|dr|::ExportedServiceRow; 1] = [|dr|::ExportedServiceRow { service_id: 3u32, identity_application_id: 3000u64, has_application_text: true }];
+    let dup_res: |dr|::ServiceIdentitiesJoinResult = |dr|::join_service_identities_from_declarations(@decls[..], @schemas[..], @dup_svc[..], @mutable out[..]);
+    require_true(dup_res.status == |dr|::SERVICE_JOIN_ERR_DUPLICATE_DECL && dup_res.count == 0u64 && out[0u64].owner_symbol == 101u32);
+
+    // Negative twin 2: duplicate application_id across matched schemas fails closed.
+    mutable dup_app_schemas: [|dr|::ServiceSchemaSurfaceRow; 3] = schemas;
+    dup_app_schemas[1u64].application_id = 1000u64;
+    require_true(|dr|::join_service_identities_from_declarations(@decls[..], @dup_app_schemas[..], @services[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_DUPLICATE_SURFACE);
+
+    // Negative twin 3: receiver mismatch fails closed.
+    mutable mismatch_schemas: [|dr|::ServiceSchemaSurfaceRow; 3] = schemas;
+    mismatch_schemas[0u64].root_application_matches = false;
+    require_true(|dr|::join_service_identities_from_declarations(@decls[..], @mismatch_schemas[..], @services[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_RECEIVER_MISMATCH);
+
+    // Negative twin 4: missing schema and missing application text fail closed.
+    let missing_svc: [|dr|::ExportedServiceRow; 1] = [|dr|::ExportedServiceRow { service_id: 4u32, identity_application_id: 9999u64, has_application_text: true }];
+    require_true(|dr|::join_service_identities_from_declarations(@decls[..], @schemas[..], @missing_svc[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_MISSING_SCHEMA);
+
+    let no_text_svc: [|dr|::ExportedServiceRow; 1] = [|dr|::ExportedServiceRow { service_id: 1u32, identity_application_id: 1000u64, has_application_text: false }];
+    require_true(|dr|::join_service_identities_from_declarations(@decls[..], @schemas[..], @no_text_svc[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_MISSING_APP_TEXT);
+
+    // Negative twin 5: unsorted declarations fail closed.
+    let unsorted_decls: [|dr|::ReviewedServiceDeclarationSummary; 2] = [decls[1u64], decls[0u64]];
+    require_true(|dr|::join_service_identities_from_declarations(@unsorted_decls[..], @schemas[..], @services[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_UNSORTED_DECLS);
+}
