@@ -1148,7 +1148,8 @@ public machine test_const_callback_uses_the_selected_requirement()
         let start: u64 = |src|::append_bytes(@mutable buf[..], 0, entry);
         let split: u64 = |src|::append_bytes(@mutable buf[..], start, caller);
         let end: u64 = |src|::append_bytes(@mutable buf[..], split, declaration);
-        check(end == entry.length + caller.length + declaration.length);
+        check(start == entry.length && start < split && split < end && end <= buf.length);
+        check(split - start == caller.length && end - split == declaration.length);
         let bytes: @[u8] = @buf[..end];
         mutable files: [|custody|::SourceFile; 3] = [
             file(0, 0, entry.length),
