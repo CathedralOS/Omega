@@ -1611,6 +1611,29 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         "the synchronization adapter may only depend on omega and the portable protocol model",
     ),
     (
+        "source/subsystems/compiler/psi/artifact/callable-encoding",
+        &[
+            "omega",
+            "wire",
+            "psi_callable_encoding_catalogs",
+            "psi_callable_encoding_evidence_signatures",
+            "psi_callable_encoding_reach_and_proof_declarations",
+        ],
+        "callable-encoding may only depend on omega, wire, and its own child subpackages",
+    ),
+    (
+        "source/subsystems/compiler/psi/identities/applications",
+        &[
+            "omega",
+            "wire",
+            "psi_application_identity_const_and_framing",
+            "psi_application_identity_display_and_package_apps",
+            "psi_application_identity_type_identity_grammar",
+            "psi_application_identity_type_identity_index",
+        ],
+        "application identities may only depend on omega, wire, and its own child subpackages",
+    ),
+    (
         "source/subsystems/compiler/psi",
         &[
             "omega",
@@ -1632,6 +1655,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
         &[
             "omega",
             "compiler_driver_advisories",
+            "compiler_driver_parsed_files",
             "omega_diagnostics",
             "syntax_trees_text",
             "wire",
