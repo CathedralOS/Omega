@@ -1,0 +1,34 @@
+// Canonical package entrypoint facade for traversal_and_denotation.
+// Wires dag_scope_traversal and denotation_canonical through one package boundary.
+
+use dag_scope_traversal.omg as traversal;
+use denotation_canonical.omg as denotation;
+
+public machine traversal_and_denotation_check_proof_dag(
+    nodes: @[|traversal|::ProofDagNode],
+    root: u64,
+    ambient_count: u64,
+    visited_scope: @mutable [u64],
+    visited_flag: @mutable [bool],
+    work_node: @mutable [u64],
+    work_kind: @mutable [u8],
+    scope_stack: @mutable [u64],
+    local_flags: @mutable [bool]
+) -> |traversal|::TraversalResult {
+    |traversal|::check_proof_dag(nodes, root, ambient_count, visited_scope, visited_flag, work_node, work_kind, scope_stack, local_flags)
+}
+
+public machine traversal_and_denotation_is_canonical_connective(
+    rows: @[|denotation|::PropRow],
+    is_conjunction: bool,
+    first_child: u64,
+    child_count: u64
+) -> bool {
+    |denotation|::is_canonical_connective(rows, is_conjunction, first_child, child_count)
+}
+
+public machine traversal_and_denotation_negate_ieee_cmp(
+    kind: |denotation|::IeeeCmpKind
+) -> |denotation|::IeeeCmpKind {
+    |denotation|::negate_ieee_cmp(kind)
+}

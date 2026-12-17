@@ -1,5 +1,6 @@
 use forbidden_root_chains.omg as frc;
 use inline_forbidden_roots.omg as ifr;
+use forbidden_root_chains_entrypoints.omg as entrypoints;
 
 public trait BoundedForbiddenRootChainsTests {
     machine run()
@@ -127,4 +128,19 @@ public machine test_inline_forbidden_roots_and_interval_verdict()
     let safe: |ifr|::InlineForbiddenRoots = |ifr|::collect_forbidden_roots(-1i64, 0i64, true, 3i64, true, -1i64, -126i64, -128i64);
     assert_true(safe.count == 0u8);
     assert_true(|ifr|::classify_forbidden_roots_interval(-1i64, 0i64, safe) == |ifr|::INTERVAL_SAFE);
+}
+
+public machine test_wired_all_forbidden_root_chains_entrypoints()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+{
+    let enc0: |frc|::Disjunct3Encoding = |entrypoints|::forbidden_root_chains_encode_disjunct_3(0u64);
+    assert_true(!enc0.has_inner_tag);
+
+    let enc1: |frc|::Disjunct3Encoding = |entrypoints|::forbidden_root_chains_encode_disjunct_3(1u64);
+    assert_true(enc1.has_inner_tag);
+
+    let roots: |ifr|::InlineForbiddenRoots = |entrypoints|::forbidden_root_chains_collect_inline_roots(-1i64, 0i64, true, 3i64, true, -1i64, -126i64, -128i64);
+    assert_true(roots.count == 0u8);
+    assert_true(|entrypoints|::forbidden_root_chains_classify_interval(-1i64, 0i64, roots) == |ifr|::INTERVAL_SAFE);
 }

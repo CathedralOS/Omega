@@ -1,5 +1,6 @@
 use dag_scope_traversal.omg as dst;
 use denotation_canonical.omg as dc;
+use traversal_and_denotation_entrypoints.omg as entrypoints;
 
 public trait TraversalAndDenotationTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -138,4 +138,36 @@ public machine test_canonical_connective_and_ieee_implication_denotation()
         _ -> false
     };
     require_true(back_lt);
+}
+
+public machine test_wired_all_traversal_and_denotation_entrypoints()
+    satisfies TraversalAndDenotationTests::run
+    crashes? Trap
+{
+    let nodes: [|dst|::ProofDagNode; 1] = [|dst|::ProofDagNode { rule: |dst|::ProofRuleKind::LeafPrimitive, assumption_index: 0u64, child_a: 0u64, child_b: 0u64 }];
+    mutable visited_scope: [u64; 2];
+    mutable visited_flag: [bool; 2];
+    mutable work_node: [u64; 4];
+    mutable work_kind: [u8; 4];
+    mutable scope_stack: [u64; 4];
+    mutable local_flags: [bool; 4];
+    let tr: |dst|::TraversalResult = |entrypoints|::traversal_and_denotation_check_proof_dag(
+        @nodes[..],
+        0u64,
+        0u64,
+        @mutable visited_scope[..],
+        @mutable visited_flag[..],
+        @mutable work_node[..],
+        @mutable work_kind[..],
+        @mutable scope_stack[..],
+        @mutable local_flags[..]
+    );
+    require_true(tr.ok && tr.nodes_checked == 1u64);
+
+    let negated: |dc|::IeeeCmpKind = |entrypoints|::traversal_and_denotation_negate_ieee_cmp(|dc|::IeeeCmpKind::Equal);
+    let is_ne: bool = match negated {
+        |dc|::IeeeCmpKind::NotEqual -> true,
+        _ -> false
+    };
+    require_true(is_ne);
 }

@@ -1,5 +1,6 @@
 use bitwise_prefix_image.omg as bpi;
 use quotient_remainder_bounds.omg as qrb;
+use affine_and_quotient_bounds_entrypoints.omg as entrypoints;
 
 public trait AffineAndQuotientBoundsTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -134,4 +134,15 @@ public machine test_quotient_and_remainder_implications()
             bound: 2i64
         }
     ));
+}
+
+public machine test_wired_all_affine_and_quotient_bounds_entrypoints()
+    satisfies AffineAndQuotientBoundsTests::run
+    crashes? Trap
+{
+    let img: |bpi|::BitwisePrefixImage = |entrypoints|::affine_and_quotient_bounds_bitwise_prefix_image(0u64, 15u64, 7u64, true);
+    require_true(img.valid && img.lower == 0u64 && img.upper == 7u64);
+
+    require_true(|entrypoints|::affine_and_quotient_bounds_unconditional_remainder_holds(5i64, 5i64, true, true));
+    require_true(!|entrypoints|::affine_and_quotient_bounds_unconditional_remainder_holds(5i64, 2i64, true, true));
 }

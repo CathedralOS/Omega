@@ -7,6 +7,7 @@
 
 use ieee_order_and_narrow_proofs.omg as ionp;
 use ieee_div_sqrt_and_bitlist_eval.omg as idse;
+use ieee_order_div_sqrt_and_narrow_entrypoints.omg as entrypoints;
 
 public data IeeeProofTestBufs {
     arena: |ionp|::IeeeProofArena;
@@ -240,4 +241,19 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification(
     let two_32: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f32_bits(1073741824u32); // 2.0f32
     let sqrt_2_32: |idse|::IeeeMeaningVal = |idse|::eval_ieee_sqrt(|idse|::FMT_BINARY32, |idse|::DIR_RNE, two_32);
     require_true(|idse|::ieee_val_to_f32_bits(sqrt_2_32) == 1068827891u32);
+}
+
+public machine test_wired_all_ieee_order_div_sqrt_and_narrow_entrypoints(
+    buffers: @mutable IeeeProofTestBufs
+)
+    satisfies IeeeOrderDivSqrtNarrowTests::run
+    crashes? Trap
+{
+    let w: |idse|::Uint128 = |entrypoints|::ieee_div_sqrt_narrow_u128_from_u64(42u64);
+    require_true(w.low_word == 42u64 && w.high_word == 0u64);
+    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_bitlist_roundtrip(305419896u64, 16u8));
+
+    |entrypoints|::ieee_div_sqrt_narrow_init_arena(@mutable buffers.arena);
+    |entrypoints|::ieee_div_sqrt_narrow_reset_theory(@mutable buffers.theory);
+    require_true(|entrypoints|::ieee_div_sqrt_narrow_ensure_base_handles(@mutable buffers.arena, @mutable buffers.theory));
 }

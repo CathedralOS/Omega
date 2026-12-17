@@ -1,0 +1,38 @@
+// Canonical package entrypoint facade for shift_and_forbidden_root.
+// Wires forbidden_root and shift_chain through one package boundary.
+
+use forbidden_root.omg;
+use shift_chain.omg;
+
+public machine shift_and_forbidden_root_solve_affine(
+    coeff: i64,
+    offset: i64,
+    target: i64
+) -> |forbidden_root|::RootSolveResult {
+    |forbidden_root|::solve_affine_root(coeff, offset, target)
+}
+
+public machine shift_and_forbidden_root_eval_affine(
+    coeff: i64,
+    offset: i64,
+    x: i64
+) -> |forbidden_root|::AffineForm {
+    |forbidden_root|::eval_affine(coeff, offset, x)
+}
+
+public machine shift_and_forbidden_root_is_fixed_native_bits(
+    bits: u16
+) -> bool {
+    |shift_chain|::is_fixed_native_bits(bits)
+}
+
+public machine shift_and_forbidden_root_check_shift_chain(
+    axioms: @[|shift_chain|::ShiftAxiom],
+    root_id: u64,
+    target_id: u64,
+    value_bits: u16,
+    steps: @[|shift_chain|::ShiftStepWitness],
+    seen: @mutable [u64]
+) -> |shift_chain|::ShiftChainResult {
+    |shift_chain|::check_shift_chain(axioms, root_id, target_id, value_bits, steps, seen)
+}
