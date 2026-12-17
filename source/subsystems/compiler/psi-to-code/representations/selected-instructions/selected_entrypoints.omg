@@ -1,0 +1,55 @@
+// Parent facade wiring all 5 `selected-instructions` crate submodules
+// (`analysis`, `effects`, `foreign-calls`, `operations`, `program`) into
+// `native_selected_instructions`.
+
+use {selected_instruction_compaction}/compaction.omg as si_comp;
+use {selected_instruction_effects}/encoded_effects.omg as si_eff;
+use {normalized_foreign_call_plan}/admit_foreign_call.omg as si_fc;
+use {selected_instruction_operations}/atomic.omg as si_ops;
+use {selected_instruction_program}/program_contracts.omg as si_prog;
+
+public data EffectEncodeSummary [copy] {
+    failed: bool;
+    len: u64;
+}
+
+public machine si_dense_idset_roundtrip(
+    insert_id: u32,
+    query_id: u32
+) -> bool {
+    mutable set: |si_comp|::DenseIdSet;
+    |si_comp|::idset_clear(@mutable set);
+    let inserted: bool = |si_comp|::idset_insert(@mutable set, insert_id);
+    inserted && |si_comp|::idset_contains(@set, query_id)
+}
+
+public machine si_encode_stack_effect_summary(
+    tag: u8,
+    stack_pointer: u16,
+    byte_count: u16
+) -> EffectEncodeSummary {
+    mutable out: |si_eff|::EncodedEffectBytes;
+    out.len = 0u64;
+    out.failed = false;
+    |si_eff|::encode_stack_effect(@mutable out, |si_eff|::EncodedStackEffect { tag: tag, stack_pointer: stack_pointer, byte_count: byte_count });
+    EffectEncodeSummary { failed: out.failed, len: out.len }
+}
+
+public machine si_foreign_digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    |si_fc|::digest32_eq(a, b)
+}
+
+public machine si_atomic_width_bytes(
+    width: u8
+) -> u8 {
+    |si_ops|::atomic_width_bytes(width)
+}
+
+public machine si_is_valid_scalar_storage_codec_word(
+    word: u64
+) -> bool {
+    |si_prog|::is_valid_scalar_storage_codec_word(word)
+}

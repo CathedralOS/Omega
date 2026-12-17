@@ -1,6 +1,8 @@
 // The completed selected-program handoff to register allocation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published/src/lib.rs` 1:1.
 
+use {backend_selected_analysis_facts}/analysis_records.omg as ar;
+
 public data SelectedBodyIssuer [copy] {
     token: u32;
 }
@@ -48,4 +50,16 @@ public machine selected_body_into_parts(
     body: SelectedBody
 ) -> SelectedBodyParts {
     SelectedBodyParts { body_facts_digest: body.body_facts_digest, facts: body.facts }
+}
+
+public machine selected_body_liveness_receipt_matches(
+    body: SelectedBody,
+    optimization_unit: u64,
+    work_schedule: u64
+) -> bool {
+    let receipt: |ar|::LivenessValidationReceipt = |ar|::LivenessValidationReceipt {
+        optimization_unit: optimization_unit,
+        work_schedule: work_schedule
+    };
+    |ar|::liveness_receipt_optimization_unit(receipt) == body.facts.selected_plan_digest && |ar|::liveness_receipt_work_schedule(receipt) == body.facts.work_budget
 }
