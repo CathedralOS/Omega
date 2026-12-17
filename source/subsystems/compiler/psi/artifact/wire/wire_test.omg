@@ -1,3 +1,5 @@
+use codecs/sections/calling/access_and_calling_catalog.omg as access;
+use codecs/sections/calling/callable_and_contract_catalog.omg as ccat;
 use verification/operation_evidence.omg as seals;
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg as de;
@@ -683,7 +685,7 @@ machine header_matches(
     terminates_locally: bool
 ) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
-    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, |prefix|::IdentitySlot { start: 4, end: 5 }) {
+    match |scalar_scope|::callable_header(record, @mutable pos, 1, 2, true, |prefix|::IdentitySlot { start: 4, end: 5 }) {
         |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates } ->
             pos.offset == record.length && entry_requires == requires_entry && local_terminates == terminates_locally,
         _ -> false
@@ -816,6 +818,7 @@ public machine test_declaration_graph_obligation_owners()
     require_true(read_scope(@data [..301], @mutable graph));
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph.rows[0].owns_obligations && graph.rows[0].entry_requires && graph.has_entry_requirements);
+    check_boundary_scope(@data [..301], @mutable graph);
     require_true(!read_scope(@data [0..272], @mutable graph));
     data [269] = 2;
     require_true(!read_scope(@data [..301], @mutable graph));
@@ -872,7 +875,8 @@ public machine test_declaration_graph_obligation_owners()
             |prefix|::IdentitySlot { start: 4, end: 4 },
             |prefix|::IdentitySlot { start: 8, end: 9 }
         ];
-        |scalar_scope|::decode_declaration_graph(input, @mutable pos, @names[..], @mutable parameters[..], output) && pos.offset == input.length
+        mutable none: [|access|::BoundaryMachineRow; 0];
+        |scalar_scope|::decode_declaration_graph(input, @mutable pos, @names[..], @mutable parameters[..], @none[..], output) && pos.offset == input.length
     }
 }
 
@@ -914,6 +918,106 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     require_true(!|scalar_scope|::scalar_shape(@counts));
     counts.service_count = 0;
     counts.assembly_linear_disposal_count = 1;
+    require_true(!|scalar_scope|::scalar_shape(@counts));
+}
+
+// Rust appends checked boundary declarations after the machine roster.
+// Its association table may list a boundary before the first machine.
+// Extend the single-machine fixture without changing its proof plan.
+machine check_boundary_scope(
+    source: @[u8],
+    graph: @mutable |scalar_scope|::ScalarGraph
+)
+    requires source.length == 301
+    crashes? Trap
+{
+    mutable data: [u8; 417];
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @source[..166]).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 166, @source[106..166]).ok);
+    data [102] = 2;
+    data [183] = 2;
+    require_true(|bytes|::write_bytes(@mutable data [..], 226, @source[166..213]).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 273, @source[170..213]).ok);
+    data [226] = 2;
+    data [273] = 2;
+    data [278] = 2;
+    data [284] = 0; // supplies_body
+    data [294] = 121; // y
+    data [303] = 0;
+    require_true(|bytes|::write_bytes(@mutable data [..], 316, @source[213..230]).ok);
+    data [316] = 2;
+    data [320] = 2;
+    data [324] = 2; // BoundaryId(1)
+    require_true(|bytes|::write_bytes(@mutable data [..], 333, @source[217..]).ok);
+    require_true(read(@data [..], graph));
+    require_true(graph.count == 1 && graph.rows[0].decl.machine == 1 && graph.rows[0].owns_obligations);
+    data [325] = 2; // Missing boundary.
+    require_true(!read(@data [..], graph));
+    data [325] = 1;
+    data [324] = 1; // Boundary presented as a machine.
+    require_true(!read(@data [..], graph));
+    data [324] = 2;
+    data [333] = 2; // Repeated declaration ordinal.
+    require_true(!read(@data [..], graph));
+    data [333] = 1;
+    data [284] = 1; // A boundary cannot supply a body.
+    require_true(!read(@data [..], graph));
+
+    machine read(
+        input: @[u8],
+        output: @mutable |scalar_scope|::ScalarGraph
+    ) -> bool {
+        mutable parameters: [u32; 1];
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 9 };
+        let names: [|prefix|::IdentitySlot; 3] = [
+            |prefix|::IdentitySlot { start: 4, end: 4 },
+            |prefix|::IdentitySlot { start: 8, end: 9 },
+            |prefix|::IdentitySlot { start: 294, end: 295 }
+        ];
+        let boundary: [|access|::BoundaryMachineRow; 1] = [|access|::BoundaryMachineRow { boundary_id: 1, identity: 2, owner: 2, has_declaration: true,.. }];
+        |scalar_scope|::decode_declaration_graph(input, @mutable pos, @names[..], @mutable parameters[..], @boundary[..], output) && pos.offset == input.length
+    }
+}
+
+public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    mutable rows: [|access|::BoundaryMachineRow; 2];
+    mutable slots: [|ccat|::OptionalEnvelopeRow; 3];
+    rows[0] = |access|::BoundaryMachineRow {
+        boundary_id: 1,
+        identity: 1,
+        owner: 2,
+        has_declaration: true,
+        ..
+    };
+    rows[1] = |access|::BoundaryMachineRow {
+        boundary_id: 3,
+        identity: 3,
+        owner: 2,
+        has_declaration: true,
+        ..
+    };
+    slots[0] = |ccat|::OptionalEnvelopeRow { present: true, owner_id: 1, .. };
+    slots[2] = |ccat|::OptionalEnvelopeRow { present: true, owner_id: 3, .. };
+    require_true(|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..1], @slots[..], 4));
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..2], 4));
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 3));
+    slots[2].owner_id = 2;
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
+    slots[2].owner_id = 3;
+    rows[1].has_declaration = false;
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
+    rows[1].has_declaration = true;
+    slots[2].envelope.invocation_count = 1;
+    require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
+
+    // An unselected scalar artifact has no installation context.
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.boundary_machine_count = 1;
+    counts.boundary_envelope_count = 1;
     require_true(!|scalar_scope|::scalar_shape(@counts));
 }
 
