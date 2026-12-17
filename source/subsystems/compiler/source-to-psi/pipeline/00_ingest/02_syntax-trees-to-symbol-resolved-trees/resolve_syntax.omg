@@ -1426,6 +1426,17 @@ public machine resolve_mathematical_definition(
     owner: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    // Mathematical value parameters have the same annotation dependencies as data indices.
+    let binders: |rel|::PageHandleSpan = definition.type_parameters;
+    match binders.count != 0 {
+        true -> {
+            mutable stack: WorkStack;
+            stack.len = 0;
+            enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, params, @mutable stack, resolved);
+        },
+        false -> {}
+    };
     annotations(source, tables, signatures, params, definition, owner, resolved, 0);
 
     machine annotations(
