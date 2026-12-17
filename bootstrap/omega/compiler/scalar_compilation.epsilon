@@ -211,6 +211,7 @@ data OmegaResultFieldBound {
     param_offset: i32;
     is_slice_len: i32;
     strict: i32;
+    guard_value: i32;
 }
 
 // A callable alias identifies the declaration that owns its signature.

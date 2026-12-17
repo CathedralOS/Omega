@@ -2380,18 +2380,8 @@ machine OmegaScalarCompiler::local_field_value_upper(
     }
     machine cond_mode(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
         b: OmegaResultFieldBound, best: OmegaWordUpper) {
-        transition (b.is_slice_len == 5) || (b.is_slice_len == 6) {
-            true -> cond_flag(callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2, best)
-            _ -> scan(callee, crow, offset + 1, best)
-        }
-    }
-    machine cond_flag(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
-        b: OmegaResultFieldBound, flag_field: i32, flag_want: i32, best: OmegaWordUpper) {
-        let foff: i32 = self.field_offsets[flag_field];
-        transition ((guard >= 0) &&
-                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
-            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
-                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+        transition ((b.is_slice_len == 5) || (b.is_slice_len == 6)) &&
+            (self.result_cond_guard_discharged(state_index, before, lroot, b, guard, truth) == 1) {
             true -> cond_dispatch(callee, crow, offset, b, best)
             _ -> scan(callee, crow, offset + 1, best)
         }
