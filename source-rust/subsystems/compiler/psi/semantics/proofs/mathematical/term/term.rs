@@ -216,6 +216,16 @@ impl Subterms {
     }
 
     #[inline]
+    pub(crate) fn handle(&self, index: usize) -> TermHandle {
+        self.handles[index]
+    }
+
+    #[inline]
+    pub(crate) fn binders(&self, index: usize) -> u32 {
+        u32::from(self.binders[index])
+    }
+
+    #[inline]
     pub(crate) fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = (TermHandle, u32)> + ExactSizeIterator + '_ {
@@ -837,7 +847,7 @@ impl TermInternTable {
     #[inline(never)]
     fn grow(&mut self, mut hash_of_index: impl FnMut(u32) -> u64) {
         let new_cap = if self.slots.is_empty() {
-            256
+            64
         } else {
             self.slots.len() * 2
         };
@@ -865,6 +875,206 @@ impl TermInternTable {
     }
 }
 
+const BINARY_KIND_APPLY: u32 = 0;
+const BINARY_KIND_PI: u32 = 1;
+const BINARY_KIND_LAMBDA: u32 = 2;
+const BINARY_KIND_REFL: u32 = 3;
+const BINARY_KIND_SIGMA: u32 = 4;
+const BINARY_KIND_PAIR: u32 = 5;
+const BINARY_KIND_SHIFT: u32 = 29;
+const BINARY_RESULT_MASK: u32 = (1u32 << BINARY_KIND_SHIFT) - 1;
+
+#[derive(Clone, Copy)]
+struct BinaryInternSlot {
+    /// `0` when empty; otherwise 1-based `first.arena_index()`.
+    first: u32,
+    /// 1-based `second.arena_index()`.
+    second: u32,
+    /// Top 3 bits encode the binary constructor kind (`0..=5`); low 29 bits
+    /// store the 1-based `result.arena_index()` (generation 1).
+    kind_and_result: u32,
+}
+
+impl BinaryInternSlot {
+    const EMPTY: Self = Self {
+        first: 0,
+        second: 0,
+        kind_and_result: 0,
+    };
+
+    #[inline]
+    const fn new(kind: u32, first: u32, second: u32, result: u32) -> Self {
+        Self {
+            first,
+            second,
+            kind_and_result: (kind << BINARY_KIND_SHIFT) | (result & BINARY_RESULT_MASK),
+        }
+    }
+
+    #[inline]
+    const fn kind(self) -> u32 {
+        self.kind_and_result >> BINARY_KIND_SHIFT
+    }
+
+    #[inline]
+    const fn result(self) -> u32 {
+        self.kind_and_result & BINARY_RESULT_MASK
+    }
+}
+
+#[inline]
+const fn hash_binary_key(kind: u32, first: u32, second: u32) -> usize {
+    let mut h = ((first as u64) | ((second as u64) << 32))
+        ^ (kind as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h as usize
+}
+
+/// Inline 12-byte open-addressed hash-consing table for the six binary term
+/// constructors (`Apply`, `Pi`, `Lambda`, `Refl`, `Sigma`, `Pair`).
+///
+/// Storing `(kind, first, second, result)` directly inside each slot avoids
+/// touching the 40-byte `Term` backing vector on both intern hits and table
+/// growth.
+#[derive(Clone, Default)]
+struct BinaryInternTable {
+    slots: Vec<BinaryInternSlot>,
+    len: usize,
+}
+
+impl BinaryInternTable {
+    fn with_capacity(expected_entries: usize) -> Self {
+        if expected_entries == 0 {
+            return Self::default();
+        }
+        let min_slots = expected_entries.saturating_mul(2).max(32);
+        let cap = min_slots.next_power_of_two();
+        Self {
+            slots: vec![BinaryInternSlot::EMPTY; cap],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn find(&self, kind: u32, first: u32, second: u32) -> Option<TermHandle> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_binary_key(kind, first, second) & mask;
+        loop {
+            let slot = self.slots[pos];
+            if slot.first == 0 {
+                return None;
+            }
+            if slot.first == first && slot.second == second && slot.kind() == kind {
+                return Some(TermHandle::from_parts(slot.result(), 1));
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn find_or_slot(
+        &self,
+        kind: u32,
+        first: u32,
+        second: u32,
+    ) -> Result<TermHandle, Option<usize>> {
+        if self.slots.is_empty() {
+            return Err(None);
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_binary_key(kind, first, second) & mask;
+        loop {
+            let slot = self.slots[pos];
+            if slot.first == 0 {
+                let fits = (self.len + 1) * 2 <= self.slots.len();
+                return Err(fits.then_some(pos));
+            }
+            if slot.first == first && slot.second == second && slot.kind() == kind {
+                return Ok(TermHandle::from_parts(slot.result(), 1));
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert_at_or_grow(
+        &mut self,
+        kind: u32,
+        first: u32,
+        second: u32,
+        result: u32,
+        empty_slot: Option<usize>,
+    ) {
+        if let Some(pos) = empty_slot {
+            debug_assert!(self.slots[pos].first == 0);
+            self.slots[pos] = BinaryInternSlot::new(kind, first, second, result);
+            self.len += 1;
+        } else {
+            self.insert_unique_cold(kind, first, second, result);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_unique_cold(&mut self, kind: u32, first: u32, second: u32, result: u32) {
+        self.insert_unique(kind, first, second, result);
+    }
+
+    #[inline]
+    fn insert_unique(&mut self, kind: u32, first: u32, second: u32, result: u32) {
+        if self.slots.is_empty() || (self.len + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = hash_binary_key(kind, first, second) & mask;
+        loop {
+            if self.slots[pos].first == 0 {
+                self.slots[pos] = BinaryInternSlot::new(kind, first, second, result);
+                self.len += 1;
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_cap = if self.slots.is_empty() {
+            32
+        } else {
+            self.slots.len() * 2
+        };
+        let mask = new_cap - 1;
+        let mut next = vec![BinaryInternSlot::EMPTY; new_cap];
+        for &slot in &self.slots {
+            if slot.first == 0 {
+                continue;
+            }
+            let mut pos = hash_binary_key(slot.kind(), slot.first, slot.second) & mask;
+            while next[pos].first != 0 {
+                pos = (pos + 1) & mask;
+            }
+            next[pos] = slot;
+        }
+        self.slots = next;
+    }
+
+    fn iter_slots(&self) -> impl Iterator<Item = BinaryInternSlot> + '_ {
+        self.slots.iter().copied().filter(|slot| slot.first != 0)
+    }
+}
+
 /// Immutable snapshot of a sealed, valid, hash-consed [`TermArena`] prefix.
 ///
 /// Instantiating a [`TermArena`] from an `Arc<FrozenTermPrefix>` shares the
@@ -876,6 +1086,7 @@ pub(crate) struct FrozenTermPrefix {
     terms: Vec<Term>,
     binding_requirements: Vec<BindingSummary>,
     intern: TermInternTable,
+    binary_intern: BinaryInternTable,
     cached_two: Option<TermHandle>,
     cached_two_zero: Option<TermHandle>,
     cached_two_one: Option<TermHandle>,
@@ -916,6 +1127,8 @@ pub struct TermArena {
     binding_requirements: Vec<BindingSummary>,
     /// Hash-consing table for valid, non-dummy terms inserted into the local delta.
     intern: TermInternTable,
+    /// Inline hash-consing table for the six binary term constructors.
+    binary_intern: BinaryInternTable,
     /// True while every slot in `terms` came from inserting a non-dummy term whose
     /// children already resolved to valid earlier handles in this arena. When true,
     /// the arena is acyclic, dummy-free, and canonically hash-consed.
@@ -998,6 +1211,7 @@ impl record_storage::Record for TermArena {
                 terms,
                 binding_requirements: Vec::new(),
                 intern: TermInternTable::default(),
+                binary_intern: BinaryInternTable::default(),
                 all_valid_and_interned: false,
                 prefix_id: 0,
                 cached_two: None,
@@ -1021,6 +1235,7 @@ impl TermArena {
             terms: Arena::new(),
             binding_requirements: Vec::new(),
             intern: TermInternTable::default(),
+            binary_intern: BinaryInternTable::default(),
             all_valid_and_interned: true,
             prefix_id: 0,
             cached_two: None,
@@ -1096,6 +1311,12 @@ impl TermArena {
         let mut intern = TermInternTable::with_capacity(
             self.base.as_ref().map_or(0, |base| base.intern.len()) + self.intern.len(),
         );
+        let mut binary_intern = BinaryInternTable::with_capacity(
+            self.base
+                .as_ref()
+                .map_or(0, |base| base.binary_intern.len())
+                + self.binary_intern.len(),
+        );
         let mut zero_level_constants = if let Some(base) = &self.base {
             terms.extend_from_slice(&base.terms);
             let copy_len = base.binding_requirements.len().min(base_len + 1);
@@ -1122,6 +1343,12 @@ impl TermArena {
                 let hash = terms[(idx - 1) as usize].fast_hash();
                 intern.insert_unique(hash, idx, |i| terms[(i - 1) as usize].fast_hash());
             }
+            for slot in base.binary_intern.iter_slots() {
+                binary_intern.insert_unique(slot.kind(), slot.first, slot.second, slot.result());
+            }
+        }
+        for slot in self.binary_intern.iter_slots() {
+            binary_intern.insert_unique(slot.kind(), slot.first, slot.second, slot.result());
         }
         for idx in self.intern.iter_indices() {
             let term = &terms[(idx - 1) as usize];
@@ -1150,6 +1377,7 @@ impl TermArena {
             terms,
             binding_requirements,
             intern,
+            binary_intern,
             cached_two: self.cached_two,
             cached_two_zero: self.cached_two_zero,
             cached_two_one: self.cached_two_one,
@@ -1181,6 +1409,7 @@ impl TermArena {
             terms: Arena::with_capacity(64),
             binding_requirements,
             intern: TermInternTable::default(),
+            binary_intern: BinaryInternTable::default(),
             all_valid_and_interned: true,
             prefix_id,
             cached_two,
@@ -1220,71 +1449,156 @@ impl TermArena {
     }
 
     #[inline]
-    fn insert_interned_binary(
+    const fn build_binary_term(kind: u32, first: TermHandle, second: TermHandle) -> Term {
+        match kind {
+            BINARY_KIND_APPLY => Term::Apply {
+                function: first,
+                argument: second,
+            },
+            BINARY_KIND_PI => Term::Pi {
+                domain: first,
+                codomain: second,
+            },
+            BINARY_KIND_LAMBDA => Term::Lambda {
+                domain: first,
+                body: second,
+            },
+            BINARY_KIND_REFL => Term::Refl {
+                ty: first,
+                value: second,
+            },
+            BINARY_KIND_SIGMA => Term::Sigma {
+                domain: first,
+                codomain: second,
+            },
+            _ => Term::Pair { first, second },
+        }
+    }
+
+    #[inline(never)]
+    fn insert_interned_binary_kind(
         &mut self,
-        term: Term,
-        hash: u64,
+        kind: u32,
         first: TermHandle,
         second: TermHandle,
         second_binders: u32,
-        mut matches_node: impl FnMut(&Term) -> bool,
     ) -> TermHandle {
-        let base_len = self.base_len;
-        if first.arena_index() <= base_len
-            && second.arena_index() <= base_len
-            && let Some(base) = &self.base
-            && let Some(existing) = base
-                .intern
-                .find(hash, |idx| matches_node(&base.terms[(idx - 1) as usize]))
+        let first_idx = first.arena_index();
+        let second_idx = second.arena_index();
+        if self.all_valid_and_interned
+            && first_idx != 0
+            && second_idx != 0
+            && first.generation() == 1
+            && second.generation() == 1
         {
-            return existing;
+            let base_len = self.base_len;
+            if first_idx <= base_len
+                && second_idx <= base_len
+                && let Some(base) = &self.base
+                && let Some(existing) = base.binary_intern.find(kind, first_idx, second_idx)
+            {
+                return existing;
+            }
+            let empty_slot = match self.binary_intern.find_or_slot(kind, first_idx, second_idx) {
+                Ok(existing) => return existing,
+                Err(slot) => slot,
+            };
+            let term = Self::build_binary_term(kind, first, second);
+            let summary = match (
+                self.child_summary_for_insert(first),
+                self.child_summary_for_insert(second),
+            ) {
+                (Ok(Some((fr, fl, fc))), Ok(Some((sr, sl, sc)))) => {
+                    let handle = self.push_term(term);
+                    let result_idx = handle.arena_index();
+                    if result_idx <= BINARY_RESULT_MASK {
+                        self.binary_intern
+                            .insert_at_or_grow(kind, first_idx, second_idx, result_idx, empty_slot);
+                    } else {
+                        let local_terms = self.terms.storage_slice();
+                        let hash = local_terms[(result_idx - base_len - 1) as usize].fast_hash();
+                        self.intern.insert_unique(hash, result_idx, |idx| {
+                            local_terms[(idx - base_len - 1) as usize].fast_hash()
+                        });
+                    }
+                    self.record_summary(
+                        handle,
+                        Some((
+                            handle.generation(),
+                            fr.max(sr.saturating_sub(second_binders)),
+                            fl || sl,
+                            fc || sc,
+                        )),
+                    );
+                    return handle;
+                }
+                (Ok(_), Ok(_)) => {
+                    let handle = self.push_term(term);
+                    let result_idx = handle.arena_index();
+                    if result_idx <= BINARY_RESULT_MASK {
+                        self.binary_intern
+                            .insert_at_or_grow(kind, first_idx, second_idx, result_idx, empty_slot);
+                    } else {
+                        let local_terms = self.terms.storage_slice();
+                        let hash = local_terms[(result_idx - base_len - 1) as usize].fast_hash();
+                        self.intern.insert_unique(hash, result_idx, |idx| {
+                            local_terms[(idx - base_len - 1) as usize].fast_hash()
+                        });
+                    }
+                    self.record_summary(handle, None);
+                    return handle;
+                }
+                _ => None,
+            };
+            self.all_valid_and_interned = false;
+            self.prefix_id = 0;
+            let handle = self.push_term(term);
+            self.record_summary(handle, summary);
+            return handle;
         }
-        let local_terms = self.terms.storage_slice();
-        let empty_slot = match self.intern.find_or_slot(hash, |idx| {
-            matches_node(&local_terms[(idx - base_len - 1) as usize])
-        }) {
-            Ok(existing) => return existing,
-            Err(slot) => slot,
-        };
-        let summary = match (
-            self.child_summary_for_insert(first),
-            self.child_summary_for_insert(second),
-        ) {
-            (Ok(Some((fr, fl, fc))), Ok(Some((sr, sl, sc)))) => {
-                let handle = self.push_term(term);
-                let local_terms = self.terms.storage_slice();
-                self.intern
-                    .insert_at_or_grow(hash, handle.arena_index(), empty_slot, |idx| {
-                        local_terms[(idx - base_len - 1) as usize].fast_hash()
-                    });
-                self.record_summary(
-                    handle,
-                    Some((
-                        handle.generation(),
-                        fr.max(sr.saturating_sub(second_binders)),
-                        fl || sl,
-                        fc || sc,
-                    )),
-                );
-                return handle;
-            }
-            (Ok(_), Ok(_)) => {
-                let handle = self.push_term(term);
-                let local_terms = self.terms.storage_slice();
-                self.intern
-                    .insert_at_or_grow(hash, handle.arena_index(), empty_slot, |idx| {
-                        local_terms[(idx - base_len - 1) as usize].fast_hash()
-                    });
-                self.record_summary(handle, None);
-                return handle;
-            }
-            _ => None,
-        };
+        self.insert_non_interned_fallback(Self::build_binary_term(kind, first, second))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_non_interned_fallback(&mut self, term: Term) -> TermHandle {
         self.all_valid_and_interned = false;
         self.prefix_id = 0;
-        let handle = self.push_term(term);
-        self.record_summary(handle, summary);
-        handle
+        self.insert(term)
+    }
+
+    #[inline]
+    pub(crate) fn insert_apply(
+        &mut self,
+        function: TermHandle,
+        argument: TermHandle,
+    ) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_APPLY, function, argument, 0)
+    }
+
+    #[inline]
+    pub(crate) fn insert_pi(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_PI, domain, codomain, 1)
+    }
+
+    #[inline]
+    pub(crate) fn insert_lambda(&mut self, domain: TermHandle, body: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_LAMBDA, domain, body, 1)
+    }
+
+    #[inline]
+    pub(crate) fn insert_refl(&mut self, ty: TermHandle, value: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_REFL, ty, value, 0)
+    }
+
+    #[inline]
+    pub(crate) fn insert_sigma(&mut self, domain: TermHandle, codomain: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_SIGMA, domain, codomain, 1)
+    }
+
+    #[inline]
+    pub(crate) fn insert_pair(&mut self, first: TermHandle, second: TermHandle) -> TermHandle {
+        self.insert_interned_binary_kind(BINARY_KIND_PAIR, first, second, 0)
     }
 
     pub fn insert(&mut self, term: Term) -> TermHandle {
@@ -1293,64 +1607,32 @@ impl TermArena {
         if self.all_valid_and_interned {
             match &term {
                 &Term::Apply { function, argument } => {
-                    let hash = finalize_hash(mix64(
-                        mix64(5, handle_bits(function)),
-                        handle_bits(argument),
-                    ));
-                    return self.insert_interned_binary(
-                        term,
-                        hash,
+                    return self.insert_interned_binary_kind(
+                        BINARY_KIND_APPLY,
                         function,
                         argument,
                         0,
-                        |node| {
-                            matches!(
-                                *node,
-                                Term::Apply {
-                                    function: f,
-                                    argument: a,
-                                } if f == function && a == argument
-                            )
-                        },
                     );
                 }
                 &Term::Pi { domain, codomain } => {
-                    let hash =
-                        finalize_hash(mix64(mix64(3, handle_bits(domain)), handle_bits(codomain)));
-                    return self.insert_interned_binary(term, hash, domain, codomain, 1, |node| {
-                        matches!(
-                            *node,
-                            Term::Pi {
-                                domain: d,
-                                codomain: c,
-                            } if d == domain && c == codomain
-                        )
-                    });
+                    return self.insert_interned_binary_kind(BINARY_KIND_PI, domain, codomain, 1);
                 }
                 &Term::Lambda { domain, body } => {
-                    let hash =
-                        finalize_hash(mix64(mix64(4, handle_bits(domain)), handle_bits(body)));
-                    return self.insert_interned_binary(term, hash, domain, body, 1, |node| {
-                        matches!(
-                            *node,
-                            Term::Lambda {
-                                domain: d,
-                                body: b,
-                            } if d == domain && b == body
-                        )
-                    });
+                    return self.insert_interned_binary_kind(BINARY_KIND_LAMBDA, domain, body, 1);
                 }
                 &Term::Refl { ty, value } => {
-                    let hash = finalize_hash(mix64(mix64(15, handle_bits(ty)), handle_bits(value)));
-                    return self.insert_interned_binary(term, hash, ty, value, 0, |node| {
-                        matches!(
-                            *node,
-                            Term::Refl {
-                                ty: t,
-                                value: v,
-                            } if t == ty && v == value
-                        )
-                    });
+                    return self.insert_interned_binary_kind(BINARY_KIND_REFL, ty, value, 0);
+                }
+                &Term::Sigma { domain, codomain } => {
+                    return self.insert_interned_binary_kind(
+                        BINARY_KIND_SIGMA,
+                        domain,
+                        codomain,
+                        1,
+                    );
+                }
+                &Term::Pair { first, second } => {
+                    return self.insert_interned_binary_kind(BINARY_KIND_PAIR, first, second, 0);
                 }
                 &Term::Id { ty, left, right } => {
                     let hash = finalize_hash(mix64(
@@ -2385,6 +2667,84 @@ mod intern_table_tests {
             delta.try_node(invalid),
             Some(&Term::Fst {
                 pair: TermHandle::invalid()
+            })
+        );
+    }
+
+    #[test]
+    fn binary_intern_table_distinguishes_all_six_constructors_and_invalid_children() {
+        let mut arena = TermArena::new();
+        let a = arena.insert(Term::Variable(0));
+        let b = arena.insert(Term::Variable(1));
+
+        let all_six = [
+            arena.insert_apply(a, b),
+            arena.insert_pi(a, b),
+            arena.insert_lambda(a, b),
+            arena.insert_refl(a, b),
+            arena.insert_sigma(a, b),
+            arena.insert_pair(a, b),
+        ];
+        // Every constructor kind with identical `(a, b)` operands must get a distinct handle.
+        for i in 0..all_six.len() {
+            for j in (i + 1)..all_six.len() {
+                assert_ne!(all_six[i], all_six[j], "kinds {i} and {j} collided");
+            }
+        }
+        // Re-inserting via `TermArena::insert` returns the exact same handles.
+        assert_eq!(
+            arena.insert(Term::Apply {
+                function: a,
+                argument: b
+            }),
+            all_six[0]
+        );
+        assert_eq!(
+            arena.insert(Term::Pi {
+                domain: a,
+                codomain: b
+            }),
+            all_six[1]
+        );
+        assert_eq!(
+            arena.insert(Term::Lambda { domain: a, body: b }),
+            all_six[2]
+        );
+        assert_eq!(arena.insert(Term::Refl { ty: a, value: b }), all_six[3]);
+        assert_eq!(
+            arena.insert(Term::Sigma {
+                domain: a,
+                codomain: b
+            }),
+            all_six[4]
+        );
+        assert_eq!(
+            arena.insert(Term::Pair {
+                first: a,
+                second: b
+            }),
+            all_six[5]
+        );
+
+        // Sealing and opening a delta arena retains all six without allocating local terms.
+        let sealed = arena.seal_frozen_prefix();
+        let mut delta = TermArena::from_frozen_prefix(sealed);
+        assert_eq!(delta.insert_apply(a, b), all_six[0]);
+        assert_eq!(delta.insert_pi(a, b), all_six[1]);
+        assert_eq!(delta.insert_lambda(a, b), all_six[2]);
+        assert_eq!(delta.insert_refl(a, b), all_six[3]);
+        assert_eq!(delta.insert_sigma(a, b), all_six[4]);
+        assert_eq!(delta.insert_pair(a, b), all_six[5]);
+        assert_eq!(delta.terms.len(), 0);
+
+        // Negative twin: invalid binary child disables interning cleanly.
+        let invalid = delta.insert_apply(TermHandle::invalid(), b);
+        assert!(!delta.is_all_valid_and_interned());
+        assert_eq!(
+            delta.try_node(invalid),
+            Some(&Term::Apply {
+                function: TermHandle::invalid(),
+                argument: b,
             })
         );
     }
