@@ -1055,9 +1055,6 @@ machine verify_batch_matches_single_count(
     assert_eq_u64(batch_work_res.len, seq_lens[2u64]);
     match batch_ops_res.len <= 128u64 && batch_edges_res.len <= 128u64 && batch_work_res.len <= 160u64 && batch_ops_res.len == seq_lens[0u64]
             && batch_edges_res.len == seq_lens[1u64] && batch_work_res.len == seq_lens[2u64] {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let n_ops: u64 = batch_ops_res.len;
             let n_edges: u64 = batch_edges_res.len;
@@ -1066,6 +1063,9 @@ machine verify_batch_matches_single_count(
             assert_u64_slices_eq(@batch_edges[0u64..n_edges], @seq_edges[0u64..n_edges], 0u64);
             assert_work_slices_eq(@batch_work[0u64..n_work], @seq_work[0u64..n_work], 0u64);
             assert_eq_bool(|prov|::work_settles_only_claimed_sites(@batch_ops[0u64..n_ops], @batch_edges[0u64..n_edges], @batch_work[0u64..n_work]), true);
+        },
+        false -> {
+            crash Trap;
         }
     }
 
@@ -1119,9 +1119,6 @@ machine verify_batch_matches_single_count(
                     r_scratch
                 );
                 match r_ops.ok && r_edges.ok && r_work.ok && r_ops.len <= ops_cur.length && r_edges.len <= edges_cur.length && r_work.len <= work_cur.length {
-                    false -> {
-                        crash Trap;
-                    },
                     true -> {
                         copy_u64_buf(@ops_tmp[..], ops_cur, r_ops.len, 0u64);
                         copy_u64_buf(@edges_tmp[..], edges_cur, r_edges.len, 0u64);
@@ -1145,6 +1142,9 @@ machine verify_batch_matches_single_count(
                             p_scratch,
                             r_scratch
                         )
+                    },
+                    false -> {
+                        crash Trap;
                     }
                 }
             }
@@ -1337,9 +1337,6 @@ machine verify_duplicate_newest_claims_count(
         @mutable removed_scratch[..]
     );
     match r_ops.ok && r_edges.ok && r_work.ok && r_ops.len >= 2u64 && r_ops.len <= 64u64 && r_edges.len <= 64u64 && r_work.len >= 3u64 && r_work.len <= 96u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             assert_eq_u64(out_ops[0u64], 1u64);
             assert_eq_u64(out_ops[1u64], 1u64);
@@ -1351,6 +1348,9 @@ machine verify_duplicate_newest_claims_count(
                 |prov|::work_settles_only_claimed_sites(@out_ops[0u64..r_ops.len], @out_edges[0u64..r_edges.len], @out_work[0u64..r_work.len]),
                 false
             );
+        },
+        false -> {
+            crash Trap;
         }
     }
 
