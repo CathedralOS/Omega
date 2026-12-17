@@ -156,3 +156,36 @@ fn review_keeps_the_result_and_borrowed_length_in_compound_contracts() {
     );
     assert!(accepted, "{diagnostic}");
 }
+
+#[test]
+fn review_checks_the_effects_of_private_indexed_instances() {
+    let build =
+        include_str!("../../../../../samples/spec/language/source_indexed_family/build.omg");
+    let source =
+        include_str!("../../../../../samples/spec/language/source_indexed_family/main.omg");
+    let crashing = source
+        .replace("requires Length <= 8", "requires Length <= 8 crashes? Trap")
+        .replace("    80u64 - Total", "    crash Trap;");
+    for (program, expected) in [(source, true), (crashing.as_str(), false)] {
+        let (accepted, diagnostic) = project::check(
+            "review-indexed-effects",
+            &[("build.omg", build), ("main.omg", program)],
+            &[
+                "packages",
+                "update",
+                "--offline",
+                "--target",
+                "windows_x86_64",
+                "--project",
+                ".",
+            ],
+        );
+        assert_eq!(accepted, expected, "{diagnostic}");
+        if !expected {
+            assert!(
+                diagnostic.contains("the complete effects of a private indexed helper"),
+                "{diagnostic}"
+            );
+        }
+    }
+}

@@ -76,7 +76,7 @@ impl SourcePublication {
 
         let lowered = timings
             .record_result(stages::LOWER, || {
-                prepared_typed_trees_to_lowered_program::lower_from_side_tables(
+                prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
                     prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                         syntax: &typed.ast,
                         dense_index: &typed.dense_index,
@@ -95,8 +95,8 @@ impl SourcePublication {
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
 
-        let elaboration = match lowered {
-            Ok(elaboration) => elaboration,
+        let (elaboration, mathematics) = match lowered {
+            Ok(compilation) => compilation,
             Err(diagnostics) => {
                 return Err(prepare_typed_source::SourcePreparationFailure {
                     diagnostics,
@@ -121,7 +121,7 @@ impl SourcePublication {
                 witnesses: Vec::new(),
                 specializations: arena::IdTable::default(),
                 selection_witnesses: Vec::new(),
-                mathematics: Default::default(),
+                mathematics,
             },
         );
         match Self::judge_lowered_check_only(program, policy, timings) {
@@ -164,7 +164,7 @@ impl SourcePublication {
 
         let lowered = timings
             .record_result(stages::LOWER, || {
-                prepared_typed_trees_to_lowered_program::lower_from_side_tables(
+                prepared_typed_trees_to_lowered_program::side_table_lowering::lower_with_mathematics(
                     prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                         syntax: &typed.ast,
                         dense_index: &typed.dense_index,
@@ -183,8 +183,8 @@ impl SourcePublication {
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
 
-        let elaboration = match lowered {
-            Ok(elaboration) => elaboration,
+        let (elaboration, mathematics) = match lowered {
+            Ok(compilation) => compilation,
             Err(diagnostics) => {
                 return Err(prepare_typed_source::SourcePreparationFailure {
                     diagnostics,
@@ -231,8 +231,9 @@ impl SourcePublication {
         drop(typed);
 
         let compilation =
-            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(
+            crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms(
                 elaboration,
+                mathematics,
                 declaration_forms,
             );
         let checked = timings
@@ -325,29 +326,8 @@ impl SourcePublication {
 
 #[test]
 fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_trees() {
-    let prepare = |source: &str| {
-        let request =
-            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
-                &[],
-                &[("main.omg", source)],
-            )
-            .expect("inline source parses");
-        let resolved =
-            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
-        assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
-        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
-        assert!(typed.is_ok(), "Stage 03 typing should succeed");
-        prepare_typed_source::SideTablePreparationRequest {
-            typed,
-            specialization_requests: Vec::new(),
-            compile_time_requests: Vec::new(),
-            accounting: Default::default(),
-        }
-        .prepare()
-        .expect("Stage 04 side-table preparation should succeed")
-    };
-
-    let positive = prepare("machine main(x: u64) -> u64 requires x > 0 reaches none { x }");
+    let positive =
+        prepare_test_source("machine main(x: u64) -> u64 requires x > 0 reaches none { x }");
     let (publication, _accounting) = SourcePublication::judge_prepared_side_table_with_timings(
         positive,
         None,
@@ -357,7 +337,8 @@ fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_t
     .expect("valid side-table program should pass Stage 05 + Stage 06");
     assert!(publication.side_table_stats().is_some());
 
-    let invalid = prepare("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
+    let invalid =
+        prepare_test_source("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
     let refusal = SourcePublication::judge_prepared_side_table_with_timings(
         invalid,
         None,
@@ -370,29 +351,7 @@ fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_t
 
 #[test]
 fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
-    let prepare = |source: &str| {
-        let request =
-            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
-                &[],
-                &[("main.omg", source)],
-            )
-            .expect("inline source parses");
-        let resolved =
-            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
-        assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
-        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
-        assert!(typed.is_ok(), "Stage 03 typing should succeed");
-        prepare_typed_source::SideTablePreparationRequest {
-            typed,
-            specialization_requests: Vec::new(),
-            compile_time_requests: Vec::new(),
-            accounting: Default::default(),
-        }
-        .prepare()
-        .expect("Stage 04 side-table preparation should succeed")
-    };
-
-    let positive = prepare("machine main() -> u64 reaches none { 42u64 }");
+    let positive = prepare_test_source("machine main() -> u64 reaches none { 42u64 }");
     let (produced, publication, _accounting) =
         SourcePublication::judge_and_publish_prepared_side_table(
             positive,
@@ -409,7 +368,8 @@ fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
     assert!(sealed.semantic_bytes().starts_with(b"PSITERM\0"));
     assert!(publication.side_table_stats().is_some());
 
-    let invalid = prepare("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
+    let invalid =
+        prepare_test_source("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
     let refusal = SourcePublication::judge_and_publish_prepared_side_table(
         invalid,
         None,
@@ -420,4 +380,68 @@ fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
     )
     .expect_err("invalid side-table program must fail closed before publication");
     assert!(!refusal.diagnostics.is_empty());
+}
+
+#[cfg(test)]
+fn prepare_test_source(source: &str) -> prepare_typed_source::PreparedSideTableSource {
+    let request =
+        crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+            &[],
+            &[("main.omg", source)],
+        )
+        .expect("inline source parses");
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+    assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+    let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    assert!(typed.is_ok(), "Stage 03 typing should succeed");
+    prepare_typed_source::SideTablePreparationRequest {
+        typed,
+        specialization_requests: Vec::new(),
+        compile_time_requests: Vec::new(),
+        accounting: Default::default(),
+    }
+    .prepare()
+    .expect("Stage 04 side-table preparation should succeed")
+}
+
+#[test]
+fn prepared_indexed_constructors_reach_their_law_in_check_and_publication() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+    let family = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../samples/spec/language/source_indexed_type_parameter");
+    for variant in ["local", "invalid_local"] {
+        let source = std::fs::read_to_string(family.join(variant).join("main.omg")).unwrap();
+        let check = SourcePublication::judge_prepared_side_table_with_timings(
+            prepare_test_source(&source),
+            None,
+            ProofWorkPolicy::default(),
+            &mut CompileTimings::default(),
+        )
+        .map(|_| ());
+        let publish = SourcePublication::judge_and_publish_prepared_side_table(
+            prepare_test_source(&source),
+            None,
+            PsiOptimizationSelections::default(),
+            ProofWorkPolicy::default(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut CompileTimings::default(),
+        )
+        .map(|_| ());
+        for result in [check, publish] {
+            if variant == "local" {
+                result.expect("the constructor adds seven to the total");
+            } else {
+                let failure = result.expect_err("adding eight cannot establish the same total");
+                assert!(
+                    failure
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.refusal_kind
+                            == Some(RefusalKind::Checking(CheckingRefusalKind::UnprovedLaw))),
+                    "{:?}",
+                    failure.diagnostics
+                );
+            }
+        }
+    }
 }

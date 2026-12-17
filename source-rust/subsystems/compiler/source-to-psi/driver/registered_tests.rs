@@ -909,7 +909,7 @@ pub fn compile_adapted_test_via_side_tables(
     }
 
     // 7. Stage 05 lowering with entry = adapter_spec_id.
-    let (mut elaboration, extra_root_machines, conformance_members, lowered_requirements) =
+    let (mut elaboration, mathematics, extra_root_machines, conformance_members, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -1109,8 +1109,9 @@ pub fn compile_adapted_test_via_side_tables(
 
     // 8. Stage 06 checking.
     let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::with_mathematics_and_forms(
             elaboration,
+            mathematics,
             declaration_forms,
         );
     let (checked, _accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
