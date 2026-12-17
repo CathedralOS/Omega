@@ -2184,39 +2184,51 @@ machine selected_signature(
     owner_spec: u32,
     slot: u64
 ) -> u32 {
-    transition slot < resolved.expr_syms.length && slot < prepared.calls.length && prepared.calls[slot].target in |pside|::CallTarget::Missing {
-        false -> 0,
-        true -> {
-            let requirement: u64 = resolved.expr_syms[slot] as u64;
-            transition requirement > 0 && requirement <= resolved.symbol_kind.length && resolved.symbol_kind[requirement - 1] == |rside|::KIND_STATE
-                    && operation_record(resolved, resolved.symbol_parent[requirement - 1]) {
-                false -> 0,
-                true ->
-                    match |pside|::closed_call_target(prepared, owner_spec, slot) {
-                        |pside|::CallTarget::Machine { spec } -> {
-                            let index: u64 = spec as u64;
-                            transition index > 0 && index <= prepared.specs.template_sym.length && spec <= prepared.specs.count && prepared.specs.arg_count[index - 1] == 0 {
-                                false -> 0,
-                                true -> {
-                                    let member: u64 = prepared.specs.template_sym[index - 1] as u64;
-                                    transition member > 0 && member <= resolved.symbol_kind.length && resolved.symbol_kind[member - 1] == |rside|::KIND_MACHINE
-                                            && resolved.symbol_name[member - 1] == resolved.symbol_name[requirement - 1] {
-                                        false -> 0,
-                                        true -> {
-                                            let provider: u64 = resolved.symbol_parent[member - 1] as u64;
-                                            let signature: u32 = get_sym_type(typed, member as u32);
-                                            match provider > 0 && provider <= resolved.symbol_kind.length && resolved.symbol_kind[provider - 1] == |rside|::KIND_CONFORMANCE
-                                                    && |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE {
-                                                true -> signature,
-                                                false -> 0
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> 0
+    transition {
+        slot >= resolved.expr_syms.length || slot >= prepared.calls.length -> 0,
+        !(prepared.calls[slot].target in |pside|::CallTarget::Missing) -> 0,
+        _ ->
+            match |pside|::closed_call_target(prepared, owner_spec, slot) {
+                |pside|::CallTarget::Machine { spec } -> {
+                    let index: u64 = spec as u64;
+                    transition {
+                        index == 0 || index > prepared.specs.template_sym.length || spec > prepared.specs.count -> 0,
+                        prepared.specs.arg_count[index - 1] != 0 -> 0,
+                        _ -> implementation_signature(resolved, typed, resolved.expr_syms[slot] as u64, prepared.specs.template_sym[index - 1] as u64)
                     }
+                },
+                _ -> 0
+            }
+    }
+}
+
+machine conformance_owner(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    provider: u64
+) -> bool {
+    transition provider > 0 && provider <= resolved.symbol_kind.length && provider <= resolved.symbol_count as u64 {
+        true -> resolved.symbol_kind[provider - 1] == |rside|::KIND_CONFORMANCE,
+        false -> false
+    }
+}
+
+machine implementation_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    requirement: u64,
+    member: u64
+) -> u32 {
+    transition {
+        requirement == 0 || requirement > |rside|::MAX_SYMBOLS || member == 0 || member > |rside|::MAX_SYMBOLS -> 0,
+        resolved.symbol_kind[requirement - 1] != |rside|::KIND_STATE || !operation_record(resolved, resolved.symbol_parent[requirement - 1]) -> 0,
+        resolved.symbol_kind[member - 1] != |rside|::KIND_MACHINE || resolved.symbol_name[member - 1] != resolved.symbol_name[requirement - 1] -> 0,
+        _ -> {
+            let provider: u64 = resolved.symbol_parent[member - 1] as u64;
+            let signature: u32 = get_sym_type(typed, member as u32);
+            transition {
+                !conformance_owner(resolved, provider) -> 0,
+                |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> 0,
+                _ -> signature
             }
         }
     }
