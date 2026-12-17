@@ -1,0 +1,28 @@
+// Canonical facade entrypoints for the psi_descriptor_dataflow_engine package.
+// Wires all 3 sibling modules (engine_dispatch, origin_set, sorted_keys).
+
+use engine_dispatch.omg as edisp;
+use origin_set.omg as oset;
+use sorted_keys.omg as sk;
+
+public machine engine_descriptor_read_depth_can_enter(
+    current_depth: u64
+) -> bool {
+    |edisp|::descriptor_read_depth_can_enter(current_depth)
+}
+
+public machine engine_origin_set_contains(
+    origins: @[u64],
+    target: u64
+) -> bool {
+    |oset|::origin_set_contains(origins, target)
+}
+
+public machine engine_sorted_keys_lower_bound(
+    keys: @[u64],
+    target: u64
+) -> u64
+    ensures result <= keys.length
+{
+    |sk|::lower_bound(keys, target)
+}

@@ -1,0 +1,31 @@
+// Canonical facade entrypoints for the payload_reachability package.
+// Wires all 3 sibling modules (entry_reachability_and_homes, flat_reachability_merge, payload_reachability).
+
+use entry_reachability_and_homes.omg as er;
+use flat_reachability_merge.omg as frm;
+use payload_reachability.omg as pr;
+
+public machine payload_reachability_reaches_entry_dense(
+    edges: @[|pr|::FlowEdgeDesc],
+    pos_count: u64,
+    entry_pos: u64,
+    query: u64,
+    known: @mutable [bool]
+) -> |er|::EntryReachOutcome
+    reaches none
+{
+    |er|::reaches_entry_dense(edges, pos_count, entry_pos, query, known)
+}
+
+public machine payload_reachability_bitset_test_bit(
+    words: @[u64],
+    index: u64
+) -> bool {
+    |frm|::bitset_test_bit(words, index)
+}
+
+public machine payload_reachability_bit_u64(
+    idx: u64
+) -> u64 {
+    |pr|::bit_u64(idx)
+}

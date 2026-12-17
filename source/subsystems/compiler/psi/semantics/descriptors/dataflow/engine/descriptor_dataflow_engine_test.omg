@@ -1,5 +1,6 @@
 use origin_set.omg as oset;
 use engine_dispatch.omg as edisp;
+use engine_entrypoints.omg as entry;
 
 public trait DescriptorDataflowEngineTests {
     machine run()
@@ -381,4 +382,17 @@ public machine test_pruned_edge_table_promotes_past_inline_threshold()
         }
     );
     assert_true(!absent.found);
+}
+
+public machine test_wired_all_engine_entrypoints()
+    satisfies DescriptorDataflowEngineTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::engine_descriptor_read_depth_can_enter(0u64));
+    assert_true(!|entry|::engine_descriptor_read_depth_can_enter(128u64));
+
+    let keys: [u64; 3] = [10u64, 20u64, 30u64];
+    assert_true(|entry|::engine_origin_set_contains(@keys[..], 20u64));
+    assert_true(!|entry|::engine_origin_set_contains(@keys[..], 25u64));
+    assert_true(|entry|::engine_sorted_keys_lower_bound(@keys[..], 20u64) == 1u64);
 }

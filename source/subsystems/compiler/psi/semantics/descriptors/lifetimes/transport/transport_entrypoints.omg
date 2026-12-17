@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the psi_semantics_descriptor_lifetimes_transport package.
+// Wires all 3 sibling modules (authority_transport, flat_interner_and_overflow, loc_set_and_arrivals).
+
+use authority_transport.omg as at;
+use flat_interner_and_overflow.omg as fio;
+use loc_set_and_arrivals.omg as lsa;
+
+public machine transport_root_bit(
+    place_id: u64
+) -> u64 {
+    |at|::root_bit(place_id)
+}
+
+public machine transport_loc_table_lookup(
+    tbl: @|fio|::FlatTransportLocTable,
+    key: |fio|::TransportLocKey
+) -> |fio|::LocLookupResult {
+    |fio|::loc_table_lookup(tbl, key)
+}
+
+public machine transport_loc_set_empty(
+) -> |lsa|::LocSet128 {
+    |lsa|::loc_set_empty()
+}
+
+public machine transport_loc_set_is_empty(
+    set: |lsa|::LocSet128
+) -> bool {
+    |lsa|::loc_set_is_empty(set)
+}

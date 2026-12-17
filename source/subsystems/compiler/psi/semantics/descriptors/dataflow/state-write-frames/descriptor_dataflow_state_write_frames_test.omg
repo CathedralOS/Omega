@@ -1,6 +1,7 @@
 use alias_and_slots.omg as al;
 use root_destinations.omg as rd;
 use write_frame_policy.omg as wf;
+use state_write_frames_entrypoints.omg as entry;
 
 public trait DescriptorDataflowStateWriteFramesTests {
     machine run()
@@ -881,4 +882,19 @@ public machine test_sorted_static_callback_site_lookup()
     );
     assert_true(bad_upsert.new_len == 2u64 && !bad_upsert.changed && !bad_upsert.inserted);
     assert_true(|al|::contents_retain_drop_root(@mutable bad_contents[..], 2u64, 2u64) == 2u64);
+}
+
+public machine test_wired_all_state_write_frames_entrypoints()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    mutable rows: [|al|::RootAlias; 2];
+    let n: u64 = |entry|::state_write_frames_index_root(@mutable rows[..], 0u64, 0u64, |al|::RootStorage::Dependent);
+    assert_true(n == 0u64);
+
+    let dp: |rd|::DestPath = |entry|::state_write_frames_dest_path_make(1u64, 5u64, 0u64, 0u64, 0u64);
+    assert_true(dp.len == 1u64 && dp.segs[0u64] == 5u64);
+
+    assert_true(|entry|::state_write_frames_is_extent_access_view_origin(0u64, true, false));
+    assert_true(!|entry|::state_write_frames_is_extent_access_view_origin(9u64, true, true));
 }
