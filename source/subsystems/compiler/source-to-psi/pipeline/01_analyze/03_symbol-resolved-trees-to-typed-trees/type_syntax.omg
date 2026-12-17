@@ -5931,12 +5931,15 @@ machine proof_application(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
+    remaining: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool
+    terminates by remaining
+{
     let index: u64 = handle.arena_index as u64;
     transition {
-        resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
+        remaining == 0 || resolved.first_fixed_core == 0 || index == 0 || index > resolved.expr_syms.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
         _ -> {
             let slot: u64 = index - 1;
@@ -5950,7 +5953,7 @@ machine proof_application(
                     transition {
                         !(expression.operator in |exprs|::UnaryOperator::LogicalNot) || child.generation != handle.generation || child.arena_index == 0 || child.arena_index >= handle.arena_index ->
                             false,
-                        !proof_application(tables, resolved, child, stack, typed) -> false,
+                        !proof_application(tables, resolved, child, remaining - 1, stack, typed) -> false,
                         !|tside|::is_ok(typed) -> true,
                         _ -> {
                             let strict: u32 = resolved.first_fixed_core +| (|builtin|::CORE_STRICT as u32);
@@ -6197,7 +6200,7 @@ machine type_predicate_facts(
                         true -> value,
                         false -> |rel|::PageHandle { .. }
                     };
-                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, stack, typed);
+                    let proof: bool = fact in |machines|::ProofFact::Expression && proof_application(tables, resolved, value, value.arena_index, stack, typed);
                     match !proof {
                         true -> {
                             match fact in |machines|::ProofFact::Expression {
