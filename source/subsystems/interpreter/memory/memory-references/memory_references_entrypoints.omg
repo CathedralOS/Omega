@@ -1,0 +1,79 @@
+// Package facade wiring all 8 canonical `interpreter_memory_references` modules:
+// - `aggregate_views`
+// - `capture`
+// - `origin_backings`
+// - `placed`
+// - `placed_scalar`
+// - `placed_transfer`
+// - `projection`
+// - `reference_returns`
+
+use aggregate_views.omg as av;
+use capture.omg as cap;
+use origin_backings.omg as ob;
+use placed.omg as pl;
+use placed_scalar.omg as psc;
+use placed_transfer.omg as pt;
+use projection.omg as proj;
+use reference_returns.omg as rr;
+
+public machine mref_region_fits(
+    view: |av|::AggregateViewRegion,
+    view_type_size: u64,
+    backing_type_size: u64
+) -> bool {
+    |av|::region_fits(view, view_type_size, backing_type_size)
+}
+
+public machine mref_empty_domain_record(
+) -> |cap|::StructuralDomainRecord {
+    |cap|::empty_domain_record()
+}
+
+public machine mref_access_covers(
+    available: u8,
+    requested: u8
+) -> bool {
+    |ob|::access_covers(available, requested)
+}
+
+public machine mref_authorize_ram_transfer(
+    reference: |pl|::AccessReference,
+    slot: |pl|::AccessViewPlanSlot,
+    accessor_kind: u8,
+    offset: u64,
+    width_bits: u16
+) -> u8 {
+    |pl|::authorize_ram_transfer(reference, slot, accessor_kind, offset, width_bits)
+}
+
+public machine mref_apply_placed_scalar_on_cell(
+    plan: |psc|::PlacedScalarExecutionPlan,
+    current_cell_value: u64,
+    read_value_satisfies_field: bool,
+    incoming_value: u64
+) -> |psc|::PlacedScalarCellOutcome {
+    |psc|::apply_placed_scalar_on_cell(plan, current_cell_value, read_value_satisfies_field, incoming_value)
+}
+
+public machine mref_transfer_paths_conflict(
+    first_path: |pt|::TransferPath,
+    second_path: |pt|::TransferPath
+) -> bool {
+    |pt|::structural_paths_may_overlap(first_path, second_path)
+}
+
+public machine mref_empty_byte_owner_row(
+) -> |proj|::CapturedByteOwnerRow {
+    |proj|::empty_byte_owner_row()
+}
+
+public machine mref_count_resident_referents(
+    sorted_keys: [|rr|::ReferentKey; 8],
+    key_count: u64,
+    carrier_prefix: |rr|::ReferentKey
+) -> u64
+    requires key_count <= |rr|::MAX_REFERENTS
+{
+    |rr|::count_resident_referents(sorted_keys, key_count, carrier_prefix)
+}

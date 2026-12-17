@@ -1,0 +1,115 @@
+// Package facade wiring all 11 canonical `interpreter_memory_primitives` modules:
+// - `activation_storage`
+// - `aggregate_projection`
+// - `guest_memory`
+// - `overlay`
+// - `primitive_storage`
+// - `primitive_storage_access`
+// - `primitive_storage_operations`
+// - `runtime_indexes`
+// - `sorted_id_tables`
+// - `storage_access`
+// - `storage_addresses`
+
+use activation_storage.omg as act;
+use aggregate_projection.omg as aproj;
+use guest_memory.omg as gm;
+use overlay.omg as ovl;
+use primitive_storage.omg as pstor;
+use primitive_storage_access.omg as pacc;
+use primitive_storage_operations.omg as pops;
+use runtime_indexes.omg as ridx;
+use sorted_id_tables.omg as sid;
+use storage_access.omg as sacc;
+use storage_addresses.omg as saddr;
+
+public machine mp_contains_sorted_place(
+    places: @[u64],
+    place_count: u64,
+    target_place: u64
+) -> bool {
+    |act|::contains_sorted_place(places, place_count, target_place)
+}
+
+public machine mp_bit_mask_u64(
+    bit_count: u8
+) -> |aproj|::BitMaskOutcome {
+    |aproj|::bit_mask_u64(bit_count)
+}
+
+public machine mp_align_up_u64(
+    value: u64,
+    align: u64
+) -> u64 {
+    |gm|::align_up_u64(value, align)
+}
+
+public machine mp_overlay_scalar_bit_width(
+    scalar_type: u8
+) -> u8 {
+    |ovl|::overlay_scalar_bit_width(scalar_type)
+}
+
+public machine mp_reference_storage_byte_width(
+    scalar_type: u8
+) -> u64 {
+    |pstor|::reference_storage_byte_width(scalar_type)
+}
+
+public machine mp_validate_primitive_loan_access(
+    path_is_empty: bool,
+    structural_value_matches_referent: bool,
+    referent_type_matches_home: bool,
+    param_type_matches_home: bool,
+    param_access_matches_loan: bool,
+    param_multiplicity: u8,
+    writing: bool,
+    loan_access: u8
+) -> u8 {
+    |pacc|::validate_primitive_loan_access(
+        path_is_empty,
+        structural_value_matches_referent,
+        referent_type_matches_home,
+        param_type_matches_home,
+        param_access_matches_loan,
+        param_multiplicity,
+        writing,
+        loan_access
+    )
+}
+
+public machine mp_validate_primitive_establishment(
+    input: |pops|::PrimitiveEstablishInput
+) -> u8 {
+    |pops|::validate_primitive_establishment(input)
+}
+
+public machine mp_runtime_projection_context_new(
+) -> |ridx|::RuntimeProjectionContext {
+    |ridx|::runtime_projection_context_new()
+}
+
+public machine mp_sorted_map_get(
+    rows: @[|sid|::SortedMapEntry],
+    len: u64,
+    key: u64
+) -> |sid|::LookupResult
+    requires len <= rows.length
+{
+    |sid|::sorted_map_get(rows, len, key)
+}
+
+public machine mp_ordering_valid_for_load(
+    ord: u8
+) -> bool {
+    |sacc|::ordering_valid_for_load(ord)
+}
+
+public machine mp_byte_ranges_intersect(
+    a: |saddr|::ByteAddressRange,
+    pool_a: @[|saddr|::Coordinate],
+    b: |saddr|::ByteAddressRange,
+    pool_b: @[|saddr|::Coordinate]
+) -> bool {
+    |saddr|::byte_address_range_overlaps(a, pool_a, b, pool_b)
+}

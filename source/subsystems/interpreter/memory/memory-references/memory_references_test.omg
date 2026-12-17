@@ -3,7 +3,11 @@
 // and identity-prefix referent counting / return validation.
 
 use aggregate_views.omg as av;
+use memory_references_entrypoints.omg as mrefe;
 use origin_backings.omg as ob;
+use placed.omg as pl;
+use placed_scalar.omg as psc;
+use placed_transfer.omg as pt;
 use reference_returns.omg as rr;
 
 public trait InterpreterMemoryReferencesTests {
@@ -215,4 +219,31 @@ public machine test_reference_returns_prefix_range_and_budget()
 
     let lens: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|rr|::entry_backing_cell_budget(lens, 2u64, 4u64) == 11u64);
+}
+
+public machine test_wired_all_memory_references_entrypoints()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap
+{
+    let view: |av|::AggregateViewRegion = |av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
+    assert_true(|mrefe|::mref_region_fits(view, 8u64, 16u64));
+    assert_true(!|mrefe|::mref_region_fits(view, 8u64, 4u64));
+    assert_true(|mrefe|::mref_empty_domain_record().domain_id == 0u64);
+    assert_true(|mrefe|::mref_access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
+    assert_true(!|mrefe|::mref_access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
+
+    let empty_ref: |pl|::AccessReference = |pl|::empty_access_reference();
+    let empty_slot: |pl|::AccessViewPlanSlot = |pl|::empty_plan_slot();
+    assert_true(|mrefe|::mref_authorize_ram_transfer(empty_ref, empty_slot, |pl|::ACCESSOR_READ, 0u64, 64u16) != |pl|::PLACED_ERR_OK);
+
+    let bad_plan: |psc|::PlacedScalarExecutionPlan = |psc|::PlacedScalarExecutionPlan { ok: false, error_code: 1u8, .. };
+    assert_true(!|mrefe|::mref_apply_placed_scalar_on_cell(bad_plan, 0u64, true, 0u64).ok);
+
+    let p0: |pt|::TransferPath = |pt|::empty_transfer_path();
+    assert_true(|mrefe|::mref_transfer_paths_conflict(p0, p0));
+    assert_true(|mrefe|::mref_empty_byte_owner_row().opaque_identity == 0u64);
+
+    let rk: |rr|::ReferentKey = |rr|::empty_referent_key();
+    let keys: [|rr|::ReferentKey; 8] = [rk, rk, rk, rk, rk, rk, rk, rk];
+    assert_true(|mrefe|::mref_count_resident_referents(keys, 0u64, rk) == 0u64);
 }
