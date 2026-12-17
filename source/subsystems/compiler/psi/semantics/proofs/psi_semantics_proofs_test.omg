@@ -1,4 +1,5 @@
 use psi_semantics_proofs.omg as pf;
+use psi_semantics_proofs_entrypoints.omg as pf_ep;
 use {psi_proof_admission}/admission/admission_and_classicality.omg as pa_ac;
 use claims_and_membership_entrypoints.omg as claims_mem;
 use {closed_conformances}/closed_conformances.omg as closed_conf;
@@ -168,4 +169,13 @@ public machine test_wired_all_proofs_submodules()
     // Negative twins: divisor=0 fails quot_const_bound_route; -0.0 fails non-negative finite check.
     require_ok(!|pf|::verify_all_proofs_submodules_wired(0i64, 0x3f800000u32));
     require_ok(!|pf|::verify_all_proofs_submodules_wired(3i64, 0x80000000u32));
+}
+
+public machine test_psi_semantics_proofs_entrypoints_wiring()
+    satisfies PsiSemanticsProofsTests::run
+    crashes? Trap
+{
+    require_ok(|pf_ep|::psi_proofs_ready());
+    let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf_ep|::psi_proofs_validate_envelope(0u32);
+    require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT && !bad_res.finite_nonzero);
 }

@@ -2,6 +2,7 @@
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
+use psi_to_native_verification_entrypoints.omg as ver_ep;
 use checks/published_object_and_isa_verifier.omg as published_verifier;
 use checks/provider_and_installation_verifier.omg as admission_verifier;
 use checks/stage_and_policy_verifier.omg as policy_verifier;
@@ -1484,6 +1485,12 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     require_true(|driver|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
     require_true(|driver|::verify_provider_correspondence_nominees(@one_nom[..], @bad_m[..]) != 0u8);
     require_true(!|driver|::verify_provider_correspondence_numeric_execution(0u32));
+
+    // Entrypoints facade wiring checks.
+    require_true(|ver_ep|::verify_published_objects_keyed_homes_roster(@homes[..], 2u64) == 0u8);
+    require_true(|ver_ep|::verify_published_objects_exact_commutative(0u8));
+    require_true(|ver_ep|::verify_provider_correspondence_direct_source(0u8) != |ver_ep|::verify_provider_correspondence_direct_source(255u8));
+    require_true(|ver_ep|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
 
     bufs.effect_catalog.declaration_count = 0u64;
 }

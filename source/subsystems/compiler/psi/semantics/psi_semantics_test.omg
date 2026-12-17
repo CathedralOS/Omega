@@ -7,6 +7,7 @@ use psi_semantics_verifiers.omg as verifiers;
 use psi_semantics_envelope_part1.omg as env1;
 use psi_semantics_envelope_part2.omg as env2;
 use psi_semantics_entrypoints.omg as entrypoints;
+use scalars/default_integer_layouts.omg as int_layouts;
 use {access_referent}/access_referent.omg as ar;
 use {control_graph}/control_graph.omg as cg;
 use {sync_model}/sync_model.omg as sm;
@@ -311,4 +312,9 @@ public machine test_wired_all_psi_semantics_entrypoints()
 
     let spec: |env2|::PsiSemanticsPart2ClosureSpec = |entrypoints|::psi_semantics_default_part2_closure_spec();
     require_true(spec.phase2_scalar_bit_width == 64u64);
+
+    let geom64: |int_layouts|::StorageGeometryResult = |entrypoints|::psi_semantics_standalone_integer_geometry(64u16);
+    require_true(geom64.found && geom64.geometry.byte_size == 8u64 && geom64.geometry.byte_alignment == 8u64);
+    let geom0: |int_layouts|::StorageGeometryResult = |entrypoints|::psi_semantics_field_integer_geometry(0u16);
+    require_true(!geom0.found);
 }

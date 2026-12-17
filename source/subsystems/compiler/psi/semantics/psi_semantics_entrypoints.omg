@@ -6,6 +6,7 @@ use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use psi_semantics_envelope_part1.omg as env1;
 use psi_semantics_envelope_part2.omg as env2;
 use psi_semantics_verifiers.omg as verifiers;
+use scalars/default_integer_layouts.omg as int_layouts;
 
 public machine psi_semantics_validate_part1(
     enabled: bool
@@ -34,4 +35,20 @@ public machine psi_semantics_verify_dataflow_private_cells_and_spin(
     request: @|dcv|::DataflowCellsSpinRequest
 ) -> |dcv|::DataflowCellsSpinVerdict {
     |verifiers|::verify_psi_dataflow_private_cells_and_spin(request)
+}
+
+public machine psi_semantics_standalone_integer_geometry(
+    bits: u16
+) -> |int_layouts|::StorageGeometryResult
+    reaches none
+{
+    |int_layouts|::standalone_integer_geometry(bits)
+}
+
+public machine psi_semantics_field_integer_geometry(
+    bits: u16
+) -> |int_layouts|::StorageGeometryResult
+    reaches none
+{
+    |int_layouts|::field_integer_geometry(bits)
 }

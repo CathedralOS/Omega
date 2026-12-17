@@ -3,6 +3,8 @@
 
 use target_lowering.omg as tl;
 use target_lowering_pipeline_orchestration.omg as tlo;
+use calls/boundaries_and_callbacks.omg as bc;
+use calls/coordination_and_signatures.omg as cs;
 
 public machine stage01_target_lowering_ready(
 ) -> bool {
@@ -21,4 +23,18 @@ public machine require_lowering_context(
     spec: @|tlo|::LoweringContextSpec
 ) -> u16 {
     |tlo|::require_lowering_context(spec)
+}
+
+public machine validate_native_callback_arguments(
+    rows: @[|bc|::AdmittedCallbackRow],
+    calls: @[|bc|::RegistrarCallSite]
+) -> u32 {
+    |bc|::validate_native_callback_arguments(rows, calls)
+}
+
+public machine abi_shape_eq(
+    a: |cs|::AbiShape,
+    b: |cs|::AbiShape
+) -> bool {
+    |cs|::shape_eq(a, b)
 }

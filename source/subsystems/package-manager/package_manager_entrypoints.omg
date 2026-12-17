@@ -1,0 +1,75 @@
+// Canonical package entrypoints wiring package_manager_envelope and all
+// package-manager driver modules through one package boundary.
+
+use package_manager_envelope.omg as env;
+use driver/driver.omg as drv;
+use driver/build_edit.omg as bedit;
+use driver/command_plan.omg as cplan;
+use driver/publication_recovery.omg as precov;
+use driver/review_admission.omg as radm;
+use driver/staged_entry.omg as sentry;
+
+public machine pm_validate_envelope(
+    enabled: bool
+) -> |env|::PackageManagerEnvelopeResult {
+    |env|::validate_package_manager_envelope(enabled)
+}
+
+public machine pm_is_lockfile_valid(
+    status: |drv|::LockfileStatus
+) -> bool {
+    |drv|::is_lockfile_valid(status)
+}
+
+public machine pm_is_locked_project_inspection_mode(
+    state_directory_exists: bool
+) -> bool {
+    |drv|::is_locked_project_inspection_mode(state_directory_exists)
+}
+
+public machine pm_manual_reason_message(
+    reason: |bedit|::ManualReason
+) -> @[u8] {
+    |bedit|::manual_reason_message(reason)
+}
+
+public machine pm_is_valid_git_revision(
+    revision_bytes: @[u8]
+) -> bool {
+    |cplan|::is_valid_git_revision(revision_bytes)
+}
+
+public machine pm_publication_next_action(
+    request: |precov|::Request,
+    intent: @[u8],
+    pending: @[u8],
+    has_proposal: bool,
+    proposal: @[u8],
+    build: @[u8],
+    has_lock: bool,
+    lock: @[u8],
+    file_limit: u64,
+    journal_limit: u64
+) -> |precov|::Action {
+    |precov|::next_action(request, intent, pending, has_proposal, proposal, build, has_lock, lock, file_limit, journal_limit)
+}
+
+public machine pm_inspect_review_admission(
+    resume: bool,
+    is_update: bool,
+    has_build: bool,
+    declaration: @[u8],
+    has_lock: bool,
+    lock: @[u8],
+    has_proposal: bool,
+    proposal: @[u8]
+) -> |radm|::ReviewState {
+    |radm|::inspect(resume, is_update, has_build, declaration, has_lock, lock, has_proposal, proposal)
+}
+
+public machine pm_staged_entry(
+    path: @[u8],
+    windows: bool
+) -> |sentry|::StagedEntry {
+    |sentry|::staged_entry(path, windows)
+}
