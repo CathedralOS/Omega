@@ -158,17 +158,21 @@ impl SpanDeclHashTable {
         self.get(key).map(NonZeroU32::get)
     }
 
-    /// Inserts or updates `key -> value`, doubling capacity automatically when
-    /// load would exceed 70%. Returns the previous value if `key` was present.
+    /// Inserts or updates `key -> value`, doubling capacity automatically only
+    /// when inserting a new key would exceed 70% load. Returns the previous
+    /// value if `key` was present.
     pub fn insert(&mut self, key: SpanDeclKey, value: NonZeroU32) -> Option<NonZeroU32> {
-        if (self.occupied_count + 1) * 10 > self.buckets.len() * 7 {
-            self.grow();
-        }
         let raw_value = value.get();
-        let mut probe_slot = (key.fnv1a_hash() as usize) & self.mask;
+        let hash = key.fnv1a_hash() as usize;
+        let bucket_len = self.buckets.len();
+        let mut probe_slot = hash & self.mask;
         loop {
             let bucket = &mut self.buckets[probe_slot];
             if bucket.value == 0 {
+                if (self.occupied_count + 1) * 10 > bucket_len * 7 {
+                    self.grow();
+                    return self.insert_fresh(hash, key, raw_value);
+                }
                 bucket.key = key;
                 bucket.value = raw_value;
                 self.dirty_buckets.push(probe_slot as u32);
@@ -179,6 +183,26 @@ impl SpanDeclHashTable {
                 let previous = NonZeroU32::new(bucket.value);
                 bucket.value = raw_value;
                 return previous;
+            }
+            probe_slot = (probe_slot + 1) & self.mask;
+        }
+    }
+
+    fn insert_fresh(
+        &mut self,
+        hash: usize,
+        key: SpanDeclKey,
+        raw_value: u32,
+    ) -> Option<NonZeroU32> {
+        let mut probe_slot = hash & self.mask;
+        loop {
+            let bucket = &mut self.buckets[probe_slot];
+            if bucket.value == 0 {
+                bucket.key = key;
+                bucket.value = raw_value;
+                self.dirty_buckets.push(probe_slot as u32);
+                self.occupied_count += 1;
+                return None;
             }
             probe_slot = (probe_slot + 1) & self.mask;
         }
@@ -267,6 +291,32 @@ mod tests {
         assert_eq!(previous.map(NonZeroU32::get), Some(7));
         assert_eq!(table.len(), 2);
         assert_eq!(table.get_u32(key_first), Some(42));
+    }
+
+    #[test]
+    fn overwrite_at_load_threshold_does_not_grow_capacity() {
+        // Capacity 16 allows 11 entries at 70% load (11 * 10 <= 16 * 7 = 112).
+        let mut table = SpanDeclHashTable::with_capacity(16);
+        for index in 1..=11u32 {
+            assert!(table.insert_u32(SpanDeclKey::new(index * 4, 4, 1), index));
+        }
+        assert_eq!(table.capacity(), 16);
+        assert_eq!(table.len(), 11);
+
+        // Overwriting an existing key must not spuriously double capacity.
+        let existing = SpanDeclKey::new(4, 4, 1);
+        let prev = table.insert(existing, NonZeroU32::new(99).unwrap());
+        assert_eq!(prev.map(NonZeroU32::get), Some(1));
+        assert_eq!(table.capacity(), 16);
+        assert_eq!(table.len(), 11);
+        assert_eq!(table.get_u32(existing), Some(99));
+
+        // Inserting a genuinely new 12th key triggers growth to 32.
+        assert!(table.insert_u32(SpanDeclKey::new(48, 4, 1), 12));
+        assert_eq!(table.capacity(), 32);
+        assert_eq!(table.len(), 12);
+        assert_eq!(table.get_u32(existing), Some(99));
+        assert_eq!(table.get_u32(SpanDeclKey::new(48, 4, 1)), Some(12));
     }
 
     #[test]
