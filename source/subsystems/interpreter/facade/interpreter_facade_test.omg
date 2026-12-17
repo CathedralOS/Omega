@@ -3,6 +3,7 @@ use host_boundary.omg as hb;
 use components.omg as comp;
 use admission_and_funding.omg as admit;
 use dispatch_and_frames.omg as disp;
+use interpreter_facade_entrypoints.omg as ife;
 use memory_and_records.omg as memrec;
 use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
 use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
@@ -1285,4 +1286,38 @@ public machine test_wired_host_subsystems_readiness()
         |hhi_hee|::ENTRY_SCHEMA_NONE
     );
     assert_true(bad.error_code == |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+}
+
+public machine test_wired_all_interpreter_facade_entrypoints()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // 1. admission_and_funding.omg (fail-closed zeroed admission request)
+    mutable adm_req: |admit|::InstanceAdmissionRequest;
+    let adm_out: |admit|::InstanceAdmissionOutcome = |ife|::facade_admit_embedded_instance_entry(@adm_req);
+    assert_true(adm_out.status != |admit|::ADMISSION_OK);
+
+    // 2. components.omg
+    let cb: |comp|::TerminalComponentBinding = |ife|::facade_empty_component_binding();
+    assert_true(cb.component_id == 0u64 && !cb.target_layouts_admitted);
+
+    // 3. dispatch_and_frames.omg (fail-closed zeroed scalar dispatch request)
+    mutable vm_req: |disp|::VmScalarDispatchRequest;
+    let vm_out: |disp|::VmScalarDispatchOutcome = |ife|::facade_execute_vm_scalar_step_and_edge(@vm_req);
+    assert_true(vm_out.status != |disp|::DISPATCH_OK);
+
+    // 4. host_boundary.omg
+    let hp_ok: |hb|::HostedTerminalProgram = |ife|::facade_empty_hosted_program(|hb|::RUNTIME_ERR_OK);
+    let hp_err: |hb|::HostedTerminalProgram = |ife|::facade_empty_hosted_program(|hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+    assert_true(hp_ok.error_code == |hb|::RUNTIME_ERR_OK && hp_ok.selected_entry_machine == 0u64);
+    assert_true(hp_err.error_code == |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND && hp_err.selected_entry_machine == 0u64);
+
+    // 5. interpreter.omg
+    let ph: |interp|::TerminalProgramHandle = |ife|::facade_empty_program_handle(|interp|::ARTIFACT_ERR_UNAUTHORIZED);
+    assert_true(ph.status == |interp|::ARTIFACT_ERR_UNAUTHORIZED && ph.terminal_psi_identity == 0u64);
+
+    // 6. memory_and_records.omg (fail-closed zeroed memory extent request)
+    mutable mem_req: |memrec|::MemoryExtentAndHomeRequest;
+    let mem_out: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(@mem_req);
+    assert_true(mem_out.status != |memrec|::MEMORY_OK);
 }
