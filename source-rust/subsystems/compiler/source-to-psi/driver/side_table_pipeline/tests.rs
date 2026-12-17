@@ -1210,6 +1210,32 @@ fn assert_main_returns_true(source: &str) {
 }
 
 #[test]
+fn boolean_value_match_requires_complementary_unguarded_patterns() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/wrapping_subject/main.omg");
+    let pair = "true -> true,\n        false -> false,";
+    assert!(source.contains(pair));
+    assert_main_returns_true(source);
+    assert_main_returns_true(&source.replace(pair, "false -> false, true -> true,"));
+
+    for incomplete in [
+        "true -> true,",
+        "true -> true, true -> false,",
+        "true if raw == 1u64 -> true, false -> false,",
+        "true -> true, false if raw == 1u64 -> false,",
+    ] {
+        let errors =
+            publish_additive_portable_for_entry(&source.replace(pair, incomplete), "main", false)
+                .expect_err("a Boolean input can miss every arm");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("last guard covers")),
+            "{incomplete}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn match_joins_only_normally_returning_arms() {
     let source = include_str!("../../tests/fixtures/matches/run/never_arm/main.omg");
     assert_main_returns_true(source);

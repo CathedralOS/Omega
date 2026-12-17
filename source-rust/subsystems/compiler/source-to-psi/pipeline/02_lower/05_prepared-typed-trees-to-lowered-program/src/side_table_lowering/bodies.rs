@@ -2665,26 +2665,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
                     // boolean literal patterns (`true` / `false`) and closing the final arm.
                     let arm_count = dispatch.arms.len();
-                    let exhaustive_bool_pair = arm_count == 2
-                        && matches!(dispatch.arms[0].guard, TransitionGuardNode::Always)
-                        && matches!(dispatch.arms[1].guard, TransitionGuardNode::Always)
-                        && matches!(
-                            (
-                                dispatch.arms[0].patterns.first().map(|p| p.pattern),
-                                dispatch.arms[1].patterns.first().map(|p| p.pattern),
-                            ),
-                            (
-                                Some(MatchPattern::Value(first_expr)),
-                                Some(MatchPattern::Value(second_expr)),
-                            ) if matches!(
-                                (
-                                    self.context.syntax.expressions.expression(first_expr),
-                                    self.context.syntax.expressions.expression(second_expr),
-                                ),
-                                (ExpressionNode::Boolean(true), ExpressionNode::Boolean(false))
-                                    | (ExpressionNode::Boolean(false), ExpressionNode::Boolean(true))
-                            )
-                        );
+                    let exhaustive_bool_pair = if let [first, second] = dispatch.arms.as_ref()
+                        && matches!(first.guard, TransitionGuardNode::Always)
+                        && matches!(second.guard, TransitionGuardNode::Always)
+                        && let [first_pattern] = first.patterns.as_ref()
+                        && let [second_pattern] = second.patterns.as_ref()
+                    {
+                        self.complementary_boolean_patterns(
+                            first_pattern.pattern,
+                            second_pattern.pattern,
+                        )
+                    } else {
+                        false
+                    };
                     for (arm_index, arm) in dispatch.arms.iter().enumerate() {
                         if selected_arm.is_some_and(|selected| selected != arm_index) {
                             continue;
@@ -6493,6 +6486,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok(value)
     }
 
+    fn complementary_boolean_patterns(&self, first: MatchPattern, second: MatchPattern) -> bool {
+        let (MatchPattern::Value(first), MatchPattern::Value(second)) = (first, second) else {
+            return false;
+        };
+        let expressions = &self.context.syntax.expressions;
+        matches!(
+            (
+                expressions.expression(first),
+                expressions.expression(second)
+            ),
+            (
+                ExpressionNode::Boolean(true),
+                ExpressionNode::Boolean(false)
+            ) | (
+                ExpressionNode::Boolean(false),
+                ExpressionNode::Boolean(true)
+            )
+        )
+    }
+
     fn lower_match_expression(
         &mut self,
         match_expr: syntax_trees::expression::TableMatchExpression,
@@ -6563,7 +6576,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             let mut named_domain_excluded = false;
 
-            for arm in &arm_rows {
+            // The first literal's failure establishes its complement without
+            // reasoning about the arithmetic that produced the saved Boolean.
+            let expressions = &self.context.syntax.expressions;
+            let exhaustive_bool_pair = if let [first, second] = arm_rows.as_slice()
+                && !first.guard.is_valid()
+                && !second.guard.is_valid()
+                && subject_expr.result == Some(ValueType::plain(ScalarType::Boolean))
+                && let [first_pattern] = expressions.match_patterns(first.patterns)
+                && let [second_pattern] = expressions.match_patterns(second.patterns)
+            {
+                self.complementary_boolean_patterns(*first_pattern, *second_pattern)
+            } else {
+                false
+            };
+            for (arm_index, arm) in arm_rows.iter().enumerate() {
                 let arm_origin = SourceOrigin::of(arm.source_span);
                 let first_pattern = self
                     .context
@@ -6676,6 +6703,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source: arm_origin,
                                 };
                                 arms.push((Selector::Guard(combined), arm_value));
+                            } else if exhaustive_bool_pair && arm_index == 1 {
+                                default = Some(Box::new(arm_value));
                             } else {
                                 arms.push((Selector::Value(pattern_val), arm_value));
                             }

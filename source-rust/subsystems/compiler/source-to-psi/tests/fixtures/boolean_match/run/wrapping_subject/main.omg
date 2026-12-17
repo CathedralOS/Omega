@@ -1,0 +1,10 @@
+machine main() -> bool {
+    choose(999u64) && !choose(65536u64)
+}
+
+machine choose(raw: u64) -> bool {
+    match ((raw >> 1u64) -% 32768u64) != 0u64 {
+        true -> true,
+        false -> false,
+    }
+}
