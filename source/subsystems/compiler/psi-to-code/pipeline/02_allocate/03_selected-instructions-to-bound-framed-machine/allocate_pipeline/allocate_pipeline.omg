@@ -54,6 +54,10 @@ data VregAllocationState {
     pool_len: u64;
     callee_saved_mask: u32;
     callee_saved_count: u64;
+    // Projected fields outlive a call, but the storage does not. Reserve
+    // just the largest result area, before assigning any spill homes.
+    result_storage_bytes: u16;
+    indirect_result: bool;
     spill_slot_count: u64;
     allocated_vregs: u64;
     spilled_vregs: u64;
@@ -186,6 +190,7 @@ machine init_vreg_state(
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
     state.callee_saved_count = 0u64;
+    state.result_storage_bytes = 0;
     state.spill_slot_count = 0u64;
     state.allocated_vregs = 0u64;
     state.spilled_vregs = 0u64;
@@ -1751,6 +1756,12 @@ public machine allocate_selected_instructions(
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
+                            match inst.result_storage_bytes > vstate.result_storage_bytes {
+                                true -> {
+                                    vstate.result_storage_bytes = inst.result_storage_bytes;
+                                },
+                                false -> {}
+                            };
                             match inst.arguments.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, inst.arguments) {
                                 true -> {
                                     vstate.problem.domain_count = 1025u64;
@@ -1783,7 +1794,17 @@ public machine allocate_selected_instructions(
             true -> {
                 let islot: u64 = istart + ioffset;
                 let inst: |selected_ir|::SelectedInstructionEntry = src.instructions[islot];
-                let left_bind: OperandBinding = resolve_operand_vreg(state, inst.source_left_vreg);
+                let capture: bool = inst.opcode == |selected_ir|::SEL_OP_RESULT_POINTER;
+                let hidden: u8 = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
+                let left_bind: OperandBinding = match capture {
+                    true ->
+                        OperandBinding {
+                            ok: state.indirect_result && hidden != |bound_ir|::PHYS_REG_NONE && inst.destination_vreg != 0,
+                            preg: hidden,
+                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                        },
+                    false -> resolve_operand_vreg(state, inst.source_left_vreg)
+                };
                 transition !left_bind.ok {
                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                     false -> {
@@ -1802,7 +1823,7 @@ public machine allocate_selected_instructions(
                                 transition first > out_prog.arguments.rows.length || count > out_prog.arguments.rows.length - first || offset > src.arguments.vregs.length
                                         || count > src.arguments.vregs.length - offset || !place_inputs(
                                         out_prog.abi,
-                                        out_prog.scalar_calls,
+                                        |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
                                         inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT,
                                         @src.arguments.parameter_bits[offset..offset + count],
                                         @mutable state.outgoing
@@ -1818,12 +1839,18 @@ public machine allocate_selected_instructions(
                                         let high: OperandBinding = resolve_operand_vreg(state, inst.high_result_vreg);
                                         let invalid_pair: bool = inst.high_result_vreg != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
                                             || inst.destination_vreg == 0 || inst.high_result_vreg == inst.destination_vreg);
-                                        transition !dst_bind.ok || !high.ok || invalid_pair {
+                                        let invalid_storage: bool = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
+                                            || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result_vreg != 0 || inst.destination_vreg == 0);
+                                        transition !dst_bind.ok || !high.ok || invalid_pair || invalid_storage {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
                                                 out_prog.arguments.count = first + count;
                                                 out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
-                                                    opcode: inst.opcode,
+                                                    opcode: match capture {
+                                                        true -> |selected_ir|::SEL_OP_COPY_I64,
+                                                        false -> inst.opcode
+                                                    },
+                                                    result_storage_bytes: inst.result_storage_bytes,
                                                     saturating: inst.saturating,
                                                     word_extension: inst.word_extension,
                                                     trapping: |bound_ir|::TrappingInteger {
@@ -1964,13 +1991,14 @@ public machine allocate_selected_instructions(
                         },
                     false -> {
                         init_vreg_state(selected_abi, state);
+                        state.indirect_result = func.indirect_result;
                         state.spills = |bound_ir|::spill_registers(src.target_arch);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool = func.parameter_count <= capacity && parameter_inputs(
                             @func,
                             selected_abi,
-                            out_prog.scalar_calls,
+                            |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, func.indirect_result),
                             @mutable state.incoming
                         ) && prebind_parameters(selected_abi, func.parameter_count, 0u64, state);
                         transition !p_ok {
@@ -1989,6 +2017,14 @@ public machine allocate_selected_instructions(
                                             0u64
                                         ) && (state.problem.domain_count <= 64u64 || solve_word(src, state, func.blocks_start, func.blocks_len, 1u64));
                                         unpin_crossing_parameters(state, 0u64);
+                                        // The shadow area starts at SP. Keep both the result buffer and
+                                        // any live spills above it, even on calls without stack arguments.
+                                        match state.result_storage_bytes != 0 {
+                                            true -> {
+                                                state.spill_slot_count = ((state.result_storage_bytes as u64) + (out_prog.scalar_calls.shadow_bytes as u64) + 7) >> 3;
+                                            },
+                                            false -> {}
+                                        };
                                         let planned: bool = valid && plan_registers(state);
                                         state.planned = planned;
                                         // Renaming slots after solving would invalidate fixed-register constraints.
@@ -2029,7 +2065,7 @@ public machine allocate_selected_instructions(
                                                 }
                                                 ;
                                                 let shadow_bytes: u64 = match
-                                                state.has_calls {
+                                                state.has_calls && state.result_storage_bytes == 0 {
                                                     true -> out_prog.scalar_calls.shadow_bytes as u64, false -> 0
                                                 }
                                                 ;
@@ -2050,6 +2086,7 @@ public machine allocate_selected_instructions(
                                                         let moves: u64 = publish_parameter_moves(@func, state, out_prog, func_index, 0, 0);
                                                         out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
                                                             machine_id: func.machine_id,
+                                                            indirect_result: func.indirect_result,
                                                             entry_block_id: func.entry_block_id,
                                                             parameter_count: func.parameter_count,
                                                             parameter_move_mask: moves,

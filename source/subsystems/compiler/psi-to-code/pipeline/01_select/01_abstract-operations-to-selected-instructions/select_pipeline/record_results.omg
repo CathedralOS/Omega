@@ -5,13 +5,16 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 
+const MAX_RECORD_BYTES: u64 = |selected|::MAX_SCALAR_PARAMETERS * 8;
+
 public data Layout [copy] {
     count: u64;
     low_count: u64;
     bytes: u64;
     alignment: u64;
-    offsets: [u8; 16];
-    types: [u8; 16];
+    indirect: bool;
+    offsets: [u16; |selected|::MAX_SCALAR_PARAMETERS];
+    types: [u8; |selected|::MAX_SCALAR_PARAMETERS];
 }
 
 public machine layout(
@@ -35,7 +38,7 @@ public machine layout(
             index == fields.length -> {
                 plan.bytes = align(plan.bytes, plan.alignment);
                 plan.count = index;
-                plan.bytes <= 16
+                plan.bytes <= MAX_RECORD_BYTES
             },
             index >= plan.types.length || index >= plan.offsets.length -> false,
             _ -> {
@@ -49,10 +52,10 @@ public machine layout(
                 let offset: u64 = align(plan.bytes, alignment);
                 let size: u64 = field.shape.byte_size as u64;
                 transition {
-                    !field.some || size == 0 || offset >= 16 || size > 16 - offset -> false,
+                    !field.some || size == 0 || size > 8 || offset >= MAX_RECORD_BYTES || size > MAX_RECORD_BYTES - offset -> false,
                     _ -> {
                         plan.types[index] = |ir|::integer_type(width, |ir|::signed_integer(ty));
-                        plan.offsets[index] = offset as u8;
+                        plan.offsets[index] = offset as u16;
                         plan.bytes = offset + size;
                         match offset < 8 {
                             true -> {
@@ -77,8 +80,8 @@ public machine layout(
         cursor: u64,
         alignment: u64
     ) -> u64 {
-        transition alignment == 0 || alignment > 8 || cursor > 16 {
-            true -> 17,
+        transition alignment == 0 || alignment > 8 || cursor > MAX_RECORD_BYTES {
+            true -> MAX_RECORD_BYTES + 1,
             false -> {
                 let mask: u64 = alignment - 1;
                 (cursor + mask) & (18446744073709551615u64 - mask)
@@ -119,7 +122,7 @@ public machine pack_word(
     first_scratch: u64
 ) -> u64 {
     transition {
-        values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count -> |selected|::MAX_SELECTED_VREGS,
+        plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count -> |selected|::MAX_SELECTED_VREGS,
         !upper -> combine(plan, values, out, 0, plan.low_count, first_scratch, 0),
         plan.low_count == plan.count -> |selected|::MAX_SELECTED_VREGS,
         _ -> combine(plan, values, out, plan.low_count, plan.count - plan.low_count, first_scratch, 0)
@@ -144,7 +147,7 @@ public machine pack_word(
                 mutable next: u64 = start;
                 let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(plan.types[index]), false);
                 let field: u64 = |word|::normalize(out, values[index], unsigned, @mutable next);
-                let lane: u64 = shift(out, |selected|::SEL_OP_SHL_RI, field, plan.offsets[index] & 7u8, @mutable next);
+                let lane: u64 = shift(out, |selected|::SEL_OP_SHL_RI, field, (plan.offsets[index] & 7u16) as u8, @mutable next);
                 let combined: u64 = join(out, previous, lane, index == 0 || index == plan.low_count, @mutable next);
                 transition combined < |selected|::MAX_SELECTED_VREGS {
                     true -> combine(plan, values, out, index + 1, remaining - 1, next, combined),
@@ -183,8 +186,8 @@ public machine unpack(
     raw: u64,
     destination: u64
 ) -> bool {
-    raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS) && destination <= raw && plan.count > 0
-        && plan.count <= raw - destination && project(plan, out, raw, destination, 0, plan.count)
+    plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS) && destination <= raw
+        && plan.count > 0 && plan.count <= raw - destination && project(plan, out, raw, destination, 0, plan.count)
 
     machine project(
         plan: @Layout,
@@ -209,7 +212,7 @@ public machine unpack(
                     true -> raw,
                     false -> raw + 1
                 };
-                let field: u64 = shift(out, |selected|::SEL_OP_SHR_U_RI, source, plan.offsets[index] & 7u8, @mutable next);
+                let field: u64 = shift(out, |selected|::SEL_OP_SHR_U_RI, source, (plan.offsets[index] & 7u16) as u8, @mutable next);
                 transition field < |selected|::MAX_SELECTED_VREGS && |word|::append(
                         out,
                         |word|::transfer(field, destination, plan.types[index], |selected|::SEL_REG_CLASS_GPR64)

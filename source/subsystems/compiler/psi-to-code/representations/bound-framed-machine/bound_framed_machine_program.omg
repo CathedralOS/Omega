@@ -63,6 +63,44 @@ public data ScalarCallLayout [copy] {
     shadow_bytes: u16;
 }
 
+// On x86 the hidden result address consumes the first integer input.
+// AAPCS64 supplies it in X8 outside the standard argument bank.
+public machine argument_bank(
+    layout: ScalarCallLayout,
+    arch: u8,
+    indirect: bool
+) -> ScalarCallLayout {
+    transition !indirect || arch != BOUND_ARCH_X86_64 || layout.register_count == 0 {
+        true -> layout,
+        false ->
+            ScalarCallLayout {
+                register_count: layout.register_count - 1,
+                registers: [
+                    layout.registers[1],
+                    layout.registers[2],
+                    layout.registers[3],
+                    layout.registers[4],
+                    layout.registers[5],
+                    layout.registers[6],
+                    layout.registers[7],
+                    0
+                ],
+                shadow_bytes: layout.shadow_bytes
+            }
+    }
+}
+
+public machine indirect_result_register(
+    layout: ScalarCallLayout,
+    arch: u8
+) -> u8 {
+    match {
+        arch == BOUND_ARCH_X86_64 && layout.register_count > 0 -> layout.registers[0],
+        arch == BOUND_ARCH_AARCH64 -> 8,
+        _ -> PHYS_REG_NONE
+    }
+}
+
 // An integer input occupies one machine register or one stack range.
 // The calling convention assigns byte offsets, including Darwin packing.
 public data ScalarInput [copy] {
@@ -82,6 +120,7 @@ public data ParameterMove [copy] {
 }
 
 public data BoundFunctionEntry [copy] {
+    indirect_result: bool;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
@@ -127,6 +166,8 @@ public data ResultHome [copy] {
 }
 
 public data BoundInstructionEntry [copy] {
+    // A nonzero extent requests a caller-owned, frame-local result slot.
+    result_storage_bytes: u16;
     opcode: u8;
     trapping: TrappingInteger;
     saturating: |arithmetic|::SaturatingForm;

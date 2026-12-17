@@ -877,17 +877,18 @@ machine emit_parameter_moves(
                     let source: u8 = move_record.source;
                     let destination: u8 = move_record.destination;
                     let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
+                    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(program.scalar_calls, program.target_arch, frame.indirect_result);
                     match {
                         index >= frame.parameter_count -> INVALID_OFFSET,
                         program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source == |bound_ir|::PHYS_REG_NONE ->
                             arm64_stack_parameter(text_store, move_record, frame, frame_bytes, text_len, workspace),
-                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= program.scalar_calls.register_count -> {
+                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= bank.register_count -> {
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
                             match frame_bytes <= 4080 && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE {
                                 false -> INVALID_OFFSET,
                                 true -> {
-                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - program.scalar_calls.register_count)) as u16;
+                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - bank.register_count)) as u16;
                                     match {
                                         destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
                                             let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_len, workspace);
@@ -1646,6 +1647,37 @@ machine arm64_adjust_sp(
         bytes > 4095 || (bytes & 15) != 0 || pos > REL32_SPAN -> INVALID_OFFSET,
         bytes == 0 -> pos,
         _ -> append_u32_le_text(opcode | ((bytes as u32) << 10) | 1023, pos, text)
+    }
+}
+
+// The local result area starts above the caller's shadow space. Argument
+// marshaling has already moved SP past any outgoing stack parameters.
+machine prepare_result_address(
+    text: @mutable [u8],
+    arch: u8,
+    layout: |bound_ir|::ScalarCallLayout,
+    inst: |bound_ir|::BoundInstructionEntry,
+    slots: u64,
+    pos: u64,
+    ws: @mutable EmitScratch
+) -> u64 {
+    let hidden: u8 = |bound_ir|::indirect_result_register(layout, arch);
+    let shadow: u64 = layout.shadow_bytes as u64;
+    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
+    let stack: u64 = outgoing_slots(inst.call_arg_count, bank.register_count);
+    transition {
+        pos > REL32_SPAN || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result.present -> INVALID_OFFSET,
+        slots > 510 || inst.result_storage_bytes == 0 || (inst.result_storage_bytes as u64) + shadow > slots * 8 -> INVALID_OFFSET,
+        arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 && stack <= |bound_ir|::MAX_PARAMETERS -> {
+            let delta: u64 = match stack > 0 {
+                true -> stack * 8 + shadow,
+                false -> 0
+            };
+            append_x86_lea_disp(text, hidden, 4, delta + shadow, false, pos, ws)
+        },
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 && inst.outgoing_bytes <= 512 ->
+            append_u32_le_text(ARM64_OPC_ADD_X_IMM | ((inst.outgoing_bytes as u32) << 10) | (31u32 << 5) | (hidden as u32), pos, text),
+        _ -> INVALID_OFFSET
     }
 }
 
@@ -5819,12 +5851,17 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let restored: u64 = arm64_adjust_sp(text_store, true, inst.outgoing_bytes, after_bl);
-                    let next_len: u64 = match dst <= 30u8 && dst != 0u8 {
-                        true -> {
+                    let next_len: u64 = match {
+                        // AAPCS64 does not return the hidden pointer in X0. Re-form the
+                        // address of the result slot after restoring this frame's SP.
+                        inst.result_storage_bytes != 0 && dst <= 30 ->
+                            append_u32_le_text(ARM64_OPC_ADD_X_IMM | (31u32 << 5) | (dst as u32), restored, text_store),
+                        inst.result_storage_bytes != 0 -> INVALID_OFFSET,
+                        dst <= 30u8 && dst != 0u8 -> {
                             let mv_word: u32 = ARM64_OPC_ORR_X | (31u32 << 5u32) | (dst as u32);
                             append_u32_le_text(mv_word, restored, text_store)
                         },
-                        false -> restored
+                        _ -> restored
                     };
                     match next_len > REL32_SPAN {
                         true -> EncodeCursor {
@@ -7459,7 +7496,9 @@ machine emit_hosted_image(
                 };
                 let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
                     && inst.call_arg_count > 0u64;
-                let after_call_marshal: u64 = match is_call_with_args {
+                let indirect: bool = inst.result_storage_bytes != 0;
+                let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
+                let after_arguments: u64 = match is_call_with_args {
                     true -> {
                         let first: u64 = inst.call_arg_start;
                         let count: u64 = inst.call_arg_count;
@@ -7468,7 +7507,7 @@ machine emit_hosted_image(
                                 emit_call_arg_marshaling(
                                     text_store,
                                     prog.target_arch,
-                                    prog.scalar_calls,
+                                    bank,
                                     inst.opcode,
                                     inst.outgoing_bytes,
                                     @prog.arguments.rows[first..first + count],
@@ -7480,6 +7519,10 @@ machine emit_hosted_image(
                         }
                     },
                     false -> after_right
+                };
+                let after_call_marshal: u64 = match indirect {
+                    true -> prepare_result_address(text_store, prog.target_arch, prog.scalar_calls, inst, spill_slot_count, after_arguments, ws),
+                    false -> after_arguments
                 };
                 match spill_dst {
                     true -> {
@@ -7514,7 +7557,7 @@ machine emit_hosted_image(
                             true -> {
                                 let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(flags_cursor, events, ioffset + 1, flags_dead_at_end);
                                 next_flags = live.cursor;
-                                encode_x86_64_instruction(prog.scalar_calls, text_store, live.dead, inst, islot, pre_cursor, ws)
+                                encode_x86_64_instruction(bank, text_store, live.dead, inst, islot, pre_cursor, ws)
                             },
                             false -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws)
                         };

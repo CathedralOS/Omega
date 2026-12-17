@@ -5787,3 +5787,52 @@ public machine test_direct_result_pair_swaps_and_spills(
         }
     }
 }
+
+public machine test_indirect_result_addresses_follow_the_target_abi(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
+    bufs.bound.functions[0].frame_size_bytes = 32;
+    bufs.bound.functions[0].spill_slot_count = 3;
+    bufs.bound.instructions[0].result_storage_bytes = 24;
+    let x64: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64.admitted);
+    // lea rdi, [rsp + 0] before the direct call
+    require_ok(bufs.workspace.text_bytes[4] == 0x48 && bufs.workspace.text_bytes[5] == 0x8d && bufs.workspace.text_bytes[6] == 0x7c && bufs.workspace.text_bytes[7] == 0x24
+        && bufs.workspace.text_bytes[8] == 0 && bufs.workspace.text_bytes[9] == 0xe8);
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. };
+    bufs.bound.functions[0].frame_size_bytes = 48;
+    bufs.bound.functions[0].spill_slot_count = 3;
+    bufs.bound.instructions[0].result_storage_bytes = 24;
+    let arm: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm.admitted);
+    let at: u64 = bufs.workspace.state.call_patch_offsets[0];
+    let before: u64 = at -| 4;
+    let after: u64 = at +| 4;
+    // add x8, sp, #0 and add x0, sp, #0 on either side of BL
+    require_ok(before < bufs.workspace.text_bytes.length && bufs.workspace.text_bytes[before] == 0xe8);
+    require_ok(after < bufs.workspace.text_bytes.length && bufs.workspace.text_bytes[after] == 0xe0);
+    bufs.bound.instructions[0].result_storage_bytes = 25;
+    let short: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!short.admitted);
+}
