@@ -671,11 +671,7 @@ public machine expand_service_closure_mask(
     marks: @mutable [u64],
     stamp: u64,
     pending: @mutable [u64]
-) -> u64
-    requires start_pos >= services.length
-        || services[start_pos].parent_len == 0u64
-        || (services.length <= marks.length && services.length <= pending.length && stamp != 0u64)
-{
+) -> u64 {
     transition start_pos < services.length {
         true -> {
             transition services[start_pos].parent_len == 0u64 {
@@ -686,9 +682,14 @@ public machine expand_service_closure_mask(
                     }
                 },
                 _ -> {
-                    marks[start_pos] = stamp;
-                    pending[0u64] = start_pos;
-                    expand_service_parents(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
+                    transition services.length <= marks.length && services.length <= pending.length && stamp != 0u64 {
+                        true -> {
+                            marks[start_pos] = stamp;
+                            pending[0u64] = start_pos;
+                            expand_service_parents(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
+                        },
+                        false -> 0u64
+                    }
                 }
             }
         },
