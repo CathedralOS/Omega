@@ -45,14 +45,14 @@ public machine test_dominance_diamond_multi_root_and_invalid()
     require_true(ok1);
     require_true(|dom|::dominates(nodes[0u64], nodes[3u64]));
     require_true(!|dom|::dominates(nodes[1u64], nodes[3u64]));
-    require_true(nodes[3u64].depth == 2u64);
-    require_true(nodes[3u64].has_parent && nodes[3u64].parent == 0u64);
+    require_true(nodes[3u64].depth == 2u32);
+    require_true(|dom|::has_parent(nodes[3u64]) && nodes[3u64].parent == 0u32);
 
     let ok2: bool = |dom|::dominance_forest(@preds[..], @ordered[..], |dom|::bit_u64(0u64) | |dom|::bit_u64(2u64), 4u64, @mutable nodes[..]);
     require_true(ok2);
     require_true(!|dom|::dominates(nodes[0u64], nodes[3u64]));
-    require_true(nodes[3u64].depth == 1u64);
-    require_true(!nodes[3u64].has_parent);
+    require_true(nodes[3u64].depth == 1u32);
+    require_true(!|dom|::has_parent(nodes[3u64]) && nodes[3u64].parent == |dom|::NO_PARENT);
 
     // 1:1 mirror of `dominance::tests::incomplete_or_foreign_topology_has_no_tree`.
     let empty_u64: [u64; 1] = [0u64];

@@ -3,25 +3,30 @@
 // `psi/semantics/src/execution/control_graph/dominance.rs`.
 
 public const NO_SLOT: u64 = 18446744073709551615u64;
+public const NO_PARENT: u32 = 4294967295u32;
 public const MAX_BLOCKS: u64 = 64u64;
 
 public data DominanceInterval [copy] {
-    has_parent: bool;
-    parent: u64;
-    traversal_start: u64;
-    traversal_end: u64;
-    depth: u64;
+    parent: u32;
+    traversal_start: u32;
+    traversal_end: u32;
+    depth: u32;
 }
 
 public machine empty_interval(
 ) -> DominanceInterval {
     DominanceInterval {
-        has_parent: false,
-        parent: 0u64,
-        traversal_start: 0u64,
-        traversal_end: 0u64,
-        depth: 0u64
+        parent: NO_PARENT,
+        traversal_start: 0u32,
+        traversal_end: 0u32,
+        depth: 0u32
     }
+}
+
+public machine has_parent(
+    iv: DominanceInterval
+) -> bool {
+    iv.parent != NO_PARENT
 }
 
 public machine dominates(
@@ -858,10 +863,9 @@ public machine dominance_forest(
                                     true -> {
                                         let cur: DominanceInterval = nodes_out[p_block];
                                         nodes_out[p_block] = DominanceInterval {
-                                            has_parent: cur.has_parent,
                                             parent: cur.parent,
                                             traversal_start: cur.traversal_start,
-                                            traversal_end: clock,
+                                            traversal_end: clock as u32,
                                             depth: cur.depth
                                         };
                                     },
@@ -882,23 +886,26 @@ public machine dominance_forest(
                                     true -> ordered[parent - 1u64],
                                     _ -> 0u64
                                 };
-                                let depth: u64 = match parent_has && p_block < count {
+                                let depth: u32 = match parent_has && p_block < count {
                                     true -> {
-                                        let pd: u64 = nodes_out[p_block].depth;
-                                        match pd < 256u64 {
-                                            true -> pd + 1u64,
-                                            _ -> 256u64
+                                        let pd: u32 = nodes_out[p_block].depth;
+                                        match pd < 256u32 {
+                                            true -> pd + 1u32,
+                                            _ -> 256u32
                                         }
                                     },
-                                    _ -> 1u64
+                                    _ -> 1u32
+                                };
+                                let encoded_parent: u32 = match parent_has && p_block < count {
+                                    true -> p_block as u32,
+                                    _ -> NO_PARENT
                                 };
                                 match c_block < count && c_block < nodes_out.length {
                                     true -> {
                                         nodes_out[c_block] = DominanceInterval {
-                                            has_parent: parent_has,
-                                            parent: p_block,
-                                            traversal_start: clock,
-                                            traversal_end: 0u64,
+                                            parent: encoded_parent,
+                                            traversal_start: clock as u32,
+                                            traversal_end: 0u32,
                                             depth: depth
                                         };
                                     },
