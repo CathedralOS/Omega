@@ -1784,6 +1784,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "package_manager_review_build_session",
             "package_manager_review_compare",
             "package_manager_review_inspect",
+            "package_manager_subject_text_framing",
             "package_manager_transaction_review_and_state",
             "package_review_decision",
             "pm_dependency_declarations_edit",
@@ -2117,6 +2118,10 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     (
         "source/subsystems/package-manager/dependencies/graph-reconcile",
         "pm_dependency_graph_reconcile",
+    ),
+    (
+        "source/subsystems/package-manager/dependencies/subject-text-framing",
+        "package_manager_subject_text_framing",
     ),
     (
         "source/subsystems/package-manager/source-acquisition/local/capture-policy-and-identity",
