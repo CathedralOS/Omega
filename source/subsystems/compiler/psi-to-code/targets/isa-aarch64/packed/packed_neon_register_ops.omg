@@ -435,10 +435,8 @@ public machine encode_convert_f16_f32_reg(
     }
 }
 
-// 1:1 port of `PackedConvertF16x8ToF32x8Reg` (`packed_neon/register_ops.rs`):
-// widens eight binary16 lanes from `source_vec` into `low_vec` (FCVTL) and `high_vec` (FCVTL2)
-// under one FPCR save/zero/restore sequence with `cbz x9, +8` fast-paths, writing an
-// overlapping output last so both conversions see the original source lanes.
+// Both control paths widen the original eight lanes. Write an overlapping
+// output last. With default FPCR one branch skips all control writes.
 public machine encode_convert_f16x8_f32x8_reg(
     source_vec: u8,
     low_vec: u8,
@@ -460,16 +458,18 @@ public machine encode_convert_f16x8_f32x8_reg(
                 true -> widen_low,
                 false -> widen_high
             };
-            let words: [u32; 7] = [
+            let words: [u32; 9] = [
                 3577431049u32, // 0xd53b_4409 mrs x9, fpcr
-                3019898953u32, // 0xb400_0049 cbz x9, +8
+                3019899081u32, // 0xb400_00c9 cbz x9, +24
                 3575333919u32, // 0xd51b_441f msr fpcr, xzr
                 first,
                 second,
-                3019898953u32, // 0xb400_0049 cbz x9, +8
-                3575333897u32 // 0xd51b_4409 msr fpcr, x9
+                3575333897u32, // 0xd51b_4409 msr fpcr, x9
+                335544323u32, // 0x1400_0003 b +12
+                first,
+                second
             ];
-            append_words(output, 0u64, @words[..], 0u64, 7u64)
+            append_words(output, 0u64, @words[..], 0u64, 9u64)
         }
     }
 }

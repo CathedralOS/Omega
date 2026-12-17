@@ -1035,14 +1035,18 @@ pub(super) fn encode(
             } else {
                 (widen_low, widen_high)
             };
+            // The common zero-control path takes one branch straight to
+            // the pair. Only the nonzero path changes and restores FPCR.
             let words = [
                 0xd53b_4409, // mrs x9, fpcr
-                0xb400_0049, // cbz x9, +8
+                0xb400_00c9, // cbz x9, +24
                 0xd51b_441f, // msr fpcr, xzr
                 first,
                 second,
-                0xb400_0049, // cbz x9, +8
                 0xd51b_4409, // msr fpcr, x9
+                0x1400_0003, // b +12
+                first,
+                second,
             ];
             Ok(make_encoded(
                 &words,

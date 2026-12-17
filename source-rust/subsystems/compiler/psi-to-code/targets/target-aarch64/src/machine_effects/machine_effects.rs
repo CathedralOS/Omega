@@ -2230,7 +2230,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         }
         MachineSemanticKind::PackedConvertF16x4ToF32x4Reg
         | MachineSemanticKind::PackedConvertF32x4ToF16x4Reg => MachineSizeKnowledge::ExactBytes(16),
-        MachineSemanticKind::PackedConvertF16x8ToF32x8Reg => MachineSizeKnowledge::ExactBytes(28),
+        MachineSemanticKind::PackedConvertF16x8ToF32x8Reg => MachineSizeKnowledge::ExactBytes(36),
         MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => MachineSizeKnowledge::ExactBytes(56),
         MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
             MachineSizeKnowledge::ExactBytes(40)

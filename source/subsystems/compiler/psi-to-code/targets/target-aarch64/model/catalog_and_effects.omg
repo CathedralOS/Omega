@@ -1428,7 +1428,7 @@ public machine aarch64_semantic_size(
                 73u16 -> size_range(0u16, 4u16),
                 74u16 -> size_range(4u16, 12u16),
                 75u16 -> size_range(4u16, 20u16),
-                76u16 -> size_exact(28u16),
+                76u16 -> size_exact(36u16),
                 _ -> size_exact(4u16)
             }
         }
