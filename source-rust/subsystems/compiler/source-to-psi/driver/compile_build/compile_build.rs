@@ -1251,7 +1251,6 @@ machine build(builder: @mutable BuildPlan) {
     _ = BuildRequestOperations::register_path_dependency(builder, false, "", "b", DependencyOptions {}, @filesystem);
 }
 "#;
-        let mut sources = SourceMap::default();
         let build_text = if installed {
             entry.to_owned()
         } else {
@@ -1262,6 +1261,12 @@ machine build(builder: @mutable BuildPlan) {
         } else {
             contract.to_owned()
         };
+        protocol_stage(build_text, prelude)
+    }
+
+    fn protocol_stage(build_text: String, prelude: String) -> BuildStageSource {
+        let mut sources = SourceMap::default();
+        let offset = build_text.find("build(").unwrap();
         let build_id = sources
             .add_checked_instance(
                 "package/build.omg".into(),
@@ -1285,7 +1290,6 @@ machine build(builder: @mutable BuildPlan) {
                 DependencyScope::Build,
             )
             .source_id;
-        let offset = entry.find("build(").unwrap();
         let parsed =
             ParsedStageSources::parse(Arc::new(sources), vec![build_id, prelude_id], Vec::new())
                 .expect("Build request fixture parses");
@@ -1295,6 +1299,60 @@ machine build(builder: @mutable BuildPlan) {
             pending_imports: Vec::new(),
             entry: source_text::SourceSpan::new(build_id, Span::new(offset, offset + 5)),
         }
+    }
+
+    #[test]
+    fn side_table_build_stage_issues_one_ticket_per_service_description() {
+        use production::{TerminalBuildBindingOperation as Binding, TerminalBuildSelectionRequest};
+        let prelude = r#"
+public data Build {}
+public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; }
+public data BoundaryServiceReference [copy] {}
+public data DependencyOptions [copy] {}
+public boundary trait BuildRequestOperations {
+    machine extend_reach(builder: @BuildPlan, prior: DependencyOptions, service: BoundaryServiceReference) -> DependencyOptions reaches none;
+}
+public boundary trait BuildBindingOperations {
+    machine prepare(builder: @BuildPlan) -> u64 reaches none;
+    machine describe_service(activation: u64) -> BoundaryServiceReference reaches none;
+}
+public machine build_selection_receiver<'a, 'storage>(builder: @'a mutable BuildPlan<'storage>) -> @'a mutable BuildPlan<'storage> {
+    builder
+}
+"#;
+        let entry = r#"
+public boundary trait Output {}
+public boundary trait Exit {}
+machine build(builder: @mutable BuildPlan) {
+    let grants: [BoundaryServiceReference; 2] = [
+        Build::service::<Output>(builder),
+        Build::service::<Exit>(builder)
+    ];
+}
+"#;
+        let mut timings = CompileTimings::default();
+        let judged = protocol_stage(entry.to_owned(), prelude.to_owned())
+            .compile_side_table_with_timings(&mut timings)
+            .expect("supplied service descriptions must compile");
+        let produced = &judged.invocation.produced;
+        let calls = produced
+            .build_bindings()
+            .calls_for(produced.view())
+            .unwrap();
+        assert_eq!(calls.len(), 4);
+        let mut applications = Vec::new();
+        for pair in calls.chunks_exact(2) {
+            assert_eq!(pair[0].action, Binding::Prepare);
+            assert_eq!(pair[1].action, Binding::DescribeService);
+            assert_eq!(pair[0].request, pair[1].request);
+            let TerminalBuildSelectionRequest::Service { requirement, .. } = &pair[0].request
+            else {
+                panic!("expected a supplied service");
+            };
+            applications.push(requirement.application);
+        }
+        assert_ne!(applications[0], applications[1]);
+        assert_ne!(calls[0].site.operation, calls[2].site.operation);
     }
 
     #[test]
