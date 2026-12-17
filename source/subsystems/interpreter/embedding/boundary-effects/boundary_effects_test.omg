@@ -1505,3 +1505,211 @@ public machine test_boundary_byte_writeback_and_component_views()
     };
     require_true(|bb|::validate_take_component_byte_views(dirty_spec, @ok_kinds[..], @ok_present[..]) == |bb|::COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT);
 }
+
+public machine test_scalar_loans_capture_writeback_and_commit_rules()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Capture parameter admission (positive + negative twins).
+    let cap_ok: |cal|::ScalarLoanCaptureSpec = |cal|::ScalarLoanCaptureSpec {
+        parameter_is_primitive_scalar: true,
+        expected_scalar_type_id: 8u32,
+        loan_scalar_type_id: 8u32,
+        parameter_access: |cal|::ACCESS_MUTABLE_BORROW,
+        argument_access: |cal|::ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |cal|::MULTIPLICITY_UNRESTRICTED,
+        has_parameter_qualifications: false,
+        has_parameter_projected_qualifications: false,
+        has_restriction: true,
+        has_encoding: true,
+        encoded_source_matches_endpoint: true,
+        original_satisfies_restriction: true
+    };
+    require_true(|cal|::validate_scalar_loan_capture_parameters(cap_ok) == |cal|::SCALAR_LOAN_OK);
+    // Negative twin: mutable scalar loan cannot carry qualifications.
+    mutable cap_mut_qual: |cal|::ScalarLoanCaptureSpec = cap_ok;
+    cap_mut_qual.has_parameter_qualifications = true;
+    require_true(|cal|::validate_scalar_loan_capture_parameters(cap_mut_qual) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    // Shared borrow CAN carry qualifications.
+    mutable cap_shared_qual: |cal|::ScalarLoanCaptureSpec = cap_ok;
+    cap_shared_qual.parameter_access = |cal|::ACCESS_SHARED_BORROW;
+    cap_shared_qual.argument_access = |cal|::ACCESS_SHARED_BORROW;
+    cap_shared_qual.has_parameter_qualifications = true;
+    require_true(|cal|::validate_scalar_loan_capture_parameters(cap_shared_qual) == |cal|::SCALAR_LOAN_OK);
+    // Negative twin: encoded source mismatch fails closed.
+    mutable cap_bad_enc: |cal|::ScalarLoanCaptureSpec = cap_ok;
+    cap_bad_enc.encoded_source_matches_endpoint = false;
+    require_true(|cal|::validate_scalar_loan_capture_parameters(cap_bad_enc) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+
+    // 2. Writeback batch validation (shared immutable, mutable buffered, direct_original live).
+    let bufs_ok: [|cal|::ScalarBufferSnapshot; 2] = [
+        |cal|::ScalarBufferSnapshot {
+            identity_token: 10u64,
+            argument_index: 0u64,
+            field_path_hash: 1u64,
+            access: |cal|::ACCESS_SHARED_BORROW,
+            scalar_type_id: 8u32,
+            value_hash: 111u64,
+            belongs_to_type: true,
+            has_stored_scalar: false,
+            stored_scalar_type_id: 0u32,
+            has_encoding: false,
+            encoding_id: 0u64,
+            fits_stored_scalar: true,
+            satisfies_source_restriction: true,
+            has_original_storage: false
+        },
+        |cal|::ScalarBufferSnapshot {
+            identity_token: 20u64,
+            argument_index: 1u64,
+            field_path_hash: 2u64,
+            access: |cal|::ACCESS_MUTABLE_BORROW,
+            scalar_type_id: 8u32,
+            value_hash: 222u64,
+            belongs_to_type: true,
+            has_stored_scalar: true,
+            stored_scalar_type_id: 8u32,
+            has_encoding: false,
+            encoding_id: 0u64,
+            fits_stored_scalar: true,
+            satisfies_source_restriction: true,
+            has_original_storage: true
+        }
+    ];
+    let binds_ok: [|cal|::ScalarLoanBindingSnapshot; 2] = [
+        |cal|::ScalarLoanBindingSnapshot {
+            identity_token: 10u64,
+            argument_index: 0u64,
+            field_path_hash: 1u64,
+            access: |cal|::ACCESS_SHARED_BORROW,
+            scalar_type_id: 8u32,
+            has_stored_scalar: false,
+            stored_scalar_type_id: 0u32,
+            has_encoding: false,
+            encoding_id: 0u64,
+            original_value_hash: 111u64,
+            current_storage_value_hash: 111u64,
+            direct_original: false
+        },
+        |cal|::ScalarLoanBindingSnapshot {
+            identity_token: 20u64,
+            argument_index: 1u64,
+            field_path_hash: 2u64,
+            access: |cal|::ACCESS_MUTABLE_BORROW,
+            scalar_type_id: 8u32,
+            has_stored_scalar: true,
+            stored_scalar_type_id: 8u32,
+            has_encoding: false,
+            encoding_id: 0u64,
+            original_value_hash: 100u64,
+            current_storage_value_hash: 222u64,
+            direct_original: true
+        }
+    ];
+    require_true(|cal|::validate_scalar_loan_writeback_batch(@bufs_ok[..], @binds_ok[..]) == |cal|::SCALAR_LOAN_OK);
+    // Negative twin: shared borrow value mutation fails closed.
+    mutable bufs_mut_shared: [|cal|::ScalarBufferSnapshot; 2] = bufs_ok;
+    bufs_mut_shared[0u64].value_hash = 999u64;
+    require_true(|cal|::validate_scalar_loan_writeback_batch(@bufs_mut_shared[..], @binds_ok[..]) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+    // Negative twin: direct_original without original_storage fails closed.
+    mutable bufs_no_orig: [|cal|::ScalarBufferSnapshot; 2] = bufs_ok;
+    bufs_no_orig[1u64].has_original_storage = false;
+    require_true(|cal|::validate_scalar_loan_writeback_batch(@bufs_no_orig[..], @binds_ok[..]) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+
+    // 3. Commit action classification.
+    require_true(|cal|::classify_scalar_loan_commit_action(|cal|::ACCESS_SHARED_BORROW, true) == |cal|::SCALAR_COMMIT_NOOP);
+    require_true(|cal|::classify_scalar_loan_commit_action(|cal|::ACCESS_MUTABLE_BORROW, true) == |cal|::SCALAR_COMMIT_RECORD_ORIGINAL_WRITE);
+    require_true(|cal|::classify_scalar_loan_commit_action(|cal|::ACCESS_MUTABLE_BORROW, false) == |cal|::SCALAR_COMMIT_STORE_PRIMITIVE);
+}
+
+public machine test_scalar_loans_restoration_restrictions_and_owner_selection()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. Storage loan restoration coverage across frame values and live references.
+    let frame_vals: [|cal|::LiveFrameValueQualificationEntry; 2] = [
+        |cal|::LiveFrameValueQualificationEntry {
+            opaque_identity: 50u64,
+            target_starts_with_value_path: true,
+            value_qualifications_covered: true,
+            parameter_qualifications_covered: true,
+            result_qualifications_covered: true
+        },
+        // Different identity is ignored even if uncovered.
+        |cal|::LiveFrameValueQualificationEntry {
+            opaque_identity: 99u64,
+            target_starts_with_value_path: true,
+            value_qualifications_covered: false,
+            parameter_qualifications_covered: false,
+            result_qualifications_covered: false
+        }
+    ];
+    let refs_ok: [|cal|::LiveReferenceViewQualificationEntry; 1] = [|cal|::LiveReferenceViewQualificationEntry { opaque_identity: 50u64, target_starts_with_view_path: true, view_qualifications_covered: true }];
+    require_true(|cal|::validate_storage_loan_restoration_targets(50u64, 50u64, true, @frame_vals[..], @refs_ok[..]) == |cal|::SCALAR_LOAN_OK);
+    // Negative twin: uncovered live reference view fails closed.
+    mutable refs_bad: [|cal|::LiveReferenceViewQualificationEntry; 1] = refs_ok;
+    refs_bad[0u64].view_qualifications_covered = false;
+    require_true(|cal|::validate_storage_loan_restoration_targets(50u64, 50u64, true, @frame_vals[..], @refs_bad[..]) == |cal|::SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION);
+    // Negative twin: owner identity mismatch fails closed with malformed.
+    require_true(|cal|::validate_storage_loan_restoration_targets(50u64, 51u64, true, @frame_vals[..], @refs_ok[..]) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+
+    // 2. Projected fragment restrictions and scalar-field restriction lookup.
+    let unrestricted_frags: [|cal|::ProjectedFragmentRestriction; 2] = [
+        |cal|::ProjectedFragmentRestriction {
+            has_restriction: true,
+            restriction_kind: |cal|::FIELD_RESTRICTION_UNRESTRICTED_SCALAR
+        },
+        |cal|::ProjectedFragmentRestriction {
+            has_restriction: true,
+            restriction_kind: |cal|::FIELD_RESTRICTION_IEEE_FLOAT
+        }
+    ];
+    require_true(|cal|::validate_projected_scalar_fragments_restrictions(@unrestricted_frags[..], |cal|::ACCESS_MUTABLE_BORROW) == |cal|::SCALAR_LOAN_OK);
+    let bool_frags: [|cal|::ProjectedFragmentRestriction; 1] = [|cal|::ProjectedFragmentRestriction { has_restriction: true, restriction_kind: |cal|::FIELD_RESTRICTION_BOOLEAN }];
+    require_true(|cal|::validate_projected_scalar_fragments_restrictions(@bool_frags[..], |cal|::ACCESS_SHARED_BORROW) == |cal|::SCALAR_LOAN_OK);
+    require_true(|cal|::validate_projected_scalar_fragments_restrictions(@bool_frags[..], |cal|::ACCESS_MUTABLE_BORROW) == |cal|::SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED);
+
+    let atomic_field_mut: |cal|::ScalarFieldRestrictionInput = |cal|::ScalarFieldRestrictionInput {
+        is_case_payload: false,
+        active_case_type_matches: false,
+        active_case_found: false,
+        is_record_or_mixed_shape: true,
+        matched_field_count: 1u64,
+        field_is_erased: false,
+        field_restriction_kind: |cal|::FIELD_RESTRICTION_ATOMIC,
+        access: |cal|::ACCESS_MUTABLE_BORROW
+    };
+    require_true(|cal|::validate_scalar_field_restriction_lookup(atomic_field_mut) == |cal|::SCALAR_LOAN_OK);
+    // Negative twin: atomic field under shared borrow fails closed.
+    mutable atomic_field_shared: |cal|::ScalarFieldRestrictionInput = atomic_field_mut;
+    atomic_field_shared.access = |cal|::ACCESS_SHARED_BORROW;
+    require_true(|cal|::validate_scalar_field_restriction_lookup(atomic_field_shared) == |cal|::SCALAR_LOAN_ERR_MALFORMED);
+
+    // 3. Qualification owner & restoration owner selection.
+    let owner_a: |cal|::QualificationOwnerEntry = |cal|::QualificationOwnerEntry { has_owner: true, opaque_identity: 10u64, path_hash: 100u64 };
+    let owner_b: |cal|::QualificationOwnerEntry = |cal|::QualificationOwnerEntry { has_owner: true, opaque_identity: 11u64, path_hash: 100u64 };
+    let same_frags: [|cal|::QualificationOwnerEntry; 2] = [owner_a, owner_a];
+    let diff_frags: [|cal|::QualificationOwnerEntry; 2] = [owner_a, owner_b];
+    // Projection with matching fragment owners selects owner_a when outside presentation.
+    let sel_outside: |cal|::RestorationOwnerOutcome = |cal|::select_captured_scalar_restoration_owner(
+        |cal|::SCALAR_ENDPOINT_PROJECTION,
+        owner_a,
+        @same_frags[..],
+        99u64,
+        0u64,
+        false
+    );
+    require_true(sel_outside.status == |cal|::SCALAR_LOAN_OK && sel_outside.uses_qualification_owner && sel_outside.opaque_identity == 10u64);
+    // Projection whose fragments disagree on owner fails closed.
+    require_true(|cal|::select_captured_scalar_restoration_owner(|cal|::SCALAR_ENDPOINT_PROJECTION, owner_a, @diff_frags[..], 10u64, 100u64, true).status == |cal|::SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER);
+    // Non-projection with no qualification owner (e.g. OwnedArrayElement) falls back to presentation.
+    let sel_pres: |cal|::RestorationOwnerOutcome = |cal|::select_captured_scalar_restoration_owner(
+        |cal|::SCALAR_ENDPOINT_OWNED_ARRAY_ELEMENT,
+        owner_a,
+        @same_frags[..],
+        77u64,
+        777u64,
+        true
+    );
+    require_true(sel_pres.status == |cal|::SCALAR_LOAN_OK && !sel_pres.uses_qualification_owner && sel_pres.opaque_identity == 77u64);
+}

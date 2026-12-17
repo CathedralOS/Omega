@@ -33,6 +33,34 @@ public const WRITEBACK_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
 public const WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED: u8 = 3u8;
 public const WRITEBACK_STATUS_METADATA_MISMATCH: u8 = 4u8;
 
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+
+public const SCALAR_LOAN_OK: u8 = 0u8;
+public const SCALAR_LOAN_ERR_MALFORMED: u8 = 1u8;
+public const SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION: u8 = 2u8;
+public const SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED: u8 = 3u8;
+public const SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER: u8 = 4u8;
+
+public const SCALAR_COMMIT_NOOP: u8 = 0u8;
+public const SCALAR_COMMIT_RECORD_ORIGINAL_WRITE: u8 = 1u8;
+public const SCALAR_COMMIT_STORE_PRIMITIVE: u8 = 2u8;
+
+public const SCALAR_ENDPOINT_SCALAR: u8 = 0u8;
+public const SCALAR_ENDPOINT_SCALAR_FIELD: u8 = 1u8;
+public const SCALAR_ENDPOINT_ARRAY_ELEMENT: u8 = 2u8;
+public const SCALAR_ENDPOINT_PROJECTION: u8 = 3u8;
+public const SCALAR_ENDPOINT_OWNED_ARRAY_ELEMENT: u8 = 4u8;
+public const SCALAR_ENDPOINT_REPRESENTATION_BYTE: u8 = 5u8;
+public const SCALAR_ENDPOINT_CASE_TAG_BYTE: u8 = 6u8;
+public const SCALAR_ENDPOINT_VIEW_BYTE: u8 = 7u8;
+
+public const FIELD_RESTRICTION_UNRESTRICTED_SCALAR: u8 = 0u8;
+public const FIELD_RESTRICTION_BOOLEAN: u8 = 1u8;
+public const FIELD_RESTRICTION_IEEE_FLOAT: u8 = 2u8;
+public const FIELD_RESTRICTION_BOUNDED_OR_DOMAIN: u8 = 3u8;
+public const FIELD_RESTRICTION_ATOMIC: u8 = 4u8;
+public const FIELD_RESTRICTION_NON_SCALAR: u8 = 5u8;
+
 public data CrashRouteAlternative [copy] {
     canonical_order_key: u64;
     guard_outcome_kind: u8;
@@ -358,6 +386,370 @@ public machine validate_byte_buffer_writeback(
                     match expected_scope == BYTE_WRITE_SCOPE_VIEW && buffer_byte_length != expected_capacity {
                         true -> WRITEBACK_STATUS_EXACT_LENGTH_REQUIRED,
                         false -> WRITEBACK_STATUS_OK
+                    }
+            }
+    }
+}
+
+public data ScalarLoanCaptureSpec [copy] {
+    parameter_is_primitive_scalar: bool;
+    expected_scalar_type_id: u32;
+    loan_scalar_type_id: u32;
+    parameter_access: u8;
+    argument_access: u8;
+    parameter_multiplicity: u8;
+    has_parameter_qualifications: bool;
+    has_parameter_projected_qualifications: bool;
+    has_restriction: bool;
+    has_encoding: bool;
+    encoded_source_matches_endpoint: bool;
+    original_satisfies_restriction: bool;
+}
+
+public data ScalarBufferSnapshot [copy] {
+    identity_token: u64;
+    argument_index: u64;
+    field_path_hash: u64;
+    access: u8;
+    scalar_type_id: u32;
+    value_hash: u64;
+    belongs_to_type: bool;
+    has_stored_scalar: bool;
+    stored_scalar_type_id: u32;
+    has_encoding: bool;
+    encoding_id: u64;
+    fits_stored_scalar: bool;
+    satisfies_source_restriction: bool;
+    has_original_storage: bool;
+}
+
+public data ScalarLoanBindingSnapshot [copy] {
+    identity_token: u64;
+    argument_index: u64;
+    field_path_hash: u64;
+    access: u8;
+    scalar_type_id: u32;
+    has_stored_scalar: bool;
+    stored_scalar_type_id: u32;
+    has_encoding: bool;
+    encoding_id: u64;
+    original_value_hash: u64;
+    current_storage_value_hash: u64;
+    direct_original: bool;
+}
+
+public data LiveFrameValueQualificationEntry [copy] {
+    opaque_identity: u64;
+    target_starts_with_value_path: bool;
+    value_qualifications_covered: bool;
+    parameter_qualifications_covered: bool;
+    result_qualifications_covered: bool;
+}
+
+public data LiveReferenceViewQualificationEntry [copy] {
+    opaque_identity: u64;
+    target_starts_with_view_path: bool;
+    view_qualifications_covered: bool;
+}
+
+public data ProjectedFragmentRestriction [copy] {
+    has_restriction: bool;
+    restriction_kind: u8;
+}
+
+public data ScalarFieldRestrictionInput [copy] {
+    is_case_payload: bool;
+    active_case_type_matches: bool;
+    active_case_found: bool;
+    is_record_or_mixed_shape: bool;
+    matched_field_count: u64;
+    field_is_erased: bool;
+    field_restriction_kind: u8;
+    access: u8;
+}
+
+public data QualificationOwnerEntry [copy] {
+    has_owner: bool;
+    opaque_identity: u64;
+    path_hash: u64;
+}
+
+public data RestorationOwnerOutcome [copy] {
+    status: u8;
+    uses_qualification_owner: bool;
+    opaque_identity: u64;
+    path_hash: u64;
+}
+
+// Mirrors `scalar_loans.rs:125-204` (`BoundaryScalarLoans::capture` + `capture_storage`).
+public machine validate_scalar_loan_capture_parameters(
+    spec: ScalarLoanCaptureSpec
+) -> u8 {
+    let reading_borrow: bool = spec.parameter_access == ACCESS_SHARED_BORROW || spec.parameter_access == ACCESS_MUTABLE_BORROW;
+    let mutable_quals_ok: bool = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
+    let encoding_ok: bool = !(spec.has_restriction && spec.has_encoding) || spec.encoded_source_matches_endpoint;
+    let restriction_ok: bool = !spec.has_restriction || spec.original_satisfies_restriction;
+    match spec.parameter_is_primitive_scalar && spec.parameter_access == spec.argument_access && reading_borrow && spec.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
+            && mutable_quals_ok && spec.loan_scalar_type_id == spec.expected_scalar_type_id && encoding_ok && restriction_ok {
+        true -> SCALAR_LOAN_OK,
+        false -> SCALAR_LOAN_ERR_MALFORMED
+    }
+}
+
+// Mirrors `scalar_loans.rs:233-282` (`BoundaryScalarLoans::validate_writeback`).
+public machine validate_scalar_loan_writeback_batch(
+    buffers: @[ScalarBufferSnapshot],
+    bindings: @[ScalarLoanBindingSnapshot]
+) -> u8 {
+    match buffers.length != bindings.length {
+        true -> SCALAR_LOAN_ERR_MALFORMED,
+        false -> scan_pairs(buffers, bindings, 0u64)
+    }
+
+    machine scan_pairs(
+        buffers: @[ScalarBufferSnapshot],
+        bindings: @[ScalarLoanBindingSnapshot],
+        index: u64
+    ) -> u8
+        requires buffers.length == bindings.length && index <= buffers.length
+        terminates by buffers.length - index
+    {
+        transition index < buffers.length {
+            false -> SCALAR_LOAN_OK,
+            true -> {
+                let buf: ScalarBufferSnapshot = buffers[index];
+                let bind: ScalarLoanBindingSnapshot = bindings[index];
+                let stored_scalar_eq: bool = buf.has_stored_scalar == bind.has_stored_scalar && (!buf.has_stored_scalar || buf.stored_scalar_type_id == bind.stored_scalar_type_id);
+                let encoding_eq: bool = buf.has_encoding == bind.has_encoding && (!buf.has_encoding || buf.encoding_id == bind.encoding_id);
+                let fits_ok: bool = !bind.has_stored_scalar || buf.fits_stored_scalar;
+                let shared_unchanged: bool = bind.access != ACCESS_SHARED_BORROW || buf.value_hash == bind.original_value_hash;
+                let expected_hash: u64 = match bind.direct_original {
+                    true -> buf.value_hash,
+                    false -> bind.original_value_hash
+                };
+                let live_ok: bool = (!bind.direct_original || buf.has_original_storage) && bind.current_storage_value_hash == expected_hash;
+                let pair_ok: bool = buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
+                    && buf.access == bind.access && buf.scalar_type_id == bind.scalar_type_id && buf.belongs_to_type && stored_scalar_eq && encoding_eq
+                    && fits_ok && shared_unchanged && buf.satisfies_source_restriction && live_ok;
+                match pair_ok {
+                    false -> SCALAR_LOAN_ERR_MALFORMED,
+                    true -> scan_pairs(buffers, bindings, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_loans.rs:284-309` (`BoundaryScalarLoans::commit`).
+public machine classify_scalar_loan_commit_action(
+    access: u8,
+    direct_original: bool
+) -> u8 {
+    match access == ACCESS_SHARED_BORROW {
+        true -> SCALAR_COMMIT_NOOP,
+        false ->
+            match direct_original {
+                true -> SCALAR_COMMIT_RECORD_ORIGINAL_WRITE,
+                false -> SCALAR_COMMIT_STORE_PRIMITIVE
+            }
+    }
+}
+
+// Mirrors `scalar_loans.rs:350-431` (`validate_storage_loan_restoration_at`).
+public machine validate_storage_loan_restoration_targets(
+    target_opaque_identity: u64,
+    owner_opaque_identity: u64,
+    target_starts_with_owner_path: bool,
+    live_frame_values: @[LiveFrameValueQualificationEntry],
+    live_references: @[LiveReferenceViewQualificationEntry]
+) -> u8 {
+    match target_opaque_identity != owner_opaque_identity || !target_starts_with_owner_path {
+        true -> SCALAR_LOAN_ERR_MALFORMED,
+        false -> {
+            let frames_status: u8 = scan_frame_values(target_opaque_identity, live_frame_values, 0u64);
+            match frames_status != SCALAR_LOAN_OK {
+                true -> frames_status,
+                false -> scan_references(target_opaque_identity, live_references, 0u64)
+            }
+        }
+    }
+
+    machine scan_frame_values(
+        target_opaque_identity: u64,
+        entries: @[LiveFrameValueQualificationEntry],
+        index: u64
+    ) -> u8
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> SCALAR_LOAN_OK,
+            true -> {
+                let entry: LiveFrameValueQualificationEntry = entries[index];
+                let owns_target: bool = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_value_path;
+                match owns_target {
+                    false -> scan_frame_values(target_opaque_identity, entries, index + 1u64),
+                    true ->
+                        match entry.value_qualifications_covered && entry.parameter_qualifications_covered && entry.result_qualifications_covered {
+                            false -> SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION,
+                            true -> scan_frame_values(target_opaque_identity, entries, index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_references(
+        target_opaque_identity: u64,
+        entries: @[LiveReferenceViewQualificationEntry],
+        index: u64
+    ) -> u8
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> SCALAR_LOAN_OK,
+            true -> {
+                let entry: LiveReferenceViewQualificationEntry = entries[index];
+                let owns_target: bool = entry.opaque_identity == target_opaque_identity && entry.target_starts_with_view_path;
+                match owns_target && !entry.view_qualifications_covered {
+                    true -> SCALAR_LOAN_ERR_UNCOVERED_QUALIFICATION,
+                    false -> scan_references(target_opaque_identity, entries, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_loans.rs:439-455` (`captured_scalar_restriction` Projection branch).
+public machine validate_projected_scalar_fragments_restrictions(
+    fragments: @[ProjectedFragmentRestriction],
+    access: u8
+) -> u8 {
+    scan_fragments(fragments, access, 0u64)
+
+    machine scan_fragments(
+        fragments: @[ProjectedFragmentRestriction],
+        access: u8,
+        index: u64
+    ) -> u8
+        requires index <= fragments.length
+        terminates by fragments.length - index
+    {
+        transition index < fragments.length {
+            false -> SCALAR_LOAN_OK,
+            true -> {
+                let frag: ProjectedFragmentRestriction = fragments[index];
+                let unrestricted: bool = frag.restriction_kind == FIELD_RESTRICTION_UNRESTRICTED_SCALAR || frag.restriction_kind == FIELD_RESTRICTION_IEEE_FLOAT;
+                match frag.has_restriction && access != ACCESS_SHARED_BORROW && !unrestricted {
+                    true -> SCALAR_LOAN_ERR_PROJECTED_RESTRICTION_DENIED,
+                    false -> scan_fragments(fragments, access, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_loans.rs:456-496` (`captured_scalar_restriction` ScalarField branch).
+public machine validate_scalar_field_restriction_lookup(
+    input: ScalarFieldRestrictionInput
+) -> u8 {
+    let shape_ok: bool = match input.is_case_payload {
+        true -> input.active_case_type_matches && input.active_case_found,
+        false -> input.is_record_or_mixed_shape
+    };
+    let atomic_access_ok: bool = input.field_restriction_kind != FIELD_RESTRICTION_ATOMIC || input.access == ACCESS_MUTABLE_BORROW;
+    match shape_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind != FIELD_RESTRICTION_NON_SCALAR
+            && atomic_access_ok {
+        true -> SCALAR_LOAN_OK,
+        false -> SCALAR_LOAN_ERR_MALFORMED
+    }
+}
+
+// Mirrors `scalar_loans.rs:525-544` (`scalar_qualification_owner`).
+public machine resolve_scalar_qualification_owner(
+    endpoint_kind: u8,
+    direct_owner: QualificationOwnerEntry,
+    fragment_owners: @[QualificationOwnerEntry]
+) -> QualificationOwnerEntry {
+    match endpoint_kind == SCALAR_ENDPOINT_SCALAR || endpoint_kind == SCALAR_ENDPOINT_SCALAR_FIELD || endpoint_kind == SCALAR_ENDPOINT_ARRAY_ELEMENT {
+        true -> direct_owner,
+        false ->
+            match endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
+                false -> QualificationOwnerEntry { has_owner: false, opaque_identity: 0u64, path_hash: 0u64 },
+                true ->
+                    match fragment_owners.length == 0u64 {
+                        true -> QualificationOwnerEntry { has_owner: false, opaque_identity: 0u64, path_hash: 0u64 },
+                        false -> {
+                            let first: QualificationOwnerEntry = fragment_owners[0u64];
+                            match !first.has_owner {
+                                true -> QualificationOwnerEntry { has_owner: false, opaque_identity: 0u64, path_hash: 0u64 },
+                                false ->
+                                    match all_fragments_match(fragment_owners, first.opaque_identity, first.path_hash, 1u64) {
+                                        true -> first,
+                                        false -> QualificationOwnerEntry { has_owner: false, opaque_identity: 0u64, path_hash: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine all_fragments_match(
+        fragment_owners: @[QualificationOwnerEntry],
+        expected_identity: u64,
+        expected_path_hash: u64,
+        index: u64
+    ) -> bool
+        requires index <= fragment_owners.length
+        terminates by fragment_owners.length - index
+    {
+        transition index < fragment_owners.length {
+            false -> true,
+            true -> {
+                let entry: QualificationOwnerEntry = fragment_owners[index];
+                match entry.has_owner && entry.opaque_identity == expected_identity && entry.path_hash == expected_path_hash {
+                    false -> false,
+                    true -> all_fragments_match(fragment_owners, expected_identity, expected_path_hash, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_loans.rs:499-523` (`captured_scalar_restoration_owner`).
+public machine select_captured_scalar_restoration_owner(
+    endpoint_kind: u8,
+    direct_owner: QualificationOwnerEntry,
+    fragment_owners: @[QualificationOwnerEntry],
+    presentation_opaque_identity: u64,
+    presentation_path_hash: u64,
+    owner_path_starts_with_presentation: bool
+) -> RestorationOwnerOutcome {
+    let owner: QualificationOwnerEntry = resolve_scalar_qualification_owner(endpoint_kind, direct_owner, fragment_owners);
+    match !owner.has_owner && endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
+        true ->
+            RestorationOwnerOutcome {
+                status: SCALAR_LOAN_ERR_PROJECTION_MISSING_SINGLE_OWNER,
+                uses_qualification_owner: false,
+                opaque_identity: 0u64,
+                path_hash: 0u64
+            },
+        false ->
+            match owner.has_owner && (owner.opaque_identity != presentation_opaque_identity || !owner_path_starts_with_presentation) {
+                true ->
+                    RestorationOwnerOutcome {
+                        status: SCALAR_LOAN_OK,
+                        uses_qualification_owner: true,
+                        opaque_identity: owner.opaque_identity,
+                        path_hash: owner.path_hash
+                    },
+                false ->
+                    RestorationOwnerOutcome {
+                        status: SCALAR_LOAN_OK,
+                        uses_qualification_owner: false,
+                        opaque_identity: presentation_opaque_identity,
+                        path_hash: presentation_path_hash
                     }
             }
     }
