@@ -115,7 +115,6 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     mutable moves: [u32; 1];
     let entry: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 0, 0, 0);
     |fixtures|::require_ok(|codec|::push_structural_call(input, 1, 1, 1, 0, 0, false) == 1);
-    |fixtures|::require_ok(|cleanup|::carry(input, entry, @mutable flow, 5) && |cleanup|::carry(input, entry, @mutable flow, 3));
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], 0, 0, 0, 5, 3, true, entry, @mutable flow));
     |fixtures|::require_ok(input.block_exts[0].cleanup_count == 0 && input.block_exts[0].cleanup_count_false == 1);
     |fixtures|::require_ok(input.cleanup_action_count == 1 && input.cleanup_actions[0].place_id == 1);
@@ -123,18 +122,39 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     let middle: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 4, 0, 0);
     let next: u64 = input.op_count;
     |fixtures|::require_ok(|codec|::push_structural_call(input, 2, 1, 2, 0, 0, false) == 2);
-    |fixtures|::require_ok(|cleanup|::carry(input, middle, @mutable flow, 2) && |cleanup|::carry(input, middle, @mutable flow, 4));
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], next, 1, 0, 2, 4, true, middle, @mutable flow));
     |fixtures|::require_ok(input.block_exts[1].cleanup_count == 2 && input.block_exts[1].cleanup_count_false == 0);
     |fixtures|::require_ok(input.cleanup_actions[1].place_id == 2 && input.cleanup_actions[2].place_id == 1);
 
     let last: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 3, 0, 0);
     let end: u64 = input.op_count;
-    |fixtures|::require_ok(|cleanup|::carry(input, last, @mutable flow, 2) && |cleanup|::carry(input, last, @mutable flow, 3));
     |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], end, 2, 0, 2, 3, true, last, @mutable flow));
     |fixtures|::require_ok(input.block_exts[2].cleanup_count == 2 && input.block_exts[2].cleanup_count_false == 2);
     |fixtures|::require_ok(input.cleanup_action_count == 5 && input.cleanup_actions[3].place_id == 2 && input.cleanup_actions[4].place_id == 1);
     |fixtures|::require_ok(!|cleanup|::carry(input, last, @mutable flow, 4));
+
+    // A boolean value branches to two jumps that supply a common
+    // block parameter. Neither jump can settle the roots prematurely.
+    mutable diamond: |cleanup|::ParameterFlow;
+    |ir|::set_block_terminator(@mutable program, 2, |ir|::TERM_JUMP, 2, 0, 4, 0);
+    |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_JUMP, 3, 0, 4, 0);
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], end, 3, 0, 2, 3, true, last, @mutable diamond));
+    let yes: |cleanup|::BlockRoots = |cleanup|::enter(@mutable diamond, 1, 0, 0);
+    let no: |cleanup|::BlockRoots = |cleanup|::enter(@mutable diamond, 2, 0, 0);
+    |fixtures|::require_ok(|cleanup|::carry(input, yes, @mutable diamond, 4));
+    |fixtures|::require_ok(|cleanup|::carry(input, no, @mutable diamond, 4));
+    |fixtures|::require_ok(!|cleanup|::carry(input, entry, @mutable diamond, 4));
+    mutable reversed: |cleanup|::BlockRoots = no;
+    reversed.inherited.places[0] = 1;
+    reversed.inherited.places[1] = 2;
+    |fixtures|::require_ok(!|cleanup|::carry(input, reversed, @mutable diamond, 4));
+    let merged: |cleanup|::BlockRoots = |cleanup|::enter(@mutable diamond, 3, 0, 0);
+    |fixtures|::require_ok(merged.inherited.count == 2 && merged.inherited.places[0] == 2 && merged.inherited.places[1] == 1);
+    |fixtures|::require_ok(input.cleanup_action_count == 5);
+    |fixtures|::require_ok(|cleanup|::return_discards(input, merged, end, 4, false));
+    |fixtures|::require_ok(input.cleanup_action_count == 7 && input.cleanup_actions[5].place_id == 2 && input.cleanup_actions[6].place_id == 1);
+    |ir|::set_block_terminator(@mutable program, 2, |ir|::TERM_RETURN, 0, 0, 0, 0);
+    |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_CRASH, 0, 0, 0, 0);
 
     // A cycle retains its original block ids, even after a partial sort.
     |ir|::set_block_terminator(@mutable program, 4, |ir|::TERM_JUMP, 0, 0, 5, 0);
