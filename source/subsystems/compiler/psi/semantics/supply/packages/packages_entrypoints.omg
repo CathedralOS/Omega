@@ -1,0 +1,123 @@
+// Parent facade wiring all 8 `psi/semantics/supply/packages` child subpackages
+// (`construction`, `field-paths`, `opening`, `restoration`, `returned`,
+// `subjects-and-owned`, `substitution`, `witnesses`) into `packages`.
+
+use {psi_semantics_package_construction}/store.omg as p_store;
+use {package_field_paths}/package_field_paths.omg as p_fp;
+use {psi_semantics_package_opening}/versions.omg as p_open;
+use {psi_semantics_package_restoration}/fields.omg as p_rest;
+use {package_returned}/package_returned.omg as p_ret;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as p_so;
+use {package_substitution}/package_substitution.omg as p_sub;
+use {package_witnesses}/package_witnesses.omg as p_wit;
+
+public machine pkg_validate_checked_store_basic(
+    op_kind: u8,
+    structural_value_owned_whole: bool,
+    same_storage_at_parent: bool,
+    parent_enters_package: bool,
+    same_storage_version: bool,
+    substitution_admits: bool
+) -> u8 {
+    |p_store|::validate_checked_store(|p_store|::CheckedStoreInput {
+        op_kind: op_kind,
+        structural_value_owned_whole: structural_value_owned_whole,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: true,
+        same_storage_at_parent: same_storage_at_parent,
+        parent_enters_package: parent_enters_package,
+        has_projected_source: true,
+        source_kind: |p_store|::PROJ_DESCRIPTOR,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: same_storage_version,
+        field_uses_any_witness: true,
+        substitution_admits: substitution_admits
+    })
+}
+
+public machine pkg_select_uniform_array_membership_ok(
+    array_len: u64,
+    domain_bit: u64
+) -> bool {
+    let quals: [|p_fp|::ProjectedQual; 1] = [|p_fp|::ProjectedQual { starts_with_fixed_index: false, fixed_index: 0u64, domain_bit: domain_bit }];
+    let res: |p_fp|::ArraySelectResult = |p_fp|::select_fixed_array_memberships(array_len, @quals[..]);
+    res.ok && res.uniform
+}
+
+public machine pkg_primitive_output_storage_ok(
+    outer_shape: u8,
+    leaf_kind: u8
+) -> bool {
+    |p_open|::primitive_output_storage_ok(outer_shape, leaf_kind)
+}
+
+public machine pkg_enters_package_fast_skip(
+    schemas_empty: bool,
+    path_empty: bool,
+    has_explicit_field: bool
+) -> bool {
+    |p_rest|::enters_package_fast_skip(schemas_empty, path_empty, has_explicit_field)
+}
+
+public machine pkg_lookup_single_returned_referent(
+    field_key: u64,
+    parameter: u64,
+    path_key: u64,
+    referent_ty: u64,
+    query_path_key: u64
+) -> u64 {
+    let rows: [|p_ret|::ReturnedReferentRow; 1] = [|p_ret|::ReturnedReferentRow { field_key: field_key, parameter: parameter, path_key: path_key, referent_ty: referent_ty }];
+    let res: |p_ret|::ReferentLookupOut = |p_ret|::lookup_returned_referent(@rows[..], field_key, parameter, query_path_key);
+    match res.found {
+        true -> res.referent_ty,
+        false -> 0u64
+    }
+}
+
+public machine pkg_same_storage_at(
+    anchor_place: u64,
+    anchor_same_path: bool,
+    anchor_has_rt_index: bool,
+    cand_place: u64,
+    cand_has_rt_index: bool,
+    anchor_obs_valid: bool,
+    anchor_home: u64,
+    cand_obs_valid: bool,
+    cand_home: u64
+) -> bool {
+    |p_so|::same_storage_at(
+        anchor_place,
+        anchor_same_path,
+        anchor_has_rt_index,
+        cand_place,
+        cand_has_rt_index,
+        anchor_obs_valid,
+        anchor_home,
+        cand_obs_valid,
+        cand_home
+    )
+}
+
+public machine pkg_lookup_witness_or_zero(
+    pub_w: @[u64],
+    act_w: @[u64],
+    target: u64
+) -> u64 {
+    let res: |p_sub|::LookupU64 = |p_sub|::lookup_witness(pub_w, act_w, target);
+    match res.found {
+        true -> res.value,
+        false -> 0u64
+    }
+}
+
+public machine pkg_require_single_copy_evidence(
+    is_shared: bool,
+    observed: bool
+) -> bool {
+    let states: [|p_wit|::OpeningWitnessState; 1] = [|p_wit|::OpeningWitnessState { is_shared: is_shared, group: 1u64, observed: observed }];
+    |p_wit|::require_copy_evidence(@states[..], 1u64)
+}
