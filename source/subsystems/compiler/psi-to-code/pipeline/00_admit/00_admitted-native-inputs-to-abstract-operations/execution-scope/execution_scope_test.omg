@@ -5,6 +5,7 @@ use {native_execution_reach}/reach.omg as ner;
 use assembly_versions.omg as av;
 use assembly_returns.omg as ar;
 use execution_scope.omg as es;
+use execution_scope_entrypoints.omg as entry;
 
 public data Trap [copy] {}
 
@@ -749,4 +750,44 @@ public machine test_pending_overflow_msr_and_competing_providers(
         @mutable bufs.reach
     );
     require_true(r_comp.status == |es|::SCOPE_ERR_COMPETING_PROVIDERS);
+}
+
+public machine test_wired_all_execution_scope_entrypoints(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies ExecutionScopeTests::run
+    crashes? Trap
+{
+    mutable summary: |ar|::AsmMachineSummary;
+    let no_blocks: [|av|::AsmBlockDesc; 0] = [];
+    let no_ops: [|av|::AsmOpDesc; 0] = [];
+    let no_u64: [u64; 0] = [];
+    let no_u32: [u32; 0] = [];
+    let bind_res: |ar|::ScalarReturnBindResult = |entry|::execution_scope_bind_scalar_assembly_return(
+        summary,
+        0u64,
+        @no_blocks[..],
+        @no_ops[..],
+        @no_u64[..],
+        @no_u32[..],
+        @no_u64[..],
+        @mutable bufs.versions[..]
+    );
+    require_true(bind_res.status == |ar|::ASM_BIND_NONE);
+
+    let ver_res: |av|::DeriveVersionsResult = |entry|::execution_scope_derive_assembly_register_versions(
+        0u64,
+        0u32,
+        @no_blocks[..],
+        @no_ops[..],
+        @no_u64[..],
+        @no_u32[..],
+        @no_u64[..],
+        @mutable bufs.versions[..]
+    );
+    require_true(ver_res.status == |av|::VER_ERR_ENTRY_NOT_FIRST);
+
+    require_true(|entry|::execution_scope_target_accepts(0u8, |tp|::ARCH_X86_64));
+    require_true(|entry|::execution_scope_target_accepts(1u8, |tp|::ARCH_X86_64));
+    require_true(!|entry|::execution_scope_target_accepts(2u8, |tp|::ARCH_X86_64));
 }

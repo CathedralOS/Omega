@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use forwarding_index.omg as fi;
 use dead_compare_admission.omg as dc;
 use load_forwarding_admission.omg as lfa;
+use load_forwarding_and_dead_compare_entrypoints.omg as entry;
 
 public trait LoadForwardingAndDeadCompareTests {
     machine run()
@@ -1112,4 +1113,20 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @l_cp[..]
     );
     require_true(adm_loop_bad.status == |lfa|::LF_ERR_ALIASING_WRITE);
+}
+
+public machine test_wired_all_load_forwarding_and_dead_compare_entrypoints()
+    satisfies LoadForwardingAndDeadCompareTests::run
+    crashes? Trap
+{
+    let arity: |cb|::OptU64 = |entry|::load_forwarding_compare_operand_arity(|dc|::KIND_COMPARE_I64);
+    require_true(arity.some && arity.value == 2u64);
+
+    let a: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
+    let b: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
+    require_true(|entry|::load_forwarding_index_entry_less(a, b));
+    require_true(!|entry|::load_forwarding_index_entry_less(b, a));
+
+    require_true(|entry|::load_forwarding_extent_intersects(0u32, 8u32, false, 4u32, 4u32));
+    require_true(!|entry|::load_forwarding_extent_intersects(0u32, 4u32, false, 8u32, 4u32));
 }

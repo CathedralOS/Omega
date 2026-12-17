@@ -1,0 +1,26 @@
+// Canonical facade entrypoints for the selected_copy_and_extension_rewrites package.
+// Wires all 3 sibling modules (copied_call_operand, copy_removal, redundant_extension).
+
+use copied_call_operand.omg as cco;
+use copy_removal.omg as cr;
+use redundant_extension.omg as re;
+
+public machine copy_and_extension_copied_call_result_roster(
+    producer_semantic: u8,
+    consumer_semantic: u8
+) -> u8 {
+    |cco|::copied_call_result_roster(producer_semantic, consumer_semantic)
+}
+
+public machine copy_and_extension_lower_register(
+    id: u32,
+    removed: u32
+) -> |cr|::LowerRegResult {
+    |cr|::lower_register(id, removed)
+}
+
+public machine copy_and_extension_of_kind(
+    kind: u8
+) -> |re|::ExtensionForm {
+    |re|::extension_of_kind(kind)
+}

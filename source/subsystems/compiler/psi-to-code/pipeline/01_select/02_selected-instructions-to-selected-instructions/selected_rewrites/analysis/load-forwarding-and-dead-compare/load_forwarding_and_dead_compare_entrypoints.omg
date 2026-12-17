@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the load_forwarding_and_dead_compare package.
+// Wires all 3 sibling modules (dead_compare_admission, forwarding_index, load_forwarding_admission).
+
+use {wire}/codec_bytes.omg as cb;
+use dead_compare_admission.omg as dc;
+use forwarding_index.omg as fi;
+use load_forwarding_admission.omg as lfa;
+
+public machine load_forwarding_compare_operand_arity(
+    kind: u8
+) -> |cb|::OptU64 {
+    |dc|::compare_operand_arity(kind)
+}
+
+public machine load_forwarding_index_entry_less(
+    a: |fi|::InstAccessEntry,
+    b: |fi|::InstAccessEntry
+) -> bool {
+    |fi|::entry_less(a, b)
+}
+
+public machine load_forwarding_extent_intersects(
+    byte_offset: u32,
+    byte_count: u32,
+    dynamic_reach: bool,
+    acc_offset: u32,
+    acc_count: u32
+) -> bool {
+    |lfa|::extent_intersects(byte_offset, byte_count, dynamic_reach, acc_offset, acc_count)
+}

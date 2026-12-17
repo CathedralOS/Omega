@@ -1,6 +1,7 @@
 use float_constant_hoist.omg as fch;
 use hoist_and_pure_cse.omg as hpc;
 use view_descriptor_loads.omg as vdl;
+use view_descriptor_loads_entrypoints.omg as entry;
 
 public trait ViewDescriptorLoadsTests {
     machine run()
@@ -1093,4 +1094,14 @@ public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_address
     require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 6u32));
     require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 6u32));
     require_true(|vdl|::vdl_uses_of(@uses[..], 6u32) == 1u32);
+}
+
+public machine test_wired_all_view_descriptor_loads_entrypoints()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    require_true(|entry|::view_descriptor_loads_popcount_u64(11u64) == 3u64);
+    let no_u32: [u32; 0] = [];
+    require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
+    require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|vdl|::ARCH_AARCH64, 0u8) == 8u64);
 }

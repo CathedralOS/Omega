@@ -1,0 +1,46 @@
+// Canonical facade entrypoints for the view_descriptor_loads package.
+// Wires all 3 sibling modules (float_constant_hoist, hoist_and_pure_cse, view_descriptor_loads).
+
+use float_constant_hoist.omg as fch;
+use hoist_and_pure_cse.omg as hpc;
+use view_descriptor_loads.omg as vdl;
+
+public machine view_descriptor_loads_popcount_u64(
+    mask: u64
+) -> u64 {
+    |fch|::popcount_u64(mask)
+}
+
+public machine view_descriptor_loads_is_descriptor_function_immutable(
+    place_id: u32,
+    has_local_slot: bool,
+    local_slot: u32,
+    has_opaque_write: bool,
+    has_any_call: bool,
+    written_places: @[u32],
+    written_place_count: u64,
+    written_slots: @[u32],
+    written_slot_count: u64
+) -> bool
+    requires written_place_count <= written_places.length
+    requires written_slot_count <= written_slots.length
+{
+    |hpc|::is_descriptor_function_immutable(
+        place_id,
+        has_local_slot,
+        local_slot,
+        has_opaque_write,
+        has_any_call,
+        written_places,
+        written_place_count,
+        written_slots,
+        written_slot_count
+    )
+}
+
+public machine view_descriptor_loads_callee_saved_fp_registers(
+    arch: u8,
+    object_format: u8
+) -> u64 {
+    |vdl|::callee_saved_fp_registers(arch, object_format)
+}

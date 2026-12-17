@@ -1,0 +1,39 @@
+// Canonical facade entrypoints for the native_execution_scope package.
+// Wires all 3 sibling modules (assembly_returns, assembly_versions, execution_scope).
+
+use assembly_returns.omg as ar;
+use assembly_versions.omg as av;
+use execution_scope.omg as es;
+
+public machine execution_scope_bind_scalar_assembly_return(
+    summary: |ar|::AsmMachineSummary,
+    struct_param_count: u64,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion]
+) -> |ar|::ScalarReturnBindResult {
+    |ar|::bind_scalar_assembly_return(summary, struct_param_count, blocks, ops, block_params, exit_regs, term_args, out_versions)
+}
+
+public machine execution_scope_derive_assembly_register_versions(
+    entry_block_id: u64,
+    result_view: u32,
+    blocks: @[|av|::AsmBlockDesc],
+    ops: @[|av|::AsmOpDesc],
+    block_params: @[u64],
+    exit_regs: @[u32],
+    term_args: @[u64],
+    out_versions: @mutable [|av|::AssemblyRegisterVersion]
+) -> |av|::DeriveVersionsResult {
+    |av|::derive_assembly_register_versions(entry_block_id, result_view, blocks, ops, block_params, exit_regs, term_args, out_versions)
+}
+
+public machine execution_scope_target_accepts(
+    req: u8,
+    arch: u8
+) -> bool {
+    |es|::scope_target_accepts(req, arch)
+}
