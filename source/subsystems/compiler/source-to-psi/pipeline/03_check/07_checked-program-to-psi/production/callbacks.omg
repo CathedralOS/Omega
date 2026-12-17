@@ -49,6 +49,44 @@ machine named(
     }
 }
 
+// A private call can erase the callback parameter, but the selected
+// machine still has to respect the binding's closed effect contract.
+machine accepts_target(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    local: |ir|::LoweredLocal,
+    target: u32
+) -> bool {
+    let binding: u64 = local.sym_id as u64;
+    let alias: u64 = match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_DATA {
+        true -> |types|::type_data_a(@typed.pool, local.type_id) as u64,
+        false -> 0
+    };
+    let closed: bool = (binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].plain_closed) || (alias > 0
+        && alias <= typed.callable_contracts.length && typed.callable_contracts[alias - 1].plain_closed);
+    let machine_id: u64 = |ir|::find_machine_by_spec(program, target) as u64;
+    transition {
+        machine_id == 0 || machine_id > program.machines.length -> false,
+        !closed -> true,
+        program.reach.counts[machine_id - 1] != 0 -> false,
+        _ -> no_crashes(program, machine_id, program.crash_route_count)
+    }
+
+    machine no_crashes(
+        program: @|ir|::LoweredProgram,
+        machine_id: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > program.crash_routes.length || program.crash_routes[remaining - 1].machine_id as u64 == machine_id -> false,
+            _ -> no_crashes(program, machine_id, remaining - 1)
+        }
+    }
+}
+
 public machine collect(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
@@ -84,7 +122,7 @@ public machine collect(
                         _ -> {
                             let target: u32 = named(typed, program, program.insts[value - 1]);
                             bindings.target [local - 1] = target;
-                            target != 0
+                            target != 0 && accepts_target(typed, program, program.locals[local - 1], target)
                         }
                     }
                 },
@@ -140,6 +178,7 @@ machine bind_arguments(
                     transition {
                         target == 0 || (bindings.target [formal] != 0 && bindings.target [formal] != target) -> false,
                         signature(typed, source.type_id) != signature(typed, program.locals[formal].type_id) -> false,
+                        !accepts_target(typed, program, program.locals[formal], target) -> false,
                         _ -> {
                             bindings.target [formal] = target;
                             bind_arguments(typed, program, bindings, slot, callee, call, index + 1)

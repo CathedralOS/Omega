@@ -45,6 +45,7 @@ public machine fact(
     operand: u32,
     value: u64,
     input: @|publication|::CanonicalPublishInput,
+    changed_homes: @[bool],
     first: u64
 ) -> |evidence|::OperandFact {
     let id: u64 = operand as u64;
@@ -59,6 +60,7 @@ public machine fact(
             let high: i128 = range.maximum;
             transition {
                 !range.known || low > high || low < -9223372036854775808i128 || high > 18446744073709551615i128 -> unknown,
+                def.kind == |publication|::OP_STRUCTURAL_DISPATCH && !current_read(input, def.constant, changed_homes) -> unknown,
                 literal && (low != high || (low & 18446744073709551615i128) != (def.constant as i128)) -> unknown,
                 _ ->
                     |evidence|::OperandFact {
@@ -76,6 +78,21 @@ public machine fact(
                         hi_mag: magnitude(high),
                         ..
                     }
+            }
+        }
+    }
+
+    machine current_read(
+        input: @|publication|::CanonicalPublishInput,
+        index: u64,
+        changed_homes: @[bool]
+    ) -> bool {
+        transition {
+            index >= input.struct_op_count || index >= input.struct_ops.length -> false,
+            input.struct_ops[index].op_tag != |wire|::OP_PRIMITIVE_SCALAR_READ -> true,
+            _ -> {
+                let place: u64 = input.struct_ops[index].id_a;
+                place > 0 && place <= changed_homes.length && !changed_homes[place - 1]
             }
         }
     }
