@@ -1,0 +1,35 @@
+use {psi_tokens}/compact.omg as tokens;
+use {source_parser_token_input}/token_input.omg as input;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use sequence.omg;
+use statements.omg;
+use transitions.omg;
+
+public machine parse_statements(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    requires_result: bool,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> |sequence|::Result
+    crashes? Trap
+{
+    |sequence|::parse_statements(source, stream, cursor, generation, requires_result, table)
+}
+
+public machine classify_statement_word(
+    word: @[u8],
+    following_kinds: @[u8]
+) -> u8 {
+    |statements|::classify_statement_word(word, following_kinds)
+}
+
+public machine classify_transition_arm_target(
+    kinds: @[u8],
+    starts_named_target: bool,
+    is_static_call_without_machine_arguments: bool,
+    has_empty_receiver_path: bool
+) -> u8 {
+    |transitions|::classify_transition_arm_target(kinds, starts_named_target, is_static_call_without_machine_arguments, has_empty_receiver_path)
+}

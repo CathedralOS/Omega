@@ -1,4 +1,6 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use prepared_typed_trees_to_lowered_program.omg as stage05;
+use prepared_typed_trees_to_lowered_program_entrypoints.omg as entry;
 
 public trait PreparedTypedTreesToLoweredProgramTests {
     machine run()
@@ -87,4 +89,16 @@ public machine test_stage05_lowering_envelope()
     bad_p5_land.anonymous_landing_integral = false;
     let res_p5_land: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p5_land);
     require_ok(res_p5_land.status == |stage05|::STAGE05_ERR_SIGNATURES_AND_TYPING);
+}
+
+public machine test_prepared_typed_trees_to_lowered_program_entrypoints_wiring()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap
+{
+    require_ok(|entry|::stage05_prepared_typed_trees_to_lowered_program_ready());
+    let env: |stage05|::Stage05LoweringEnvelopeResult = |entry|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
+    require_ok(env.status == |stage05|::STAGE05_OK);
+
+    mutable prog: [|ir|::MachineProgress; 1];
+    require_ok(!|entry|::private_progress_needed(@prog[..], 0u64));
 }

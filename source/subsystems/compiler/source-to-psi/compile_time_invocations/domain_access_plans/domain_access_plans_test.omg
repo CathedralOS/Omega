@@ -16,6 +16,7 @@ Positive and negative twin tests for `reflection.omg` and `domain_access_plans.o
 
 use reflection.omg;
 use demanded.omg;
+use domain_access_plans_entrypoints.omg as entry;
 use returned_plan.omg;
 use domain_access_plans.omg as access_plans;
 
@@ -1816,4 +1817,15 @@ public machine run_all_domain_access_plan_tests()
     test_policy_roots_and_waits_for_itself();
     test_plan_domain_call_all_six_preconditions();
     test_evaluate_domain_selected_family_and_negative_twins();
+}
+
+public machine test_domain_access_plans_entrypoints_wiring()
+    satisfies DomainAccessPlansTests::run
+    crashes? Trap
+{
+    assert_true(!|entry|::access_plans_waits_for_itself());
+    let k: |reflection|::SymbolKey = |entry|::make_symbol_key(7u32, 1u32);
+    assert_true(|entry|::symbol_key_equal(k, k));
+    let row: |returned_plan|::ObservationRow = |entry|::empty_observation_row();
+    assert_true(!|entry|::observation_row_has_active_operation(row));
 }

@@ -13,6 +13,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use statements.omg;
 use transitions.omg;
+use statements_and_transitions_entrypoints.omg as entry;
 
 public trait Stage01StatementsAndTransitionsTests {
     machine run()
@@ -677,4 +678,20 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
             crash Trap;
         }
     };
+}
+
+public machine test_statements_and_transitions_entrypoints_wiring()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    let word: [u8; 3] = [108u8, 101u8, 116u8];
+    let kinds: [u8; 1] = [0u8];
+    let st_kind: u8 = |entry|::classify_statement_word(@word[..], @kinds[..]);
+    let tr_kind: u8 = |entry|::classify_transition_arm_target(@kinds[0u64..0u64], false, false, true);
+    assert_true((st_kind == |statements|::classify_statement_word(@word[..], @kinds[..])) && (tr_kind == |transitions|::classify_transition_arm_target(
+        @kinds[0u64..0u64],
+        false,
+        false,
+        true
+    )));
 }
