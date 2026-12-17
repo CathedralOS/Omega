@@ -765,3 +765,82 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
         }
     }
 }
+
+public machine test_call_result_origins_inline_views_and_projection()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Twin of Rust `only_a_checked_worker_home_can_hide_views_outside_the_result`:
+    // unknown value contents at owner type 1 -> Unresolved without execution owner,
+    // Absent with owner [1] and 0 slots, Present with owner [1] and 1 sibling view slot.
+    let unknown_owner: [|sc|::UnknownContentsRow; 1] = [|sc|::UnknownContentsRow { ends_with_unknown_contents_segment: true, resolved_location_type_ok: true, location_type_id: 1u64, is_unknown_value_kind: true }];
+    let unknown_non_value: [|sc|::UnknownContentsRow; 1] = [|sc|::UnknownContentsRow { ends_with_unknown_contents_segment: true, resolved_location_type_ok: true, location_type_id: 1u64, is_unknown_value_kind: false }];
+    let no_owners: [u64; 0] = [];
+    let owners_with_worker: [u64; 1] = [1u64];
+
+    require_true(|sc|::classify_inline_views(true, 0u64, @unknown_owner[..], @no_owners[..]) == |sc|::INLINE_VIEWS_UNRESOLVED);
+    require_true(|sc|::classify_inline_views(true, 0u64, @unknown_owner[..], @owners_with_worker[..]) == |sc|::INLINE_VIEWS_ABSENT);
+    require_true(|sc|::classify_inline_views(true, 1u64, @unknown_owner[..], @owners_with_worker[..]) == |sc|::INLINE_VIEWS_PRESENT);
+    require_true(|sc|::classify_inline_views(true, 1u64, @unknown_non_value[..], @owners_with_worker[..]) == |sc|::INLINE_VIEWS_UNRESOLVED);
+    require_true(|sc|::classify_inline_views(false, 1u64, @unknown_owner[..], @owners_with_worker[..]) == |sc|::INLINE_VIEWS_UNRESOLVED);
+
+    // 2. Origin projection (`project_descriptor_call_origin`).
+    let p_empty: |sc|::ProjectedDescriptorOrigin = |sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_EMPTY,
+        machine_or_source_id: 0u64,
+        place_id: 0u64,
+        projection_exact: false,
+        projection_indirect: false
+    });
+    require_true(p_empty.kind == |sc|::TARGET_ORIGIN_EMPTY);
+
+    let p_lit: |sc|::ProjectedDescriptorOrigin = |sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_LITERAL,
+        machine_or_source_id: 5u64,
+        place_id: 12u64,
+        projection_exact: false,
+        projection_indirect: false
+    });
+    require_true(p_lit.kind == |sc|::TARGET_ORIGIN_LITERAL && p_lit.machine_or_source_id == 5u64 && p_lit.place_id == 12u64);
+
+    let p_arg: |sc|::ProjectedDescriptorOrigin = |sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_ARGUMENT,
+        machine_or_source_id: 7u64,
+        place_id: 0u64,
+        projection_exact: true,
+        projection_indirect: true
+    });
+    require_true(p_arg.kind == |sc|::TARGET_ORIGIN_ARGUMENT && p_arg.machine_or_source_id == 7u64 && p_arg.access == |oar|::ACCESS_SHARED_BORROW
+        && p_arg.exact && p_arg.indirect);
+
+    // Unsupported origins fail closed.
+    require_true(|sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_NATIVE_ADDRESS,
+        machine_or_source_id: 1u64,
+        place_id: 2u64,
+        projection_exact: true,
+        projection_indirect: false
+    }).kind == |sc|::TARGET_ORIGIN_UNSUPPORTED);
+    require_true(|sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_INVOCATION,
+        machine_or_source_id: 1u64,
+        place_id: 2u64,
+        projection_exact: true,
+        projection_indirect: false
+    }).kind == |sc|::TARGET_ORIGIN_UNSUPPORTED);
+    require_true(|sc|::project_descriptor_call_origin(|sc|::DescriptorCallOriginInput {
+        kind: |sc|::CALL_ORIGIN_ACCESS_FORMATION,
+        machine_or_source_id: 1u64,
+        place_id: 2u64,
+        projection_exact: true,
+        projection_indirect: false
+    }).kind == |sc|::TARGET_ORIGIN_UNSUPPORTED);
+
+    // 3. Multiplicity & inline-view retention gating.
+    require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_LINEAR, |sc|::INLINE_VIEWS_UNRESOLVED) == |sc|::RETAIN_ORIGIN_SKIP_LINEAR);
+    require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_AFFINE, |sc|::INLINE_VIEWS_ABSENT) == |sc|::RETAIN_ORIGIN_SKIP_NO_VIEWS);
+    require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_AFFINE, |sc|::INLINE_VIEWS_PRESENT) == |sc|::RETAIN_ORIGIN_PROJECT_ORIGINS);
+    require_true(|sc|::classify_call_result_origin_retention(|sc|::MULTIPLICITY_COPY, |sc|::INLINE_VIEWS_UNRESOLVED) == |sc|::RETAIN_ORIGIN_ERR_UNRESOLVED);
+    require_true(|sc|::classify_call_result_origin_retention(99u8, |sc|::INLINE_VIEWS_PRESENT) == |sc|::RETAIN_ORIGIN_ERR_UNRESOLVED);
+}
