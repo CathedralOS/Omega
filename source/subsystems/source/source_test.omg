@@ -1,6 +1,7 @@
 // Source encoding, diagnostics, and full canonical integration tests for
 // `omega_source` (`format`, `rewrite`, `complexity`, and `analysis`).
 use source.omg as src;
+use requires.omg as req;
 use utf8.omg;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;
@@ -950,4 +951,71 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     require_true(cx_preflight_ok.status == |cx_work|::STATUS_OK && cx_preflight_ok.effective_limit == 1000u64 && cx_preflight_ok.budget_verdict == |cx_work|::BUDGET_COVERED);
     let cx_preflight_zero: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(true, 0u64, false, 0u64);
     require_true(cx_preflight_zero.status == |cx_work|::STATUS_LIMIT);
+}
+
+public machine test_requires_literal_scalar_upper_bound(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    let _touch: u8 = workspace.diagnostic_buffer[0u64];
+
+    // 1. Mirror Rust `extracts_minimum_bound_across_conjunction_equal_less_than_and_less_or_equal`:
+    // root [0..2]: [x1 <= 100, Conjunction([2..4])]
+    // [2..4]: [x1 < 40, Conjunction([4..7])]
+    // [4..7]: [25 == x1, x1 == 32, x2 <= 4]
+    mutable nested: [|req|::RequiresProposition; 7];
+    nested[0u64] = |req|::prop_less_or_equal(1u64, 100u64, true);
+    nested[1u64] = |req|::prop_conjunction(2u64, 2u64);
+    nested[2u64] = |req|::prop_less_than(1u64, 40u64, true);
+    nested[3u64] = |req|::prop_conjunction(4u64, 3u64);
+    nested[4u64] = |req|::prop_equal_right(1u64, 25u64, true);
+    nested[5u64] = |req|::prop_equal_left(1u64, 32u64, true);
+    nested[6u64] = |req|::prop_less_or_equal(2u64, 4u64, true);
+
+    let sub1: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 1u64);
+    require_true(sub1.status == |req|::REQUIRES_OK && sub1.found && sub1.upper_bound == 25u64);
+
+    let sub2: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 2u64);
+    require_true(sub2.status == |req|::REQUIRES_OK && sub2.found && sub2.upper_bound == 4u64);
+
+    let sub3: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 99u64);
+    require_true(sub3.status == |req|::REQUIRES_OK && !sub3.found);
+
+    // 2. Mirror Rust `less_than_zero_and_conditional_clauses_yield_no_upper_bound`:
+    // x1 < 0, Disjunction([x1 <= 8, x1 <= 16]), Implication(Truth => x1 == 5), non-u64 literal.
+    mutable non_evidence: [|req|::RequiresProposition; 7];
+    non_evidence[0u64] = |req|::prop_less_than(1u64, 0u64, true);
+    non_evidence[1u64] = |req|::prop_disjunction(4u64, 2u64);
+    non_evidence[2u64] = |req|::prop_implication(6u64, 1u64);
+    non_evidence[3u64] = |req|::prop_less_or_equal(1u64, 7u64, false);
+    non_evidence[4u64] = |req|::prop_less_or_equal(1u64, 8u64, true);
+    non_evidence[5u64] = |req|::prop_less_or_equal(1u64, 16u64, true);
+    non_evidence[6u64] = |req|::prop_equal_left(1u64, 5u64, true);
+
+    let none_out: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@non_evidence[..], 0u64, 4u64, 1u64);
+    require_true(none_out.status == |req|::REQUIRES_OK && !none_out.found);
+
+    // 3. Mirror Rust `step_accounting_propagates_budget_exhaustion` + positive twin:
+    // root [0..2]: [x1 <= 10, Conjunction([2..4])]
+    // [2..4]: [x1 < 8, x1 == 6]
+    mutable budgeted: [|req|::RequiresProposition; 4];
+    budgeted[0u64] = |req|::prop_less_or_equal(1u64, 10u64, true);
+    budgeted[1u64] = |req|::prop_conjunction(2u64, 2u64);
+    budgeted[2u64] = |req|::prop_less_than(1u64, 8u64, true);
+    budgeted[3u64] = |req|::prop_equal_left(1u64, 6u64, true);
+
+    let exhausted: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with(@budgeted[..], 0u64, 2u64, 1u64, 2u64);
+    require_true(exhausted.status == |req|::REQUIRES_BUDGET_EXHAUSTED && !exhausted.found);
+
+    let exact_budget: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with(@budgeted[..], 0u64, 2u64, 1u64, 4u64);
+    require_true(exact_budget.status == |req|::REQUIRES_OK && exact_budget.found && exact_budget.upper_bound == 6u64 && exact_budget.remaining_steps == 0u64);
+
+    // 4. Negative twin: malformed conjunction span fails closed.
+    mutable bad_span: [|req|::RequiresProposition; 2];
+    bad_span[0u64] = |req|::prop_less_or_equal(1u64, 10u64, true);
+    bad_span[1u64] = |req|::prop_conjunction(5u64, 2u64);
+    let invalid: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@bad_span[..], 0u64, 2u64, 1u64);
+    require_true(invalid.status == |req|::REQUIRES_INVALID_SPAN && !invalid.found);
 }
