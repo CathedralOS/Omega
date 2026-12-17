@@ -764,35 +764,59 @@ enum PendingDependency {
     },
 }
 
-/// A Product whose inputs and imported handoffs have already been admitted.
-/// Only declaration capture may overlap. Assembly extends the shared source
-/// catalogue and must stay in walk order.
+/// A dependency Product whose inputs and imported handoffs have already been
+/// admitted. Non-supplier handoffs fork the admitted source coordinate prefix
+/// so both Product opening and declaration capture overlap across workers while
+/// commits stay in walk order.
 struct OpenHandoff<'batch> {
     package: semantic_vocabulary::PackageKeyIdentity,
     purpose: DependencyPurpose,
     deployment: target::TargetProfile,
-    product: Box<project_build::PendingProduct>,
+    settled: &'batch project_build::SettledDependency,
+    inputs: Option<PackageCompilationInputs>,
+    product: Option<Box<project_build::PendingProduct>>,
     keep_supplier: bool,
     reuse: Option<super::check_handoffs::Request<'batch>>,
     timings: artifacts::compile_timings::CompileTimings,
 }
 
 impl OpenHandoff<'_> {
-    fn form(&mut self) -> Result<PackageBuildHandoff, CompileFailure> {
+    fn open_and_form(&mut self) -> Result<PackageBuildHandoff, CompileFailure> {
+        let inputs = self
+            .inputs
+            .take()
+            .ok_or_else(|| refused("dependency handoff lost its compilation inputs"))?;
+        let product = self.timings.record_result(
+            artifacts::compile_timings::StageMeta::new(
+                "dependency handoff / open Product",
+                "SettledDependency",
+                "PendingProduct",
+            ),
+            || {
+                if self.keep_supplier {
+                    self.settled
+                        .open_pending(inputs, project_build::DependencyCheck::DemandedClosure)
+                } else {
+                    self.settled.open_pending_for_handoff_isolated(inputs)
+                }
+            },
+        )?;
+        self.product = Some(Box::new(product));
         if let Some(handoff) = self.reuse.as_ref().and_then(|request| request.lookup()) {
             self.reuse = None;
             return Ok(handoff);
         }
+        let product = self
+            .product
+            .as_ref()
+            .expect("opened dependency product retained for handoff");
         self.timings.record_scope(
             artifacts::compile_timings::StageMeta::new(
                 "dependency handoff / form",
                 "PendingProduct",
                 "PackageBuildHandoff",
             ),
-            |timings| {
-                self.product
-                    .build_handoff_with_timings(self.deployment, timings)
-            },
+            |timings| product.build_handoff_with_timings(self.deployment, timings),
         )
     }
 
@@ -802,9 +826,12 @@ impl OpenHandoff<'_> {
         products: &mut DependencyProducts,
     ) -> Result<(), CompileFailure> {
         products.extend_handoff_timings(&self.timings);
+        let Some(product) = self.product else {
+            return Err(formed.expect_err("missing opened product implies opening failed"));
+        };
         // Queue the check even on handoff failure so its refusal still wins.
         if !self.keep_supplier || formed.is_err() {
-            let (opened, recheck) = self.product.release_for_check();
+            let (opened, recheck) = product.release_for_check();
             products.record_timings(&opened);
             products
                 .pending
@@ -818,10 +845,9 @@ impl OpenHandoff<'_> {
         }
         let handoff = formed?;
         let row = products.record_completed(self.package, self.purpose, self.deployment, handoff);
-        products.pending.push(PendingDependency::Supplier {
-            product: self.product,
-            row,
-        });
+        products
+            .pending
+            .push(PendingDependency::Supplier { product, row });
         Ok(())
     }
 }
@@ -841,14 +867,17 @@ impl CaptureBatch<'_> {
         use worker_budget::prelude::*;
         if ready.len() <= 1 {
             if let Some(mut job) = ready.pop() {
-                let formed = job.form();
+                let formed = job.open_and_form();
                 job.commit(formed, products)?;
             }
             return Ok(());
         }
         // Indexed collection preserves the ordering of diagnostics, rechecks,
-        // staged cache writes and supplier indices regardless of worker order.
-        let formed = ready.par_iter_mut().map(OpenHandoff::form).collect_vec();
+        // staged reuse writes, and supplier indices regardless of worker order.
+        let formed = ready
+            .par_iter_mut()
+            .map(OpenHandoff::open_and_form)
+            .collect_vec();
         for (job, result) in ready.drain(..).zip(formed) {
             job.commit(result, products)?;
         }
@@ -1209,7 +1238,7 @@ impl HandoffSources<'_> {
             width: if check_handoffs.is_some() || products.independent_target.is_some() {
                 1
             } else {
-                worker_budget::current_workers().clamp(1, 4)
+                worker_budget::current_workers().clamp(1, 12)
             },
             check_handoffs: check_handoffs.as_ref(),
         };
@@ -1244,12 +1273,12 @@ impl HandoffSources<'_> {
         Ok(inputs)
     }
 
-    fn join_dependency_inputs(
-        &self,
+    fn join_dependency_inputs<'batch>(
+        &'batch self,
         inputs: PackageCompilationInputs,
         target: target::TargetProfile,
         products: &mut DependencyProducts,
-        batch: &mut CaptureBatch<'_>,
+        batch: &mut CaptureBatch<'batch>,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let required_instances = inputs.required_dependency_source_instances();
         let profile = |purpose| match purpose {
@@ -1292,29 +1321,14 @@ impl HandoffSources<'_> {
                 .check_handoffs
                 .filter(|_| !keep_supplier && purpose.is_product())
                 .and_then(|batch| batch.request(child, &child_inputs, self.profile, deployment));
-            let mut handoff_timings = super::planning_timings(self.timings);
-            let product = handoff_timings.record_result(
-                artifacts::compile_timings::StageMeta::new(
-                    "dependency handoff / open Product",
-                    "SettledDependency",
-                    "PendingProduct",
-                ),
-                || {
-                    if keep_supplier {
-                        child.build.open_pending(
-                            child_inputs,
-                            project_build::DependencyCheck::DemandedClosure,
-                        )
-                    } else {
-                        child.build.open_pending_for_handoff(child_inputs)
-                    }
-                },
-            )?;
+            let handoff_timings = super::planning_timings(self.timings);
             batch.ready.push(OpenHandoff {
                 package,
                 purpose,
                 deployment,
-                product: Box::new(product),
+                settled: &child.build,
+                inputs: Some(child_inputs),
+                product: None,
                 keep_supplier,
                 reuse,
                 timings: handoff_timings,

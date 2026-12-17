@@ -135,7 +135,11 @@ fn owner_inventory<'a>(
         inventory.filesystem != *filesystem || inventory.excluded_paths != combined_excluded
     }) {
         let exclusive_mount = shared
-            .and_then(|_| filesystem.exclusive_captured_mount(root).ok())
+            .and_then(|_| {
+                filesystem
+                    .exclusive_captured_mount_excluding(root, &combined_excluded)
+                    .ok()
+            })
             .flatten();
         if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
             let shared_hit = shared

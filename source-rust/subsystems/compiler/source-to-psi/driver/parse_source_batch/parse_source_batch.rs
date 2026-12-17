@@ -23,22 +23,37 @@ use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 #[derive(Default)]
 pub struct CompilationSources {
     pub admission: crate::source_inputs::SourceCatalogue,
-    parsed: parsed_unit_table::ParsedUnitTable,
+    parsed: std::sync::Arc<std::sync::Mutex<parsed_unit_table::ParsedUnitTable>>,
 }
 
 impl CompilationSources {
+    /// Fork the admitted source coordinate prefix while continuing to share the
+    /// thread-safe parsed-unit table across independent dependency openings.
+    pub fn fork(&self) -> Self {
+        Self {
+            admission: self.admission.fork(),
+            parsed: std::sync::Arc::clone(&self.parsed),
+        }
+    }
+
     /// Release all retained parsed units and admitted source catalogue entries
     /// once project opening has finished assembling syntax for every target.
     pub fn clear(&mut self) {
         self.admission = Default::default();
-        self.parsed.clear();
+        self.parsed
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
     }
 
     pub fn lookup_cached_parse(
         &self,
         file: &LoadedSource,
     ) -> Option<std::sync::Arc<RetainedSourceParse>> {
-        self.parsed.cached_parse(file)
+        self.parsed
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .cached_parse(file)
     }
 
     /// Parse toolchain files through this invocation's table, leaving other
@@ -57,9 +72,14 @@ impl CompilationSources {
             })
             .unzip();
         let mut units = vec![None; files.len()];
-        for (index, unit) in positions
-            .into_iter()
-            .zip(self.parsed.parse(&toolchain, timings)?)
+        for (index, unit) in
+            positions
+                .into_iter()
+                .zip(parsed_unit_table::ParsedUnitTable::parse_shared(
+                    &self.parsed,
+                    &toolchain,
+                    timings,
+                )?)
         {
             units[index] = Some(unit);
         }
@@ -72,8 +92,11 @@ impl CompilationSources {
         files: &[LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<std::sync::Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        self.parsed
-            .parse(&files.iter().collect::<Vec<_>>(), timings)
+        parsed_unit_table::ParsedUnitTable::parse_shared(
+            &self.parsed,
+            &files.iter().collect::<Vec<_>>(),
+            timings,
+        )
     }
 }
 

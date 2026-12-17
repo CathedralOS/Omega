@@ -1762,6 +1762,16 @@ impl SourcePreparation {
             ]
         })
     }
+
+    /// Fork the admitted source coordinate prefix while keeping the shared
+    /// parsed-unit table and retained frontend pool.
+    pub fn fork_catalogue(&self) -> Result<Self, Vec<Diagnostic>> {
+        let forked = self.catalogue()?.fork();
+        Ok(Self {
+            catalogue: Arc::new(std::sync::Mutex::new(forked)),
+            frontends: self.frontends.clone(),
+        })
+    }
 }
 
 #[derive(Clone, Default)]
