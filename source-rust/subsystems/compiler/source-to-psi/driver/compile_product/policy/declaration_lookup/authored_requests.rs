@@ -189,6 +189,51 @@ mod side_table_authored_requests_tests {
     use std::path::Path;
 
     #[test]
+    fn provider_call_belongs_to_the_build_helper_that_contains_it() {
+        let source = "machine build(builder: @mutable BuildPlan) { configure(builder); }
+machine configure(builder: @mutable BuildPlan) {
+    Build::select_provider::<|filesystem|::Filesystem, |adapter|::Provider>(builder, linux_x86_64);
+}";
+        let mut files = crate::source_inputs::SourceMap::default();
+        let source_id = files
+            .add_checked_instance(
+                Path::new("pkg/build.omg").to_path_buf(),
+                source,
+                "pkg".into(),
+                Some(PackageKeyIdentity::from_digest([0xa1; 32]).unwrap()),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let files = Arc::new(files);
+        let parsed = crate::ParsedStageSources::parse(files.clone(), vec![source_id], vec![])
+            .expect("parse the Build and its helper");
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        request.sources = Some(files.clone());
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
+        assert!(indexed.is_ok());
+
+        let author = |start, end| {
+            resolve_build_author_in_syntax(
+                &indexed.ast,
+                &indexed.dense_index,
+                &indexed.side_table,
+                &files,
+                SourceSpan::new(source_id, Span::new(start, end)),
+            )
+        };
+        let helper_start = source.rfind("configure").unwrap();
+        let helper = author(helper_start, helper_start + "configure".len()).unwrap();
+        let call_start = source.find("Build::").unwrap();
+        let call_end = source.rfind(';').unwrap();
+        assert_eq!(author(call_start, call_end), Some(helper));
+        assert_eq!(author(call_start, call_end - 1), None);
+    }
+
+    #[test]
     fn side_table_authored_requests_resolves_build_author_and_fails_closed() {
         let mut files = crate::source_inputs::SourceMap::default();
         let pkg = PackageKeyIdentity::from_digest([0xa1; 32]).unwrap();
