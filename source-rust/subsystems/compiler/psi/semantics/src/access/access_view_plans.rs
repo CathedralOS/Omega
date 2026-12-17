@@ -27,7 +27,7 @@ fn find_declaration(
 #[derive(Default)]
 struct SmallU64Set {
     inline_words: [u64; 4],
-    overflow_slots: Option<Box<[Option<u64>]>>,
+    overflow_slots: Option<Box<[u64]>>,
     overflow_count: usize,
     total_count: usize,
 }
@@ -43,7 +43,7 @@ impl SmallU64Set {
         self.inline_words = [0; 4];
         if self.overflow_count > 0 {
             if let Some(slots) = &mut self.overflow_slots {
-                slots.fill(None);
+                slots.fill(0);
             }
             self.overflow_count = 0;
         }
@@ -67,6 +67,7 @@ impl SmallU64Set {
     }
 
     fn insert_overflow(&mut self, value: u64) -> bool {
+        debug_assert!(value >= 256);
         let capacity = self.overflow_slots.as_ref().map_or(0, |slots| slots.len());
         if capacity == 0 {
             self.grow_overflow(32);
@@ -80,29 +81,30 @@ impl SmallU64Set {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (mix_u64(value) as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    slots[slot_position] = Some(value);
-                    self.overflow_count += 1;
-                    self.total_count += 1;
-                    return true;
-                }
-                Some(existing) if existing == value => return false,
-                Some(_) => slot_position = (slot_position + 1) & slot_mask,
+            let existing = slots[slot_position];
+            if existing == 0 {
+                slots[slot_position] = value;
+                self.overflow_count += 1;
+                self.total_count += 1;
+                return true;
             }
+            if existing == value {
+                return false;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn grow_overflow(&mut self, next_capacity: usize) {
-        let mut next_slots = vec![None; next_capacity].into_boxed_slice();
+        let mut next_slots = vec![0u64; next_capacity].into_boxed_slice();
         let slot_mask = next_capacity - 1;
         if let Some(previous_slots) = self.overflow_slots.take() {
-            for existing in previous_slots.iter().flatten().copied() {
+            for existing in previous_slots.iter().copied().filter(|&raw| raw != 0) {
                 let mut slot_position = (mix_u64(existing) as usize) & slot_mask;
-                while next_slots[slot_position].is_some() {
+                while next_slots[slot_position] != 0 {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                next_slots[slot_position] = Some(existing);
+                next_slots[slot_position] = existing;
             }
         }
         self.overflow_slots = Some(next_slots);

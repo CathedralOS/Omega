@@ -533,8 +533,8 @@ enum SeenMachineSet {
         len: usize,
     },
     Table {
-        slots: Vec<Option<u64>>,
-        occupied: Vec<usize>,
+        slots: Vec<u64>,
+        occupied: Vec<u32>,
         len: usize,
     },
 }
@@ -558,26 +558,28 @@ impl SeenMachineSet {
                 len,
             } => {
                 for slot_index in occupied.drain(..) {
-                    slots[slot_index] = None;
+                    slots[slot_index as usize] = 0;
                 }
                 *len = 0;
             }
         }
     }
 
-    fn insert_into_slots(slots: &mut [Option<u64>], occupied: &mut Vec<usize>, raw: u64) -> bool {
+    fn insert_into_slots(slots: &mut [u64], occupied: &mut Vec<u32>, raw: u64) -> bool {
+        debug_assert!(raw != 0);
         let mask = slots.len() - 1;
         let mut slot_index = mix_u64_key(raw) & mask;
         loop {
-            match slots[slot_index] {
-                Some(existing) if existing == raw => return false,
-                Some(_) => slot_index = (slot_index + 1) & mask,
-                None => {
-                    slots[slot_index] = Some(raw);
-                    occupied.push(slot_index);
-                    return true;
-                }
+            let existing = slots[slot_index];
+            if existing == raw {
+                return false;
             }
+            if existing == 0 {
+                slots[slot_index] = raw;
+                occupied.push(u32::try_from(slot_index).expect("seen machine slot index fits u32"));
+                return true;
+            }
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -593,7 +595,7 @@ impl SeenMachineSet {
                     *len += 1;
                     return true;
                 }
-                let mut slots = vec![None; 64];
+                let mut slots = vec![0u64; 64];
                 let mut occupied = Vec::with_capacity(CASE_FLOW_INLINE_LIMIT + 1);
                 for &existing in &entries[..*len] {
                     let _ = Self::insert_into_slots(&mut slots, &mut occupied, existing);
@@ -613,10 +615,11 @@ impl SeenMachineSet {
                 len,
             } => {
                 if (*len + 1) * 4 >= slots.len() * 3 {
-                    let mut grown = vec![None; slots.len() * 2];
+                    let mut grown = vec![0u64; slots.len() * 2];
                     let mut next_occupied = Vec::with_capacity(*len + 1);
                     for slot_index in occupied.drain(..) {
-                        if let Some(existing) = slots[slot_index].take() {
+                        let existing = std::mem::take(&mut slots[slot_index as usize]);
+                        if existing != 0 {
                             let _ =
                                 Self::insert_into_slots(&mut grown, &mut next_occupied, existing);
                         }
