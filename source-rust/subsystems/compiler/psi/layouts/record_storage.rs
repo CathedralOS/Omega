@@ -41,10 +41,12 @@ pub fn foreign_record_storage<'module>(
 ) -> Result<ForeignRecordStorage<'module>, String> {
     use crate::StructuralRecordStorage;
     match storage {
-        StructuralRecordStorage::Packed => Ok(ForeignRecordStorage {
-            storage: None,
-            fields: None,
-        }),
+        StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily => {
+            Ok(ForeignRecordStorage {
+                storage: None,
+                fields: None,
+            })
+        }
         StructuralRecordStorage::Authored(storage) => Ok(ForeignRecordStorage {
             storage: Some(storage),
             fields: None,

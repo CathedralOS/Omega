@@ -472,7 +472,7 @@ fn accept_compilation_judgment(
         // same authored site. Keep the first occurrence in traversal order.
         deduplicate_reported_diagnostics(&mut diagnostics);
         return Err(PublicationRejection {
-            diagnostics,
+            diagnostics: diagnostics::DiagnosticStage::Checking.attribute(diagnostics),
             failing_witnesses: (!non_witness_failed && !failing_witnesses.is_empty())
                 .then_some(failing_witnesses),
         });

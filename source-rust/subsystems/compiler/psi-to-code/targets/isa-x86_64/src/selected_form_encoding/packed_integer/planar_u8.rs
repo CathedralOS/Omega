@@ -17,14 +17,55 @@ const DEINTERLEAVE3_SHUF_HI: u64 = 0x0e0b_0805_020d_0a07;
 const INTERLEAVE3_UNSHUF_LO: u64 = 0x0802_0c07_010b_0600;
 const INTERLEAVE3_UNSHUF_HI: u64 = 0x050f_0a04_0e09_030d;
 
-const XMM0_TO_5: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
-const XMM0_TO_6: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6"];
-const RAX_R10_XMM0_TO_5: &[&str] = &["rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
-const RAX_XMM0_TO_7: &[&str] = &[
-    "rax", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+const XMM0_TO_5: &[MachineRegister] = &[
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
 ];
-const RAX_R10_XMM0_TO_7: &[&str] = &[
-    "rax", "r10", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+const XMM0_TO_6: &[MachineRegister] = &[
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
+    MachineRegister::X86Xmm(6),
+];
+const RAX_R10_XMM0_TO_5: &[MachineRegister] = &[
+    MachineRegister::X86Rax,
+    MachineRegister::X86R10,
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
+];
+const RAX_XMM0_TO_7: &[MachineRegister] = &[
+    MachineRegister::X86Rax,
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
+    MachineRegister::X86Xmm(6),
+    MachineRegister::X86Xmm(7),
+];
+const RAX_R10_XMM0_TO_7: &[MachineRegister] = &[
+    MachineRegister::X86Rax,
+    MachineRegister::X86R10,
+    MachineRegister::X86Xmm(0),
+    MachineRegister::X86Xmm(1),
+    MachineRegister::X86Xmm(2),
+    MachineRegister::X86Xmm(3),
+    MachineRegister::X86Xmm(4),
+    MachineRegister::X86Xmm(5),
+    MachineRegister::X86Xmm(6),
+    MachineRegister::X86Xmm(7),
 ];
 
 fn load_xmm_const_via_gpr(insns: &mut Vec<Insn>, scratch_gpr: u8, dst: u8, lo: u64, hi: u64) {
@@ -268,7 +309,7 @@ pub(super) fn spec(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1"],
+                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
                 BINARY_MEM,
             ))
         }
@@ -371,7 +412,12 @@ pub(super) fn spec(
                 disp: 0,
                 source_xmm: 0,
             });
-            Ok(mem_spec(insns, operands, &["xmm0", "xmm1"], BINARY_MEM))
+            Ok(mem_spec(
+                insns,
+                operands,
+                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
+                BINARY_MEM,
+            ))
         }
         Kind::PackedDeinterleave3U8x16MemToRegs => {
             check_alt(

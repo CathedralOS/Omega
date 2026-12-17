@@ -34,69 +34,28 @@ struct ExtractedBuildCompanions {
     filesystem: Vec<crate::TerminalBuildFilesystemCall>,
 }
 
-fn split_build_protocol(identity: &str) -> Option<(&str, &str)> {
-    for protocol in [
-        "BuildBindingOperations",
-        "BuildFilesystemOperations",
-        "BuildProductOperations",
-    ] {
-        let prefix = format!("{protocol}::");
-        if let Some(rest) = identity.strip_prefix(&prefix) {
-            return Some((protocol, rest));
-        }
-        let qualified = format!("::{protocol}::");
-        if let Some((_, rest)) = identity.rsplit_once(&qualified) {
-            return Some((protocol, rest));
-        }
-    }
-    None
-}
-
-fn map_build_filesystem_operation(name: &str) -> Option<crate::TerminalBuildFilesystemOperation> {
-    use crate::TerminalBuildFilesystemOperation as Operation;
-    Some(match name {
-        "forward_directory" => Operation::ForwardDirectory,
-        "map_directory" => Operation::MapDirectory,
-        "resolve_source" => Operation::ResolveSource,
-        "resolve_output" => Operation::ResolveOutput,
-        "require" => Operation::Require,
-        "can_complete" => Operation::CanComplete,
-        "complete" => Operation::Complete,
-        "fail" => Operation::Fail,
-        "required_path" => Operation::RequiredPath,
-        _ => return None,
-    })
-}
-
-fn map_build_query_operation(name: &str) -> Option<crate::TerminalBuildQueryOperation> {
-    use crate::TerminalBuildQueryOperation as Query;
-    Some(match name {
-        "entry" => Query::Entry,
-        "schema" => Query::Schema,
-        "provider" => Query::Provider,
-        "schema_path" => Query::SchemaPath,
-        "provider_path" => Query::ProviderPath,
-        _ => return None,
-    })
-}
-
-fn map_build_binding_operation(name: &str) -> Option<crate::TerminalBuildBindingOperation> {
+fn map_build_binding_operation(
+    method: language_core::build_protocol::SelectionProtocolOperation,
+) -> Option<crate::TerminalBuildBindingOperation> {
     use crate::TerminalBuildBindingOperation as Action;
-    Some(match name {
-        "await_provider" => Action::AwaitProvider,
-        "describe_service" => Action::DescribeService,
-        "enable_unsafe" => Action::EnableUnsafe,
-        "prepare" => Action::Prepare,
-        "prepare_tests" => Action::PrepareTests,
-        "bind" | "bind_description" => Action::Bind,
-        "bind_native" => Action::BindNative,
-        "export_native" => Action::ExportNative,
-        "select" => Action::Select,
-        "register_test_group" => Action::RegisterTestGroup,
-        "select_provider" => Action::SelectProvider,
-        "select_provider_option" => Action::SelectProviderOption,
-        "exclude" => Action::Exclude,
-        _ => return None,
+    use language_core::build_protocol::SelectionProtocolOperation as Selection;
+    Some(match method {
+        Selection::AwaitProvider => Action::AwaitProvider,
+        Selection::DescribeService => Action::DescribeService,
+        Selection::EnableUnsafe => Action::EnableUnsafe,
+        Selection::Prepare => Action::Prepare,
+        Selection::PrepareTests => Action::PrepareTests,
+        Selection::Bind | Selection::BindDescription => Action::Bind,
+        Selection::BindNative => Action::BindNative,
+        Selection::ExportNative => Action::ExportNative,
+        Selection::Select => Action::Select,
+        Selection::RegisterTestGroup => Action::RegisterTestGroup,
+        Selection::SelectProvider => Action::SelectProvider,
+        Selection::SelectProviderOption => Action::SelectProviderOption,
+        Selection::Exclude => Action::Exclude,
+        Selection::DescribeParameter | Selection::DescribeField | Selection::DescribeCase => {
+            return None;
+        }
     })
 }
 
@@ -136,13 +95,15 @@ fn extract_build_companions(
             let Some(decl) = elaboration.module.boundary_machine(boundary) else {
                 continue;
             };
-            let Some(identity) = elaboration.module.identities.text(decl.identity) else {
+            use language_core::build_protocol::SelectionProtocolOperation as Selection;
+            use terminal_check_tables::program::BuildProtocolOperation;
+            let Ok(index) = elaboration
+                .build_protocol_boundaries
+                .binary_search_by_key(&boundary, |row| row.0)
+            else {
                 continue;
             };
-            let Some((protocol, raw_method)) = split_build_protocol(identity) else {
-                continue;
-            };
-            let method = raw_method.split('#').next().unwrap_or(raw_method);
+            let protocol = elaboration.build_protocol_boundaries[index].1;
             let InvocationSite::Operation(operation) = invocation.site else {
                 return Err(refuse(
                     "a Build host request has no ordinary boundary operation".into(),
@@ -154,22 +115,12 @@ fn extract_build_companions(
                 boundary,
             };
             match protocol {
-                "BuildFilesystemOperations" => {
-                    let action = map_build_filesystem_operation(method).ok_or_else(|| {
-                        refuse(format!(
-                            "unknown toolchain BuildFilesystemOperations operation `{method}`"
-                        ))
-                    })?;
+                BuildProtocolOperation::Filesystem(action) => {
                     companions
                         .filesystem
                         .push(crate::TerminalBuildFilesystemCall { site, action });
                 }
-                "BuildProductOperations" => {
-                    let action = map_build_query_operation(method).ok_or_else(|| {
-                        refuse(format!(
-                            "unknown toolchain BuildProductOperations operation `{method}`"
-                        ))
-                    })?;
+                BuildProtocolOperation::Query(action) => {
                     let occurrence = elaboration
                         .sources
                         .get(site.machine)
@@ -186,7 +137,7 @@ fn extract_build_companions(
                         result_shape: None,
                     });
                 }
-                "BuildBindingOperations" => {
+                BuildProtocolOperation::Selection(method) => {
                     let lowered = elaboration
                         .build_selection_calls
                         .iter()
@@ -227,9 +178,7 @@ fn extract_build_companions(
                                 .and_then(|origin| origin.span());
                             if *selected != boundary
                                 || !operation.product_recording_operation().is_some_and(
-                                    |(protocol, count)| {
-                                        count == 0 && protocol.requirement_name() == method
-                                    },
+                                    |(protocol, count)| count == 0 && protocol == method,
                                 )
                                 || origin != Some(*source_span)
                                 || !invocation.arguments.is_empty()
@@ -282,18 +231,72 @@ fn extract_build_companions(
                             selecting_machine = Some(*author);
                             match (operation, method, locator) {
                                 (
+                                    BuildOperation::TestGroupRegistration,
+                                    Selection::PrepareTests | Selection::RegisterTestGroup,
+                                    None,
+                                ) => {}
+                                (
                                     BuildOperation::ProviderSelection,
-                                    "prepare" | "select_provider",
+                                    Selection::SelectProvider | Selection::SelectProviderOption,
+                                    None,
+                                ) if !decl.structural_parameters.is_empty()
+                                    || method == Selection::SelectProviderOption =>
+                                {
+                                    use crate::ProviderSelectionOption::Mode;
+                                    use semantic_vocabulary::source_selections::CompositionMode;
+                                    let [parameter] = decl.structural_parameters.as_slice() else {
+                                        return Err(refuse(
+                                            "provider selection needs a composition option".into(),
+                                        ));
+                                    };
+                                    let structural_type = parameter.structural_type;
+                                    let option = shape(structural_type)?;
+                                    let crate::TerminalBuildValueShape::Sum { cases } =
+                                        option.as_ref()
+                                    else {
+                                        return Err(refuse(
+                                            "composition option must be a sum".into(),
+                                        ));
+                                    };
+                                    let [fused, independent] = cases.as_slice() else {
+                                        return Err(refuse(
+                                            "unexpected composition case count".into(),
+                                        ));
+                                    };
+                                    if parameter.access != terminal_psi::StructuralAccess::Owned
+                                        || !fused.fields.is_empty()
+                                        || !independent.fields.is_empty()
+                                        || fused.id == independent.id
+                                    {
+                                        return Err(refuse("invalid composition option".into()));
+                                    }
+                                    operand =
+                                        Some(crate::TerminalBuildBindingOperand::ProviderOption {
+                                            structural_type,
+                                            cases: vec![
+                                                (fused.id, Mode(CompositionMode::Fused)),
+                                                (
+                                                    independent.id,
+                                                    Mode(CompositionMode::Independent),
+                                                ),
+                                            ],
+                                        });
+                                }
+                                (
+                                    BuildOperation::ProviderSelection,
+                                    Selection::Prepare
+                                    | Selection::Select
+                                    | Selection::SelectProvider,
                                     None,
                                 )
                                 | (
                                     BuildOperation::NativeBinding | BuildOperation::NativeExport,
-                                    "prepare",
+                                    Selection::Prepare,
                                     Some(_),
                                 ) => {}
                                 (
                                     BuildOperation::NativeBinding,
-                                    "bind_native",
+                                    Selection::BindNative,
                                     Some(
                                         kind @ (LoweredNativeLocator::ForeignBinding(_)
                                         | LoweredNativeLocator::FunctionFieldBinding),
@@ -301,7 +304,7 @@ fn extract_build_companions(
                                 )
                                 | (
                                     BuildOperation::NativeExport,
-                                    "export_native",
+                                    Selection::ExportNative,
                                     Some(kind @ LoweredNativeLocator::ForeignExport(_)),
                                 ) => {
                                     let [parameter] = decl.structural_parameters.as_slice() else {
@@ -332,7 +335,7 @@ fn extract_build_companions(
                                     ));
                                 }
                             }
-                            if method == "prepare" {
+                            if matches!(method, Selection::Prepare | Selection::PrepareTests) {
                                 companions.declarations.push(Arc::clone(&request));
                             }
                             BuildSelectionRequest::Declaration(request)
@@ -387,7 +390,7 @@ fn extract_build_companions(
                     };
                     let action = map_build_binding_operation(method).ok_or_else(|| {
                         refuse(format!(
-                            "unknown toolchain BuildBindingOperations operation `{method}`"
+                            "unknown toolchain BuildBindingOperations operation `{method:?}`"
                         ))
                     })?;
                     companions.bindings.push(crate::TerminalBuildBindingCall {
@@ -399,7 +402,9 @@ fn extract_build_companions(
                         static_environment: None,
                     });
                 }
-                _ => {}
+                BuildProtocolOperation::Unknown => {
+                    return Err(refuse("unknown installed Build operation".into()));
+                }
             }
         }
     }
@@ -769,6 +774,7 @@ impl PreparedTerminalPublication {
             provenance,
             calling_locations: self.calling_locations,
             exported_data: Vec::new(),
+            exported_machines: Vec::new(),
             source_selections,
         })
     }

@@ -20,12 +20,12 @@ impl ProductNames<'_> {
         author: source_text::SourceId,
         path: &str,
     ) -> Result<(Option<source_text::SourceId>, &str), &'static str> {
-        let Some(qualified) = path.strip_prefix('|') else {
-            return Ok((None, path));
-        };
-        let (alias, member) = qualified
-            .split_once("|::")
+        let operand = semantic_vocabulary::SourceLocator::parse(path)
             .ok_or("invalid file-qualified operand")?;
+        let Some(alias) = operand.alias else {
+            return Ok((None, operand.declaration));
+        };
+        let member = operand.declaration;
         let author = self
             .sources
             .get(author)
@@ -278,6 +278,7 @@ pub fn prepare_product_from_side_tables(
 }
 
 struct LoweredExport {
+    declaration_path: String,
     target: semantic_vocabulary::source_selections::ProductTarget,
     machine: semantic_vocabulary::MachineId,
 }
@@ -288,6 +289,7 @@ struct LoweredExport {
 /// settled provider work, checked runtime permission declarations, published
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
+    reach_policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     pub prepared: SideTablePreparedProduct,
     exports: Vec<LoweredExport>,
     lowered_requirements: Vec<LoweredRequirement>,
@@ -673,6 +675,7 @@ fn compile_product(
     let proof_policy = request.proof_policy;
     let entry_specialization = request.entry_specialization;
     let entry_machine_name = request.entry_machine_name.clone();
+    let selected_binding = request.entry_binding;
     let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
 
     let resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
@@ -870,41 +873,23 @@ fn compile_product(
                     .then(|| prepared_source::side_table::SpecId::from_zero_based(slot_index))
             })
     };
-    let entry_specialization = entry_specialization.or_else(|| {
-        if let Some(name) = explicit_entry_machine
-            && let Some(spec) = find_spec_by_machine_name(name)
-        {
-            return Some(spec);
-        }
-        if let Some(entry_symbol) = prepared_product
-            .root_bindings
-            .first()
-            .map(|binding| binding.implementation_symbol)
-        {
-            let entry_slot = typed
-                .ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .find_map(|handle| {
-                    if typed.resolved.item_symbol(&typed.dense_index, handle) == Some(entry_symbol)
-                    {
-                        typed.dense_index.item_slot(handle)
-                    } else {
-                        None
-                    }
-                })?;
-            return prepared_side_table
-                .specs
-                .iter()
-                .enumerate()
-                .find(|(_, spec)| !spec.is_nested && spec.declaration_index == entry_slot)
-                .map(|(slot_index, _)| {
-                    prepared_source::side_table::SpecId::from_zero_based(slot_index)
-                });
-        }
-        None
-    });
+    let entry_specialization =
+        entry_specialization.or_else(|| explicit_entry_machine.and_then(find_spec_by_machine_name));
+    let entry_specialization = if entry_specialization.is_none()
+        && let Some(binding) = prepared_product.root_bindings.iter().find(|binding| {
+            selected_binding
+                .as_ref()
+                .is_none_or(|selected| binding.slot == selected.slot)
+        }) {
+        Some(
+            crate::driver::side_table_pipeline::entry_specialization_for_symbol(
+                &prepared_side_table,
+                binding.implementation_symbol,
+            )?,
+        )
+    } else {
+        entry_specialization
+    };
 
     struct PreparedSideTableEntryContract<'a> {
         target_name: &'a str,
@@ -925,22 +910,19 @@ fn compile_product(
         .map(|export| export.symbol.raw())
         .collect();
     for binding in &prepared_product.root_bindings {
-        let Some((target_name, _)) = binding.slot.split_once("::") else {
-            continue;
-        };
-        if !source.product.calling_targets.is_empty()
-            && !source.product.calling_targets.contains(&target_name)
-        {
-            continue;
-        }
         let Some(profile) = source
             .product
             .targets
             .iter()
-            .find(|profile| profile.name == target_name)
+            .find(|profile| profile.entry_slot_for_binding(&binding.slot).is_some())
         else {
             continue;
         };
+        if !source.product.calling_targets.is_empty()
+            && !source.product.calling_targets.contains(&profile.name)
+        {
+            continue;
+        }
         let (Some(contract), Some(boundary_schema)) =
             (profile.entry_contract.as_ref(), profile.boundary_schema)
         else {
@@ -1020,6 +1002,32 @@ fn compile_product(
             .collect();
         if !user_product_sources.is_empty() {
             for &handle in typed.ast.root_item_handles() {
+                // A declaration-only product has no entry to pull its witnesses
+                // into the call graph. Check each concrete member on its own.
+                if let syntax_trees::item::Item::Conformance(implementation) =
+                    typed.ast.root_item(handle)
+                    && implementation.type_parameters.is_empty()
+                    && user_product_sources
+                        .contains(&implementation.trait_name.source_span().source_id)
+                    && let Some(owner) = typed.resolved.item_symbol(&typed.dense_index, handle)
+                {
+                    for (ordinal, member) in typed
+                        .ast
+                        .items
+                        .conformance_members(implementation.members)
+                        .iter()
+                        .enumerate()
+                    {
+                        if matches!(member, syntax_trees::item::ConformanceMember::Machine(machine) if machine.type_parameters.is_empty())
+                            && let Some(symbol) = typed
+                                .resolved
+                                .conformance_member_symbol(owner.raw(), ordinal)
+                            && !extra_root_symbols.contains(&symbol.raw())
+                        {
+                            extra_root_symbols.push(symbol.raw());
+                        }
+                    }
+                }
                 if let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle)
                     && machine.type_parameters.is_empty()
                     && user_product_sources.contains(&machine.name.source_span().source_id)
@@ -1270,6 +1278,7 @@ fn compile_product(
             ]);
         };
         exports.push(LoweredExport {
+            declaration_path: export.declaration_path.clone(),
             target: export.target,
             machine,
         });
@@ -1462,6 +1471,40 @@ fn compile_product(
                 refusal.reason, refusal.site, refusal.detail
             ))]
         })?;
+    // Join the retained declaration to this publication's service ID. A valid
+    // description with no calls contributes no authority to this deployment.
+    let mut descriptions = Vec::new();
+    for (path, owner) in &prepared_product.policy.declarations.service_descriptions {
+        let mut applications = Vec::new();
+        if let Some(service) = extra_root_machines.service_for_symbol(*owner)
+            && let Some(declaration) = elaboration.module.service(service)
+        {
+            let application = elaboration
+                .module
+                .identities
+                .text(declaration.identity)
+                .ok_or_else(|| {
+                    vec![Diagnostic::error(
+                        "service declaration lost its application",
+                    )]
+                })?;
+            if elaboration
+                .module
+                .interfaces
+                .services
+                .iter()
+                .any(|other| other.id != service && other.identity == declaration.identity)
+            {
+                return Err(vec![Diagnostic::error(
+                    "ambiguous dependency service application",
+                )]);
+            }
+            applications.push(application.to_owned());
+        }
+        descriptions.push((path.clone(), applications));
+    }
+    let reach_policy =
+        resolve_deferred_services(Arc::clone(&source.product.reach_policy), &descriptions)?;
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
@@ -1511,7 +1554,14 @@ fn compile_product(
                 prepared_pub = prepared_pub.with_selection_questions(questions);
             }
         }
-        let produced = prepared_pub.publish(timings)?;
+        let mut produced = prepared_pub.publish(timings)?;
+        for export in &exports {
+            produced = produced.with_exported_machine(
+                export.target.canonical_name(),
+                &export.declaration_path,
+                export.machine,
+            );
+        }
         let sealed = produced.into_portable_publication().map_err(|error| {
             vec![Diagnostic::error(format!(
                 "side-table portable publication seal failed: {error:?}"
@@ -1532,6 +1582,7 @@ fn compile_product(
         judge_lowered_source::SourcePublication::from_side_table(accepted_advisories, stats);
 
     Ok(SideTableCompiledProduct {
+        reach_policy,
         prepared: prepared_product,
         exports,
         lowered_requirements,
@@ -1885,7 +1936,7 @@ impl CompletedProductSource {
             exclusions: compiled.behavior_exclusions,
             deployments,
             numeric_supports,
-            reach_policy: Arc::clone(&inputs.reach_policy),
+            reach_policy: compiled.reach_policy,
             unsafe_services: compiled.unsafe_services,
             review_package,
             requires_dependency_check,
@@ -2127,7 +2178,7 @@ impl CompletedProductSource {
                 )?,
             );
         }
-        let mut bindings: Vec<checked_program_to_psi::SourceNativeBinding> = Vec::new();
+        let mut bindings = Vec::new();
         let mut applications = Vec::new();
         let mut unused_generic_imports = Vec::new();
         for row in self
@@ -2156,26 +2207,20 @@ impl CompletedProductSource {
                 binding
             };
             if closed.requirements().contains(&boundary) {
-                bindings.push(Ok(materialize()));
+                bindings.push(materialize());
             }
             if audit {
                 applications.push((boundary, materialize()));
             }
         }
-        let review = audit.then(|| checked_program_to_psi::SourcePackageReviewRequirements {
-            admitted_paths,
-            numeric: Ok(Vec::new()),
-            bindings: Ok(checked_program_to_psi::SourceNativeBindingInventory {
-                applications,
-                unused_generic_imports,
-            }),
-        });
-        Ok(checked_program_to_psi::SourceProviderDemand::Target {
+        Ok(checked_program_to_psi::SourceProviderDemand::for_target(
             closed,
             labels,
             bindings,
-            review,
-        })
+            audit.then_some(admitted_paths),
+            applications,
+            unused_generic_imports,
+        ))
     }
 }
 
@@ -2190,7 +2235,6 @@ pub(crate) enum ProductEntry<'a> {
 /// Replace deferred dependency-service references on the root's edges with the
 /// identities resolved by the Product, and refuse any non-root edge whose
 /// requester handoff left a deferred service unresolved.
-#[cfg(test)]
 fn resolve_deferred_services(
     mut policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
     resolved: &[(String, Vec<String>)],
@@ -2523,9 +2567,7 @@ mod tests {
                 requester: Some(root_key),
                 package: child_key,
                 alias: "child".to_owned(),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             }],
             ..Default::default()
         });
@@ -2556,9 +2598,7 @@ mod tests {
                 requester: Some(child_key),
                 package: child_key,
                 alias: "nested".to_owned(),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             }],
             ..Default::default()
         });
@@ -2581,16 +2621,11 @@ mod tests {
                 requester: None,
                 package: child,
                 alias: format!("child{index}"),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             })
             .collect::<Vec<_>>();
-        edges[16].max_reach = DependencyReach::from_checked_services([
-            "app::clock".to_owned(),
-            DependencyReach::deferred_service("dep::Log"),
-            DependencyReach::deferred_service("dep::Read"),
-        ]);
+        edges[16].max_reach = DependencyReach::from_checked_services(["app::clock".to_owned()])
+            .with_deferred(["dep::Log".to_owned(), "dep::Read".to_owned()]);
         let policy = Arc::new(ExecutionReachPolicy {
             edges,
             ..Default::default()

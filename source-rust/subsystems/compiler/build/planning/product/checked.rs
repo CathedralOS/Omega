@@ -69,7 +69,7 @@ impl CheckedProduct {
     pub fn outgoing_operations(
         &self,
         target: TargetProfile,
-        entry: CheckedEntry<'_>,
+        entry: CheckedEntry,
     ) -> Result<CheckedEntryOutgoingOperations, Vec<Diagnostic>> {
         let deployment = self
             .deployments

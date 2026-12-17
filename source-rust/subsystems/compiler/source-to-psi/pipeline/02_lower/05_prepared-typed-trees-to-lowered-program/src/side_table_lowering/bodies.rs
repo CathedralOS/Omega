@@ -254,7 +254,7 @@ pub(crate) struct SlotScope {
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
     mutable_slots: Vec<bool>,
-    slot_domains: Vec<Option<String>>,
+    slot_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
     implementation_regions: Vec<(usize, Vec<String>)>,
@@ -325,14 +325,18 @@ impl SlotScope {
             .find_map(|(name, bound)| (*bound == slot).then_some(name.as_str()))
     }
 
-    fn set_domain(&mut self, slot: usize, domain: Option<String>) {
+    fn set_domain(
+        &mut self,
+        slot: usize,
+        domain: Option<symbol_resolved_trees::side_table::SymbolId>,
+    ) {
         if let Some(entry) = self.slot_domains.get_mut(slot) {
             *entry = domain;
         }
     }
 
-    fn domain_of(&self, slot: usize) -> Option<&str> {
-        self.slot_domains.get(slot).and_then(|d| d.as_deref())
+    fn domain_of(&self, slot: usize) -> Option<symbol_resolved_trees::side_table::SymbolId> {
+        self.slot_domains.get(slot).copied().flatten()
     }
 
     fn mark_homed(&mut self, slot: usize) {
@@ -1218,19 +1222,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             (ExpressionNode::Float(spelling), ValueType::Scalar(ScalarType::IeeeFloat(fmt), _)) => {
-                if let Ok(parsed) = spelling
-                    .as_str(self.context.syntax)
-                    .trim_end_matches("f32")
-                    .trim_end_matches("f64")
-                    .replace('_', "")
-                    .parse::<f64>()
+                if let Some(literal) = spelling.literal(self.context.syntax)
+                    && literal.landing().is_none()
                 {
-                    let ieee = match fmt {
-                        IeeeFloatFormat::Binary32 => {
-                            IeeeFloatValue::Binary32((parsed as f32).to_bits())
-                        }
-                        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                    };
+                    let (_, ieee) =
+                        super::context::float_constant(&literal, Some(ScalarType::IeeeFloat(fmt)));
                     expr.kind = ExpressionKind::Float(ieee);
                     expr.result = Some(target_ty);
                 }
@@ -1243,10 +1239,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.records.get(src_rec),
                         self.context.records.get(dst_rec),
                     )
-                    && (src_record.identity == dst_record.identity
-                        || dst_record
-                            .identity
-                            .starts_with(&format!("{}<", src_record.identity)))
+                    && self.context.specializes_literal(src_rec, dst_rec)
                     && src_record.fields().len() == dst_record.fields().len()
                     && dst_record.fields().len() == fields.len()
                     && fields.iter().all(|(field_index, field_expr)| {
@@ -2095,11 +2088,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ));
                     }
                     if let ValueType::Record(record, ..) = value_type
-                        && self
-                            .context
-                            .records
-                            .get(record)
-                            .is_some_and(|ty| ty.erased.iter().any(|field| field.value_index))
+                        && self.context.records.get(record).is_some_and(|ty| {
+                            ty.erased
+                                .iter()
+                                .any(|field| field.value_parameter.is_some())
+                        })
                         && !matches!(init_expr.kind, ExpressionKind::Record { .. })
                     {
                         let source = init_expr.source;
@@ -2368,12 +2361,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     if let Some(ValueType::Record(record, ..)) = target_expr.result
                         && let Some(record) = self.context.records.get(record)
-                        && record.erased.iter().any(|field| field.value_index)
+                        && record
+                            .erased
+                            .iter()
+                            .any(|field| field.value_parameter.is_some())
                     {
                         let indices = record
                             .erased
                             .iter()
-                            .filter(|field| field.value_index)
+                            .filter(|field| field.value_parameter.is_some())
                             .map(|field| {
                                 (
                                     field.id,
@@ -3067,9 +3063,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .last()
                         .map(|ident| ident.as_str(self.context.syntax).to_owned());
                     if let Some(name) = state_name
+                        && let Some(symbol) = self
+                            .context
+                            .resolved
+                            .expression_symbol(self.context.dense_index, expr_handle)
                         && let Some(state_machine_id) =
                             self.context
-                                .state_machine_for(self.source, self.active_spec, &name)
+                                .state_machine_for(self.source, self.active_spec, symbol)
                     {
                         let result_type = self.expression_value_type(expr_handle)?;
                         let source = self.origin_for_expression(expr_handle);
@@ -3186,13 +3186,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let node = self.context.syntax.expressions.expression(handle).clone();
-        let result_type = if matches!(&node,ExpressionNode::Name{members,..} if members.len()>=2) && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record))){expected} else if let ExpressionNode::StructLiteral(literal) = &node
+        let result_type = if matches!(&node,ExpressionNode::Name{members,application} if members.len()>=2 || application.as_ref().is_some_and(|arguments|arguments.member.is_valid())) && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record))){expected} else if let ExpressionNode::StructLiteral(literal) = &node
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
                 .records
                 .get(record_id)
-                .is_some_and(|record| record.erased.iter().any(|field| field.value_index))
+                .is_some_and(|record| record.erased.iter().any(|field| field.value_parameter.is_some()))
         {
             let owner = self
                 .context
@@ -3307,35 +3307,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Float(spelling) => {
-                let raw_text = spelling.as_str(self.context.syntax);
-                let format = if raw_text.ends_with("f32") {
-                    IeeeFloatFormat::Binary32
-                } else if raw_text.ends_with("f64") {
-                    IeeeFloatFormat::Binary64
-                } else if let Some(ScalarType::IeeeFloat(fmt)) =
-                    result_type.and_then(ValueType::scalar)
-                {
-                    fmt
-                } else {
-                    IeeeFloatFormat::Binary64
-                };
-                let cleaned = raw_text
-                    .trim_end_matches("f32")
-                    .trim_end_matches("f64")
-                    .replace('_', "");
-                let parsed = cleaned.parse::<f64>().map_err(|_| {
+                let literal = spelling.literal(self.context.syntax).ok_or_else(|| {
                     refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Expression("invalid float literal spelling"),
                     )
                 })?;
-                let ieee = match format {
-                    IeeeFloatFormat::Binary32 => {
-                        IeeeFloatValue::Binary32((parsed as f32).to_bits())
-                    }
-                    IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                };
+                let (format, ieee) = super::context::float_constant(
+                    &literal,
+                    result_type.and_then(ValueType::scalar),
+                );
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Float(ieee),
@@ -3862,16 +3844,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .finite_contracts
                         .iter()
                         .find(|(family, _)| *family == record)
-                    && let [alias, method] = path
+                    && let Some(member) = symbol
+                    && let Some(selected) = self.context.machine_source_for_symbol(member.raw())
                 {
                     let mut fields = Vec::with_capacity(rows.len());
-                    let alias = alias.as_str(self.context.syntax);
-                    let method = method.as_str(self.context.syntax);
                     for (index, (value, contract)) in rows.clone().into_iter().enumerate() {
                         let mut targets=self.context.machine_plans.iter().filter_map(|plan|{
-                            let MachineSource::ConformanceMember{conformance_item,..}=plan.source else{return None};
-                            let syntax_trees::item::Item::Conformance(conformance)=self.context.syntax.items.item(conformance_item) else{return None};
-                            if conformance.alias.as_ref()?.as_str(self.context.syntax)!=alias || self.context.machine_decl(plan.source)?.name.as_str(self.context.syntax)!=method{return None}
+                            if plan.source!=selected || plan.state_index!=0{return None}
                             let [raw]=self.context.prepared.specialization_type_args(plan.spec_id?) else{return None};
                             let argument=prepared_source::side_table::decode_spec_const_value(*raw)?;
                             matches!(self.context.prepared.const_value(argument),Some(PreparedConstValue::Uint(actual)) if actual==value).then_some(plan.machine_id)
@@ -3887,7 +3866,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let descriptor = self.context.intern_machine_descriptor(
                             target,
                             contract,
-                            format!("{alias}::{method}::<{value}>"),
+                            format!("family#{}::<{value}>", member.raw()),
                             None,
                         );
                         fields.push((
@@ -3919,44 +3898,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let result_type = result_type.or(expected
                     .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))));
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
-                    let applied_method = if let [owner] = path
-                        && let ExpressionNode::Name {
-                            application: Some(application),
-                            ..
-                        } = self.context.syntax.expressions.expression(handle)
-                        && let Some(member) = self
-                            .context
-                            .syntax
-                            .expressions
-                            .static_member(application.member)
-                            .and_then(|arg| arg.selected_members(self.context.syntax).last())
-                    {
-                        self.context.machine_for_qualified_method(
-                            owner.as_str(self.context.syntax),
-                            member.as_str(self.context.syntax),
-                        )
-                    } else {
-                        None
-                    };
-                    let target_machine = applied_method
-                        .or_else(|| {
-                            symbol.and_then(|sym| self.context.machine_for_symbol(sym.raw()))
-                        })
-                        .or_else(|| {
-                            if path.len() >= 2 {
-                                let qualifier = path[path.len() - 2].as_str(self.context.syntax);
-                                let member = path[path.len() - 1].as_str(self.context.syntax);
-                                self.context.machine_for_qualified_method(qualifier, member)
-                            } else {
-                                None
-                            }
-                        })
-                        .or_else(|| {
-                            path.last().and_then(|ident| {
-                                self.context
-                                    .machine_for_name(ident.as_str(self.context.syntax))
-                            })
-                        });
+                    let target_machine =
+                        symbol.and_then(|selected| self.context.selected_machine_id(selected));
                     if let Some(machine_id) = target_machine {
                         let app_name = path
                             .last()
@@ -4012,24 +3955,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             })
                             .flatten()
                     })
-                    .or_else(|| {
-                        if binding.machine.is_valid()
-                            && let ExpressionNode::Name { members, .. } =
-                                self.context.syntax.expressions.expression(binding.machine)
-                            && let Some(last) = self
-                                .context
-                                .syntax
-                                .expressions
-                                .identifier_path_members(*members)
-                                .last()
-                        {
-                            self.context
-                                .machine_for_name(last.as_str(self.context.syntax))
-                        } else {
-                            None
-                        }
-                    })
-                    .or_else(|| self.context.machine_for_method_name(&requirement_name))
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -4201,19 +4126,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.syntax.expressions.expression(binary.right),
                         left.result,
                     ) && right.result != Some(peer_ty)
-                        && let Ok(parsed) = spelling
-                            .as_str(self.context.syntax)
-                            .trim_end_matches("f32")
-                            .trim_end_matches("f64")
-                            .replace('_', "")
-                            .parse::<f64>()
+                        && let Some(literal) = spelling.literal(self.context.syntax)
+                        && literal.landing().is_none()
                     {
-                        let ieee = match peer_fmt {
-                            IeeeFloatFormat::Binary32 => {
-                                IeeeFloatValue::Binary32((parsed as f32).to_bits())
-                            }
-                            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                        };
+                        let (_, ieee) = super::context::float_constant(
+                            &literal,
+                            Some(ScalarType::IeeeFloat(peer_fmt)),
+                        );
                         right.kind = ExpressionKind::Float(ieee);
                         right.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
                     } else if let (
@@ -4223,19 +4142,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.syntax.expressions.expression(binary.left),
                         right.result,
                     ) && left.result != Some(peer_ty)
-                        && let Ok(parsed) = spelling
-                            .as_str(self.context.syntax)
-                            .trim_end_matches("f32")
-                            .trim_end_matches("f64")
-                            .replace('_', "")
-                            .parse::<f64>()
+                        && let Some(literal) = spelling.literal(self.context.syntax)
+                        && literal.landing().is_none()
                     {
-                        let ieee = match peer_fmt {
-                            IeeeFloatFormat::Binary32 => {
-                                IeeeFloatValue::Binary32((parsed as f32).to_bits())
-                            }
-                            IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-                        };
+                        let (_, ieee) = super::context::float_constant(
+                            &literal,
+                            Some(ScalarType::IeeeFloat(peer_fmt)),
+                        );
                         left.kind = ExpressionKind::Float(ieee);
                         left.result = Some(ValueType::plain(ScalarType::IeeeFloat(peer_fmt)));
                     }
@@ -4272,7 +4185,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 self.active_spec,
                                 handle,
                                 ExpressionHandle::default(),
-                                "",
                                 result_type,
                             )
                             .or_else(|| {
@@ -4284,8 +4196,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         other,
                                         left_ty,
                                         right_ty,
-                                        left_domain.as_deref(),
-                                        right_domain.as_deref(),
+                                        left_domain,
+                                        right_domain,
                                         self.signatures,
                                     )
                                     .map(ResolvedSideTableCall::Machine)
@@ -4344,10 +4256,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                                 _ => None,
                             };
-                            if let Some((op_name, is_comparison)) = float_op_name {
+                            if let Some((op_name, is_comparison)) = float_op_name
+                                && let Some(operation) =
+                                    language_core::float_operations::canonical_exact_entry(op_name)
+                            {
                                 let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
                                 let boundary_id = self.context.intern_float_binary_boundary(
-                                    op_name,
+                                    operation,
                                     left_fmt,
                                     is_comparison,
                                 );
@@ -4504,16 +4419,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let language_core::cast_form::CastForm::Entry(entry) = cast.form
                     && let Some(ValueType::Record(carrier, mut qualification, regions)) =
                         operand.result
-                    && let Some(name) = self
+                    && let Some(domain) = self
                         .context
-                        .syntax
-                        .expressions
-                        .identifier_path_members(cast.semantic_domain)
-                        .last()
+                        .resolved
+                        .expression_symbol(self.context.dense_index, handle)
                     && let Some(instance) = self.context.nominal_instance(
                         self.machine_id,
                         carrier,
-                        name.as_str(self.context.syntax),
+                        domain,
                         cast.semantic_domain_arguments,
                         self.spec_type_args,
                     )?
@@ -4801,15 +4714,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Policy domain entry/exit (`as +Wrapping`, `as -Wrapping`, etc.) requalifies
                     // the integer carrier with the matching arithmetic policy.
                     if !cast.semantic_domain.is_empty() {
-                        let domain_name = self
+                        let semantic_policy = self
                             .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(cast.semantic_domain)
-                            .last()
-                            .map(|ident| ident.as_str(self.context.syntax))
-                            .unwrap_or("");
-                        let semantic_policy = super::context::policy_for_domain_name(domain_name);
+                            .resolved
+                            .expression_symbol(self.context.dense_index, handle)
+                            .and_then(|symbol| self.context.policy_for_symbol(symbol.raw()));
                         if let Some(pol) = semantic_policy {
                             let new_qual = match cast.form {
                                 language_core::cast_form::CastForm::Entry(entry)
@@ -4974,11 +4883,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         _ => (None, operand),
                     };
                     if let Some(intrinsic) = meaning
-                        && let Ok(decl_path) =
-                            terminal_semantics::numeric_primitives::declaration_path(intrinsic)
+                        && let Ok(declaration) =
+                            terminal_semantics::numeric_primitives::float_declaration(intrinsic)
                         && let Some(boundary) =
                             self.context
-                                .numeric_conversion(&decl_path, from_scalar, to_scalar)
+                                .numeric_conversion(declaration, from_scalar, to_scalar)
                     {
                         let callee = CallTarget::Boundary {
                             boundary,
@@ -5038,7 +4947,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(expression) = self.access_operation(&call, expected, source)? {
                     return Ok(expression);
                 }
-                if let Some(atomic_expr) = self.try_lower_atomic_call(&call, result_type, source)? {
+                if let Some(atomic_expr) =
+                    self.try_lower_atomic_call(handle, &call, result_type, source)?
+                {
                     return Ok(atomic_expr);
                 }
                 if let Some(loc_expr) =
@@ -5058,40 +4969,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let call_path = extract_call_path(self.context, call.receiver, &target_name);
                 let call_span = self.context.syntax.expressions.source_span(handle);
-                let effective_target_name = if call.target_is_static && call.receiver.is_valid() {
-                    if let ExpressionNode::Name { members, .. } =
-                        self.context.syntax.expressions.expression(call.receiver)
-                        && let Some(recv_last) = self
-                            .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(*members)
-                            .last()
-                    {
-                        let recv_str = recv_last.as_str(self.context.syntax);
-                        format!("{recv_str}::{target_name}")
-                    } else {
-                        target_name.clone()
-                    }
-                } else if !call.receiver.is_valid()
-                    && call.callee.is_valid()
-                    && let ExpressionNode::Name { members, .. } =
-                        self.context.syntax.expressions.expression(call.callee)
-                {
-                    let idents = self
-                        .context
-                        .syntax
-                        .expressions
-                        .identifier_path_members(*members);
-                    if idents.len() >= 2 {
-                        let prev_str = idents[idents.len() - 2].as_str(self.context.syntax);
-                        format!("{prev_str}::{target_name}")
-                    } else {
-                        target_name.clone()
-                    }
-                } else {
-                    target_name.clone()
-                };
 
                 // A runtime machine value is an indirect call even when a free
                 // machine shares its name. Keep it on the ordinary expression
@@ -5106,7 +4983,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.active_spec,
                         handle,
                         call.callee,
-                        &effective_target_name,
                         result_type,
                     ) {
                     match resolved_target {
@@ -5171,31 +5047,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         },
                     }
                 } else if !local_callable
-                    && let Some(machine_id) = self
-                        .resolve_enclosing_static_callback_param(&effective_target_name)
-                        .or_else(|| {
-                            if call.callee.is_valid()
-                                && let ExpressionNode::Name { members, .. } =
-                                    self.context.syntax.expressions.expression(call.callee)
-                                && let Some(last) = self
-                                    .context
-                                    .syntax
-                                    .expressions
-                                    .identifier_path_members(*members)
-                                    .last()
-                            {
-                                self.resolve_enclosing_static_callback_param(
-                                    last.as_str(self.context.syntax),
-                                )
-                            } else {
-                                None
-                            }
-                        })
+                    && let Some(machine_id) =
+                        self.resolve_enclosing_static_callback_param(handle, call.callee)
                 {
                     CallTarget::Machine(machine_id)
                 } else if call.receiver.is_valid()
                     && !call.target_is_static
-                    && !effective_target_name.is_empty()
+                    && !target_name.is_empty()
                 {
                     // Callable field call (`record.run(args)` where `run` has Callable type).
                     let raw_recv = self.lower_expression(call.receiver)?;
@@ -5204,11 +5062,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         _ => raw_recv,
                     };
                     let Some(ValueType::Record(recv_rec_id, _, _)) = base_recv.result else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let Some(field_index) =
                         self.context
@@ -5216,14 +5076,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .and_then(|meta| {
                                 meta.field_names
                                     .iter()
-                                    .position(|name| name == &effective_target_name)
+                                    .position(|name| name == &target_name)
                             })
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let Some(field_ty) = self
                         .context
@@ -5232,21 +5094,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .and_then(|rec| rec.fields().get(field_index))
                         .map(|field| field.value_type)
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     let field_source = self.origin_for_expression(call.callee);
                     let field_ty =
                         self.opened_field(recv_rec_id, &base_recv, field_ty, field_source)?;
                     let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     receiver_consumed_by_callable_field = true;
                     CallTarget::Selected {
@@ -5314,22 +5180,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
                         callable_expr.result
                     else {
-                        return Err(refuse(
+                        let mut error = refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        ));
+                        );
+                        error.source_span = source.span();
+                        return Err(error);
                     };
                     CallTarget::Selected {
                         callable: Box::new(callable_expr),
                         contract,
                     }
                 } else {
-                    return Err(refuse(
+                    let mut error = refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Call("unresolved call target in PreparedSideTable"),
-                    ));
+                    );
+                    error.source_span = source.span();
+                    return Err(error);
                 };
 
                 self.collected_calls.push(SideTableCallSite {
@@ -5678,20 +5548,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !metadata.case_names.is_empty() {
                     // Sum case construction: `Choice::B { v: 10 }`
                     let ctor_name = literal.constructor_name.as_str(self.context.syntax);
-                    let case_name =
-                        self.context
-                            .case_name(record_id, ctor_name)
-                            .ok_or_else(|| {
-                                refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Expression("wrong sum constructor owner"),
-                                )
-                            })?;
-                    let case_index = metadata
-                        .case_names
-                        .iter()
-                        .position(|name| name == case_name)
+                    let symbol = self
+                        .context
+                        .effective_expression_symbol(self.active_spec, handle);
+                    let case_index = self
+                        .context
+                        .case_index(record_id, symbol, ctor_name)
                         .ok_or_else(|| {
                             refuse(
                                 self.machine_id,
@@ -5850,22 +5712,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         ));
                                     }
                                 }
-                                ExpressionNode::Name { members, .. } => {
+                                ExpressionNode::Name { .. } => {
                                     let target_machine = self
                                         .context
                                         .effective_expression_symbol(self.active_spec, field.value)
-                                        .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
-                                        .or_else(|| {
-                                            self.context
-                                                .syntax
-                                                .expressions
-                                                .identifier_path_members(*members)
-                                                .last()
-                                                .and_then(|ident| {
-                                                    self.context.machine_for_name(
-                                                        ident.as_str(self.context.syntax),
-                                                    )
-                                                })
+                                        .and_then(|selected| {
+                                            self.context.selected_machine_id(selected)
                                         });
                                     if let Some(target_machine_id) = target_machine
                                         && let Some(target_plan) = self
@@ -5953,17 +5805,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionNode::Member(member) => {
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
                     result_type.or(expected)
-                    && let ExpressionNode::Name { members, .. } =
-                        self.context.syntax.expressions.expression(member.receiver)
-                    && let [qualifier] = self
+                    && let Some(symbol) = self
                         .context
-                        .syntax
-                        .expressions
-                        .identifier_path_members(*members)
-                    && let Some(target) = self.context.machine_for_qualified_method(
-                        qualifier.as_str(self.context.syntax),
-                        member.member.as_str(self.context.syntax),
-                    )
+                        .effective_expression_symbol(self.active_spec, handle)
+                    && let Some(target) = self.context.selected_machine_id(symbol)
                 {
                     let descriptor = self.context.intern_machine_descriptor(
                         target,
@@ -6071,20 +5916,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     let case_index = if let Some(variant_ident) = &member.case_variant {
                         let raw_variant = variant_ident.as_str(self.context.syntax);
-                        let variant_name = self
-                            .context
-                            .case_name(record_id, raw_variant)
-                            .ok_or_else(|| {
-                                refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Expression("wrong sum variant owner"),
-                                )
-                            })?;
-                        metadata
-                            .case_names
-                            .iter()
-                            .position(|name| name == variant_name)
+                        self.context
+                            .case_index(record_id, None, raw_variant)
                             .ok_or_else(|| {
                                 refuse(
                                     self.machine_id,
@@ -6360,6 +6193,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expressions
                     .identifier_path_members(membership.domain);
                 self.lower_membership(
+                    self.context
+                        .effective_expression_symbol(self.active_spec, handle),
                     membership.value,
                     members,
                     !membership.domain_arguments.is_empty(),
@@ -6378,6 +6213,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     // Once resolved, the subject and predicate have identical executable semantics.
     fn lower_membership(
         &mut self,
+        symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
         value: ExpressionHandle,
         members: &[syntax_trees::identifier::Identifier],
         has_arguments: bool,
@@ -6398,12 +6234,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .collect::<Vec<_>>()
             .join("::");
         if let Some(ValueType::Record(record, _, _)) = subject.result
-            && let Some(name) = self.context.case_name(record, &path)
-            && let Some(metadata) = self.context.record_metadata_for(record)
-            && let Some(case) = metadata
-                .case_names
-                .iter()
-                .position(|candidate| candidate == name)
+            && let Some(case) = self.context.case_index(record, symbol, &path)
         {
             return Ok(Expression {
                 call_context: None,
@@ -6487,6 +6318,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.lower_expression(*expression)?
                 }
                 syntax_trees::item::ProofFact::Membership(inner) => self.lower_membership(
+                    syntax
+                        .items
+                        .identifier_path_members(inner.domain)
+                        .last()
+                        .and_then(|member| self.context.proof_symbol(member.source_span())),
                     inner.value,
                     syntax.items.identifier_path_members(inner.domain),
                     !inner.domain_arguments.is_empty(),
@@ -7352,6 +7188,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn effective_type_parameter_names(&self) -> Vec<&str> {
+        self.effective_type_parameters()
+            .into_iter()
+            .map(|param| param.name.as_str(self.context.syntax))
+            .collect()
+    }
+    fn effective_type_parameters(&self) -> Vec<&syntax_trees::item::TypeParameter> {
         let mut names = Vec::new();
         match self.source {
             MachineSource::TraitDefault { index, .. } => {
@@ -7360,14 +7202,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.context.syntax.items.item(default.trait_item)
                 {
                     for params in [definition.type_parameters, default.machine.type_parameters] {
-                        names.extend(
-                            self.context
-                                .syntax
-                                .items
-                                .type_parameters(params)
-                                .iter()
-                                .map(|param| param.name.as_str(self.context.syntax)),
-                        );
+                        names.extend(self.context.syntax.items.type_parameters(params).iter());
                     }
                 }
             }
@@ -7383,7 +7218,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .items
                         .type_parameters(conformance.type_parameters)
                     {
-                        names.push(param.name.as_str(self.context.syntax));
+                        names.push(param);
                     }
                 }
                 if let Some(machine_decl) = self.context.machine_decl(self.source) {
@@ -7393,7 +7228,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .items
                         .type_parameters(machine_decl.type_parameters)
                     {
-                        names.push(param.name.as_str(self.context.syntax));
+                        names.push(param);
                     }
                 }
             }
@@ -7405,7 +7240,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .items
                         .type_parameters(machine_decl.type_parameters)
                     {
-                        names.push(param.name.as_str(self.context.syntax));
+                        names.push(param);
                     }
                 }
                 if names.is_empty() && !self.spec_type_args.is_empty() {
@@ -7441,7 +7276,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .items
                                 .type_parameters(parent_decl.type_parameters)
                             {
-                                names.push(param.name.as_str(self.context.syntax));
+                                names.push(param);
                             }
                             return names;
                         }
@@ -7475,53 +7310,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         )
     }
 
-    fn resolve_enclosing_static_callback_param(&self, param_name: &str) -> Option<MachineId> {
-        if self.spec_type_args.is_empty() {
-            return None;
-        }
-        let param_names = self.effective_type_parameter_names();
-        let ordinal = param_names.iter().position(|&name| name == param_name)?;
-        let raw_arg = *self.spec_type_args.get(ordinal)?;
-        if let Some(target) = prepared_source::side_table::decode_spec_callable(raw_arg) {
-            return self.context.machine_for_spec(target);
-        }
-        if (raw_arg & 0x4000_0000) == 0 {
-            return None;
-        }
-        let matched = super::contracts::find_machine_by_fnv_tag(self.context, raw_arg)?;
-        let matched_name = matched.name.as_str(self.context.syntax);
-        if let Some(machine_id) = self.context.machine_for_name(matched_name) {
-            return Some(machine_id);
-        }
-        let candidates: Vec<_> =
+    fn resolve_enclosing_static_callback_param(
+        &self,
+        expression: ExpressionHandle,
+        callee: ExpressionHandle,
+    ) -> Option<MachineId> {
+        let selected = self
+            .context
+            .resolved
+            .expression_symbol(self.context.dense_index, expression)
+            .or_else(|| {
+                callee
+                    .is_valid()
+                    .then(|| {
+                        self.context
+                            .resolved
+                            .expression_symbol(self.context.dense_index, callee)
+                    })
+                    .flatten()
+            })?;
+        let ordinal = self.effective_type_parameters().iter().position(|param| {
             self.context
-                .machine_plans
-                .iter()
-                .filter(|plan| {
-                    plan.state_index == 0
-                        && self.context.machine_decl(plan.source).is_some_and(|decl| {
-                            decl.name.as_str(self.context.syntax) == matched_name
-                        })
-                })
-                .collect();
-        if candidates.len() == 1 {
-            return Some(candidates[0].machine_id);
-        }
-        let enclosing_non_cb_args: Vec<u32> = self
-            .spec_type_args
-            .iter()
-            .copied()
-            .filter(|&arg| (arg & 0x4000_0000) == 0)
-            .collect();
-        candidates
-            .iter()
-            .find(|plan| {
-                plan.spec_id.is_some_and(|plan_spec| {
-                    self.context.prepared.specialization_type_args(plan_spec)
-                        == enclosing_non_cb_args.as_slice()
-                })
-            })
-            .map(|plan| plan.machine_id)
+                .resolved
+                .parameter_symbol(param.name.source_span())
+                == Some(selected)
+        })?;
+        self.context
+            .callback_machine(*self.spec_type_args.get(ordinal)?, self.spec_type_args)
     }
 
     fn is_erased_field(
@@ -7531,10 +7346,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         name: &str,
     ) -> bool {
         self.context.records.get(record_id).is_some_and(|record| {
-            record
-                .erased
-                .iter()
-                .any(|field| !field.value_index && field.case == case && field.identity == name)
+            record.erased.iter().any(|field| {
+                field.value_parameter.is_none() && field.case == case && field.identity == name
+            })
         })
     }
 
@@ -7574,7 +7388,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 continue;
             }
             let (id, expected) = (field.id, field.value_type);
-            let handle = if field.value_index {
+            let handle = if let Some(index) = field.value_parameter {
                 if !destination.is_valid() {
                     return Err(refuse(
                         machine_id,
@@ -7601,14 +7415,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if arguments.len() != parameters.len() {
                     return Err(invalid());
                 }
-                let name = field
-                    .identity
-                    .strip_prefix("value_index::")
-                    .ok_or_else(invalid)?;
-                let index = parameters
-                    .iter()
-                    .position(|param| param.name.as_str(syntax) == name)
-                    .ok_or_else(invalid)?;
+                if self
+                    .context
+                    .record_metadata_for(record_id)
+                    .and_then(|metadata| metadata.owner)
+                    .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+                    != Some(owner)
+                    || self.context.value_parameter(record_id, index).is_none()
+                {
+                    return Err(invalid());
+                }
                 match syntax.type_references.type_reference(arguments[index]) {
                     TypeReferenceNode::ConstExpression(handle) => *handle,
                     node => {
@@ -7819,27 +7635,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 continue;
             }
             if (raw_arg & 0xc000_0000) == 0x4000_0000 {
-                let matched_const_value =
-                    self.context
-                        .syntax
-                        .roots
-                        .items
-                        .iter()
-                        .find_map(|&item_handle| {
-                            let syntax_trees::item::Item::Const(const_def) =
-                                self.context.syntax.items.item(item_handle)
-                            else {
-                                return None;
-                            };
-                            let const_name = const_def.name.as_str(self.context.syntax);
-                            let mut hash: u32 = 2_166_136_261;
-                            for byte in const_name.as_bytes() {
-                                hash ^= u32::from(*byte);
-                                hash = hash.wrapping_mul(16_777_619);
-                            }
-                            (((hash & 0x3fff_ffff) | 0x4000_0000) == raw_arg)
-                                .then_some(const_def.value())
-                        });
+                let matched_const_value = prepared_source::side_table::decode_spec_symbol(raw_arg)
+                    .and_then(|symbol| self.context.item_for_symbol(symbol))
+                    .and_then(|item| match self.context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Const(declaration) => Some(declaration.value()),
+                        _ => None,
+                    });
                 if let Some(const_value_expr) = matched_const_value {
                     return self.lower_expression(const_value_expr).map(Some);
                 }
@@ -7966,197 +7767,169 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(expected_ty) = result_type else {
                     return Ok(None);
                 };
-                let Some(evaluated) = self
-                    .context
-                    .prepared
-                    .evaluated_constants
-                    .get(index as usize)
-                else {
-                    return Ok(None);
-                };
-                match evaluated {
-                    numeric_literals::EvaluatedConstant::Encoded(encoded) => {
-                        Ok(self.decode_encoded_const_expression(encoded, expected_ty, source))
-                    }
-                    _ => Ok(None),
-                }
+                Ok(self.lower_constant_payload(index, expected_ty, source))
             }
         }
     }
 
-    fn split_top_level_commas(input: &str) -> Vec<&str> {
-        let mut parts = Vec::new();
-        let mut depth = 0usize;
-        let mut start = 0usize;
-        for (idx, ch) in input.char_indices() {
-            match ch {
-                '{' | '(' | '[' => depth += 1,
-                '}' | ')' | ']' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => {
-                    parts.push(&input[start..idx]);
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-        if start < input.len() {
-            parts.push(&input[start..]);
-        }
-        parts
-    }
-
-    fn decode_encoded_const_expression(
+    fn lower_constant_payload(
         &self,
-        encoded: &str,
-        expected_ty: ValueType,
+        index: u32,
+        expected: ValueType,
         source: SourceOrigin,
     ) -> Option<Expression> {
-        if let Some(rest) = encoded.strip_prefix("b:") {
-            let flag = match rest {
-                "true" => true,
-                "false" => false,
-                _ => return None,
-            };
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(flag),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("word:") {
-            let word = rest.parse::<i64>().ok()?;
-            let integer = expected_ty.scalar()?.as_integer()?;
-            let value = match integer.sign() {
-                IntegerSign::Signed => i128::from(word),
-                IntegerSign::Unsigned => i128::from(word.cast_unsigned()),
-            };
-            return Self::lower_prepared_integer(value, integer.sign(), Some(expected_ty), source);
-        }
-        if let Some(rest) = encoded.strip_prefix("i:") {
-            let signed_val = rest.parse::<i128>().ok()?;
-            let int_val = match expected_ty.scalar().and_then(|s| s.as_integer()) {
-                Some(int_ty) if int_ty.sign() == IntegerSign::Unsigned => {
-                    IntegerValue::Unsigned(u128::try_from(signed_val).ok()?)
-                }
-                _ => IntegerValue::Signed(signed_val),
-            };
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(int_val),
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("string:") {
-            if let ValueType::Record(record_id, _, _) = expected_ty
-                && self
-                    .context
-                    .records
-                    .get(record_id)
-                    .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
-            {
-                let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
-                let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
-                let elements = rest
-                    .as_bytes()
-                    .iter()
-                    .map(|&byte| Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
-                        result: Some(u8_val_ty),
-                        source,
-                    })
-                    .collect();
-                return Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Array { elements },
-                    result: Some(expected_ty),
-                    source,
-                });
-            }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::ByteLiteral(rest.as_bytes().to_vec()),
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("record:") {
-            let open = rest.find('{')?;
-            let body = rest.get(open + 1..rest.len().checked_sub(1)?)?;
-            let ValueType::Record(record_id, _, _) = expected_ty else {
-                return None;
-            };
-            let record_fields: Vec<(String, ValueType)> =
-                match &self.context.records.get(record_id)?.shape {
-                    StorageShape::Record(fields) => fields
-                        .iter()
-                        .map(|f| (f.identity.clone(), f.value_type))
-                        .collect(),
-                    _ => return None,
+        use prepared_source::side_table::PreparedPayload;
+        let nested = |value, ty| {
+            self.lower_prepared_const(value, Some(ty), source)
+                .ok()
+                .flatten()
+        };
+        let kind = match self.context.prepared.payload(index)? {
+            PreparedPayload::Word(word) => {
+                let integer = expected.scalar()?.as_integer()?;
+                let value = match integer.sign() {
+                    IntegerSign::Signed => i128::from(*word),
+                    IntegerSign::Unsigned => i128::from(word.cast_unsigned()),
                 };
-            let mut lowered_fields = Vec::with_capacity(record_fields.len());
-            if !body.is_empty() {
-                for (pos, entry) in Self::split_top_level_commas(body).into_iter().enumerate() {
-                    let eq = entry.find('=')?;
-                    let fname = &entry[..eq];
-                    let fval = &entry[eq + 1..];
-                    let field_index = record_fields
+                return Self::lower_prepared_integer(value, integer.sign(), Some(expected), source);
+            }
+            PreparedPayload::Signed(number) => {
+                return Self::lower_prepared_integer(
+                    *number,
+                    IntegerSign::Signed,
+                    Some(expected),
+                    source,
+                );
+            }
+            PreparedPayload::Unsigned(number) => {
+                let integer = expected.scalar()?.as_integer()?;
+                let value = match integer.sign() {
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(*number),
+                    IntegerSign::Signed => IntegerValue::Signed(i128::try_from(*number).ok()?),
+                };
+                if !integer.admits(value) {
+                    return None;
+                }
+                ExpressionKind::Integer(value)
+            }
+            PreparedPayload::Bytes(bytes) => {
+                if let ValueType::Record(record, ..) = expected
+                    && let StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length,
+                    } = self.context.records.get(record)?.shape
+                {
+                    let element_type =
+                        element_value_type_for_record(self.context, element, qualification)?;
+                    let integer = element_type.scalar()?.as_integer()?;
+                    if integer.sign() != IntegerSign::Unsigned
+                        || integer.bits() != Some(8)
+                        || !matches!(length, terminal_psi::ArrayExtent::Literal(count) if count as usize == bytes.len())
+                    {
+                        return None;
+                    }
+                    let elements = bytes
                         .iter()
-                        .position(|(name, _)| name == fname)
-                        .unwrap_or(pos);
-                    let (_, fty) = record_fields.get(field_index)?;
-                    let expr = self.decode_encoded_const_expression(fval, *fty, source)?;
-                    lowered_fields.push((field_index, expr));
+                        .map(|byte| {
+                            nested(PreparedConstValue::Uint(u64::from(*byte)), element_type)
+                        })
+                        .collect::<Option<_>>()?;
+                    ExpressionKind::Array { elements }
+                } else {
+                    ExpressionKind::ByteLiteral(bytes.to_vec())
                 }
             }
-            // A partial encoding lacks the source omission marker. Let the
-            // ordinary literal path generate the missing initializers.
-            if lowered_fields.len() != record_fields.len() {
-                return None;
-            }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Record {
+            PreparedPayload::Record {
+                owner,
+                application,
+                name,
+                fields,
+            } => {
+                let ValueType::Record(record, ..) = expected else {
+                    return None;
+                };
+                let definition = self.context.records.get(record)?;
+                let metadata = self.context.record_metadata_for(record)?;
+                let StorageShape::Record(declarations) = &definition.shape else {
+                    return None;
+                };
+                if fields.len() != declarations.len() || metadata.field_names.len() != fields.len()
+                {
+                    return None;
+                }
+                // The ordinary constructor supplies erased witnesses and
+                // establishes indexed invariants at the construction site.
+                if !definition.erased.is_empty() || !definition.requires.is_empty() {
+                    return None;
+                }
+                if let Some(application) = application
+                    && self.context.record_for_type(*application) != Some(record)
+                {
+                    return None;
+                }
+                if let Some(owner) = owner {
+                    if metadata.owner?.raw() != owner.arena_index() {
+                        return None;
+                    }
+                } else if definition.identity != *name {
+                    return None;
+                }
+                let mut lowered = Vec::with_capacity(fields.len());
+                for (field, value) in fields {
+                    let ordinal = metadata
+                        .field_names
+                        .iter()
+                        .position(|known| known == field)?;
+                    if lowered.iter().any(|(prior, _)| *prior == ordinal) {
+                        return None;
+                    }
+                    lowered.push((
+                        ordinal,
+                        nested(*value, declarations.get(ordinal)?.value_type)?,
+                    ));
+                }
+                ExpressionKind::Record {
                     mutable_omission: None,
                     package_witnesses: Vec::new(),
                     erased: Vec::new(),
-                    fields: lowered_fields,
-                },
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("array:[")
-            && let Some(body) = rest.strip_suffix(']')
-        {
-            let ValueType::Record(record_id, _, _) = expected_ty else {
-                return None;
-            };
-            let StorageShape::FixedArray {
-                element,
-                qualification,
-                ..
-            } = self.context.records.get(record_id)?.shape
-            else {
-                return None;
-            };
-            let elem_ty = element_value_type_for_record(self.context, element, qualification)?;
-            let mut elements = Vec::new();
-            if !body.is_empty() {
-                for entry in Self::split_top_level_commas(body) {
-                    elements.push(self.decode_encoded_const_expression(entry, elem_ty, source)?);
+                    fields: lowered,
                 }
             }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Array { elements },
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        None
+            PreparedPayload::Array(values) => {
+                let ValueType::Record(record, ..) = expected else {
+                    return None;
+                };
+                let StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length,
+                } = self.context.records.get(record)?.shape
+                else {
+                    return None;
+                };
+                if !matches!(length, terminal_psi::ArrayExtent::Literal(count) if count as usize == values.len())
+                {
+                    return None;
+                }
+                let element_type =
+                    element_value_type_for_record(self.context, element, qualification)?;
+                let elements = values
+                    .iter()
+                    .map(|value| nested(*value, element_type))
+                    .collect::<Option<_>>()?;
+                ExpressionKind::Array { elements }
+            }
+            PreparedPayload::Receipt
+            | PreparedPayload::DeferredLayout { .. }
+            | PreparedPayload::Case { .. } => return None,
+        };
+        Some(Expression {
+            call_context: None,
+            kind,
+            result: Some(expected),
+            source,
+        })
     }
 
     fn resolve_type_operand_for_equality(
@@ -8258,44 +8031,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         })
     }
 
-    fn reflection_info_type(&mut self, name: &str) -> Checked<ValueType> {
-        let (field_info_item, field_info_symbol) = self
+    fn reflection_info_type(
+        &mut self,
+        intrinsic: symbol_resolved_trees::side_table::IntrinsicDeclaration,
+    ) -> Checked<ValueType> {
+        let missing = || {
+            refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("reflection description definition not found"),
+            )
+        };
+        let mut declarations = self
             .context
-            .syntax
-            .roots
-            .items
+            .resolved
+            .intrinsics
             .iter()
-            .copied()
-            .find_map(|item_handle| {
-                let syntax_trees::item::Item::Data(data) =
-                    self.context.syntax.items.item(item_handle)
-                else {
-                    return None;
-                };
-                if data.name.as_str(self.context.syntax) == name {
-                    let sym = self
-                        .context
-                        .resolved
-                        .item_symbol(self.context.dense_index, item_handle)
-                        .map(|s| s.raw())
-                        .unwrap_or(0);
-                    Some((item_handle, sym))
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("reflection description definition not found"),
-                )
-            })?;
+            .filter(|(_, kind)| *kind == intrinsic);
+        let field_info_symbol = declarations.next().ok_or_else(missing)?.0.raw();
+        let field_info_item = self
+            .context
+            .item_for_symbol(field_info_symbol)
+            .ok_or_else(missing)?;
         let syntax_trees::item::Item::Data(field_info_def) =
             self.context.syntax.items.item(field_info_item)
         else {
-            unreachable!()
+            return Err(missing());
         };
+        if declarations.next().is_some() {
+            return Err(missing());
+        }
         let field_info_record_id = match self.context.record_for_symbol(field_info_symbol) {
             Some(existing) => existing,
             None => self.context.materialize_data_record(
@@ -8321,23 +8086,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(false);
         };
         let ExpressionNode::Name {
-            members,
-            ref application,
-            ..
+            ref application, ..
         } = *self.context.syntax.expressions.expression(call.callee)
         else {
             return Ok(false);
         };
-        let Some(last_member) = self
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        let Some(primitive) = self
             .context
-            .syntax
-            .expressions
-            .identifier_path_members(members)
-            .last()
+            .effective_expression_symbol(self.active_spec, expr_handle)
+            .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()))
         else {
             return Ok(false);
         };
-        let primitive_name = super::context::module_path(last_member.as_str(self.context.syntax));
         let static_args: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
@@ -8346,12 +8107,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 &[]
             };
-        let (include_erased, runtime_value_access) = match primitive_name {
-            "inspect_record_fields" => (true, None),
-            "visit_runtime_fields" => (false, Some(language_core::ReferenceAccess::Shared)),
-            "visit_runtime_fields_mut" => (false, Some(language_core::ReferenceAccess::Mutable)),
-            "visit_active_fields" | "visit_active_fields_mut" => {
-                let access = if primitive_name == "visit_active_fields_mut" {
+        let (include_erased, runtime_value_access) = match primitive {
+            Intrinsic::InspectRecordFields => (true, None),
+            Intrinsic::VisitRuntimeFields => (false, Some(language_core::ReferenceAccess::Shared)),
+            Intrinsic::VisitRuntimeFieldsMut => {
+                (false, Some(language_core::ReferenceAccess::Mutable))
+            }
+            Intrinsic::VisitActiveFields | Intrinsic::VisitActiveFieldsMut => {
+                let access = if primitive == Intrinsic::VisitActiveFieldsMut {
                     language_core::ReferenceAccess::Mutable
                 } else {
                     language_core::ReferenceAccess::Shared
@@ -8371,67 +8134,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
         let subject_arg = &static_args[0];
-        let subject_name = subject_arg
-            .path
-            .last()
-            .map(|ident| {
-                let raw = ident.as_str(self.context.syntax);
-                super::context::module_path(raw).to_owned()
-            })
-            .or_else(|| {
-                if subject_arg.type_reference.is_valid() {
-                    match self
-                        .context
-                        .syntax
-                        .type_references
-                        .type_reference(subject_arg.type_reference)
-                    {
-                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                            Some(ident.as_str(self.context.syntax).to_owned())
-                        }
-                        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                            Some(base_name.as_str(self.context.syntax).to_owned())
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("reflection field visitation subject must name a record type"),
-                )
-            })?;
-        // Resolve Subject DataDefinition (must be a product record, not a sum type).
-        let subject_item = self
+        let subject = self
             .context
-            .syntax
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find(|&item_handle| {
-                matches!(
-                    self.context.syntax.items.item(item_handle),
-                    syntax_trees::item::Item::Data(data)
-                        if data.name.as_str(self.context.syntax) == subject_name
-                )
-            })
-            .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("reflection field visitation subject data definition not found"),
-                )
-            })?;
-        let syntax_trees::item::Item::Data(subject_def) =
-            self.context.syntax.items.item(subject_item)
-        else {
-            unreachable!()
+            .resolved
+            .static_argument_symbol(self.context.dense_index, subject_arg)
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+            .map(|item| self.context.syntax.items.item(item));
+        let Some(syntax_trees::item::Item::Data(subject_def)) = subject else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("reflection field visitation subject must name a record type"),
+            ));
         };
+        let subject_name = subject_def.name.as_str(self.context.syntax).to_owned();
         let subject_members = self.context.syntax.items.data_members(subject_def.members);
         if subject_members
             .iter()
@@ -8444,7 +8160,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
 
-        let field_info_ty = self.reflection_info_type("FieldInfo")?;
+        let field_info_ty = self.reflection_info_type(Intrinsic::FieldInfo)?;
         let str_ty = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?
@@ -8759,6 +8475,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     fn try_lower_atomic_call(
         &mut self,
+        expression: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
@@ -8772,20 +8489,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         // 1. `|atomic|::fence(FenceOrdering::...)`
         let target_name = call.target.as_str(self.context.syntax);
-        let is_fence = matches!(target_name, "fence" | "|atomic|::fence")
-            || (call.callee.is_valid()
-                && matches!(
-                    self.context.syntax.expressions.expression(call.callee),
-                    ExpressionNode::Name { members, .. }
-                        if self
-                            .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(*members)
-                            .last()
-                            .is_some_and(|ident| ident.as_str(self.context.syntax) == "fence")
-                ));
-        if is_fence
+        let intrinsic = self
+            .context
+            .effective_expression_symbol(self.active_spec, expression)
+            .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()));
+        if intrinsic == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::AtomicFence)
             && arg_handles.len() == 1
             && let Some(ordering) = self.parse_fence_ordering(arg_handles[0])
         {
@@ -9111,11 +8819,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         else {
             return Ok(None);
         };
-        let target_name = call.target.as_str(self.context.syntax);
-        let query_kind = match super::context::module_path(target_name) {
-            "bounds" => "bounds",
-            "carrier" => "carrier",
-            _ => return Ok(None),
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+        let Some(
+            query_kind @ (IntrinsicDeclaration::IntegerBounds
+            | IntrinsicDeclaration::IntegerCarrier),
+        ) = self
+            .context
+            .effective_expression_symbol(self.active_spec, member.receiver)
+            .and_then(|symbol| self.context.resolved.intrinsic(symbol.raw()))
+        else {
+            return Ok(None);
         };
         let first_static_arg = call.machine_arguments.first().or_else(|| {
             if call.callee.is_valid()
@@ -9152,7 +8865,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(None);
         };
         let field_name = member.member.as_str(self.context.syntax);
-        if query_kind == "bounds" {
+        if query_kind == IntrinsicDeclaration::IntegerBounds {
             let ValueType::Scalar(ScalarType::Integer(int_ty), qual) = lowered_ty else {
                 return Ok(None);
             };
@@ -9240,7 +8953,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &self,
         handle: ExpressionHandle,
         expr: &Expression,
-    ) -> Option<String> {
+    ) -> Option<symbol_resolved_trees::side_table::SymbolId> {
         if let ExpressionNode::Cast(cast) = self.context.syntax.expressions.expression(handle) {
             if !cast.semantic_domain.is_empty()
                 && matches!(
@@ -9249,18 +8962,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         if entry.kind == language_core::cast_form::CastEntryKind::Add
                 )
             {
-                let raw = self
-                    .context
-                    .syntax
-                    .expressions
-                    .identifier_path_members(cast.semantic_domain)
-                    .last()
-                    .map(|ident| ident.as_str(self.context.syntax))
-                    .unwrap_or("");
-                let leaf = super::context::module_path(raw);
-                if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
-                    return Some(leaf.to_owned());
-                }
+                return self.context.semantic_domain_for_expression(handle);
             }
             // A domain-removal (`as -Domain`) or carrier (`as f64`) cast strips any
             // semantic domain carried by the inner slot operand.
@@ -9269,7 +8971,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let ExpressionKind::Slot(slot) = expr.kind
             && let Some(dom) = self.scope.domain_of(slot)
         {
-            return Some(dom.to_owned());
+            return Some(dom);
         }
         None
     }
@@ -9278,87 +8980,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         &self,
         policy: &syntax_trees::expression::StaticMachineArgument,
     ) -> bool {
-        if policy.application.is_some() {
-            return false;
-        }
-        let Some(policy_ident) = policy.path.last() else {
-            return false;
-        };
-        let policy_name = policy_ident.as_str(self.context.syntax);
-        for item in self.context.syntax.root_items() {
-            let syntax_trees::item::Item::Conformance(conf) = item else {
-                continue;
-            };
-            let matches_alias = conf.alias.as_ref().is_some_and(|alias| {
-                let name = alias.as_str(self.context.syntax);
-                name == policy_name
-            });
-            if !matches_alias {
-                continue;
-            }
-            for member in self.context.syntax.items.conformance_members(conf.members) {
-                let member_machine = match member {
-                    syntax_trees::item::ConformanceMember::Machine(m)
-                    | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
-                    | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                    syntax_trees::item::ConformanceMember::Selection { .. } => None,
-                };
-                let Some(plan_machine) = member_machine else {
-                    continue;
-                };
-                if plan_machine.name.as_str(self.context.syntax) != "plan" {
-                    continue;
-                }
-                let states = self.context.syntax.items.state_handles(plan_machine.states);
-                let Some(&first_state) = states.first() else {
-                    continue;
-                };
-                let stmts = self
-                    .context
-                    .syntax
-                    .items
-                    .statements(self.context.syntax.items.state(first_state).statements);
-                let Some(&last_stmt) = stmts.last() else {
-                    continue;
-                };
-                let expr_handle = match self.context.syntax.statements.statement(last_stmt) {
-                    StatementNode::Expression(expression) => *expression,
-                    StatementNode::Transition(trans) => match self
-                        .context
-                        .syntax
-                        .statements
-                        .transition_target(trans.target)
-                    {
-                        TransitionTargetNode::Value(expr) => *expr,
-                        _ => continue,
-                    },
-                    _ => continue,
-                };
-                if let ExpressionNode::Call(call) =
-                    self.context.syntax.expressions.expression(expr_handle)
-                {
-                    let args = self
-                        .context
-                        .syntax
-                        .expressions
-                        .expression_handles(call.arguments);
-                    if let Some(&issuance_arg) = args.get(1)
-                        && let ExpressionNode::Name { members, .. } =
-                            self.context.syntax.expressions.expression(issuance_arg)
-                        && let Some(last_ident) = self
-                            .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(*members)
-                            .last()
-                        && last_ident.as_str(self.context.syntax) == "Unrestricted"
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        matches!(
+            super::views::issuer_plan(self.context, policy),
+            Some(super::access::Issuance::Unrestricted)
+        )
     }
 
     fn resolve_case_index(
@@ -9382,26 +9007,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .identifier_path_members(*members);
             if let Some(last) = path.last() {
-                if path.len() >= 2 {
-                    let qualifier = path[path.len() - 2].as_str(self.context.syntax);
-                    if !qualifier.starts_with('|')
-                        && let Some(record) = self.context.records.get(record_id)
+                if let Some((owner, ordinal)) = self
+                    .context
+                    .effective_expression_symbol(self.active_spec, pattern_expr)
+                    .and_then(|symbol| self.context.resolved.variant_owner(symbol))
+                {
+                    if metadata.owner == Some(owner)
+                        && (ordinal as usize) < metadata.case_names.len()
                     {
-                        let declared = record.identity.split(['<', '@']).next().unwrap_or_default();
-                        if declared != qualifier
-                            && !declared
-                                .split_once("::")
-                                .is_some_and(|(_, nested)| nested == qualifier)
-                        {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Transition(
-                                    "sum case pattern owner does not match subject carrier",
-                                ),
-                            ));
-                        }
+                        return Ok(ordinal as usize);
                     }
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Transition(
+                            "sum case pattern owner does not match subject carrier",
+                        ),
+                    ));
+                }
+                if path.len() >= 2 {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Transition("qualified sum case has no resolved declaration"),
+                    ));
                 }
                 let case_name = last.as_str(self.context.syntax);
                 if let Some(index) = metadata
@@ -9549,8 +9178,12 @@ fn lower_user_measure_ranking(
     if !passes_param {
         return Ok(None);
     }
-    let callee_name = call.target.as_str(lowerer.context.syntax).to_owned();
-    let Some(callee_id) = lowerer.context.machine_for_name(&callee_name) else {
+    let Some(callee_id) = lowerer.context.resolve_call_machine(
+        lowerer.source,
+        lowerer.active_spec,
+        *body_expr,
+        call.callee,
+    ) else {
         return Ok(None);
     };
     let subject_expr = lowerer.lower_expression(subject_handle)?;
@@ -9652,7 +9285,9 @@ fn extract_call_path(
     receiver: ExpressionHandle,
     target_name: &str,
 ) -> String {
-    if target_name.starts_with('|') {
+    if semantic_vocabulary::SourceLocator::parse(target_name)
+        .is_some_and(|locator| locator.alias.is_some())
+    {
         return target_name.to_owned();
     }
     if receiver.is_valid()

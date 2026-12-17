@@ -62,36 +62,15 @@ pub enum BuiltinTypeAtom {
 }
 
 impl BuiltinTypeAtom {
+    /// The whole decimal family is reserved, including zero and overflowing
+    /// widths. Only valid carrier widths can be used to form a type.
     pub fn is_builtin_type_spelling(name: &str) -> bool {
-        let integer_family = name
-            .strip_prefix(['i', 'u'])
-            .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()));
-        if integer_family {
-            return true;
+        match name.as_bytes() {
+            [b'i' | b'u', digits @ ..] if digits.iter().all(u8::is_ascii_digit) => true,
+            _ => Self::SPELLINGS
+                .iter()
+                .any(|&(_, _, spelling)| spelling == name),
         }
-        matches!(
-            name,
-            "bool"
-                | "address"
-                | "f32"
-                | "f64"
-                | "Slice"
-                | "SyscallResult"
-                | "Terminal"
-                | "UInt"
-                | "Int"
-                | "AtomicBool"
-                | "AtomicI8"
-                | "AtomicI16"
-                | "AtomicI32"
-                | "AtomicI64"
-                | "AtomicU8"
-                | "AtomicU16"
-                | "AtomicU32"
-                | "AtomicU64"
-                | "AtomicU128"
-                | "Atomic"
-        )
     }
 
     pub const ALL: [Self; BUILTIN_TYPE_COUNT] = [

@@ -18,6 +18,7 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTy
 
 pub(crate) fn extract(
     instance: &TerminalInstance<'_, '_>,
+    record_names: &RecordNames,
     parameter: &terminal_psi::StructuralParameterDeclaration,
     initial: Option<&BuildTimeValue>,
 ) -> Result<(EvaluatedBuildSettings, OptimizationReportRequest), String> {
@@ -62,6 +63,7 @@ pub(crate) fn extract(
         path.push(Path::Field(field.id));
         let value = read_field(
             instance,
+            record_names,
             cursor,
             walker.as_mut(),
             fields,
@@ -118,6 +120,7 @@ fn label<'instance>(
 #[allow(clippy::too_many_arguments)]
 fn read_field(
     instance: &TerminalInstance<'_, '_>,
+    record_names: &RecordNames,
     cursor: &TerminalStorageCursor<'_, '_>,
     mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     fields: &[StructuralFieldDeclaration],
@@ -138,6 +141,7 @@ fn read_field(
         }
         let result = read_structural(
             instance,
+            record_names,
             cursor,
             walker.as_deref_mut(),
             path,
@@ -163,25 +167,11 @@ fn read_field(
     read_leaf(cursor, path)
 }
 
-// declare_data_record qualifies the declaration name with its resolved
-// owner. Storage lookup still uses the full structural ID. BuildTimeValue
-// carries the source spelling, as in the source-backed initial value.
-// Only a closed record has a bare owner suffix. Preserve applications.
-fn record_name(identity: &str) -> &str {
-    match identity.rsplit_once('@') {
-        Some((name, owner))
-            if owner
-                .parse::<std::num::NonZeroU32>()
-                .is_ok_and(|id| id.to_string() == owner) =>
-        {
-            name
-        }
-        _ => identity,
-    }
-}
+type RecordNames = [(StructuralTypeId, String)];
 
 fn read_structural(
     instance: &TerminalInstance<'_, '_>,
+    record_names: &RecordNames,
     cursor: &TerminalStorageCursor<'_, '_>,
     mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     path: &mut Vec<Path>,
@@ -198,11 +188,14 @@ fn read_structural(
                 Some(BuildTimeValue::Struct { type_name, fields }) => {
                     (type_name.as_str(), fields.as_slice())
                 }
-                _ => (record_name(label(instance, declaration.identity)?), &[][..]),
+                _ => (match record_names.binary_search_by_key(&structural_type,|row|row.0){
+Ok(index)=>record_names[index].1.as_str(),
+Err(_)=>label(instance,declaration.identity)?,
+},&[][..]),
             };
             Ok(BuildTimeValue::Struct {
                 type_name: type_name.to_owned(),
-                fields: read_fields(instance, cursor, walker, path, fields, templates, None)?,
+                fields: read_fields(instance,record_names, cursor, walker, path, fields, templates, None)?,
             })
         }
         StructuralTypeShape::Sum { cases } => {
@@ -229,6 +222,7 @@ fn read_structural(
             path.push(Path::Case(selected));
             let payload = read_fields(
                 instance,
+                record_names,
                 cursor,
                 walker,
                 path,
@@ -272,6 +266,7 @@ fn read_structural(
                 }
                 let element = read_structural(
                     instance,
+                    record_names,
                     cursor,
                     walker.as_deref_mut(),
                     path,
@@ -293,8 +288,10 @@ fn read_structural(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_fields(
     instance: &TerminalInstance<'_, '_>,
+    record_names: &RecordNames,
     cursor: &TerminalStorageCursor<'_, '_>,
     mut walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     path: &mut Vec<Path>,
@@ -312,6 +309,7 @@ fn read_fields(
         path.push(Path::Field(field.id));
         let value = read_field(
             instance,
+            record_names,
             cursor,
             walker.as_deref_mut(),
             fields,

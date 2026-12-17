@@ -323,7 +323,10 @@ impl Eq for ServiceSurface {}
 impl ServiceSurface {
     /// Resolve a role designated by the target within this exact inherited service surface.
     pub fn entry_requirement(&self, nominated: &str) -> Result<&ServiceMethod, String> {
-        let (owner, name) = nominated.rsplit_once("::").ok_or_else(|| {
+        let semantic_vocabulary::RequirementName {
+            owner,
+            method: name,
+        } = semantic_vocabulary::RequirementName::parse(nominated).ok_or_else(|| {
             format!("installed entry requirement `{nominated}` has no declaring owner")
         })?;
         let mut methods = self

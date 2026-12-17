@@ -28,10 +28,9 @@ impl ProductQueryInputs {
         // A file-qualified operand can be resolved entirely from its actual import.
         // An unqualified operand can also name a declaration in the successor entry.
         if let Ok(name) = std::str::from_utf8(path) {
-            let alias = name
-                .strip_prefix('|')
-                .and_then(|qualified| qualified.split_once("|::"))
-                .map(|(alias, _)| alias.to_owned());
+            let alias = semantic_vocabulary::SourceLocator::parse(name)
+                .and_then(|operand| operand.alias)
+                .map(str::to_owned);
             self.declarations.push(DeclarationLookup {
                 author: author.clone(),
                 span,

@@ -115,12 +115,19 @@ fn verify_fixed_image_member(
     };
     let method = catalog_path(SealedIntrinsic::FixedImageRequirement(operation))?;
     let member = catalog_path(SealedIntrinsic::FixedImageRealization(operation))?;
-    let (service, name) = method
-        .rsplit_once("::")
+    let semantic_vocabulary::RequirementName {
+        owner: service,
+        method: name,
+    } = semantic_vocabulary::RequirementName::parse(method)
         .ok_or("fixed-image requirement has no owner")?;
-    let (provider, _) = member
-        .split_once("::")
+    let realization = semantic_vocabulary::RequirementName::parse(member)
         .ok_or("fixed-image realization has no provider")?;
+    let implementation = semantic_vocabulary::RequirementName::parse(realization.owner)
+        .ok_or("fixed-image realization has no provider")?;
+    if realization.method != name || implementation.method != service {
+        return Err("catalog realization does not implement its declared requirement".into());
+    }
+    let provider = implementation.owner;
     let leaf = &supply.realization;
     let boundary = module
         .interfaces
@@ -326,12 +333,19 @@ fn verify_wasm_member(
     };
     let method = catalog_path(SealedIntrinsic::WasmRequirement(operation))?;
     let member = catalog_path(SealedIntrinsic::WasmRealization(operation))?;
-    let (service, name) = method
-        .rsplit_once("::")
+    let semantic_vocabulary::RequirementName {
+        owner: service,
+        method: name,
+    } = semantic_vocabulary::RequirementName::parse(method)
         .ok_or("Wasm requirement has no owner")?;
-    let (provider, _) = member
-        .split_once("::")
+    let realization = semantic_vocabulary::RequirementName::parse(member)
         .ok_or("Wasm realization has no provider")?;
+    let implementation = semantic_vocabulary::RequirementName::parse(realization.owner)
+        .ok_or("Wasm realization has no provider")?;
+    if realization.method != name || implementation.method != service {
+        return Err("catalog realization does not implement its declared requirement".into());
+    }
+    let provider = implementation.owner;
     let exact = |path| {
         compound(
             NameForm::Nominal,

@@ -225,9 +225,12 @@ pub struct ProgramEntrySlots;
 
 impl ProgramEntrySlots {
     pub fn resolve(slot: &str) -> Result<ProgramEntrySlotDeclaration, String> {
-        let (owner, name) = slot.rsplit_once("::").ok_or_else(|| {
-            format!("root slot `{slot}` is not target-qualified; expected `target::ProgramEntry`")
-        })?;
+        let semantic_vocabulary::ProgramEntrySlotName { owner, name } =
+            semantic_vocabulary::ProgramEntrySlotName::parse(slot).ok_or_else(|| {
+                format!(
+                    "root slot `{slot}` is not target-qualified; expected `target::ProgramEntry`"
+                )
+            })?;
         let profile = TargetProfile::from_root_slot_owner(owner).map_err(|_| {
             format!("root slot `{slot}` belongs to unknown target profile `{owner}`")
         })?;

@@ -111,8 +111,11 @@ fn service_memberships(
                     .ok_or("boundary membership structural domain has no unique carrier")?;
                 let domain_text = identity(domain.identity)?;
                 let carrier_text = identity(carrier.identity)?;
-                let family = strip_carrier_qualified_identity(domain_text, carrier_text)
-                    .unwrap_or(domain_text);
+                let family = terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                    domain_text,
+                    carrier_text,
+                )
+                .unwrap_or(domain_text);
                 (path.as_slice(), family)
             }
         };
@@ -205,60 +208,60 @@ pub fn validate_boundary_memberships(
 /// (`"{family_len}:{family}@{carrier_len}:{carrier}"`) back to the authored
 /// domain family identity so service-surface checks compare the same domain
 /// name for plain records, authored-layout records, and byte-view carriers.
-fn strip_carrier_qualified_identity<'a>(qualified: &'a str, carrier: &str) -> Option<&'a str> {
-    let without_carrier = qualified.strip_suffix(carrier)?;
-    let before_colon = without_carrier.strip_suffix(':')?;
-    let (prefixed_family, carrier_len_text) = before_colon.rsplit_once('@')?;
-    if !is_canonical_usize(carrier_len_text, carrier.len()) {
-        return None;
-    }
-    let (len_text, family) = prefixed_family.split_once(':')?;
-    if !family.is_empty() && is_canonical_usize(len_text, family.len()) {
-        Some(family)
-    } else {
-        None
-    }
-}
-
-fn is_canonical_usize(text: &str, expected: usize) -> bool {
-    !text.is_empty()
-        && (text == "0" || !text.starts_with('0'))
-        && text.bytes().all(|byte| byte.is_ascii_digit())
-        && text.parse::<usize>().ok() == Some(expected)
-}
-
 #[cfg(test)]
 mod carrier_identity_tests {
-    use super::strip_carrier_qualified_identity;
+    use terminal_psi::StructuralDomainDeclaration;
 
     #[test]
     fn unwraps_canonical_carrier_qualified_domain_identities() {
         let family = "source:hash::ProtocolFields::Initialized";
         let carrier = "core::c_layout::CLayout<main::ProtocolFields>";
-        let qualified = format!("{}:{family}@{}:{carrier}", family.len(), carrier.len());
+        let qualified = StructuralDomainDeclaration::carrier_qualified_identity(family, carrier);
+        let nested = StructuralDomainDeclaration::carrier_qualified_identity(&qualified, carrier);
         assert_eq!(
-            strip_carrier_qualified_identity(&qualified, carrier),
+            StructuralDomainDeclaration::carrier_qualified_family(&nested, carrier),
+            Some(qualified.as_str())
+        );
+        assert_eq!(
+            StructuralDomainDeclaration::carrier_qualified_family(
+                &format!("{qualified}!"),
+                carrier
+            ),
+            None
+        );
+        assert_eq!(
+            terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                &qualified, carrier
+            ),
             Some(family)
         );
         assert_eq!(
-            strip_carrier_qualified_identity(family, carrier),
+            terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(family, carrier),
             None,
             "plain domain identity stays unchanged"
         );
         assert_eq!(
-            strip_carrier_qualified_identity(&qualified, "core::c_layout::CLayout<other::Other>"),
+            terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                &qualified,
+                "core::c_layout::CLayout<other::Other>"
+            ),
             None,
             "mismatched carrier must not unwrap"
         );
         let leading_zero = format!("0{}:{family}@{}:{carrier}", family.len(), carrier.len());
         assert_eq!(
-            strip_carrier_qualified_identity(&leading_zero, carrier),
+            terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                &leading_zero,
+                carrier
+            ),
             None,
             "non-canonical length prefix must not unwrap"
         );
         let wrong_len = format!("{}:{family}@{}:{carrier}", family.len() + 1, carrier.len());
         assert_eq!(
-            strip_carrier_qualified_identity(&wrong_len, carrier),
+            terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                &wrong_len, carrier
+            ),
             None,
             "mismatched length prefix must not unwrap"
         );

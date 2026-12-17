@@ -200,31 +200,7 @@ impl<Call> BuildProtocolCalls<Call> {
 }
 
 pub(crate) mod build_filesystem {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TerminalBuildFilesystemOperation {
-        ResolveSource,
-        ResolveOutput,
-        Require,
-        CanComplete,
-        Complete,
-        Fail,
-        RequiredPath,
-        ReadAll,
-        WriteAll,
-        CreateDirectory,
-        MapDirectory,
-        ForwardDirectory,
-        OpenFile,
-        ReadFile,
-        CloseFile,
-        MemoryCreate,
-        MemoryWrite,
-        MemoryRead,
-        MemoryIntoView,
-        MemoryBorrowView,
-        MemoryBorrowMutableView,
-        DirectoryView,
-    }
+    pub use terminal_check_tables::program::TerminalBuildFilesystemOperation;
 
     #[derive(Debug, PartialEq, Eq)]
     pub struct TerminalBuildFilesystemCall {
@@ -304,35 +280,7 @@ pub(crate) mod build_provider {
 }
 
 pub(crate) mod build_queries {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TerminalBuildQueryOperation {
-        Entry,
-        Schema,
-        Provider,
-        SchemaPath,
-        ProviderPath,
-        Parameter,
-        Field,
-        Case,
-    }
-
-    impl TerminalBuildQueryOperation {
-        pub const fn requires_named_source(self) -> bool {
-            self.declaration_operation().is_some()
-        }
-
-        pub const fn declaration_operation(
-            self,
-        ) -> Option<crate::declaration_selection::BuildOperation> {
-            use crate::declaration_selection::BuildOperation;
-            match self {
-                Self::Parameter => Some(BuildOperation::ParameterDescription),
-                Self::Field => Some(BuildOperation::FieldDescription),
-                Self::Case => Some(BuildOperation::CaseDescription),
-                _ => None,
-            }
-        }
-    }
+    pub use terminal_check_tables::program::TerminalBuildQueryOperation;
 
     #[derive(Debug, PartialEq, Eq)]
     pub struct TerminalBuildQueryCall {

@@ -37,6 +37,24 @@ impl BuildMachineFilesystemScope {
         let BuildMachineExecutionMode::Granted { filesystem, .. } = execution_mode else {
             return Vec::new();
         };
+        self.requests_for_access(evaluation_sponsor, artifact_only, filesystem)
+    }
+
+    /// Admission has already tied these calls to this scope's invocation.
+    pub fn admitted_filesystem_requests(
+        &self,
+        evaluation_sponsor: Option<&BuildEvaluationSponsor>,
+        artifact_only: bool,
+    ) -> Vec<RestrictedBuildRequest> {
+        self.requests_for_access(evaluation_sponsor, artifact_only, &self.filesystem_access())
+    }
+
+    fn requests_for_access(
+        &self,
+        evaluation_sponsor: Option<&BuildEvaluationSponsor>,
+        artifact_only: bool,
+        filesystem: &BuildMachineFilesystemAccess,
+    ) -> Vec<RestrictedBuildRequest> {
         if self.is_private_snapshot_execution(filesystem) {
             return Vec::new();
         }

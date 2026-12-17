@@ -285,10 +285,9 @@ fn expected_call_mechanics(
     let float_scalar = !unit
         && !aggregate
         && operand_views.iter().any(|&id| {
-            physical
-                .model()
-                .view(id)
-                .is_some_and(|v| v.name.starts_with("xmm"))
+            target_x86_64::X86VectorBank::Xmm
+                .encoding(physical, id)
+                .is_some()
         });
     if unit || aggregate || float_scalar {
         let key_sets = cached_call_key_sets(abi);

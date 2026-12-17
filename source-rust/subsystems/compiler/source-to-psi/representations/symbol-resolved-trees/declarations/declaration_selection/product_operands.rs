@@ -359,10 +359,8 @@ impl ProductStaticOperandGraph {
     pub fn file_qualifiers(&self) -> impl Iterator<Item = (SourceSpan, &str)> {
         let mut seen: Vec<(source_text::SourceId, &str)> = Vec::new();
         self.names.iter().filter_map(move |(_, name)| {
-            let (alias, suffix) = name.text.strip_prefix('|')?.split_once('|')?;
-            if alias.is_empty() || !(suffix.is_empty() || suffix.starts_with("::")) {
-                return None;
-            }
+            let alias = semantic_vocabulary::SourceLocator::alias_component(&name.text)
+                .or_else(|| semantic_vocabulary::SourceLocator::parse(&name.text)?.alias)?;
             let key = (name.source_span.source_id, alias);
             if seen.contains(&key) {
                 return None;

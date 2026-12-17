@@ -299,31 +299,19 @@ impl SymbolTable {
         if file.is_some_and(|selection| selection.source.is_none()) {
             return None;
         }
-        let qualified = path.split_once("::");
-        let dependency =
-            qualified.and_then(|(alias, _)| self.product_dependency_target(occurrence, alias));
-        let declaration_path = match (qualified, dependency) {
-            (Some((_, remaining)), Some(_)) => remaining,
-            _ => path,
-        };
-        let declaration_leaf = declaration_path
-            .rsplit_once("::")
-            .map_or(declaration_path, |(_, leaf)| leaf);
+        let locator = semantic_vocabulary::SourceLocator::parse(path)?;
+        let imported = locator.namespace().and_then(|(alias, member)| {
+            self.product_dependency_target(occurrence, alias)
+                .map(|package| (package, member))
+        });
+        let dependency = imported.map(|(package, _)| package);
+        let declaration_path = imported.map_or(locator.declaration, |(_, member)| member);
         let mut selected = None;
         let mut selected_exact = false;
         let mut ambiguous = false;
         for (symbol, is_public) in candidates {
             if !symbol.is_valid() {
                 continue;
-            }
-            if file.is_none() && symbol != self.root {
-                let symbol_name = self.name(symbol);
-                let symbol_leaf = symbol_name
-                    .rsplit_once("::")
-                    .map_or(symbol_name, |(_, leaf)| leaf);
-                if symbol_leaf != declaration_leaf {
-                    continue;
-                }
             }
             if !self.symbol_source_is_selected(symbol) {
                 continue;

@@ -85,7 +85,7 @@ fn write_structural(
             },
         ) => write_fields(program, owner, fields, supplied, path, values),
         (StructuralTypeShape::Sum { cases }, BuildTimeValue::Case { variant, payload }) => {
-            let variant = variant.rsplit("::").next().unwrap_or(variant);
+            let variant = variant.as_str();
             let mut matching = cases
                 .iter()
                 .filter(|case| program.module().identities.text(case.identity) == Some(variant));
@@ -347,62 +347,7 @@ fn static_callable(
     })
 }
 
-/// Synthetic `$finite_family_<N>` descriptor records lower a finite-family
-/// callable into one specialized row per tuple in the family's declared roster.
-fn is_finite_family_descriptor_record(
-    program: &TerminalProgram<'_>,
-    type_name: &str,
-    fields: &[StructuralFieldDeclaration],
-) -> bool {
-    let tail = type_name
-        .rsplit("::")
-        .next()
-        .unwrap_or(type_name)
-        .trim_end_matches([')', '\\']);
-    let Some(suffix) = tail.strip_prefix("$finite_family_") else {
-        return false;
-    };
-    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let mut has_relevant = false;
-    for field in fields {
-        if field.relevance.is_erased() {
-            continue;
-        }
-        has_relevant = true;
-        let is_callable = match field.field_type {
-            StructuralFieldType::Scalar(ScalarType::Callable(_)) => true,
-            StructuralFieldType::Structural(child) => {
-                program.structural_type(child).is_some_and(|decl| {
-                    matches!(
-                        decl.shape,
-                        StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(_))
-                    )
-                })
-            }
-            _ => false,
-        };
-        if !is_callable
-            || !label(program, field.identity).is_ok_and(|name| {
-                let field_tail = name
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or(name)
-                    .trim_end_matches([')', '\\']);
-                field_tail.strip_prefix("row_").is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                })
-            })
-        {
-            return false;
-        }
-    }
-    has_relevant
-}
-
-/// Project a `$finite_family_<N>` descriptor record back to the single uncaptured
-/// template machine family whose specializations populate every row.
+/// Project a checked family record to the uncaptured template selected by every row.
 fn read_finite_family_callable(
     program: &TerminalProgram<'_>,
     cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
@@ -410,7 +355,7 @@ fn read_finite_family_callable(
     path: &mut Vec<Path>,
 ) -> Result<BuildTimeValue, String> {
     let module = program.module();
-    let mut selected: Option<(&str, &str, Option<&str>)> = None;
+    let mut selected = None;
     for field in fields {
         if field.relevance.is_erased() {
             continue;
@@ -441,11 +386,7 @@ fn read_finite_family_callable(
             .descriptor(descriptor)
             .filter(|row| row.contract == contract)
             .ok_or("Terminal finite-family result row has no descriptor for its contract")?;
-        let requirement = descriptor
-            .origin
-            .requirement
-            .map(|id| label(program, id))
-            .transpose()?;
+        let requirement = descriptor.origin.requirement;
         let declaration = module
             .machine(descriptor.machine)
             .and_then(|machine| machine.declaration.as_ref())
@@ -462,8 +403,8 @@ fn read_finite_family_callable(
             );
         }
         let row_identity = (
-            label(program, specialization.template.identity())?,
-            label(program, specialization.template_callable)?,
+            specialization.template.identity(),
+            specialization.template_callable,
             requirement,
         );
         match selected {
@@ -481,9 +422,11 @@ fn read_finite_family_callable(
         return Err("Terminal finite-family result has no rows".into());
     };
     Ok(BuildTimeValue::StaticCallable {
-        owner: owner.to_owned(),
-        callable: callable.to_owned(),
-        requirement: requirement.map(str::to_owned),
+        owner: label(program, owner)?.to_owned(),
+        callable: label(program, callable)?.to_owned(),
+        requirement: requirement
+            .map(|id| label(program, id).map(str::to_owned))
+            .transpose()?,
     })
 }
 
@@ -727,25 +670,23 @@ fn read_structural(
             };
             Ok(opaque_inputs.lookup(&observed)?.clone())
         }
-        StructuralTypeShape::Record { fields, .. } => {
-            let type_name = label(program, declaration.identity)?;
-            if is_finite_family_descriptor_record(program, type_name, fields) {
-                return read_finite_family_callable(program, cursor, fields, path);
-            }
-            Ok(BuildTimeValue::Struct {
-                type_name: type_name.to_owned(),
-                fields: read_fields(
-                    program,
-                    owner,
-                    cursor,
-                    walker,
-                    fields,
-                    path,
-                    opaque_inputs,
-                    None,
-                )?,
-            })
-        }
+        StructuralTypeShape::Record {
+            fields,
+            storage: terminal_psi::StructuralRecordStorage::FiniteFamily,
+        } => read_finite_family_callable(program, cursor, fields, path),
+        StructuralTypeShape::Record { fields, .. } => Ok(BuildTimeValue::Struct {
+            type_name: label(program, declaration.identity)?.to_owned(),
+            fields: read_fields(
+                program,
+                owner,
+                cursor,
+                walker,
+                fields,
+                path,
+                opaque_inputs,
+                None,
+            )?,
+        }),
         StructuralTypeShape::Sum { cases } => {
             let selected = if let Some(walker) = walker.as_deref() {
                 walker

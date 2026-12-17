@@ -109,10 +109,10 @@ mod definitions;
 #[path = "terminal_flow/terminal_flow.rs"]
 pub(crate) mod terminal_flow;
 pub use dataflow::{
-    DescriptorAnalysis, DescriptorResultContents, DescriptorSlotInventory, DescriptorSlotKind,
-    DescriptorSourceObservation, DescriptorSourceObservations, DescriptorStoredEffect,
-    DescriptorStoredOrigin, LocalReturnBacking, ModuleSummaries, UnknownContentsKind,
-    UnknownDescriptorContents,
+    DescriptorAnalysis, DescriptorReadError, DescriptorResultContents, DescriptorSlotInventory,
+    DescriptorSlotKind, DescriptorSourceObservation, DescriptorSourceObservations,
+    DescriptorStoredEffect, DescriptorStoredOrigin, LocalReturnBacking, ModuleSummaries,
+    UnknownContentsKind, UnknownDescriptorContents,
 };
 pub use invocation::{
     DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,

@@ -57,6 +57,7 @@ pub(crate) struct SideTableRootBinding {
 /// Metadata for a lowered record or sum declaration, keyed by `StructuralTypeId`.
 #[derive(Debug, Clone)]
 pub(crate) struct LoweredRecordMetadata {
+    pub owner: Option<SymbolId>,
     pub field_names: Vec<String>,
     pub case_names: Vec<String>,
     pub case_field_names: Vec<Vec<String>>,
@@ -257,13 +258,15 @@ pub(crate) struct SideTableContext<'a> {
     type_to_callable_contract: Vec<Option<CallableContractId>>,
     /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
     machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
-    /// Flat lookup from `machine_name` to `MachineId` (used by `RequirementBinding` / callable values).
-    name_to_machine: Vec<(String, MachineId)>,
-    /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
-    name_to_boundary: Vec<(String, BoundaryMachineId)>,
+    /// Each member of a source overload set shares its declared group symbol.
+    boundary_groups: Vec<(BoundaryMachineId, SymbolId)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
     /// Installed requests never participate in name or overload fallback.
     pub(super) build_requests: Vec<(BoundaryMachineId, SymbolId, BuildRequestOperation)>,
+    pub(super) build_protocols: Vec<(
+        BoundaryMachineId,
+        terminal_check_tables::program::BuildProtocolOperation,
+    )>,
     /// Recorded Build `StatementNode::RootBinding` entries.
     pub root_bindings: Vec<SideTableRootBinding>,
     /// Lowered Build selection payloads indexed by `DesignatedOperands::selection_index`.
@@ -276,6 +279,10 @@ pub(crate) struct SideTableContext<'a> {
     /// Callable contracts and machine descriptors for dynamic `CallTarget::Selected`.
     pub callables: CallableNamespace,
     /// Boundary machine declarations for `CallTarget::Boundary`.
+    pub numeric_boundaries: Vec<(
+        BoundaryMachineId,
+        language_core::float_operations::FloatDeclaration,
+    )>,
     pub boundaries: BoundaryNamespace,
     /// Dense map from 1-based `SpecId` (`spec_id - 1`) to lowered `MachineId`.
     spec_to_machine: Vec<Option<MachineId>>,
@@ -292,8 +299,6 @@ pub(crate) struct SideTableContext<'a> {
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
     shared_byte_view_record: Option<StructuralTypeId>,
-    /// Flat lookup from `(MachineSource, Option<SpecId>, state_name)` to state `MachineId`.
-    state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     pub(super) domain_items: Vec<(u32, String, ItemHandle)>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
@@ -303,17 +308,13 @@ pub(crate) struct SideTableContext<'a> {
     /// Issued domains appearing in lowered types and casts. Contract-only
     /// occurrences are collected from the completed signatures.
     pub(super) issued_domains: Vec<crate::body::DomainInstance>,
-    pub(super) content_projectors: Vec<&'a Machine>,
+    pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
     /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
     materializing_data_symbols: Vec<u32>,
-    /// Flat lookup from conformance method name to `MachineId` (fallback for method syntax).
-    method_machines: Vec<(String, MachineId)>,
-    /// Flat lookup from `(conformance_subject, method_name)` to `MachineId`.
-    qualified_method_machines: Vec<(String, String, MachineId)>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
     /// Monotonic field ID counter for synthesized records/tuples/generic instances.
@@ -363,11 +364,7 @@ pub(crate) struct SideTableContext<'a> {
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
     active_alias_const_params: Vec<(String, u64)>,
     /// Data records declared with `dropped by <cleanup>` waiting for machine signatures to finish.
-    pub(crate) pending_cleanups: Vec<(
-        StructuralTypeId,
-        u32,
-        syntax_trees::expression::StaticMachineArgument,
-    )>,
+    pub(crate) pending_cleanups: Vec<(StructuralTypeId, SymbolId, source_text::SourceSpan)>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -399,14 +396,15 @@ impl<'a> SideTableContext<'a> {
             selection_to_call: Vec::new(),
             type_to_callable_contract: vec![None; initial_type_capacity],
             machine_to_descriptor: Vec::new(),
-            name_to_machine: Vec::new(),
-            name_to_boundary: Vec::new(),
+            boundary_groups: Vec::new(),
             lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
+            build_protocols: Vec::new(),
             root_bindings: Vec::new(),
             build_selections: Vec::new(),
             description_boundaries: Vec::new(),
             callables: CallableNamespace::default(),
+            numeric_boundaries: Vec::new(),
             boundaries: BoundaryNamespace::default(),
             spec_to_machine: vec![None; prepared.specialization_count()],
             symbol_to_item: vec![None; initial_symbol_capacity],
@@ -415,7 +413,6 @@ impl<'a> SideTableContext<'a> {
             data_instances: Vec::new(),
             scalar_element_records: Vec::new(),
             shared_byte_view_record: None,
-            state_machines: Vec::new(),
             domain_items: Vec::new(),
             nominal: Vec::new(),
             nominal_indices: Vec::new(),
@@ -427,8 +424,6 @@ impl<'a> SideTableContext<'a> {
             views: Vec::new(),
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
-            method_machines: Vec::new(),
-            qualified_method_machines: Vec::new(),
             type_to_callable_signature: Vec::new(),
             next_field_id: 1,
             next_case_id: 1,
@@ -461,11 +456,13 @@ impl<'a> SideTableContext<'a> {
         sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     ) {
         self.sources = sources;
-        for item in self.syntax.root_items() {
-            if let Item::Machine(machine) = item
+        for &item in &self.syntax.roots.items {
+            if let Item::Machine(machine) = self.syntax.items.item(item)
                 && super::contracts::content::is_projection(self, machine)
+                && let Some(symbol) = self.resolved.item_symbol(self.dense_index, item)
+                && let Some(owner) = self.resolved.attached_owner(symbol)
             {
-                self.content_projectors.push(machine);
+                self.content_projectors.push((symbol, owner, machine));
             }
         }
     }
@@ -482,29 +479,22 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    /// A file-qualified implementation travels as its typed descriptor, including
-    /// through forwarding. Bare static names still use a unique name tag.
+    /// Both static declaration IDs and forwarded descriptors must implement the bound.
     pub(super) fn service_implementation(
         &self,
         argument: u32,
         bound: TypeReferenceHandle,
     ) -> Option<ItemHandle> {
-        if argument & 0xc000_0000 == 0x4000_0000 {
-            let mut matches = self
-                .syntax
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&item| {
-                    let Item::Conformance(record) = self.syntax.root_item(item) else {
-                        return false;
-                    };
-                    record.alias.as_ref().is_some_and(|alias| {
-                        super::contracts::fnv1a_static_tag(alias.as_str(self.syntax)) == argument
-                    })
-                });
-            let selected = matches.next()?;
-            return matches.next().is_none().then_some(selected);
+        if let Some(symbol) = prepared_source::side_table::decode_spec_symbol(argument) {
+            let implementation = SymbolId::new(symbol)?;
+            let required = self.resolved.type_symbol(self.dense_index, bound)?;
+            if !self
+                .resolved
+                .has_static_conformance(implementation, required)
+            {
+                return None;
+            }
+            return self.item_for_symbol(symbol);
         }
         let descriptor = TypeId::new(argument)?;
         let row = self.typed.type_pool.row(descriptor)?;
@@ -1096,16 +1086,6 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(crate) fn bind_machine_name(&mut self, name: String, machine_id: MachineId) {
-        self.name_to_machine.push((name, machine_id));
-    }
-
-    pub(crate) fn machine_for_name(&self, name: &str) -> Option<MachineId> {
-        self.name_to_machine
-            .iter()
-            .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
-    }
-
     pub(crate) fn bind_item_machine(&mut self, item_handle: ItemHandle, machine_id: MachineId) {
         if let Some((_, existing)) = self
             .item_to_machine
@@ -1124,80 +1104,48 @@ impl<'a> SideTableContext<'a> {
             .find_map(|&(handle, machine_id)| (handle == item_handle).then_some(machine_id))
     }
 
-    fn resolve_nested_machine_in_current(
-        &self,
-        current_source: MachineSource,
-        name: &str,
-    ) -> Option<MachineId> {
-        let machine_decl = self.machine_decl(current_source)?;
-        for nested_handle in machine_decl.nested_machines.handles() {
-            if let Item::Machine(nested_decl) = self.syntax.items.item(nested_handle)
-                && nested_decl.name.as_str(self.syntax) == name
-            {
-                if let Some(sym) = self.resolved.item_symbol(self.dense_index, nested_handle)
-                    && let Some(machine_id) = self.machine_for_symbol(sym.raw())
-                {
-                    return Some(machine_id);
-                }
-                if let Some(machine_id) = self.machine_for_item_handle(nested_handle) {
-                    return Some(machine_id);
-                }
-            }
-        }
-        None
+    pub(super) fn static_machine_source(&self, argument: u32) -> Option<MachineSource> {
+        let symbol =
+            if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
+                self.prepared.specialization(target)?.declaration_symbol_id
+            } else {
+                prepared_source::side_table::decode_spec_symbol(argument)?
+            };
+        let target = SymbolId::new(symbol)
+            .and_then(|member| self.resolved.selected_machine(member))
+            .map_or(symbol, SymbolId::raw);
+        self.machine_source_for_symbol(target)
     }
 
-    pub(super) fn resolve_static_callback_param(
+    pub(super) fn trait_definition(
         &self,
-        current_source: MachineSource,
-        active_spec: Option<SpecId>,
-        param_name: &str,
-    ) -> Option<MachineId> {
-        let spec_id = active_spec?;
-        let machine_decl = self.machine_decl(current_source)?;
-        let spec_args = self.prepared.specialization_type_args(spec_id);
-        let type_params = self
-            .syntax
-            .items
-            .type_parameters(machine_decl.type_parameters);
-        let ordinal = type_params
-            .iter()
-            .position(|param| param.name.as_str(self.syntax) == param_name)?;
-        let raw_arg = *spec_args.get(ordinal)?;
-        if let Some(target) = prepared_source::side_table::decode_spec_callable(raw_arg) {
+        symbol: SymbolId,
+    ) -> Option<&'a syntax_trees::item::TraitDefinition> {
+        let Item::Trait(definition) = self.syntax.items.item(self.item_for_symbol(symbol.raw())?)
+        else {
+            return None;
+        };
+        Some(definition)
+    }
+
+    pub(super) fn static_conformance(&self, argument: u32) -> Option<ItemHandle> {
+        let symbol = prepared_source::side_table::decode_spec_symbol(argument).or_else(|| {
+            let row = self.typed.type_pool.row(TypeId::new(argument)?)?;
+            (row.kind == TypeKind::Data).then_some(row.data_first)
+        })?;
+        let item = self.item_for_symbol(symbol)?;
+        matches!(self.syntax.items.item(item), Item::Conformance(_)).then_some(item)
+    }
+
+    pub(super) fn callback_machine(&self, argument: u32, spec_args: &[u32]) -> Option<MachineId> {
+        if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
             return self.machine_for_spec(target);
         }
-        if (raw_arg & 0x4000_0000) == 0 {
-            return None;
-        }
-        if let Some(machine_id) =
-            self.name_to_machine
-                .iter()
-                .find_map(|(entry_name, machine_id)| {
-                    let mut hash: u32 = 2_166_136_261;
-                    for byte in entry_name.as_bytes() {
-                        hash ^= u32::from(*byte);
-                        hash = hash.wrapping_mul(16_777_619);
-                    }
-                    let tag = (hash & 0x3fff_ffff) | 0x4000_0000;
-                    (tag == raw_arg).then_some(*machine_id)
-                })
-        {
-            return Some(machine_id);
-        }
-        // Applied generic static callback (e.g. `apply::<FOUR, measure::<FOUR>>` or
-        // `operate::<Kind, increment<Kind>>`): match specialized `machine_plans`.
-        let matched = super::contracts::find_machine_by_fnv_tag(self, raw_arg)?;
-        let matched_name = matched.name.as_str(self.syntax);
+        let source = self.static_machine_source(argument)?;
         let candidates: Vec<&LoweredMachinePlan> = self
             .machine_plans
             .iter()
-            .filter(|plan| {
-                plan.state_index == 0
-                    && self
-                        .machine_decl(plan.source)
-                        .is_some_and(|decl| decl.name.as_str(self.syntax) == matched_name)
-            })
+            .filter(|plan| plan.state_index == 0 && plan.source == source)
             .collect();
         if candidates.len() == 1 {
             return Some(candidates[0].machine_id);
@@ -1233,7 +1181,11 @@ impl<'a> SideTableContext<'a> {
         if let Some(app_id) = application_id {
             self.application_to_boundary.push((app_id, boundary_id));
         }
-        self.name_to_boundary.push((name, boundary_id));
+        if let Some(member) = SymbolId::new(symbol_id)
+            && let Some(overload) = self.resolved.machine_overload(member)
+        {
+            self.boundary_groups.push((boundary_id, overload.group));
+        }
         boundary_id
     }
 
@@ -1699,217 +1651,92 @@ impl<'a> SideTableContext<'a> {
             .or_else(|| self.boundary_for_symbol(application_id))
     }
 
+    #[cfg(test)]
     pub(crate) fn boundary_for_name(&self, name: &str) -> Option<BoundaryMachineId> {
         let mut matching = self
-            .name_to_boundary
+            .boundaries
+            .rows
             .iter()
-            .filter(|(entry, _)| entry == name);
-        let first = matching.next()?.1;
+            .filter(|(_, row)| row.declaration.callable == name);
+        let first = matching.next()?.0;
         matching.next().is_none().then_some(first)
     }
-
     pub(crate) fn select_boundary_overload(
         &self,
         current: BoundaryMachineId,
         expected_result: Option<ValueType>,
     ) -> BoundaryMachineId {
-        let Some(expected) = expected_result else {
-            return current;
-        };
-        let Some(current_row) = self.boundaries.row(current) else {
-            return current;
-        };
-        if current_row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
-            || current_row.signature.result == Some(expected)
-        {
-            return current;
-        }
-        let Some(current_name) = self
-            .name_to_boundary
-            .iter()
-            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.as_str()))
-        else {
-            return current;
-        };
-        let current_params = &current_row.signature.parameters;
-        self.name_to_boundary
-            .iter()
-            .find_map(|(entry_name, boundary_id)| {
-                if entry_name != current_name {
-                    return None;
-                }
-                self.boundaries
-                    .row(*boundary_id)
-                    .is_some_and(|row| {
-                        row.declaration.origin == current_row.declaration.origin
-                            && row.signature.parameters == *current_params
-                            && row.signature.result == Some(expected)
-                    })
-                    .then_some(*boundary_id)
-            })
+        expected_result
+            .and_then(|expected| self.rebind_boundary_overload(current, expected))
             .unwrap_or(current)
     }
-
     pub(crate) fn rebind_boundary_overload(
-        &mut self,
+        &self,
         current: BoundaryMachineId,
         target_result: ValueType,
     ) -> Option<BoundaryMachineId> {
-        let (current_params, current_sig, current_terminates, origin) = {
-            let row = self.boundaries.row(current)?;
-            if row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait {
-                return None;
-            }
-            (
-                row.signature.parameters.clone(),
-                row.signature.clone(),
-                matches!(
-                    row.envelope.termination,
-                    terminal_psi::TerminalCallableTermination::Terminates { .. }
-                ),
-                row.declaration.origin,
-            )
-        };
-        let current_name = self
-            .name_to_boundary
+        let row = self.boundaries.row(current)?;
+        if row.signature.result == Some(target_result) {
+            return Some(current);
+        }
+        let group = self
+            .boundary_groups
             .iter()
-            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.clone()))?;
-        if let Some(existing) =
-            self.name_to_boundary
-                .iter()
-                .find_map(|(entry_name, boundary_id)| {
-                    if entry_name != &current_name {
-                        return None;
-                    }
-                    self.boundaries
-                        .row(*boundary_id)
-                        .is_some_and(|row| {
-                            row.declaration.origin == origin
-                                && row.signature.parameters == current_params
-                                && row.signature.result == Some(target_result)
-                        })
-                        .then_some(*boundary_id)
-                })
-        {
-            return Some(existing);
-        }
-        // On-demand registration for overloaded imported boundary machines (e.g.
-        // `I32::from_f64(value: f64) -> i32 in |numeric_policy|::Saturating` / `Trapping`)
-        // whose sibling overload was pruned by single-symbol reachability.
-        let target_policy = target_result.qualification().policy;
-        let matching_decl = self.syntax.roots.items.iter().find_map(|&item_handle| {
-            let syntax_trees::declarations::Item::Machine(decl) =
-                self.syntax.items.item(item_handle)
-            else {
-                return None;
-            };
-            if !decl.boundary
-                || !decl.type_parameters.is_empty()
-                || BoundaryOrigin::Authored(decl.name.source_span().source_id) != origin
-                || decl.name.as_str(self.syntax) != current_name
-            {
-                return None;
-            }
-            let states = self.syntax.items.state_handles(decl.states);
-            let first_state = states
-                .first()
-                .map(|&state_handle| self.syntax.items.state(state_handle))?;
-            if self
-                .syntax
-                .items
-                .state_parameters(first_state.parameters)
-                .len()
-                != current_params.len()
-                || !first_state.return_type.is_valid()
-            {
-                return None;
-            }
-            (self.policy_for_type_reference(first_state.return_type) == target_policy)
-                .then_some(decl.terminates_guarantee)
-        });
-        let terminates_guarantee = matching_decl?;
-        let mut sig = current_sig;
-        sig.result = Some(target_result);
-        sig.requires.clear();
-        sig.ensures.clear();
-        sig.crashes = match target_policy {
-            Some(crate::body::Policy::Trapping) => {
-                crate::body::CrashCeiling::Authored(vec![terminal_psi::CrashRouteBucket {
-                    cause: semantic_vocabulary::CrashCause::Trap,
-                    alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
-                }])
-            }
-            _ => crate::body::CrashCeiling::DeclaredNone,
-        };
-        let boundary_id = self.register_boundary(0, None, current_name, sig, origin);
-        if (terminates_guarantee || current_terminates)
-            && let Some(boundary) = self.boundaries.rows.get_mut(boundary_id)
-        {
-            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
-                premises: Vec::new(),
-            };
-        }
-        Some(boundary_id)
+            .find_map(|&(candidate, group)| (candidate == current).then_some(group))?;
+        let mut siblings = self
+            .boundary_groups
+            .iter()
+            .filter_map(|&(candidate, owner)| {
+                if owner != group {
+                    return None;
+                }
+                let sibling = self.boundaries.row(candidate)?;
+                (sibling.signature.parameters == row.signature.parameters
+                    && sibling.signature.result == Some(target_result))
+                .then_some(candidate)
+            });
+        let selected = siblings.next()?;
+        siblings.next().is_none().then_some(selected)
     }
-
-    /// Compiler-generated conversions have no authored call expression. Use
-    /// the catalog's full declaration path and scalar signature exclusively.
     pub(super) fn numeric_conversion(
         &self,
-        path: &str,
-        source: semantic_vocabulary::ScalarType,
-        target: semantic_vocabulary::ScalarType,
+        operation: language_core::float_operations::FloatDeclaration,
+        source: ScalarType,
+        target: ScalarType,
     ) -> Option<BoundaryMachineId> {
-        let mut candidates = self.name_to_boundary.iter().filter_map(|(name, id)| {
-            if name != path {
-                return None;
-            }
-            let row = self.boundaries.row(*id)?;
-            (row.kind == semantic_vocabulary::BoundaryRequirementKind::Machine
-                && row
-                    .declaration
-                    .numeric_name(&self.resolved.core_float_operation_sources)
-                    == Some(path)
-                && row.signature.parameters.len() == 1
-                && row.signature.parameters[0].scalar() == Some(source)
-                && row.signature.result.and_then(ValueType::scalar) == Some(target))
-            .then_some(*id)
-        });
+        let mut candidates = self
+            .numeric_boundaries
+            .iter()
+            .filter_map(|&(boundary, declared)| {
+                if declared != operation {
+                    return None;
+                }
+                let row = self.boundaries.row(boundary)?;
+                (row.kind == BoundaryRequirementKind::Machine
+                    && row.signature.parameters.len() == 1
+                    && row.signature.parameters[0].scalar() == Some(source)
+                    && row.signature.result.and_then(ValueType::scalar) == Some(target))
+                .then_some(boundary)
+            });
         let selected = candidates.next()?;
         candidates.next().is_none().then_some(selected)
     }
 
-    pub(crate) fn boundary_for_name_and_arg_types(
-        &self,
-        name: &str,
-        arg_types: &[ValueType],
-    ) -> Option<BoundaryMachineId> {
-        self.name_to_boundary
-            .iter()
-            .find_map(|(entry_name, boundary_id)| {
-                if entry_name != name {
-                    return None;
-                }
-                self.boundaries
-                    .row(*boundary_id)
-                    .is_some_and(|row| {
-                        row.declaration
-                            .numeric_name(&self.resolved.core_float_operation_sources)
-                            == Some(name)
-                            && row.signature.parameters == arg_types
-                    })
-                    .then_some(*boundary_id)
-            })
-    }
-
     pub(crate) fn intern_float_binary_boundary(
         &mut self,
-        name: &str,
+        operation: language_core::float_operations::FloatDeclaration,
         format: IeeeFloatFormat,
         is_comparison: bool,
     ) -> BoundaryMachineId {
         let float_ty = ValueType::plain(ScalarType::IeeeFloat(format));
-        if let Some(existing) = self.boundary_for_name_and_arg_types(name, &[float_ty, float_ty]) {
+        let name = operation.name;
+        if let Some(&(existing, _)) = self.numeric_boundaries.iter().find(|(id, candidate)| {
+            *candidate == operation
+                && self
+                    .boundaries
+                    .row(*id)
+                    .is_some_and(|row| row.signature.parameters == [float_ty, float_ty])
+        }) {
             return existing;
         }
         let result_ty = if is_comparison {
@@ -1964,7 +1791,7 @@ impl<'a> SideTableContext<'a> {
             accessor: None,
             names: crate::MachineNames::default(),
         });
-        self.name_to_boundary.push((name.to_owned(), boundary_id));
+        self.numeric_boundaries.push((boundary_id, operation));
         boundary_id
     }
 
@@ -2003,6 +1830,7 @@ impl<'a> SideTableContext<'a> {
                 erased: Vec::new(),
             });
             self.record_metadata.push(LoweredRecordMetadata {
+                owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
                 case_field_names: Vec::new(),
@@ -2042,6 +1870,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -2084,6 +1913,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -2140,6 +1970,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -2304,7 +2135,6 @@ impl<'a> SideTableContext<'a> {
         active_spec: Option<SpecId>,
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
-        target_name: &str,
         expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
         // A constant can be used by many caller specializations. Its own
@@ -2409,7 +2239,6 @@ impl<'a> SideTableContext<'a> {
             active_spec,
             call_expression,
             callee_expression,
-            target_name,
         ) {
             return Some(ResolvedSideTableCall::Machine(machine_id));
         }
@@ -2453,29 +2282,32 @@ impl<'a> SideTableContext<'a> {
             .flatten()
     }
 
-    pub(crate) fn bind_state_machine(
-        &mut self,
-        source: MachineSource,
-        spec_id: Option<SpecId>,
-        state_name: String,
-        machine_id: MachineId,
-    ) {
-        self.state_machines
-            .push((source, spec_id, state_name, machine_id));
-    }
-
     pub(crate) fn state_machine_for(
         &self,
         source: MachineSource,
         spec_id: Option<SpecId>,
-        state_name: &str,
+        symbol: SymbolId,
     ) -> Option<MachineId> {
-        self.state_machines
+        let machine = self.machine_decl(source)?;
+        let states = self.syntax.items.state_handles(machine.states);
+        let state = self
+            .resolved
+            .state_symbols
             .iter()
-            .find_map(|(entry_source, entry_spec, entry_name, machine_id)| {
-                (*entry_source == source && *entry_spec == spec_id && entry_name == state_name)
-                    .then_some(*machine_id)
+            .find_map(|&(state, candidate)| (candidate == symbol).then_some(state))?;
+        let index = states.iter().position(|&candidate| candidate == state)?;
+        self.machine_plans
+            .iter()
+            .find(|plan| {
+                plan.source == source && plan.spec_id == spec_id && plan.state_index == index
             })
+            .map(|plan| plan.machine_id)
+    }
+
+    pub(super) fn selected_machine_id(&self, symbol: SymbolId) -> Option<MachineId> {
+        let selected = self.resolved.selected_machine(symbol).unwrap_or(symbol);
+        self.machine_for_symbol(selected.raw())
+            .or_else(|| self.machine_for_item_handle(self.item_for_symbol(selected.raw())?))
     }
 
     fn nominal_index_label(&self, index: &CanonicalGenericArg) -> Option<String> {
@@ -2518,7 +2350,7 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         machine: MachineId,
         carrier: StructuralTypeId,
-        name: &str,
+        domain: SymbolId,
         arguments: arena::HandleSpan<TypeReferenceHandle>,
         specialization: &[u32],
     ) -> Checked<Option<crate::body::DomainInstance>> {
@@ -2530,23 +2362,8 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unresolved nominal domain application"),
             )
         };
-        let mut matches = self.domain_items.iter().filter(|(_, declared, handle)| {
-            if !domain_spelling(declared, name) {
-                return false;
-            }
-            let Item::Domain(definition) = syntax.items.item(*handle) else {
-                return false;
-            };
-            self.type_reference_type(definition.target_type)
-                .and_then(|subject| self.typed.type_pool.row(subject))
-                .is_none_or(|row| {
-                    row.kind != TypeKind::Data
-                        || self.record_for_symbol(row.data_first) == Some(carrier)
-                })
-        });
-        let Some(&(symbol, _, handle)) = matches.next() else {
-            return Ok(None);
-        };
+        let symbol = domain.raw();
+        let handle = self.item_for_symbol(symbol).ok_or_else(invalid)?;
         let Item::Domain(definition) = syntax.items.item(handle) else {
             return Err(invalid());
         };
@@ -2566,9 +2383,7 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(None);
         }
-        if symbol == 0
-            || matches.next().is_some()
-            || definition.access_policy.is_some()
+        if definition.access_policy.is_some()
             || definition.classification.is_some()
             || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
             || definition.cleanup_selection.is_some()
@@ -2709,6 +2524,56 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
+    pub(super) fn constraint_definition(
+        &self,
+        mut reference: TypeReferenceHandle,
+        ordinal: usize,
+    ) -> Option<&'a DomainDefinition> {
+        use syntax_trees::types::TypeReferenceNode;
+        while reference.is_valid() {
+            match self.syntax.type_references.type_reference(reference) {
+                TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+                TypeReferenceNode::Constrained {
+                    constraints,
+                    base_type,
+                } => {
+                    if let Some(symbol) =
+                        self.resolved
+                            .constraint_domain(self.dense_index, reference, ordinal)
+                    {
+                        let Item::Domain(domain) =
+                            self.syntax.items.item(self.item_for_symbol(symbol.raw())?)
+                        else {
+                            return None;
+                        };
+                        return Some(domain);
+                    }
+                    let constraint = self
+                        .syntax
+                        .type_references
+                        .constraints(*constraints)
+                        .get(ordinal)?;
+                    let target = self
+                        .type_reference_type(*base_type)
+                        .or_else(|| self.type_reference_type(reference));
+                    return self.domain_for_type(constraint.name.as_str(self.syntax), target);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// When the same domain member is declared on different carriers, only the
+    /// subject's structural type can select its declaration.
+    pub(super) fn domain_for_subject(
+        &self,
+        name: &str,
+        subject: ExpressionHandle,
+    ) -> Option<&'a DomainDefinition> {
+        self.domain_for_type(name, self.effective_expression_type(None, subject))
+    }
+
     pub(crate) fn domain_definition_by_name(&self, name: &str) -> Option<&'a DomainDefinition> {
         self.domain_for_type(name, None)
     }
@@ -2721,8 +2586,8 @@ impl<'a> SideTableContext<'a> {
         let mut candidates = self
             .domain_items
             .iter()
-            .filter_map(|(_, declared, handle)| {
-                if !domain_spelling(declared, name) {
+            .filter_map(|(symbol, declared, handle)| {
+                if declared != name && !self.resolved.domain_named(*symbol, name) {
                     return None;
                 }
                 let Item::Domain(definition) = self.syntax.items.item(*handle) else {
@@ -2748,60 +2613,60 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn is_declared_domain_name(&self, name: &str) -> bool {
-        matches!(
-            module_path(name),
-            "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
-        ) || self.domain_definition_by_name(name).is_some()
+        self.domain_definition_by_name(name).is_some()
     }
 
-    pub(super) fn case_name<'path>(
+    pub(super) fn value_parameter(
         &self,
-        record_id: StructuralTypeId,
-        path: &'path str,
-    ) -> Option<&'path str> {
-        let path = module_path(path);
-        let Some((owner, member)) = path.rsplit_once("::") else {
-            return Some(path);
+        record: StructuralTypeId,
+        ordinal: usize,
+    ) -> Option<&'a syntax_trees::item::TypeParameter> {
+        let owner = self.record_metadata_for(record)?.owner?;
+        let Item::Data(declaration) = self.syntax.items.item(self.item_for_symbol(owner.raw())?)
+        else {
+            return None;
         };
-        let record = self.records.get(record_id)?;
-        let declared = record.identity.split(['<', '@']).next()?;
-        (declared == owner
-            || declared
-                .split_once("::")
-                .is_some_and(|(_, nested)| nested == owner))
-        .then_some(member)
+        let parameter = self
+            .syntax
+            .items
+            .type_parameters(declaration.type_parameters)
+            .get(ordinal)?;
+        matches!(
+            parameter.kind,
+            syntax_trees::item::TypeParameterKind::Value { .. }
+        )
+        .then_some(parameter)
     }
 
-    pub(crate) fn bind_method_machine(&mut self, method_name: String, machine_id: MachineId) {
-        self.method_machines.push((method_name, machine_id));
-    }
-
-    pub(crate) fn machine_for_method_name(&self, method_name: &str) -> Option<MachineId> {
-        self.method_machines
+    pub(super) fn proof_symbol(&self, span: source_text::SourceSpan) -> Option<SymbolId> {
+        let mut matches = self
+            .resolved
+            .proof_memberships
             .iter()
-            .find_map(|(name, machine_id)| (name == method_name).then_some(*machine_id))
+            .filter_map(|&(position, symbol)| (position == span).then_some(symbol));
+        let selected = matches.next()?;
+        matches.all(|symbol| symbol == selected).then_some(selected)
     }
 
-    pub(crate) fn bind_qualified_method_machine(
-        &mut self,
-        qualifier: String,
-        method_name: String,
-        machine_id: MachineId,
-    ) {
-        self.qualified_method_machines
-            .push((qualifier, method_name, machine_id));
-    }
-
-    pub(crate) fn machine_for_qualified_method(
+    pub(super) fn case_index(
         &self,
-        qualifier: &str,
-        method_name: &str,
-    ) -> Option<MachineId> {
-        self.qualified_method_machines
+        record: StructuralTypeId,
+        symbol: Option<SymbolId>,
+        local_member: &str,
+    ) -> Option<usize> {
+        let metadata = self.record_metadata_for(record)?;
+        if let Some(symbol) = symbol {
+            let (owner, ordinal) = self.resolved.variant_owner(symbol)?;
+            return (metadata.owner == Some(owner)
+                && (ordinal as usize) < metadata.case_names.len())
+            .then_some(ordinal as usize);
+        }
+        // A receiver-relative field has no global symbol. Resolve only its exact
+        // spelling in the already selected record, never a qualified path tail.
+        metadata
+            .case_names
             .iter()
-            .find_map(|(entry_qual, entry_method, machine_id)| {
-                (entry_qual == qualifier && entry_method == method_name).then_some(*machine_id)
-            })
+            .position(|name| name == local_member)
     }
 
     pub(crate) fn bind_callable_signature(
@@ -2838,7 +2703,7 @@ impl<'a> SideTableContext<'a> {
         self.type_to_record[slot_index] = Some(record_id);
     }
 
-    fn record_for_type(&self, type_id: TypeId) -> Option<StructuralTypeId> {
+    pub(super) fn record_for_type(&self, type_id: TypeId) -> Option<StructuralTypeId> {
         self.type_to_record
             .get((type_id.raw() - 1) as usize)
             .copied()
@@ -2913,6 +2778,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -2996,7 +2862,6 @@ impl<'a> SideTableContext<'a> {
         active_spec: Option<SpecId>,
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
-        target_name: &str,
     ) -> Option<MachineId> {
         if let Some(call_slot) = self.dense_index.expression_slot(call_expression) {
             if let Some(spec_id) = active_spec
@@ -3056,83 +2921,9 @@ impl<'a> SideTableContext<'a> {
             {
                 return Some(machine_id);
             }
-            if let Some(machine_id) = self.machine_for_symbol(symbol.raw()) {
-                return Some(machine_id);
-            }
-        }
-        // Check sibling state in the same machine (for state-machine loops), then
-        // conformance methods, then top-level/nested machine names.
-        if !target_name.is_empty() {
-            if let Some(callback_machine) =
-                self.resolve_static_callback_param(current_source, active_spec, target_name)
-            {
-                return Some(callback_machine);
-            }
-            if let Some(nested_machine_id) =
-                self.resolve_nested_machine_in_current(current_source, target_name)
-            {
-                return Some(nested_machine_id);
-            }
-            if let Some(state_machine_id) =
-                self.state_machine_for(current_source, active_spec, target_name)
-            {
-                return Some(state_machine_id);
-            }
-            if let Some((qualifier, member)) = target_name.rsplit_once("::") {
-                if let Some(qualified_id) = self.machine_for_qualified_method(qualifier, member) {
-                    return Some(qualified_id);
-                }
-                if let Some(method_machine_id) = self.machine_for_method_name(member) {
-                    return Some(method_machine_id);
-                }
-                if let Some(named_machine_id) = self.machine_for_name(member) {
-                    return Some(named_machine_id);
-                }
-            }
-            if let Some(method_machine_id) = self.machine_for_method_name(target_name) {
-                return Some(method_machine_id);
-            }
-            if let Some(named_machine_id) = self.machine_for_name(target_name) {
-                return Some(named_machine_id);
-            }
-        }
-        if callee_expression.is_valid()
-            && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                self.syntax.expressions.expression(callee_expression)
-        {
-            let path = self.syntax.expressions.identifier_path_members(*members);
-            if path.len() >= 2 {
-                let qualifier = path[path.len() - 2].as_str(self.syntax);
-                let member = path[path.len() - 1].as_str(self.syntax);
-                if let Some(qualified_id) = self.machine_for_qualified_method(qualifier, member) {
-                    return Some(qualified_id);
-                }
-            }
-            if let Some(last_ident) = path.last() {
-                let name = last_ident.as_str(self.syntax);
-                if let Some(callback_machine) =
-                    self.resolve_static_callback_param(current_source, active_spec, name)
-                {
-                    return Some(callback_machine);
-                }
-                if path.len() == 1
-                    && let Some(nested_machine_id) =
-                        self.resolve_nested_machine_in_current(current_source, name)
-                {
-                    return Some(nested_machine_id);
-                }
-                if let Some(state_machine_id) =
-                    self.state_machine_for(current_source, active_spec, name)
-                {
-                    return Some(state_machine_id);
-                }
-                if let Some(method_machine_id) = self.machine_for_method_name(name) {
-                    return Some(method_machine_id);
-                }
-                if let Some(named_machine_id) = self.machine_for_name(name) {
-                    return Some(named_machine_id);
-                }
-            }
+            return self
+                .selected_machine_id(symbol)
+                .or_else(|| self.state_machine_for(current_source, active_spec, symbol));
         }
         None
     }
@@ -3182,15 +2973,48 @@ impl<'a> SideTableContext<'a> {
             .type_references
             .constraints(*constraints)
             .iter()
-            .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
+            .enumerate()
+            .find_map(|(ordinal, _)| self.policy_for_constraint(type_reference, ordinal))
     }
 
     /// Returns the first non-policy semantic domain leaf name on a `syntax_trees::types::TypeReferenceNode::Constrained`
     /// (unwrapping `Reference`), e.g. `"Marked"` for `f64 in Marked`.
+    pub(super) fn policy_for_symbol(&self, symbol: u32) -> Option<Policy> {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        match self.resolved.intrinsic(symbol)? {
+            Intrinsic::Wrapping => Some(Policy::Wrapping),
+            Intrinsic::Saturating => Some(Policy::Saturating),
+            Intrinsic::Trapping => Some(Policy::Trapping),
+            _ => None,
+        }
+    }
+
+    pub(super) fn policy_for_constraint(
+        &self,
+        reference: TypeReferenceHandle,
+        ordinal: usize,
+    ) -> Option<Policy> {
+        let domain = self.constraint_definition(reference, ordinal)?;
+        self.policy_for_symbol(super::access::domain_symbol(self, domain)?)
+    }
+
+    pub(super) fn semantic_domain_for_expression(
+        &self,
+        handle: ExpressionHandle,
+    ) -> Option<SymbolId> {
+        let symbol = self.resolved.expression_symbol(self.dense_index, handle)?;
+        matches!(
+            self.syntax.items.item(self.item_for_symbol(symbol.raw())?),
+            Item::Domain(_)
+        )
+        .then_some(symbol)
+        .filter(|domain| self.policy_for_symbol(domain.raw()).is_none())
+    }
+
     pub(crate) fn semantic_domain_for_type_reference(
         &self,
         mut type_reference: TypeReferenceHandle,
-    ) -> Option<String> {
+    ) -> Option<SymbolId> {
         while type_reference.is_valid() {
             match self.syntax.type_references.type_reference(type_reference) {
                 syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
@@ -3202,11 +3026,14 @@ impl<'a> SideTableContext<'a> {
                         .type_references
                         .constraints(*constraints)
                         .iter()
-                        .find_map(|constraint| {
-                            let raw = constraint.name.as_str(self.syntax);
-                            policy_for_domain_name(raw)
+                        .enumerate()
+                        .find_map(|(ordinal, _)| {
+                            let domain = self.constraint_definition(type_reference, ordinal)?;
+                            let symbol = super::access::domain_symbol(self, domain)?;
+                            self.policy_for_symbol(symbol)
                                 .is_none()
-                                .then(|| module_path(raw).to_owned())
+                                .then(|| SymbolId::new(symbol))
+                                .flatten()
                         });
                 }
                 _ => return None,
@@ -3215,8 +3042,6 @@ impl<'a> SideTableContext<'a> {
         None
     }
 
-    /// Resolves a user-declared binary operator machine (`machine == f64::Marked::same`)
-    /// matching `(operator, left_ty, right_ty, left_domain, right_domain)`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_operator_machine(
         &self,
@@ -3224,8 +3049,8 @@ impl<'a> SideTableContext<'a> {
         operator: syntax_trees::expression::BinaryOperator,
         left_ty: ValueType,
         right_ty: ValueType,
-        left_domain: Option<&str>,
-        right_domain: Option<&str>,
+        left_domain: Option<SymbolId>,
+        right_domain: Option<SymbolId>,
         signatures: &IdTable<MachineId, Signature>,
     ) -> Option<MachineId> {
         use language_core::OperatorSpelling;
@@ -3286,7 +3111,7 @@ impl<'a> SideTableContext<'a> {
                 self.syntax.items.state_parameter(params[1]).type_reference,
             );
             if param0_dom.is_some() || param1_dom.is_some() {
-                if param0_dom.as_deref() == left_domain && param1_dom.as_deref() == right_domain {
+                if param0_dom == left_domain && param1_dom == right_domain {
                     return Some(plan.machine_id);
                 }
             } else if matches!(left_ty, ValueType::Record(..)) {
@@ -3393,6 +3218,7 @@ impl<'a> SideTableContext<'a> {
                 erased: Vec::new(),
             });
             self.record_metadata.push(LoweredRecordMetadata {
+                owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
                 case_field_names: Vec::new(),
@@ -3444,25 +3270,24 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unresolved atomic resident domain application"),
             )
         };
-        for constraint in self.syntax.type_references.constraints(constraints) {
+        for (ordinal, constraint) in self
+            .syntax
+            .type_references
+            .constraints(constraints)
+            .iter()
+            .enumerate()
+        {
             let name = constraint.name.as_str(self.syntax);
-            if let Some(policy) = policy_for_domain_name(name) {
+            if let Some(policy) = self.policy_for_constraint(resident, ordinal) {
                 if qualification.policy.replace(policy).is_some() {
                     return Err(unsupported());
                 }
                 continue;
             }
-            let mut candidates = self
-                .domain_items
-                .iter()
-                .filter(|(_, declared, _)| domain_spelling(declared, name));
-            let &(symbol, _, handle) = candidates.next().ok_or_else(unsupported)?;
-            if symbol == 0 || candidates.next().is_some() {
-                return Err(unsupported());
-            }
-            let Item::Domain(definition) = self.syntax.items.item(handle) else {
-                return Err(unsupported());
-            };
+            let definition = self
+                .constraint_definition(resident, ordinal)
+                .ok_or_else(unsupported)?;
+            let symbol = super::access::domain_symbol(self, definition).ok_or_else(unsupported)?;
             if definition.access_policy.is_some()
                 || definition.alias.is_some()
                 || definition.cleanup_selection.is_some()
@@ -3886,6 +3711,7 @@ impl<'a> SideTableContext<'a> {
                     erased: Vec::new(),
                 });
                 self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
                     case_field_names: Vec::new(),
@@ -3902,14 +3728,24 @@ impl<'a> SideTableContext<'a> {
             && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
                 self.syntax.type_references.type_reference(type_reference)
         {
-            for constraint in self.syntax.type_references.constraints(*constraints) {
-                if let Some(instance) = self.nominal_instance(
-                    machine_id,
-                    carrier,
-                    constraint.name.as_str(self.syntax),
-                    constraint.arguments,
-                    spec_type_args,
-                )? {
+            for (ordinal, constraint) in self
+                .syntax
+                .type_references
+                .constraints(*constraints)
+                .iter()
+                .enumerate()
+            {
+                if let Some(definition) = self.constraint_definition(type_reference, ordinal)
+                    && let Some(domain) =
+                        super::access::domain_symbol(self, definition).and_then(SymbolId::new)
+                    && let Some(instance) = self.nominal_instance(
+                        machine_id,
+                        carrier,
+                        domain,
+                        constraint.arguments,
+                        spec_type_args,
+                    )?
+                {
                     qualification.domains =
                         qualification.domains.with(instance).ok_or_else(|| {
                             refuse(
@@ -4184,9 +4020,7 @@ impl<'a> SideTableContext<'a> {
                     )
                 })?;
                 let base_value = self.lower_type(machine_id, carrier_type_id, spec_type_args)?;
-                let policy = self
-                    .domain_name_for_symbol(row.data_second)
-                    .and_then(policy_for_domain_name);
+                let policy = self.policy_for_symbol(row.data_second);
                 if let (Some(base), Some(policy)) = (base_value, policy) {
                     Ok(base.qualified(Qualification::of_policy(policy)))
                 } else {
@@ -4535,6 +4369,7 @@ impl<'a> SideTableContext<'a> {
                         erased: Vec::new(),
                     });
                     self.record_metadata.push(LoweredRecordMetadata {
+                        owner: None,
                         field_names: Vec::new(),
                         case_names: Vec::new(),
                         case_field_names: Vec::new(),
@@ -4603,6 +4438,7 @@ impl<'a> SideTableContext<'a> {
                     erased: Vec::new(),
                 });
                 self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
                     field_names,
                     case_names: Vec::new(),
                     case_field_names: Vec::new(),
@@ -4678,6 +4514,7 @@ impl<'a> SideTableContext<'a> {
                         erased: Vec::new(),
                     });
                     self.record_metadata.push(LoweredRecordMetadata {
+                        owner: None,
                         field_names,
                         case_names: Vec::new(),
                         case_field_names: Vec::new(),
@@ -4911,6 +4748,7 @@ impl<'a> SideTableContext<'a> {
                     erased: Vec::new(),
                 });
                 self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
                     case_field_names: Vec::new(),
@@ -4961,6 +4799,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names: Vec::new(),
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -5062,6 +4901,7 @@ impl<'a> SideTableContext<'a> {
                     erased: Vec::new(),
                 });
                 self.record_metadata.push(LoweredRecordMetadata {
+                    owner: None,
                     field_names: Vec::new(),
                     case_names: Vec::new(),
                     case_field_names: Vec::new(),
@@ -5085,7 +4925,7 @@ impl<'a> SideTableContext<'a> {
             .collect();
         let (shape, field_names, case_names, case_field_names) = shape_result?;
         if let StorageShape::Record(fields) = &shape {
-            for parameter in &type_params {
+            for (ordinal, parameter) in type_params.iter().enumerate() {
                 let syntax_trees::item::TypeParameterKind::Value { type_reference } =
                     parameter.kind
                 else {
@@ -5100,7 +4940,7 @@ impl<'a> SideTableContext<'a> {
                     None,
                     fields.len() + erased.len(),
                 )?;
-                field.value_index = true;
+                field.value_parameter = Some(ordinal);
                 erased.push(field);
             }
         }
@@ -5122,15 +4962,38 @@ impl<'a> SideTableContext<'a> {
                 });
         }
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: SymbolId::new(owner_symbol),
             field_names,
             case_names,
             case_field_names,
         });
-        if let Some(ref cleanup_selection) = definition.cleanup_selection {
-            self.pending_cleanups
-                .push((record_id, owner_symbol, (**cleanup_selection).clone()));
+        if let Some(selection) = definition.cleanup_selection.as_deref() {
+            let span = selection
+                .path
+                .last()
+                .map_or(definition.name.source_span(), |member| member.source_span());
+            let symbol = self.resolved.static_machine_argument(span).ok_or_else(|| {
+                crate::reject(
+                    machine_id,
+                    crate::SourceOrigin::of(span),
+                    "cleanup must resolve to a machine declaration",
+                )
+            })?;
+            self.pending_cleanups.push((record_id, symbol, span));
         }
         Ok(record_id)
+    }
+
+    /// A literal inferred at an unapplied declaration can acquire its contextual
+    /// application. Two closed applications never coerce by matching field layout.
+    pub(super) fn specializes_literal(
+        &self,
+        source: StructuralTypeId,
+        destination: StructuralTypeId,
+    ) -> bool {
+        self.data_instances.iter().any(|(owner, _, record)| {
+            *record == destination && self.record_for_symbol(*owner) == Some(source)
+        })
     }
 
     pub(super) fn conflicting_applications(
@@ -5343,6 +5206,7 @@ impl<'a> SideTableContext<'a> {
             erased: Vec::new(),
         });
         self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
             field_names,
             case_names: Vec::new(),
             case_field_names: Vec::new(),
@@ -5501,7 +5365,7 @@ impl<'a> SideTableContext<'a> {
             type_identity: super::scalar_identity(value_type).ok_or_else(unsupported)?,
             value_type,
             evidence: false,
-            value_index: false,
+            value_parameter: None,
             case,
             position,
         })
@@ -5745,34 +5609,66 @@ impl<'a> SideTableContext<'a> {
     }
 }
 
-/// An import marker is one syntactic component. Preserve the entire path
-/// inside the module, including nested data and domain owners.
-pub(super) fn module_path(path: &str) -> &str {
-    if let Some((alias, member)) = path
-        .strip_prefix('|')
-        .and_then(|text| text.split_once("|::"))
-        && !alias.is_empty()
-        && !alias.contains('|')
-    {
-        return member;
-    }
-    path
+pub(super) fn float_constant(
+    literal: &numeric_literals::FloatLiteral,
+    expected: Option<ScalarType>,
+) -> (IeeeFloatFormat, semantic_vocabulary::IeeeFloatValue) {
+    use numeric_literals::FloatFormat;
+    use semantic_vocabulary::IeeeFloatValue;
+    let format = match literal.landing() {
+        Some(FloatFormat::F32) => IeeeFloatFormat::Binary32,
+        Some(FloatFormat::F64) => IeeeFloatFormat::Binary64,
+        None => match expected {
+            Some(ScalarType::IeeeFloat(format)) => format,
+            _ => IeeeFloatFormat::Binary64,
+        },
+    };
+    let value = match format {
+        IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(literal.f32_bits()),
+        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(literal.value_f64().to_bits()),
+    };
+    (format, value)
 }
 
-pub(super) fn domain_spelling(declaration: &str, reference: &str) -> bool {
-    let reference = module_path(reference);
-    declaration == reference
-        || (!reference.contains("::")
-            && declaration
-                .split_once("::")
-                .is_some_and(|(carrier, domain)| !carrier.is_empty() && domain == reference))
+#[test]
+fn materialized_float_keeps_its_declared_width_without_a_text_suffix() {
+    let literal = numeric_literals::FloatLiteral::parse("1.25f32").unwrap();
+    assert_eq!(
+        float_constant(
+            &literal,
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
+        )
+        .0,
+        IeeeFloatFormat::Binary32
+    );
+    let unqualified = numeric_literals::FloatLiteral::parse("1.25").unwrap();
+    assert_eq!(
+        float_constant(
+            &unqualified,
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
+        )
+        .0,
+        IeeeFloatFormat::Binary32
+    );
 }
 
-pub(super) fn policy_for_domain_name(name: &str) -> Option<Policy> {
-    match module_path(name) {
-        "Wrapping" => Some(Policy::Wrapping),
-        "Saturating" => Some(Policy::Saturating),
-        "Trapping" => Some(Policy::Trapping),
-        _ => None,
-    }
+#[test]
+fn literal_specialization_requires_the_declared_owner() {
+    let syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(1));
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let typed = TypedSideTable::default();
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let source = StructuralTypeId::new(1).unwrap();
+    let unrelated = StructuralTypeId::new(2).unwrap();
+    let application = StructuralTypeId::new(3).unwrap();
+    context.bind_symbol_record(1, source);
+    context.bind_symbol_record(2, unrelated);
+    context
+        .data_instances
+        .push((1, vec![CanonicalGenericArg::Raw(42)], application));
+    assert!(context.specializes_literal(source, application));
+    assert!(!context.specializes_literal(unrelated, application));
+    assert!(!context.specializes_literal(application, source));
 }

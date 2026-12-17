@@ -336,17 +336,14 @@ fn encode_reach(
     reach: &semantic_vocabulary::dependency_reach::DependencyReach,
     limits: CanonicalSourceClosureSubjectLimits,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
-    let services = reach.services();
-    let count = match services.size_hint() {
-        (lower, Some(upper)) if lower == upper => lower,
-        _ => reach.services().count(),
-    };
-    encoder.count(count)?;
-    if count == 0 {
-        return Ok(());
-    }
-    for service in services {
+    encoder.count(reach.services().count() + reach.deferred_service_paths().len())?;
+    for service in reach.services() {
         encoder.bytes_bounded(service.as_bytes(), limits.maximum_identity_bytes)?;
+    }
+    for path in reach.deferred_service_paths() {
+        // This framed tag is disjoint from every UTF-8 application identity.
+        encoder.bytes_bounded(&[0xff], limits.maximum_identity_bytes)?;
+        encoder.bytes_bounded(path.as_bytes(), limits.maximum_identity_bytes)?;
     }
     Ok(())
 }

@@ -299,6 +299,135 @@ impl BuildRequestOperation {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalBuildFilesystemOperation {
+    ResolveSource,
+    ResolveOutput,
+    Require,
+    CanComplete,
+    Complete,
+    Fail,
+    RequiredPath,
+    ReadAll,
+    WriteAll,
+    CreateDirectory,
+    MapDirectory,
+    ForwardDirectory,
+    OpenFile,
+    ReadFile,
+    CloseFile,
+    MemoryCreate,
+    MemoryWrite,
+    MemoryRead,
+    MemoryIntoView,
+    MemoryBorrowView,
+    MemoryBorrowMutableView,
+    DirectoryView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalBuildQueryOperation {
+    Entry,
+    Schema,
+    Provider,
+    SchemaPath,
+    ProviderPath,
+    Parameter,
+    Field,
+    Case,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildProtocolOperation {
+    Selection(language_core::build_protocol::SelectionProtocolOperation),
+    Filesystem(TerminalBuildFilesystemOperation),
+    Query(TerminalBuildQueryOperation),
+    Unknown,
+}
+
+impl TerminalBuildQueryOperation {
+    pub const fn requires_named_source(self) -> bool {
+        self.declaration_operation().is_some()
+    }
+
+    pub const fn declaration_operation(
+        self,
+    ) -> Option<language_core::build_operations::BuildOperation> {
+        use language_core::build_operations::BuildOperation;
+        match self {
+            Self::Parameter => Some(BuildOperation::ParameterDescription),
+            Self::Field => Some(BuildOperation::FieldDescription),
+            Self::Case => Some(BuildOperation::CaseDescription),
+            _ => None,
+        }
+    }
+}
+
+impl BuildProtocolOperation {
+    /// Called only for a signature authenticated as a member of the installed prelude.
+    pub fn installed(owner: &str, member: &str) -> Option<Self> {
+        use language_core::build_protocol::SelectionProtocolOperation as Selection;
+        let operation = match owner {
+            language_core::build_protocol::SELECTION_PROTOCOL => [
+                Selection::Prepare,
+                Selection::PrepareTests,
+                Selection::AwaitProvider,
+                Selection::Bind,
+                Selection::BindDescription,
+                Selection::BindNative,
+                Selection::ExportNative,
+                Selection::Select,
+                Selection::SelectProvider,
+                Selection::SelectProviderOption,
+                Selection::RegisterTestGroup,
+                Selection::Exclude,
+                Selection::DescribeParameter,
+                Selection::DescribeField,
+                Selection::DescribeCase,
+                Selection::DescribeService,
+                Selection::EnableUnsafe,
+            ]
+            .into_iter()
+            .find(|operation| operation.requirement_name() == member)
+            .map(Self::Selection),
+            "BuildFilesystemOperations" => {
+                map_build_filesystem_operation(member).map(Self::Filesystem)
+            }
+            "BuildProductOperations" => map_build_query_operation(member).map(Self::Query),
+            _ => return None,
+        };
+        Some(operation.unwrap_or(Self::Unknown))
+    }
+}
+
+fn map_build_filesystem_operation(name: &str) -> Option<TerminalBuildFilesystemOperation> {
+    use self::TerminalBuildFilesystemOperation as Operation;
+    Some(match name {
+        "forward_directory" => Operation::ForwardDirectory,
+        "map_directory" => Operation::MapDirectory,
+        "resolve_source" => Operation::ResolveSource,
+        "resolve_output" => Operation::ResolveOutput,
+        "require" => Operation::Require,
+        "can_complete" => Operation::CanComplete,
+        "complete" => Operation::Complete,
+        "fail" => Operation::Fail,
+        "required_path" => Operation::RequiredPath,
+        _ => return None,
+    })
+}
+
+fn map_build_query_operation(name: &str) -> Option<TerminalBuildQueryOperation> {
+    use self::TerminalBuildQueryOperation as Query;
+    Some(match name {
+        "entry" => Query::Entry,
+        "schema" => Query::Schema,
+        "provider" => Query::Provider,
+        "schema_path" => Query::SchemaPath,
+        "provider_path" => Query::ProviderPath,
+        _ => return None,
+    })
+}
+
 /// Result of elaborating a compilation's entries, Build selections, subject
 /// declarations, and transitive callees.
 #[derive(Debug, Clone)]
@@ -320,8 +449,15 @@ pub struct Elaboration {
     /// Boundary slot trait or top-level requirement owning each
     /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
+    /// Source spellings of closed data declarations for Build result readback.
+    /// Ordered by structural type. Generic applications and generated storage keep their full label.
+    pub build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, String)>,
     /// Sparse, in increasing boundary ID order. An ordinary boundary, including
     /// a user declaration with the same name, contributes no host authority.
+    pub build_protocol_boundaries: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        BuildProtocolOperation,
+    )>,
     pub build_request_boundaries: Vec<(
         semantic_vocabulary::BoundaryMachineId,
         BuildRequestOperation,

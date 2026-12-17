@@ -446,11 +446,21 @@ fn finish_admitted_side_table_build_evaluation(
         ]
         .into());
     }
-    let mut restricted_build_requests = filesystem_scope.restricted_build_requests(
-        evaluation_sponsor.as_ref(),
-        artifact_only,
-        &package_compilation::build_execution::BuildMachineExecutionMode::Pure,
-    );
+    let program = &judgment.invocation.produced;
+    let filesystem_calls = program
+        .build_filesystem()
+        .calls_for(program.view())
+        .ok_or_else(|| {
+            vec![
+                Diagnostic::error("Build filesystem calls lost their artifact custody")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
+        })?;
+    let mut restricted_build_requests = if filesystem_calls.is_empty() {
+        Vec::new()
+    } else {
+        filesystem_scope.admitted_filesystem_requests(evaluation_sponsor.as_ref(), artifact_only)
+    };
     let bounds = package_compilation::build_execution::RestrictedBuildBounds::from_retained(
         None,
         evaluation_sponsor

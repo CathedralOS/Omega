@@ -1180,7 +1180,9 @@ where
             StructuralRecordStorage::TargetLayout(application) => {
                 Some(self.records.realization(root, *application)?)
             }
-            StructuralRecordStorage::Packed | StructuralRecordStorage::Authored(_) => None,
+            StructuralRecordStorage::Packed
+            | StructuralRecordStorage::FiniteFamily
+            | StructuralRecordStorage::Authored(_) => None,
             StructuralRecordStorage::AccessView(_) | StructuralRecordStorage::Accessor(_) => {
                 return Err(StorageGeometryError::UnsupportedType(root));
             }
@@ -1251,7 +1253,7 @@ where
                 _ => None,
             };
             let byte_offset = match storage {
-                StructuralRecordStorage::Packed => {
+                StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily => {
                     packed_offset = align(packed_offset, byte_alignment)
                         .ok_or(StorageGeometryError::Overflow)?;
                     let offset = packed_offset;
@@ -1354,7 +1356,7 @@ fn geometry<'types>(
         } => Ok(Some((storage.byte_size, storage.byte_alignment))),
         StructuralTypeShape::Record {
             fields,
-            storage: StructuralRecordStorage::Packed,
+            storage: StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily,
         } => {
             let mut size = Some(0);
             let mut alignment = 1;
@@ -1879,7 +1881,7 @@ where
                         }
                         storage => storage.byte_offset()?,
                     },
-                    StructuralRecordStorage::Packed => {
+                    StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily => {
                         let mut offset = 0;
                         for candidate in fields.iter().filter(|field| !field.relevance.is_erased())
                         {

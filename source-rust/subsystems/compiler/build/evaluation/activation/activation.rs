@@ -356,6 +356,7 @@ impl HostBuildMachine {
 
     fn extract_settings(
         &self,
+        accepted: &AcceptedBuildOwner,
         instance: &TerminalInstance<'_, '_>,
     ) -> Result<
         (
@@ -368,7 +369,13 @@ impl HostBuildMachine {
         let initial = match self {
             Self::Summary { .. } => None,
         };
-        crate::build_settings::extract(instance, parameter, initial)
+        let AcceptedBuildOwner::Summary(summary) = accepted;
+        crate::build_settings::extract(
+            instance,
+            &summary.closure().elaboration().build_record_names,
+            parameter,
+            initial,
+        )
     }
 }
 
@@ -1080,7 +1087,10 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Returned) {
             return Err("Build completion requires its normal interpreter return".into());
         }
-        let (settings, optimization_report) = self.host.machine.extract_settings(&self.instance)?;
+        let (settings, optimization_report) = self
+            .host
+            .machine
+            .extract_settings(&self.host.accepted, &self.instance)?;
         let destination = project::destination(
             &self.instance,
             &self.host.machine,

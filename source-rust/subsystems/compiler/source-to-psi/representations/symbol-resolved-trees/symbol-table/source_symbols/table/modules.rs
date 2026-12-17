@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use arena::HandleSpan;
+use semantic_vocabulary::{RequirementName, SourceLocator};
 use source_text::{SourceId, SourceSpan};
 
 use super::indices::{BindingSourceIndex, PreparedModuleImport, SourceLookupScope};
@@ -207,7 +208,15 @@ impl SymbolTable {
         let importer = sources.get(reference_source)?;
         let (owner, relative) = match root {
             None => (Owner::Package, path),
-            Some("omega") => (Owner::Core, path.strip_prefix("language/core/")?),
+            Some("omega") => {
+                let mut components = path.splitn(3, '/');
+                match (components.next(), components.next(), components.next()) {
+                    (Some("language"), Some("core"), Some(file)) if !file.is_empty() => {
+                        (Owner::Core, file)
+                    }
+                    _ => return None,
+                }
+            }
             Some(dependency) => {
                 let target = importer.package_identity.and_then(|requester| {
                     sources.product_dependency_target(requester, dependency)
@@ -348,31 +357,28 @@ impl SymbolTable {
         authored: &str,
         reference: SourceSpan,
     ) -> bool {
-        if authored.starts_with('|') {
+        if !domain.is_valid() || domain == self.root || self.get(domain).kind != SymbolKind::Domain
+        {
+            return false;
+        }
+        let Some(reference_name) = SourceLocator::parse(authored) else {
+            return false;
+        };
+        if reference_name.alias.is_some() {
             return self
                 .top_level_candidates_from_source(authored, &[SymbolKind::Domain], reference)
                 .contains(&domain);
         }
-        if !domain.is_valid() || domain == self.root {
-            return false;
-        }
-        // Every non-file-alias branch below matches either the full display
-        // path, a refinement suffix, `same_semantic_name`, or a carrier-qualified
-        // leaf, all of which require equal leaf segments. Rejecting non-matching
-        // leaves here avoids `indexed_display_path` and visibility work on misses.
         let domain_name = self.name(domain);
-        let domain_leaf = domain_name
-            .rsplit_once("::")
-            .map_or(domain_name, |(_, leaf)| leaf);
-        let authored_leaf = authored
-            .rsplit_once("::")
-            .map_or(authored, |(_, leaf)| leaf);
-        if domain_leaf != authored_leaf {
+        let Some(declared) = SourceLocator::parse(domain_name) else {
+            return false;
+        };
+        if declared.terminal() != reference_name.terminal() {
             return false;
         }
         let qualified = self.indexed_display_path(domain);
         if qualified.as_ref() == authored {
-            return if authored.contains("::") {
+            return if reference_name.member().is_some() {
                 self.find_top_level_by_name_and_kinds_from_source(
                     authored,
                     &[SymbolKind::Domain],
@@ -391,12 +397,10 @@ impl SymbolTable {
         let domain_module = domain_source
             .map(|source| self.source_module(source))
             .unwrap_or_else(SymbolHandle::invalid);
-        if !domain_name.contains("::")
-            && let Some((carrier, leaf)) = authored.rsplit_once("::")
+        if declared.member().is_none()
+            && let Some((owner, _)) = reference_name.member()
         {
-            if leaf != domain_name {
-                return false;
-            }
+            let carrier = owner.declaration;
             let carrier_symbol = self.find_top_level_by_name_and_kinds_from_source(
                 carrier,
                 &[
@@ -419,19 +423,14 @@ impl SymbolTable {
                 }
             }
         }
-        if !domain_module.is_valid() {
-            return same_semantic_name(domain_name, authored)
-                && self.source_domain_is_exposed(reference, domain);
-        }
-        if reference.span.start == reference.span.end {
-            return false;
-        }
-        if self.source_module(reference.source_id) == domain_module {
-            return same_semantic_name(domain_name, authored);
-        }
-        if !authored.contains("::") {
-            return same_semantic_name(domain_name, authored)
-                && self.source_domain_is_exposed(reference, domain);
+        let local = domain_module.is_valid()
+            && reference.span.start != reference.span.end
+            && self.source_module(reference.source_id) == domain_module;
+        if declared == reference_name
+            || declared.member().is_none()
+            || reference_name.member().is_none()
+        {
+            return local || self.source_domain_is_exposed(reference, domain);
         }
         self.carrier_qualified_domain_reaches(domain, authored, reference)
     }
@@ -444,11 +443,10 @@ impl SymbolTable {
         authored: &str,
         reference: SourceSpan,
     ) -> bool {
-        authored.contains("::")
-            && self
-                .name(domain)
-                .split_once("::")
-                .is_some_and(|(_, members)| members == authored)
+        RequirementName::parse(authored).is_some()
+            && SourceLocator::parse(self.name(domain))
+                .and_then(|declared| declared.namespace())
+                .is_some_and(|(_, refinement)| refinement == authored)
             && reference.span.start != reference.span.end
             && self.source_domain_is_exposed(reference, domain)
     }
@@ -474,10 +472,18 @@ impl SymbolTable {
         if self.exposed_refinement_path(domain, authored, reference) {
             return true;
         }
-        let Some((declared_carrier, declared_leaf)) = self.name(domain).rsplit_once("::") else {
+        let Some(RequirementName {
+            owner: declared_carrier,
+            method: declared_leaf,
+        }) = RequirementName::parse(self.name(domain))
+        else {
             return false;
         };
-        let Some((authored_carrier, authored_leaf)) = authored.rsplit_once("::") else {
+        let Some(RequirementName {
+            owner: authored_carrier,
+            method: authored_leaf,
+        }) = RequirementName::parse(authored)
+        else {
             return false;
         };
         if authored_leaf != declared_leaf {
@@ -657,15 +663,16 @@ impl SymbolTable {
             let scope = index.by_source.entry(binding.reference_source).or_default();
             if let Some(import) = binding.prelude_namespace() {
                 let logical = import.to_owned();
-                let module = self.source_module(binding.declaration_source);
-                let module_leaf = (module.is_valid()
-                    && self.indexed_display_path(module) == logical.as_str())
-                .then(|| self.name(module).to_string());
+                let Some(namespace) = SourceLocator::parse(import) else {
+                    scope.bindings.push(binding.clone());
+                    continue;
+                };
+                let short_name = namespace.terminal().to_owned();
                 scope.has_exact_import = true;
                 scope.imports.push(PreparedModuleImport {
                     binding_position: scope.bindings.len(),
                     logical,
-                    module_leaf,
+                    short_name,
                 });
             }
             scope.bindings.push(binding.clone());
@@ -805,7 +812,8 @@ impl SymbolTable {
         if self.module_symbols.is_empty() && !self.has_namespace_context(reference) {
             return None;
         }
-        let qualified = name.contains("::");
+        let reference_name = SourceLocator::parse(name)?;
+        let qualified = reference_name.member().is_some();
         if !qualified && !kinds.contains(&SymbolKind::Module) {
             return None;
         }
@@ -816,44 +824,24 @@ impl SymbolTable {
         let index = self.module_scope_index();
         let mut candidate_pool: Vec<(u32, SymbolHandle)> = Vec::new();
         index.extend_by_name(name, &mut candidate_pool);
-        if qualified {
+        // Resolve each imported qualifier to concrete handles once. Retain the
+        // binding position so a different source cannot admit that handle.
+        let mut imported_members = Vec::new();
+        if let Some((namespace, member)) = reference_name.namespace() {
             index.extend_by_path(name, &mut candidate_pool);
-            if let Some((_, authored_leaf)) = name.rsplit_once("::") {
-                index.extend_domain_leaves(authored_leaf, &mut candidate_pool);
-            }
-            if !import_bindings.is_empty() {
-                let mut key = String::new();
-                for scope in import_bindings {
-                    let logical = scope.logical.as_str();
-                    let short = logical.rsplit("::").next();
-                    if let Some(short) = short
-                        && let Some(suffix) = name
-                            .strip_prefix(short)
-                            .and_then(|rest| rest.strip_prefix("::"))
-                    {
-                        key.clear();
-                        key.reserve(logical.len() + 2 + suffix.len());
-                        key.push_str(logical);
-                        key.push_str("::");
-                        key.push_str(suffix);
-                        index.extend_by_path(key.as_str(), &mut candidate_pool);
-                    }
-                    if let Some(module_leaf) = scope
-                        .module_leaf
-                        .as_deref()
-                        .filter(|&leaf| Some(leaf) != short)
-                        && let Some(suffix) = name
-                            .strip_prefix(module_leaf)
-                            .and_then(|rest| rest.strip_prefix("::"))
-                    {
-                        key.clear();
-                        key.reserve(logical.len() + 2 + suffix.len());
-                        key.push_str(logical);
-                        key.push_str("::");
-                        key.push_str(suffix);
-                        index.extend_by_path(key.as_str(), &mut candidate_pool);
-                    }
+            index.extend_domain_leaves(reference_name.terminal(), &mut candidate_pool);
+            for scope in import_bindings {
+                if scope.short_name != namespace {
+                    continue;
                 }
+                let start = candidate_pool.len();
+                let key = format!("{}::{member}", scope.logical);
+                index.extend_by_path(&key, &mut candidate_pool);
+                imported_members.extend(
+                    candidate_pool[start..]
+                        .iter()
+                        .map(|&(_, handle)| (scope.binding_position, handle)),
+                );
             }
         }
         if candidate_pool.is_empty() {
@@ -918,36 +906,7 @@ impl SymbolTable {
                 if candidate_path.as_deref() == Some(name) {
                     return true;
                 }
-                if let Some(short) = logical.rsplit("::").next()
-                    && name
-                        .strip_prefix(short)
-                        .and_then(|suffix| suffix.strip_prefix("::"))
-                        .is_some_and(|suffix| {
-                            candidate_path
-                                .as_deref()
-                                .and_then(|path| path.strip_prefix(logical))
-                                .and_then(|rest| rest.strip_prefix("::"))
-                                == Some(suffix)
-                        })
-                {
-                    return true;
-                }
-                if is_module {
-                    return false;
-                }
-                if let Some(module_leaf) = scope.module_leaf.as_deref() {
-                    return name
-                        .strip_prefix(module_leaf)
-                        .and_then(|suffix| suffix.strip_prefix("::"))
-                        .is_some_and(|suffix| {
-                            candidate_path
-                                .as_deref()
-                                .and_then(|path| path.strip_prefix(logical))
-                                .and_then(|rest| rest.strip_prefix("::"))
-                                == Some(suffix)
-                        });
-                }
-                false
+                imported_members.contains(&(scope.binding_position, candidate))
             });
             if qualified
                 && candidate_kind == SymbolKind::Domain
@@ -1048,23 +1007,6 @@ fn joined_members<T: std::fmt::Display>(
         let _ = write!(&mut joined, "{member}");
     }
     joined
-}
-
-/*
-    A relative domain spelling matches its declared name either exactly or by
-    leaf, mirroring the semantic-name rule the resolved-lookup exposure pool
-    shares with this table law.
-*/
-pub fn same_semantic_name(left: &str, right: &str) -> bool {
-    left == right
-        || (!left.contains("::")
-            && right
-                .strip_suffix(left)
-                .is_some_and(|prefix| prefix.ends_with("::")))
-        || (!right.contains("::")
-            && left
-                .strip_suffix(right)
-                .is_some_and(|prefix| prefix.ends_with("::")))
 }
 
 fn unique(candidates: impl Iterator<Item = SymbolHandle>) -> Option<SymbolHandle> {

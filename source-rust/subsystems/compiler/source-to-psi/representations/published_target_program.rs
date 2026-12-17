@@ -139,13 +139,6 @@ impl RuntimePermissionDeclarations {
             }
             let trait_name = trait_def.name.as_str(syntax);
             let package = file.package_identity;
-            let is_process_exit_service = file.origin.is_toolchain()
-                && trait_name == "ProcessExit"
-                && file
-                    .path
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .ends_with("process/process_exit.omg");
 
             let owner = if let Some(pkg) = package {
                 Ok(RuntimeNominalOwner::Package(pkg))
@@ -168,6 +161,9 @@ impl RuntimePermissionDeclarations {
                 ))
             };
 
+            let is_process_exit_service = trait_name == "ProcessExit"
+                && matches!(&owner, Ok(RuntimeNominalOwner::ToolchainSource(digest))
+                    if *digest == language_core::bundled_files::core_revision::PROCESS_EXIT);
             let display_path = trait_name.to_owned();
             let identity = if display_path.is_empty() {
                 Err(unavailable("declaration without a stable path"))

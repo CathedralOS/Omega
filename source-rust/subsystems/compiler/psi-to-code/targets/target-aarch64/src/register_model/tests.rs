@@ -483,8 +483,26 @@ fn aarch64_catalog_validation_rejects_same_architecture_forged_physical_model() 
     let canonical = crate::validated_aarch64_physical_register_model();
     let catalog = aarch64_register_constraint_catalog(canonical);
     let mut forged = aarch64_physical_register_model();
-    forged.views[0].name = "forged.x0".into();
+    forged.views[0].name = "d00".into();
     let forged = validate_physical_register_model(forged).unwrap();
+    use crate::Aarch64RegisterBank;
+    for index in 0..32 {
+        let register = MachineRegister::Aarch64V(index);
+        let double = aarch64_fixed_register_view(canonical, register).unwrap();
+        let vector = crate::aarch64_fixed_vector128_register_view(canonical, register).unwrap();
+        assert_eq!(
+            crate::aarch64_machine_register(canonical, double),
+            Some(register)
+        );
+        assert_eq!(
+            Aarch64RegisterBank::Q.encoding(canonical, vector),
+            Some(index)
+        );
+        assert_eq!(Aarch64RegisterBank::Q.encoding(canonical, double), None);
+        assert_eq!(Aarch64RegisterBank::D.encoding(canonical, vector), None);
+        assert_eq!(Aarch64RegisterBank::X.encoding(canonical, double), None);
+        assert_eq!(crate::aarch64_machine_register(&forged, double), None);
+    }
     assert_eq!(
         aarch64_fixed_register_view(&forged, MachineRegister::Aarch64X(0)),
         None

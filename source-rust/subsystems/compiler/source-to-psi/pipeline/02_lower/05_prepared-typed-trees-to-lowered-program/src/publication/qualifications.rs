@@ -795,6 +795,7 @@ impl Qualifications {
         &mut self,
         diagnostic: MachineId,
         domains: &[crate::side_table_lowering::access::IssuedDomain],
+        declarations: &[crate::side_table_lowering::PlannedDeclaration],
         records: &arena::IdTable<StructuralTypeId, crate::body::RecordType>,
     ) -> Checked<()> {
         use crate::side_table_lowering::access::RouteKind;
@@ -809,16 +810,24 @@ impl Qualifications {
                 let declaration = NominalDeclarationIdentity::new(name);
                 let route = match issuer.kind {
                     RouteKind::Exact => {
-                        let path = match issuer.bodies.as_slice() {
-                            [body] => format!("side_table::{}#{}", issuer.name, body.get()),
-                            [] => format!("side_table::unselected::{}", issuer.name),
+                        let (semantic, machine_identity) = match issuer.bodies.as_slice() {
+                            [body] => declarations
+                                .get(body.get() as usize - 1)
+                                .filter(|declaration| declaration.machine_id() == *body)
+                                .ok_or_else(|| foreign("missing issuer declaration"))?
+                                .identities(&mut self.identities),
+                            [] => {
+                                let path = format!("side_table::unselected::{}", issuer.name);
+                                (
+                                    self.identities.intern(&path),
+                                    self.identities.intern(&format!("machine {path}")),
+                                )
+                            }
                             _ => return Err(foreign("ambiguous exact issuer")),
                         };
                         StructuralEstablishmentRoute::ExactMachine {
-                            declaration: NominalDeclarationIdentity::new(
-                                self.identities.intern(&path),
-                            ),
-                            machine_identity: self.identities.intern(&format!("machine {path}")),
+                            declaration: NominalDeclarationIdentity::new(semantic),
+                            machine_identity,
                         }
                     }
                     RouteKind::Requirement { boundary: true } => {

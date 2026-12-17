@@ -6,7 +6,9 @@ use prepared_source::side_table::{
     ConstEvalState, PrepareRefusalKind, PreparedCallTarget, PreparedConstValue, ProviderBindingKind,
 };
 use source_text::SourceId;
-use symbol_resolved_trees::side_table::{CallRoute, CallRouteKind, ResolvedSideTable, SymbolId};
+use symbol_resolved_trees::side_table::{
+    CallRoute, CallRouteKind, ResolvedSideTable, StaticDescriptor, SymbolId,
+};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, StaticMachineArgument, TableBinaryExpression,
@@ -14,6 +16,19 @@ use syntax_trees::expression::{
     TableMemberExpression, TableStructLiteral, TableStructLiteralField,
 };
 use syntax_trees::identifier::Identifier;
+
+fn argument_identifier(name: &str) -> Identifier {
+    Identifier::new(
+        name,
+        source_text::SourceSpan::new(
+            SourceId(0),
+            source_text::Span {
+                start: 1,
+                end: 1 + name.len(),
+            },
+        ),
+    )
+}
 use syntax_trees::item::{
     CapabilityDefinition, ConformanceItem, ConformanceMember, ConstDefinition, ConstSyntax,
     DomainDefinition, Item, Machine, ProofFact, State, TypeParameter,
@@ -1038,7 +1053,7 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
 
     // machine compare<T>() -> bool { same::<T>() }
     let compare_type_param = syntax.items.append_type_parameter(TypeParameter {
-        name: Identifier::generated("T"),
+        name: argument_identifier("T"),
         ..Default::default()
     });
     let call_same =
@@ -1051,7 +1066,7 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
                 target_is_static: false,
                 lifetime_arguments: Box::new([]),
                 machine_arguments: Box::new([StaticMachineArgument {
-                    path: Box::new([Identifier::generated("T")]),
+                    path: Box::new([argument_identifier("T")]),
                     ..Default::default()
                 }]),
                 arguments: Default::default(),
@@ -1119,6 +1134,10 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
     resolved.bind_item_symbol(&dense_index, main_item, sym_main);
     resolved.bind_expression_symbol(&dense_index, call_same, sym_same);
     resolved.bind_expression_symbol(&dense_index, call_compare, sym_compare);
+    let parameter = SymbolId::from_zero_based(4);
+    let occurrence = argument_identifier("T").source_span();
+    resolved.parameter_symbols.push((occurrence, parameter));
+    assert!(resolved.bind_static_descriptor(occurrence, StaticDescriptor::Declaration(parameter)));
 
     let typed = build_typed_side_table(&syntax, 10);
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
@@ -1710,7 +1729,7 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
 
 #[test]
 fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
-    let run_facet_call = |facet_name: &str, method_name: &str| {
+    let run_facet_call = |facet_name: &str, method_name: &str, installed: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let facet_data_item =
             syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
@@ -1777,31 +1796,44 @@ fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
         );
         let receiver_slot = dense.expression_slot(receiver_expr).unwrap();
         typed.bind_expression_type(receiver_slot, facet_type);
+        if installed
+            && let Some(method) = language_core::build_operations::BuildFacet::installed(facet_name)
+                .and_then(|facet| facet.method(method_name))
+        {
+            typed.record_build_method(dense.expression_slot(call_expr).unwrap(), method);
+        }
 
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
 
     assert!(
-        run_facet_call("BuildLog", "write_line").is_ok(),
+        run_facet_call("BuildLog", "write_line", true).is_ok(),
         "BuildLog::write_line facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildTests", "group").is_ok(),
+        run_facet_call("BuildTests", "group", false)
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "a same-named user record cannot register tests"
+    );
+    assert!(
+        run_facet_call("BuildTests", "group", true).is_ok(),
         "BuildTests::group facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildDeclarations", "entry").is_ok(),
+        run_facet_call("BuildDeclarations", "entry", true).is_ok(),
         "BuildDeclarations::entry facet method must prepare cleanly"
     );
     assert!(
-        run_facet_call("BuildLog", "nonexistent")
+        run_facet_call("BuildLog", "nonexistent", true)
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
         "unknown BuildLog method must fail closed with UnresolvedCallTarget"
     );
     assert!(
-        run_facet_call("OrdinaryData", "write_line")
+        run_facet_call("OrdinaryData", "write_line", true)
             .refusals()
             .iter()
             .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
@@ -2130,7 +2162,7 @@ fn validates_conformance_implementation_binder_bounds() {
             bounds: Default::default(),
         });
         let _reader_param = syntax.items.append_type_parameter(TypeParameter {
-            name: Identifier::generated("Reader"),
+            name: argument_identifier("Reader"),
             kind: syntax_trees::item::TypeParameterKind::Implementation,
             bounds: Default::default(),
         });
@@ -2205,6 +2237,29 @@ fn validates_conformance_implementation_binder_bounds() {
         {
             resolved.bind_item_symbol(&dense, item, SymbolId::from_zero_based(ordinal + 1));
         }
+        let reading = resolved.item_symbol(&dense, reading_trait).unwrap();
+        let loose = resolved.item_symbol(&dense, loose_trait).unwrap();
+        let carrier = resolved.item_symbol(&dense, carrier_trait).unwrap();
+        let seven = resolved.item_symbol(&dense, seven_conf).unwrap();
+        let other = resolved.item_symbol(&dense, other_conf).unwrap();
+        let chosen = resolved.item_symbol(&dense, chosen_conf).unwrap();
+        let reader = SymbolId::from_zero_based(7);
+        resolved
+            .conformance_traits
+            .extend([(seven, reading), (other, loose), (chosen, carrier)]);
+        resolved
+            .parameter_symbols
+            .push((argument_identifier("Reader").source_span(), reader));
+        resolved.parameter_bounds.push((reader, reading));
+        resolved.bind_type_symbol(
+            &dense,
+            reader_arg,
+            match supplied_reader_alias {
+                "Seven" => seven,
+                "Other" => other,
+                _ => unreachable!(),
+            },
+        );
         let typed = build_typed_side_table(&syntax, 8);
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
     };
@@ -2232,6 +2287,29 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
         let mut syntax = SyntaxTrees::new(SourceId(1));
 
         // machine bump() satisfies StepContract::step {}
+        let signature = syntax
+            .items
+            .insert_state_signature(&syntax_trees::item::StateSignature {
+                name: Identifier::generated("step"),
+                ..Default::default()
+            });
+        let signature_slot = syntax.items.append_state_signature_handle(signature);
+        let contract_item =
+            syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                is_boundary: false,
+                is_public: false,
+                name: Identifier::generated("StepContract"),
+                lifetime_parameters: Vec::new(),
+                type_parameters: Default::default(),
+                conformance_bounds: Vec::new(),
+                parents: Default::default(),
+                requires: Default::default(),
+                machines: HandleSpan::from_parts(signature_slot, 1),
+                fields: Default::default(),
+                requires_facts: Default::default(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
         let bump_satisfies_handle =
             syntax
                 .items
@@ -2259,7 +2337,7 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
             Identifier::generated("step"),
         ]);
         let walk_param_handle = syntax.items.append_type_parameter(TypeParameter {
-            name: Identifier::generated("Step"),
+            name: argument_identifier("Step"),
             kind: syntax_trees::item::TypeParameterKind::Machine {
                 contract: Some(syntax_trees::item::MachineParameterContract::Nominal {
                     requirement: req_path,
@@ -2287,7 +2365,7 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
                     lifetime_arguments: Box::new([]),
                     machine_arguments: Box::new([StaticMachineArgument {
                         type_reference: Default::default(),
-                        path: Box::new([Identifier::generated(supplied_callback)]),
+                        path: Box::new([argument_identifier(supplied_callback)]),
                         application: None,
                         const_literal: None,
                         evidence_projection: None,
@@ -2320,11 +2398,35 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
         let sym_noise = SymbolId::from_zero_based(2);
         let sym_walk = SymbolId::from_zero_based(3);
         let sym_main = SymbolId::from_zero_based(4);
+        let contract = SymbolId::from_zero_based(5);
+        let member = SymbolId::from_zero_based(6);
+        let parameter = SymbolId::from_zero_based(7);
+        resolved.bind_item_symbol(&dense, contract_item, contract);
+        resolved.trait_members.push((member, contract, 0));
+        resolved
+            .parameter_symbols
+            .push((argument_identifier("Step").source_span(), parameter));
+        resolved.nominal_contracts.push((parameter, member));
+        resolved.satisfied_traits.push((
+            syntax.items.satisfies_clauses(bump_satisfies)[0]
+                .trait_name
+                .source_span(),
+            contract,
+        ));
         resolved.bind_item_symbol(&dense, bump_item, sym_bump);
         resolved.bind_item_symbol(&dense, noise_item, sym_noise);
         resolved.bind_item_symbol(&dense, walk_item, sym_walk);
         resolved.bind_item_symbol(&dense, main_item, sym_main);
         resolved.bind_expression_symbol(&dense, call_expr, sym_walk);
+        let callback = match supplied_callback {
+            "bump" => sym_bump,
+            "noise" => sym_noise,
+            _ => unreachable!(),
+        };
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier(supplied_callback).source_span(),
+            StaticDescriptor::Machine(callback)
+        ));
 
         let typed = build_typed_side_table(&syntax, 8);
         prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
@@ -2438,14 +2540,14 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         let mut static_args = vec![
             StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([Identifier::generated("Subject")]),
+                path: Box::new([argument_identifier("Subject")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
             },
             StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([Identifier::generated("describe")]),
+                path: Box::new([argument_identifier("describe")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
@@ -2454,14 +2556,14 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         if extra_static_arg {
             static_args.push(StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([Identifier::generated("Counts")]),
+                path: Box::new([argument_identifier("Counts")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
             });
             static_args.push(StaticMachineArgument {
                 type_reference: Default::default(),
-                path: Box::new([Identifier::generated("Counts")]),
+                path: Box::new([argument_identifier("Counts")]),
                 application: None,
                 const_literal: None,
                 evidence_projection: None,
@@ -2497,6 +2599,10 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
             ..Default::default()
         }));
 
+        let describe_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("describe"),
+            ..Default::default()
+        }));
         let dense = syntax.dense_index();
         let mut resolved = ResolvedSideTable::from_dense_index(&dense);
         let sym_subject = SymbolId::from_zero_based(1);
@@ -2504,10 +2610,28 @@ fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
         let sym_inspect = SymbolId::from_zero_based(3);
         let sym_main = SymbolId::from_zero_based(4);
         resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier("Subject").source_span(),
+            StaticDescriptor::Data(sym_subject)
+        ));
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier("Counts").source_span(),
+            StaticDescriptor::Data(sym_counts)
+        ));
         resolved.bind_item_symbol(&dense, counts_item, sym_counts);
         resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.intrinsics.push((
+            sym_inspect,
+            symbol_resolved_trees::side_table::IntrinsicDeclaration::InspectRecordFields,
+        ));
         resolved.bind_item_symbol(&dense, main_item, sym_main);
         resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
+        let sym_describe = SymbolId::from_zero_based(5);
+        resolved.bind_item_symbol(&dense, describe_item, sym_describe);
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier("describe").source_span(),
+            StaticDescriptor::Machine(sym_describe)
+        ));
 
         let mut typed = build_typed_side_table(&syntax, 8);
         let subject_ty = typed
@@ -2751,14 +2875,14 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
                     machine_arguments: Box::new([
                         StaticMachineArgument {
                             type_reference: Default::default(),
-                            path: Box::new([Identifier::generated("Subject")]),
+                            path: Box::new([argument_identifier("Subject")]),
                             application: None,
                             const_literal: None,
                             evidence_projection: None,
                         },
                         StaticMachineArgument {
                             type_reference: Default::default(),
-                            path: Box::new([Identifier::generated("describe")]),
+                            path: Box::new([argument_identifier("describe")]),
                             application: None,
                             const_literal: None,
                             evidence_projection: None,
@@ -2791,10 +2915,22 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
         let sym_inspect = SymbolId::from_zero_based(3);
         let sym_main = SymbolId::from_zero_based(4);
         resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier("Subject").source_span(),
+            StaticDescriptor::Data(sym_subject)
+        ));
         resolved.bind_item_symbol(&dense, describe_item, sym_describe);
         resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.intrinsics.push((
+            sym_inspect,
+            symbol_resolved_trees::side_table::IntrinsicDeclaration::InspectRecordFields,
+        ));
         resolved.bind_item_symbol(&dense, main_item, sym_main);
         resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier("describe").source_span(),
+            StaticDescriptor::Machine(sym_describe)
+        ));
 
         let mut typed = build_typed_side_table(&syntax, 8);
         let subject_ty = typed
@@ -2908,7 +3044,7 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                         arguments: HandleSpan::from_parts(req_arg_h, 1),
                     });
             let _sel_tp1 = syntax.items.append_type_parameter(TypeParameter {
-                name: Identifier::generated("Implementation"),
+                name: argument_identifier("Implementation"),
                 kind: syntax_trees::item::TypeParameterKind::Const {
                     type_reference: reading_req,
                 },
@@ -2997,7 +3133,7 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
                             },
                             StaticMachineArgument {
                                 type_reference: Default::default(),
-                                path: Box::new([Identifier::generated("Selected")]),
+                                path: Box::new([argument_identifier("Selected")]),
                                 application: Some(Box::new(
                                     syntax_trees::expression::StaticSymbolApplication {
                                         member: Default::default(),
@@ -3046,8 +3182,23 @@ fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mi
             resolved.bind_item_symbol(&dense, selected_item, sym_selected);
             resolved.bind_item_symbol(&dense, main_item, sym_main);
             resolved.bind_expression_symbol(&dense, call_expr, sym_selected);
+            assert!(resolved.bind_static_descriptor(
+                argument_identifier("Selected").source_span(),
+                StaticDescriptor::Conformance {
+                    symbol: sym_conf,
+                    implemented_trait: Some(sym_trait)
+                }
+            ));
+            resolved.conformance_traits.push((sym_conf, sym_trait));
+            resolved.bind_type_symbol(&dense, reading_req, sym_trait);
+            resolved.parameter_symbols.push((
+                argument_identifier("Implementation").source_span(),
+                SymbolId::from_zero_based(5),
+            ));
 
-            let typed = build_typed_side_table(&syntax, 8);
+            let mut typed = build_typed_side_table(&syntax, 8);
+            let descriptor = typed.type_pool.intern_data(sym_conf.raw());
+            assert!(typed.bind_symbol_type(sym_conf.zero_based_index() as u32, descriptor));
             let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
             (prepared, sym_selected)
         };

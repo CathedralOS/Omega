@@ -101,7 +101,36 @@ impl StructuralDomainDeclaration {
     }
 
     pub fn carrier_qualified_identity(family: &str, carrier_identity: &str) -> String {
-        format!("{family}@{carrier_identity}")
+        format!(
+            "{}:{family}@{}:{carrier_identity}",
+            family.len(),
+            carrier_identity.len()
+        )
+    }
+
+    /// Read length-framed components in emission order. Delimiters inside a
+    /// family or a carrier are data, including a carrier-shaped family suffix.
+    pub fn carrier_qualified_family<'text>(
+        identity: &'text str,
+        expected_carrier: &str,
+    ) -> Option<&'text str> {
+        fn component(text: &str) -> Option<(&str, &str)> {
+            let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+            let (length, framed) = text.split_at_checked(digits)?;
+            if length.as_bytes().first() == Some(&b'0') || framed.as_bytes().first() != Some(&b':')
+            {
+                return None;
+            }
+            framed
+                .get(1..)?
+                .split_at_checked(length.parse::<usize>().ok()?)
+        }
+        let (family, rest) = component(identity)?;
+        if rest.as_bytes().first() != Some(&b'@') {
+            return None;
+        }
+        let (carrier, trailing) = component(rest.get(1..)?)?;
+        (trailing.is_empty() && carrier == expected_carrier).then_some(family)
     }
 }
 

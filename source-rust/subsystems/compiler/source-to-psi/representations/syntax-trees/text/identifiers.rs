@@ -30,6 +30,14 @@ impl crate::SyntaxRelocate for Identifier {
 }
 
 impl Identifier {
+    /// Validate the complete authored locator before interpreting its components.
+    pub fn locator<'text>(
+        &'text self,
+        context: &'text impl SyntaxTextContext,
+    ) -> Option<semantic_vocabulary::SourceLocator<'text>> {
+        semantic_vocabulary::SourceLocator::parse(self.as_str(context))
+    }
+
     /// Joins a nonempty path from one source, retaining its full authored span.
     pub fn from_path(context: &impl SyntaxTextContext, members: &[Self]) -> Self {
         let (first, last) = match members {

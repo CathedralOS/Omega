@@ -26,7 +26,7 @@ pub use boundary::foreign_locator::{
     ForeignExportCandidate, ForeignLocatorCandidate, NativeBindingLocator,
 };
 pub use boundary::program_entry::{
-    ProgramEntryArgument, ProgramEntrySchema, ProgramEntrySourceCatalog,
+    ProgramEntryArgument, ProgramEntrySchema, ProgramEntrySlotName, ProgramEntrySourceCatalog,
     ProgramEntrySourceContract, ProgramStorageEntryRootRole,
 };
 
@@ -42,6 +42,7 @@ mod declaration_contracts;
 mod declaration_descriptions;
 #[path = "declaration_contracts/dependency_reach.rs"]
 pub mod dependency_reach;
+pub use language_core::{RequirementName, SourceLocator};
 #[path = "declaration_contracts/synchronous_invocation.rs"]
 mod synchronous_invocation;
 pub use clause_identity::{

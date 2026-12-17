@@ -190,12 +190,11 @@ impl Scope<'_> {
         else {
             return Err(incomplete());
         };
-        let TypeReferenceNode::Generic { base_name, .. } =
-            ast.type_references.type_reference(*result)
-        else {
-            return Err(incomplete());
-        };
-        if base_name.as_str(ast).rsplit("::").next() != Some("Strict") {
+        if !matches!(
+            ast.type_references.type_reference(*result),
+            TypeReferenceNode::Generic { .. }
+        ) || !syntax.resolved.is_strict_type(&syntax.dense_index, *result)
+        {
             return Err(incomplete());
         }
         let parameters = ast.items.mathematical_parameters(definition.parameters);

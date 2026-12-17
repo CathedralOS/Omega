@@ -3,7 +3,6 @@ use super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
 };
-use crate::aarch64_physical_register_model_ref;
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineAlternativeFamily as Fam, MachineAlternativeKey, MachineEncodedControlEffect,
@@ -371,14 +370,14 @@ fn resolve_exact_gprs<const N: usize>(
 }
 
 fn resolve_vec(physical: &ValidatedPhysicalRegisterModel, id: RegisterViewId) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    view.name
-        .strip_prefix('q')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 128 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::Q
+        .encoding(physical, id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -386,70 +385,72 @@ fn resolve_float64(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    view.name
-        .strip_prefix('d')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 64 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::D
+        .encoding(physical, id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::EncodedFormMismatch)
 }
 
-fn q_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 32] {
-    static UNITS: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 32]> =
-        std::sync::OnceLock::new();
-    UNITS.get_or_init(|| {
-        let physical = aarch64_physical_register_model_ref();
-        std::array::from_fn(|index| {
-            let name = format!("q{index}");
-            physical.view_named(&name).unwrap().units.clone()
-        })
-    })
+/// Scratch storage chosen by the encoding, including the scalar temporary.
+#[derive(Clone, Copy)]
+enum ScratchRegisters {
+    Vectors { first: u8, count: u8 },
+    X9,
 }
 
-const Q_PREFIX_NAMES: [&str; 6] = ["q0", "q1", "q2", "q3", "q4", "q5"];
-
-fn q_prefix_register_units() -> &'static [Vec<register_model::RegisterUnitId>; 7] {
-    static PREFIX_UNITS: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 7]> =
-        std::sync::OnceLock::new();
-    PREFIX_UNITS.get_or_init(|| {
-        let table = q_register_units();
-        std::array::from_fn(|prefix_count| {
-            let mut units = Vec::with_capacity(prefix_count * 2);
-            for slot in table.iter().take(prefix_count) {
-                units.extend_from_slice(slot);
-            }
-            register_model::sorted_units(units)
-        })
-    })
-}
-
-fn clobber_units(names: &[&str]) -> Vec<register_model::RegisterUnitId> {
-    if names.len() <= Q_PREFIX_NAMES.len()
-        && names
-            .iter()
-            .enumerate()
-            .all(|(slot_index, &name)| name == Q_PREFIX_NAMES[slot_index])
-    {
-        return q_prefix_register_units()[names.len()].clone();
+impl ScratchRegisters {
+    const fn vectors(first: u8, count: u8) -> Self {
+        assert!(first <= 32 && count <= 32 - first);
+        Self::Vectors { first, count }
     }
-    let table = q_register_units();
-    let mut out = Vec::with_capacity(names.len() * 2);
-    for name in names {
-        if let Some(idx) = name
-            .strip_prefix('q')
-            .and_then(|rest| rest.parse::<usize>().ok())
-            .filter(|&i| i < 32)
-        {
-            out.extend_from_slice(&table[idx]);
-        } else {
-            let physical = aarch64_physical_register_model_ref();
-            out.extend(physical.view_named(name).unwrap().units.iter().copied());
+}
+
+fn clobber_units(clobbers: ScratchRegisters) -> Vec<register_model::RegisterUnitId> {
+    let ScratchRegisters::Vectors { first, count } = clobbers else {
+        let physical = target_aarch64::validated_aarch64_physical_register_model();
+        let register = calling_conventions::MachineRegister::Aarch64X(9);
+        let id = target_aarch64::aarch64_fixed_register_view(physical, register)
+            .expect("canonical X9 view");
+        return physical
+            .model()
+            .view(id)
+            .expect("canonical X9 storage")
+            .units
+            .clone();
+    };
+    if count == 0 {
+        return Vec::new();
+    }
+    let collect = |first: u8, count: u8| {
+        let physical = target_aarch64::validated_aarch64_physical_register_model();
+        let mut units = Vec::with_capacity(usize::from(count) * 2);
+        for index in first..first + count {
+            let register = calling_conventions::MachineRegister::Aarch64V(index);
+            let id = target_aarch64::aarch64_fixed_vector128_register_view(physical, register)
+                .expect("canonical Q view");
+            units.extend_from_slice(
+                &physical
+                    .model()
+                    .view(id)
+                    .expect("canonical Q storage")
+                    .units,
+            );
         }
+        register_model::sorted_units(units)
+    };
+    if first == 0 && count <= 6 {
+        static PREFIXES: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 7]> =
+            std::sync::OnceLock::new();
+        let prefixes =
+            PREFIXES.get_or_init(|| std::array::from_fn(|count| collect(0, count as u8)));
+        return prefixes[usize::from(count)].clone();
     }
-    register_model::sorted_units(out)
+    collect(first, count)
 }
 
 fn make_encoded_bytes(
@@ -457,7 +458,7 @@ fn make_encoded_bytes(
     operands: &[RegisterViewId],
     read_idx: Vec<u16>,
     write_idx: Vec<u16>,
-    clobbers: &[&str],
+    clobbers: ScratchRegisters,
     memory: MemEff,
     trap: Trap,
 ) -> Encoded {
@@ -492,7 +493,7 @@ fn make_encoded(
     operands: &[RegisterViewId],
     read_idx: Vec<u16>,
     write_idx: Vec<u16>,
-    clobbers: &[&str],
+    clobbers: ScratchRegisters,
     memory: MemEff,
     trap: Trap,
 ) -> Encoded {
@@ -772,7 +773,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -802,7 +803,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 MemEff::PackedUnary16To4BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -833,7 +834,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 MemEff::PackedUnary16To4BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -862,7 +863,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 MemEff::PackedUnary16To4BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -885,7 +886,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2, 3],
                 Vec::new(),
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,
@@ -915,7 +916,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2, 3],
                 Vec::new(),
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,
@@ -940,7 +941,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2, 3],
                 Vec::new(),
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,
@@ -969,7 +970,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -988,7 +989,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1027,7 +1028,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1055,7 +1056,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0"],
+                ScratchRegisters::vectors(0, 1),
                 MemEff::PackedUnary16To16BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -1068,36 +1069,36 @@ fn encode(
         | Kind::PackedDeinterleave4U8x16
         | Kind::PackedInterleave4U8x16
         | Kind::PackedInterleave4U8x8 => {
-            let (fam, load_op, store_op, clobbers): (Fam, u32, u32, &[&str]) = match kind {
+            let (fam, load_op, store_op, clobbers): (Fam, u32, u32, ScratchRegisters) = match kind {
                 Kind::PackedDeinterleave3U8x16 => (
                     Fam::PackedDeinterleave3U8x16,
                     0x4c40_4000, // ld3.16b {v0, v1, v2}, [r0]
                     0x4c00_6000, // st1.16b {v0, v1, v2}, [r1]
-                    &["q0", "q1", "q2"],
+                    ScratchRegisters::vectors(0, 3),
                 ),
                 Kind::PackedInterleave3U8x16 => (
                     Fam::PackedInterleave3U8x16,
                     0x4c40_6000, // ld1.16b {v0, v1, v2}, [r0]
                     0x4c00_4000, // st3.16b {v0, v1, v2}, [r1]
-                    &["q0", "q1", "q2"],
+                    ScratchRegisters::vectors(0, 3),
                 ),
                 Kind::PackedDeinterleave4U8x16 => (
                     Fam::PackedDeinterleave4U8x16,
                     0x4c40_0000, // ld4.16b {v0, v1, v2, v3}, [r0]
                     0x4c00_2000, // st1.16b {v0, v1, v2, v3}, [r1]
-                    &["q0", "q1", "q2", "q3"],
+                    ScratchRegisters::vectors(0, 4),
                 ),
                 Kind::PackedInterleave4U8x16 => (
                     Fam::PackedInterleave4U8x16,
                     0x4c40_2000, // ld1.16b {v0, v1, v2, v3}, [r0]
                     0x4c00_0000, // st4.16b {v0, v1, v2, v3}, [r1]
-                    &["q0", "q1", "q2", "q3"],
+                    ScratchRegisters::vectors(0, 4),
                 ),
                 Kind::PackedInterleave4U8x8 => (
                     Fam::PackedInterleave4U8x8,
                     0x0c40_2000, // ld1.8b {v0, v1, v2, v3}, [r0]
                     0x0c00_0000, // st4.8b {v0, v1, v2, v3}, [r1]
-                    &["q0", "q1", "q2", "q3"],
+                    ScratchRegisters::vectors(0, 4),
                 ),
                 _ => unreachable!(),
             };
@@ -1139,7 +1140,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1158,7 +1159,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0"],
+                ScratchRegisters::vectors(0, 1),
                 MemEff::PackedUnary4To16BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -1191,7 +1192,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0"],
+                ScratchRegisters::vectors(0, 1),
                 MemEff::PackedUnary16To16BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -1214,7 +1215,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1235,7 +1236,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2, 3],
                 Vec::new(),
-                &["q0", "q1", "q2", "q3", "q4", "q5"],
+                ScratchRegisters::vectors(0, 6),
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,
@@ -1284,7 +1285,7 @@ fn encode(
                     operands,
                     vec![0, 1, 2, 3],
                     Vec::new(),
-                    &["q0", "q1", "q2"],
+                    ScratchRegisters::vectors(0, 3),
                     mem,
                     Trap::MayArchitecturalFaultV1,
                 ))
@@ -1313,7 +1314,7 @@ fn encode(
                     operands,
                     vec![0, 1, 2, 3],
                     Vec::new(),
-                    &["q0", "q1", "q2", "q3", "q4"],
+                    ScratchRegisters::vectors(0, 5),
                     mem,
                     Trap::MayArchitecturalFaultV1,
                 ))
@@ -1335,7 +1336,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1354,7 +1355,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1384,7 +1385,7 @@ fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q0", "q1", "q2"],
+                ScratchRegisters::vectors(0, 3),
                 BINARY_MEM,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1703,7 +1704,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0"],
+                ScratchRegisters::vectors(0, 1),
                 memory,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1734,7 +1735,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 MemEff::PackedUnary16To16BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
@@ -1754,7 +1755,7 @@ fn encode(
                 operands,
                 vec![0, 1],
                 Vec::new(),
-                &["q0", "q1"],
+                ScratchRegisters::vectors(0, 2),
                 MemEff::PackedUnary16To16BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,

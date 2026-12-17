@@ -513,17 +513,20 @@ impl SyntaxCopy<'_> {
             }),
             Item::Domain(domain) => Item::Domain(DomainDefinition {
                 name: domain.name.clone(),
+                qualified_member: domain.qualified_member.clone(),
                 type_parameters: self.copy_type_parameter_span(other, domain.type_parameters),
                 target_type: self.copy_type_reference_handle(other, domain.target_type),
                 index_arguments: self
                     .copy_type_reference_handle_span(other, domain.index_arguments),
                 is_public: domain.is_public,
-                alias: domain.alias.as_ref().map(|alias| DomainAliasDefinition {
-                    constituents: alias
-                        .constituents
-                        .iter()
-                        .map(|constituent| self.copy_item_identifier_span(other, *constituent))
-                        .collect(),
+                alias: domain.alias.as_ref().map(|alias| {
+                    Box::new(DomainAliasDefinition {
+                        constituents: alias
+                            .constituents
+                            .iter()
+                            .map(|constituent| self.copy_item_identifier_span(other, *constituent))
+                            .collect(),
+                    })
                 }),
                 cleanup_selection: domain
                     .cleanup_selection

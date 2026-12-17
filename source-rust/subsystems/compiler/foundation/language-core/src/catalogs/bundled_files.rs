@@ -37,6 +37,7 @@ macro_rules! bundled_library_files {
             CoreNetworkAuthority => "core/authority/network_authority.omg",
             CoreNever => "core/types/never.omg",
             CoreNumericPolicy => "core/numeric/numeric_policy.omg",
+            CorePresentationAuthority => "core/authority/presentation_authority.omg",
             CoreProcessAuthority => "core/authority/process_authority.omg",
             CoreProcessExit => "core/process/process_exit.omg",
             CoreProcessExitNative => "core/process/process_exit_native.omg",
@@ -51,6 +52,7 @@ macro_rules! bundled_library_files {
             CoreStaticInterrupt => "core/hardware/static_interrupt.omg",
             CoreTask => "core/concurrency/task.omg",
             CoreTaskRegister => "core/hardware/task_register.omg",
+            CoreTimeAuthority => "core/authority/time_authority.omg",
             CoreUefiHandoffTermination => "core/process/uefi_handoff_termination.omg",
             CoreUnsafe => "core/memory/unsafe.omg",
             CoreWaitWake => "core/concurrency/wait_wake.omg",
@@ -148,7 +150,7 @@ bundled_library_files!(define_files);
 /// service. Source admission recognizes each one once, by its supplier,
 /// package directory, package-relative path and complete bytes, so the Build
 /// companion publisher reads that recognition instead of comparing the file.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, record_storage::Record)]
 pub enum BuildCompanionFile {
     /// `SandboxOutput::write` acquires the Build's standard output stream.
     SandboxStreams,

@@ -5,15 +5,13 @@
 use super::ResolveSink;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_MEASURE, NS_TYPE, NS_VALUE,
-    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon, rsplit_double_colon_last,
-    with_str_path_segments,
+    SideTableSymbolIndex, SideTableSymbolKind, with_str_path_segments,
 };
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spelling};
 use language_core::bundled_files::BundledFile;
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use source_text::SourceId;
-use std::borrow::Cow;
 use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -38,16 +36,6 @@ const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
     "await_provider",
     "require_wire_compatibility",
 ];
-
-#[inline]
-fn normalize_path_slashes(path: &std::path::Path) -> Cow<'_, str> {
-    let raw = path.to_string_lossy();
-    if !raw.as_bytes().contains(&b'\\') {
-        raw
-    } else {
-        Cow::Owned(raw.replace('\\', "/"))
-    }
-}
 
 pub(crate) fn index_file_aliases(
     ast: &SyntaxTrees,
@@ -92,6 +80,13 @@ pub(crate) fn index_file_aliases(
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
                 sink.side_table.build_sources.push(file.source_id);
+                if source_map.source_is_selected(file.source_id)
+                    && let Some(companion) = source_map.build_companion_file(file.source_id)
+                {
+                    sink.side_table
+                        .build_companions
+                        .push((file.source_id, companion));
+                }
             }
             if file.origin != source_admission::SourceOrigin::Toolchain {
                 continue;
@@ -164,16 +159,16 @@ pub(crate) fn index_file_aliases(
                     _ => {}
                 }
             }
-            let normalized_path = normalize_path_slashes(&file.path);
-            if normalized_path.as_ref() == prelude_root {
+            if file.path == std::path::Path::new(prelude_root) {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
                 sink.side_table.prelude_sources.push(file.source_id);
-            } else if let Some(rest) = normalized_path
-                .as_ref()
-                .strip_prefix(prelude_root)
-                .and_then(|s| s.strip_prefix('/'))
-                && let Some(namespace) = rest.strip_suffix("/mod.omg")
+            } else if source_admission::source_identity::is_build_prelude_path(&file.path)
+                && let Some(namespace) = file
+                    .path
+                    .parent()
+                    .and_then(std::path::Path::file_name)
+                    .and_then(std::ffi::OsStr::to_str)
             {
                 prelude_namespace_sources.push((namespace.to_owned(), file.source_id));
                 if namespace == "Build" {
@@ -188,39 +183,57 @@ pub(crate) fn index_file_aliases(
                             )
                             .is_none()
                         {
-                            symbols.insert_symbol(
-                                SideTableSymbolKind::FixedCore,
-                                Some(build_module_scope),
+                            symbols.insert_build_member(
+                                build_module_scope,
                                 name_id,
                                 file.source_id,
-                                true,
-                                None,
+                                operation_name,
                             );
                         }
                     }
                 }
             }
-            let relative_path = stripped_relative.unwrap_or(file.path.as_path());
-            let relative = normalize_path_slashes(relative_path);
-            let relative = relative.as_ref();
-            if relative == "math/nat.omg" || relative.ends_with("/math/nat.omg") {
+            if !source_map.source_is_selected(file.source_id) {
+                continue;
+            }
+            let core = crate::source_symbols::recognize_bundled_core_file(file);
+            if let Some(
+                file_kind @ (BundledFile::CoreReflect
+                | BundledFile::CoreAtomic
+                | BundledFile::CoreContent
+                | BundledFile::CoreInteger
+                | BundledFile::CoreNumericPolicy),
+            ) = core
+            {
+                let module = symbols.ensure_source_module(file.source_id);
+                symbols.builtin_modules.push((module, file_kind));
+            }
+            if core == Some(BundledFile::CoreFloatMeaning) {
+                sink.side_table
+                    .core_float_meaning_sources
+                    .push(file.source_id);
+            }
+            if core == Some(BundledFile::CoreNat) {
                 let nat_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_core_nat_module(nat_scope);
             }
-            if relative.starts_with("authority/")
-                || relative.contains("/authority/")
-                || relative == "memory/unsafe.omg"
-                || relative.ends_with("/memory/unsafe.omg")
-                || relative == "process/process_exit.omg"
-                || relative.ends_with("/process/process_exit.omg")
-            {
+            if matches!(
+                core,
+                Some(
+                    BundledFile::CoreFilesystemAuthority
+                        | BundledFile::CoreNativeExecutionAuthority
+                        | BundledFile::CoreNetworkAuthority
+                        | BundledFile::CorePresentationAuthority
+                        | BundledFile::CoreProcessAuthority
+                        | BundledFile::CoreTimeAuthority
+                        | BundledFile::CoreUnsafe
+                        | BundledFile::CoreProcessExit
+                )
+            ) {
                 let service_scope = symbols.ensure_source_module(file.source_id);
                 symbols.add_core_service_module(service_scope);
             }
-            if relative == "proof/foundation.omg"
-                || relative.ends_with("/proof/foundation.omg")
-                || relative == "foundation.omg"
-            {
+            if core == Some(BundledFile::CoreFoundation) {
                 let module_scope = symbols.ensure_source_module(file.source_id);
                 for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
                     let name_id = symbols.names.intern(declaration_name);
@@ -491,13 +504,11 @@ fn register_explicit_top_level_file_aliases(
                         )
                         .is_none()
                     {
-                        symbols.insert_symbol(
-                            SideTableSymbolKind::FixedCore,
-                            Some(build_module_scope),
+                        symbols.insert_build_member(
+                            build_module_scope,
                             name_id,
                             target_source,
-                            true,
-                            None,
+                            operation_name,
                         );
                     }
                 }
@@ -550,16 +561,15 @@ fn resolve_use_target_source(
         .iter()
         .map(|component| component.as_str(syntax))
         .collect();
-    let joined_path = components.join("/");
     let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
-
-    let relative = match root_name {
-        Some("omega") => joined_path
-            .strip_prefix("language/core/")
-            .or_else(|| joined_path.strip_prefix("build/"))?,
-        _ => &joined_path,
-    };
+    let relative = match (root_name, components.as_slice()) {
+        (Some("omega"), ["language", "core", rest @ ..] | ["build", rest @ ..]) => rest,
+        (Some("omega"), _) => return None,
+        (_, path) => path,
+    }
+    .join("/");
     let filename = format!("{relative}.omg");
+    let module = format!("{relative}/mod.omg");
     let dependency = match (root_name, importer.package_identity) {
         (None | Some("omega"), _) | (_, None) => None,
         (Some(alias), Some(requester)) => {
@@ -567,7 +577,7 @@ fn resolve_use_target_source(
         }
     };
     let mut candidates = source_map.selected_files().filter(|file| {
-        if source_map.logical_filename(file.source_id) != Some(Ok(filename.as_str())) {
+        if !matches!(source_map.logical_filename(file.source_id), Some(Ok(path)) if path == filename || path == module) {
             return false;
         }
         match root_name {
@@ -599,7 +609,7 @@ pub(crate) fn index_all_declarations(
     symbols: &mut SideTableSymbolIndex,
     sources: Option<&SourceMap>,
 ) {
-    let mut deferred_nested_data: Vec<(SymbolId, ItemHandle)> = Vec::new();
+    let mut deferred_nested_data = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for &item_handle in ast.root_item_handles() {
@@ -607,9 +617,13 @@ pub(crate) fn index_all_declarations(
         let source_id = item_source_id(ast, item);
         let module_scope = symbols.ensure_source_module(source_id);
         match item {
-            Item::Data(data) if contains_double_colon(data.name.as_str(ast)) => {
-                deferred_nested_data.push((module_scope, item_handle));
-                continue;
+            Item::Data(data) => {
+                if let Some((owner, member)) =
+                    data.name.locator(ast).and_then(|locator| locator.member())
+                {
+                    deferred_nested_data.push((module_scope, item_handle, owner, member));
+                    continue;
+                }
             }
             Item::Machine(machine) if machine.attached_data.is_some() => {
                 deferred_attached_machines.push((module_scope, item_handle));
@@ -617,7 +631,11 @@ pub(crate) fn index_all_declarations(
             }
             Item::Const(constant)
                 if !constant.scope.as_str(ast).is_empty()
-                    || contains_double_colon(constant.name.as_str(ast)) =>
+                    || constant
+                        .name
+                        .locator(ast)
+                        .and_then(|locator| locator.member())
+                        .is_some() =>
             {
                 deferred_qualified_consts.push((module_scope, item_handle));
                 continue;
@@ -641,12 +659,10 @@ pub(crate) fn index_all_declarations(
 
     // Index nested data declarations (e.g. `Command::Operation`, `Command::Operation::Account`)
     // outer-before-inner so deeper nested types attach cleanly to their owning nested type.
-    deferred_nested_data.sort_by_key(|&(_, item_handle)| match ast.root_item(item_handle) {
-        Item::Data(data) => data.name.as_str(ast).matches("::").count(),
-        _ => 0,
-    });
-    for (module_scope, item_handle) in deferred_nested_data {
-        index_nested_data_item(ast, sink, symbols, module_scope, item_handle);
+    // The owner's declaration is strictly shorter than any path nested in it.
+    deferred_nested_data.sort_by_key(|(_, _, owner, _)| owner.declaration.len());
+    for (module_scope, item_handle, owner, member) in deferred_nested_data {
+        index_nested_data_item(ast, sink, symbols, module_scope, item_handle, owner, member);
     }
 
     // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
@@ -681,14 +697,7 @@ pub(crate) fn index_all_declarations(
                 .find_direct_child_in_namespace(build_symbol, name_id, NS_VALUE)
                 .is_none()
             {
-                symbols.insert_symbol(
-                    SideTableSymbolKind::FixedCore,
-                    Some(build_symbol),
-                    name_id,
-                    build_source_id,
-                    true,
-                    None,
-                );
+                symbols.insert_build_member(build_symbol, name_id, build_source_id, operation_name);
             }
         }
     }
@@ -875,7 +884,12 @@ fn index_item(
                 &trait_def.lifetime_parameters,
                 trait_def.type_parameters,
             );
-            for &signature_handle in ast.items.state_signatures(trait_def.machines) {
+            for (ordinal, &signature_handle) in ast
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .enumerate()
+            {
                 let signature = ast.items.state_signature(signature_handle);
                 let member_name_id = symbols.intern_identifier(ast, &signature.name);
                 let member_symbol = symbols.insert_symbol(
@@ -886,6 +900,9 @@ fn index_item(
                     true,
                     None,
                 );
+                sink.side_table
+                    .trait_members
+                    .push((member_symbol, trait_symbol, ordinal as u32));
                 if trait_def.is_boundary {
                     sink.side_table
                         .boundary_members
@@ -1006,13 +1023,16 @@ fn index_item(
         }
         Item::Domain(domain) => {
             let source_id = domain.name.source_span().source_id;
-            let raw_domain_name = domain.name.as_str(ast);
-            let leaf_domain_name = rsplit_double_colon_last(raw_domain_name);
+            let leaf_domain_name = domain
+                .qualified_member
+                .as_deref()
+                .unwrap_or(&domain.name)
+                .as_str(ast);
             let name_id = symbols.names.intern(leaf_domain_name);
             // Domains with distinct carriers (e.g. `domain [u8; 31]::Utf8` and
             // `domain [u8; 4]::Utf8`) share a leaf name legally; only refuse duplicate
             // bare domains (no carrier prefix) in the same module scope.
-            if leaf_domain_name.len() == raw_domain_name.len()
+            if domain.qualified_member.is_none()
                 && let Some(existing) =
                     symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
@@ -1034,6 +1054,9 @@ fn index_item(
                 Some(item_handle),
             );
             sink.bind_item_symbol(item_handle, domain_symbol);
+            sink.side_table
+                .domain_names
+                .push((domain_symbol, leaf_domain_name.to_owned()));
             index_type_parameters(
                 ast,
                 sink,
@@ -1174,7 +1197,22 @@ fn index_item(
                             index_item(ast, sink, symbols, member_sym, nested_handle, true);
                         }
                     }
-                    ConformanceMember::Selection { .. } => {}
+                    ConformanceMember::Selection { requirement, .. } => {
+                        let name = symbols.intern_identifier(ast, requirement);
+                        let member = symbols.insert_symbol(
+                            SideTableSymbolKind::Machine,
+                            Some(conformance_symbol),
+                            name,
+                            source_id,
+                            conformance.is_public,
+                            None,
+                        );
+                        sink.side_table.bind_conformance_member(
+                            conformance_symbol,
+                            ordinal,
+                            member,
+                        );
+                    }
                 }
             }
         }
@@ -1269,26 +1307,43 @@ fn index_nested_data_item(
     symbols: &mut SideTableSymbolIndex,
     module_scope: SymbolId,
     item_handle: ItemHandle,
+    owner: semantic_vocabulary::SourceLocator<'_>,
+    leaf_name: &str,
 ) {
     let Item::Data(data) = ast.root_item(item_handle) else {
         return;
     };
     let source_id = data.name.source_span().source_id;
-    let raw_name = data.name.as_str(ast);
-    let Some((owner_prefix, leaf_name)) = raw_name.rsplit_once("::") else {
-        index_item(ast, sink, symbols, module_scope, item_handle, false);
-        return;
-    };
-    let owner_scope = match symbols.resolve_path_str(
+    let super::symbols::QualifiedNameLookup::Resolved {
+        symbol: owner_scope,
+        ..
+    } = symbols.resolve_path_str(
         sink.side_table,
         module_scope,
         source_id,
-        owner_prefix,
+        owner.declaration,
         NS_TYPE,
-    ) {
-        super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
-        _ => module_scope,
+    )
+    else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredType,
+            data.name.source_span(),
+            None,
+            None,
+        );
+        return;
     };
+    if owner.alias.is_some() {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::InvalidHandle,
+            data.name.source_span(),
+            None,
+            None,
+        );
+        return;
+    }
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_TYPE) {
         SideTableSymbolIndex::record_refusal(
@@ -1352,10 +1407,21 @@ fn index_qualified_const_item(
     let raw_name = constant.name.as_str(ast);
     let (owner_prefix, leaf_name) = if !scope_text.is_empty() {
         (scope_text, raw_name)
-    } else if let Some(split) = raw_name.rsplit_once("::") {
-        split
+    } else if let Some((owner, member)) = constant
+        .name
+        .locator(ast)
+        .and_then(|locator| locator.member())
+        && owner.alias.is_none()
+    {
+        (owner.declaration, member)
     } else {
-        index_item(ast, sink, symbols, module_scope, item_handle, false);
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::InvalidHandle,
+            span,
+            None,
+            None,
+        );
         return;
     };
     let owner_scope = with_str_path_segments(owner_prefix, |owner_segments| {
@@ -1389,6 +1455,16 @@ fn index_qualified_const_item(
             _ => module_scope,
         }
     });
+    if owner_scope == module_scope {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            span,
+            None,
+            None,
+        );
+        return;
+    }
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_VALUE) {
         SideTableSymbolIndex::record_refusal(
@@ -1409,6 +1485,16 @@ fn index_qualified_const_item(
         Some(item_handle),
     );
     sink.bind_item_symbol(item_handle, const_symbol);
+}
+
+// The parser retains the final token as the entry state, separately
+// from the owner and the full declaration path used for diagnostics.
+fn machine_entry_name<'syntax>(
+    ast: &'syntax SyntaxTrees,
+    machine: &Machine,
+) -> Option<&'syntax str> {
+    let entry = *ast.items.state_handles(machine.states).first()?;
+    Some(ast.items.state(entry).name.as_str(ast))
 }
 
 fn index_attached_machine_item(
@@ -1451,7 +1537,8 @@ fn index_attached_machine_item(
                 // primitives and `::provider_defaults` policy declarations are the only
                 // retained exceptions.
                 let toolchain_bodyless = machine.bodyless && symbols.is_toolchain_source(source_id);
-                let provider_defaults = machine.name.as_str(ast).ends_with("::provider_defaults");
+                let provider_defaults =
+                    machine_entry_name(ast, machine) == Some("provider_defaults");
                 if !toolchain_bodyless && !provider_defaults {
                     SideTableSymbolIndex::record_refusal(
                         sink.side_table,
@@ -1534,7 +1621,17 @@ fn index_machine_item(
     let source_id = machine.name.source_span().source_id;
     let raw_machine_name = machine.name.as_str(ast);
     let effective_name = if machine.attached_data.is_some() {
-        rsplit_double_colon_last(raw_machine_name)
+        let Some(member) = machine_entry_name(ast, machine) else {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidHandle,
+                machine.name.source_span(),
+                Some(parent_scope),
+                None,
+            );
+            return;
+        };
+        member
     } else {
         raw_machine_name
     };
@@ -1581,6 +1678,11 @@ fn index_machine_item(
         machine.is_public,
         Some(item_handle),
     );
+    if machine.attached_data.is_some() {
+        sink.side_table
+            .attached_owners
+            .push((machine_symbol, parent_scope));
+    }
     if let Some(record) = symbols.record_mut(machine_symbol) {
         record.overload_free = is_free_machine;
         record.parameter_count = parameter_count;
@@ -1715,7 +1817,11 @@ fn index_type_parameters(
         } else {
             SideTableSymbolKind::GenericParam
         };
-        symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+        let symbol =
+            symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+        sink.side_table
+            .parameter_symbols
+            .push((parameter.name.source_span(), symbol));
     }
 }
 
@@ -1727,6 +1833,7 @@ fn index_data_members(
     source_id: SourceId,
     members: arena::HandleSpan<DataMember>,
 ) {
+    let mut variant_ordinal = 0;
     for member in ast.items.data_members(members) {
         match member {
             DataMember::Field(field) => {
@@ -1779,7 +1886,8 @@ fn index_data_members(
                     None,
                 );
                 sink.side_table
-                    .record_variant_owner(variant_symbol, data_symbol);
+                    .record_variant_owner(variant_symbol, data_symbol, variant_ordinal);
+                variant_ordinal += 1;
                 for payload_field in ast.items.data_payload_fields(variant.payload) {
                     let field_name_id = symbols.intern_identifier(ast, &payload_field.name);
                     if let Some(existing) = symbols.find_direct_child_by_name_and_kind(

@@ -1,16 +1,9 @@
 //! Portable, normalized service identities admitted on one dependency use.
 
-const DEFERRED_SERVICE_PREFIX: &str = "deferred-product-service(";
-
-fn deferred_service_path(service: &str) -> Option<&str> {
-    service
-        .strip_prefix(DEFERRED_SERVICE_PREFIX)
-        .and_then(|path| path.strip_suffix(')'))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record)]
 pub struct DependencyReach {
     services: Vec<String>,
+    deferred: Vec<String>,
 }
 
 impl DependencyReach {
@@ -21,42 +14,49 @@ impl DependencyReach {
             services.sort_unstable();
             services.dedup();
         }
-        Self { services }
+        Self {
+            services,
+            deferred: Vec::new(),
+        }
     }
 
-    /// A Build that was not supplied a dependency's file names that file's
-    /// service by its authored Product path. The Product replaces the entry
-    /// with the service's application identity once its dependencies are admitted.
-    pub fn deferred_service(path: &str) -> String {
-        format!("{DEFERRED_SERVICE_PREFIX}{path})")
+    /// Pending source paths are not service grants. They remain separate
+    /// until the Product supplies the corresponding checked applications.
+    pub fn with_deferred(mut self, paths: impl IntoIterator<Item = String>) -> Self {
+        self.deferred.extend(paths);
+        self.deferred.sort_unstable();
+        self.deferred.dedup();
+        self
     }
 
-    pub fn deferred_service_paths(&self) -> impl Iterator<Item = &str> {
-        self.services
-            .iter()
-            .filter_map(|service| deferred_service_path(service))
+    pub fn deferred_service_paths(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.deferred.iter().map(String::as_str)
     }
 
-    /// Replace each deferred entry by the identities the Product resolved for it.
+    pub fn resolve_available(
+        &self,
+        mut resolve: impl FnMut(&str) -> Result<Option<Vec<String>>, String>,
+    ) -> Result<Self, String> {
+        if self.deferred.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut services = self.services.clone();
+        let mut pending = Vec::new();
+        for path in &self.deferred {
+            if let Some(identities) = resolve(path)? {
+                services.extend(identities);
+            } else {
+                pending.push(path.clone());
+            }
+        }
+        Ok(Self::from_checked_services(services).with_deferred(pending))
+    }
+
     pub fn resolve_deferred(
         &self,
         mut resolve: impl FnMut(&str) -> Result<Vec<String>, String>,
     ) -> Result<Self, String> {
-        if !self
-            .services
-            .iter()
-            .any(|service| deferred_service_path(service).is_some())
-        {
-            return Ok(self.clone());
-        }
-        let mut services = Vec::with_capacity(self.services.len());
-        for service in &self.services {
-            match deferred_service_path(service) {
-                Some(path) => services.extend(resolve(path)?),
-                None => services.push(service.clone()),
-            }
-        }
-        Ok(Self::from_checked_services(services))
+        self.resolve_available(|path| resolve(path).map(Some))
     }
 
     pub fn admits(&self, service: &str) -> bool {
@@ -86,7 +86,12 @@ impl DependencyReach {
     }
 
     pub fn is_subset_of(&self, limit: &Self) -> bool {
-        if self.services.len() > limit.services.len() {
+        if self.services.len() > limit.services.len()
+            || self
+                .deferred
+                .iter()
+                .any(|path| limit.deferred.binary_search(path).is_err())
+        {
             return false;
         }
         let mut limit_index = 0usize;
@@ -428,8 +433,11 @@ mod tests {
     fn a_deferred_service_is_replaced_by_its_resolved_identities() {
         let reach = DependencyReach::from_checked_services([
             "ordinary".to_owned(),
-            DependencyReach::deferred_service("|producer|::AddressParts"),
-        ]);
+            "deferred-product-service(parts)".to_owned(),
+        ])
+        .with_deferred(["|producer|::AddressParts".to_owned()]);
+        assert!(reach.admits("deferred-product-service(parts)"));
+        assert!(!reach.admits("|producer|::AddressParts"));
         assert!(!reach.admits("parts"));
         assert_eq!(
             reach.deferred_service_paths().collect::<Vec<_>>(),

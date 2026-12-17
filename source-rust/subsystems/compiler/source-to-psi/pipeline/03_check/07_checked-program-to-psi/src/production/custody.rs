@@ -21,6 +21,7 @@ pub struct ProducedTerminalProgram {
         psi_publication_records::CallingRelationshipLocation,
     )>,
     pub(crate) exported_data: Vec<psi_publication_records::ExportedDataObject>,
+    pub(crate) exported_machines: Vec<psi_publication_records::ExportedMachine>,
     pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>,
 }
 
@@ -33,6 +34,20 @@ impl ProducedTerminalProgram {
     }
     pub fn source_selections(&self) -> Option<&Arc<crate::TerminalSourceSelections>> {
         self.source_selections.as_ref()
+    }
+    pub fn with_exported_machine(
+        mut self,
+        target: &str,
+        declaration_path: &str,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Self {
+        self.exported_machines
+            .push(psi_publication_records::ExportedMachine {
+                target: target.to_owned(),
+                declaration_path: declaration_path.to_owned(),
+                machine,
+            });
+        self
     }
     pub fn with_exported_data(
         mut self,
@@ -61,7 +76,8 @@ impl ProducedTerminalProgram {
             self.provenance,
             self.calling_locations,
         )
-        .with_exported_data(self.exported_data);
+        .with_exported_data(self.exported_data)
+        .with_exported_machines(self.exported_machines);
         artifact.with_publication(Arc::new(entry_metadata), self.evidence)
     }
 

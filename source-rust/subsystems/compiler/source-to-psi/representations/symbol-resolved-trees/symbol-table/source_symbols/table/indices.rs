@@ -427,7 +427,7 @@ pub(super) struct SourceLookupScope {
 pub(super) struct PreparedModuleImport {
     pub(super) binding_position: usize,
     pub(super) logical: String,
-    pub(super) module_leaf: Option<String>,
+    pub(super) short_name: String,
 }
 
 #[derive(Clone, Default)]

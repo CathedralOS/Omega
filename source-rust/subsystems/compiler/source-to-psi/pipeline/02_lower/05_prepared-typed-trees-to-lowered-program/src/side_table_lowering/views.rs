@@ -54,6 +54,7 @@ fn record(
 ) -> StructuralTypeId {
     let field_names = fields.iter().map(|field| field.identity.clone()).collect();
     context.record_metadata.push(LoweredRecordMetadata {
+        owner: None,
         field_names,
         case_names: Vec::new(),
         case_field_names: Vec::new(),

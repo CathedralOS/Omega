@@ -25,6 +25,13 @@ pub(crate) mod module_summaries;
 pub(crate) mod provider;
 pub(crate) mod summary_interface;
 use crate::runtime_structural_path_tip;
+/// A missing value and an unavailable dataflow result have different refusal reasons.
+#[derive(Debug)]
+pub enum DescriptorReadError {
+    Unestablished(String),
+    Unavailable(String),
+}
+
 pub use analysis::{
     DescriptorAnalysis, DescriptorSourceObservation, DescriptorSourceObservations,
     LocalReturnBacking,

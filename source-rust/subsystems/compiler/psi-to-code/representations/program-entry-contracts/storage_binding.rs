@@ -26,9 +26,10 @@ impl SelectedProgramStorageEntryPlan {
         schema: build_providers::plans::ServiceSchema,
         requirement_identity: String,
     ) -> Result<Self, ProgramStorageEntryDiagnostic> {
-        let (expected_owner, expected_method) = slot
-            .semantic_arrival_requirement
-            .rsplit_once("::")
+        let semantic_vocabulary::RequirementName {
+            owner: expected_owner,
+            method: expected_method,
+        } = semantic_vocabulary::RequirementName::parse(slot.semantic_arrival_requirement)
             .ok_or_else(|| {
                 ProgramStorageEntryDiagnostic(
                     "target entry slot has no qualified semantic arrival requirement".into(),

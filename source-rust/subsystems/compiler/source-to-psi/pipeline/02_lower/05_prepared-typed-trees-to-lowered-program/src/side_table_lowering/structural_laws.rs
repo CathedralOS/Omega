@@ -195,7 +195,7 @@ impl Inductive {
 enum Value {
     Term(Operand),
     Input(usize),
-    Case(String),
+    Case { owner: u32, ordinal: u32 },
 }
 
 struct Reader<'a, 'syntax> {
@@ -243,23 +243,16 @@ fn proof_facts(
     Some(facts)
 }
 
-fn leaf(syntax: &syntax_trees::SyntaxTrees, expression: ExpressionHandle) -> Option<&str> {
-    if !expression.is_valid() {
-        return None;
-    }
-    let ExpressionNode::Name { members, .. } = syntax.expressions.expression(expression) else {
-        return None;
-    };
-    Some(
-        syntax
-            .expressions
-            .identifier_path_members(*members)
-            .last()?
-            .as_str(syntax),
-    )
-}
-
 impl Reader<'_, '_> {
+    fn variant(&self, expression: ExpressionHandle) -> Option<(u32, u32)> {
+        let symbol = self
+            .context
+            .resolved
+            .expression_symbol(self.context.dense_index, expression)?;
+        let (owner, ordinal) = self.context.resolved.variant_owner(symbol)?;
+        Some((owner.raw(), ordinal))
+    }
+
     fn proof_value(
         &mut self,
         expression: ExpressionHandle,
@@ -273,21 +266,25 @@ impl Reader<'_, '_> {
         let syntax = context.syntax;
         match syntax.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
-                let name = leaf(syntax, expression)?;
-                if members.len() == 1 {
-                    return bindings
-                        .iter()
-                        .rev()
-                        .find(|(parameter, _)| parameter == name)
-                        .map(|(_, value)| value.clone());
-                }
-                if let Some(case) = self.carrier.cases.iter().position(|case| case == name) {
+                if let Some((owner, ordinal)) = self.variant(expression) {
+                    if owner != self.carrier.symbol {
+                        return Some(Value::Case { owner, ordinal });
+                    }
+                    let case = ordinal as usize;
+                    self.carrier.cases.get(case)?;
                     if self.carrier.shape.arity(case) != 0 {
                         return None;
                     }
                     return Some(Value::Term(Operand::Constructor(case, Vec::new())));
                 }
-                Some(Value::Case(name.to_owned()))
+                let [name] = syntax.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                bindings
+                    .iter()
+                    .rev()
+                    .find(|(parameter, _)| parameter == name.as_str(syntax))
+                    .map(|(_, value)| value.clone())
             }
             ExpressionNode::Member(member) => {
                 let ExpressionNode::SavedSubject(saved) =
@@ -307,22 +304,15 @@ impl Reader<'_, '_> {
                 Some(Value::Term(fields.get(index)?.clone()))
             }
             ExpressionNode::StructLiteral(literal) => {
-                let path = super::context::module_path(literal.constructor_name.as_str(syntax));
-                let name = if let Some((owner, member)) = path.split_once("::") {
-                    let Item::Data(declaration) = syntax
-                        .items
-                        .item(context.item_for_symbol(self.carrier.symbol)?)
-                    else {
-                        return None;
-                    };
-                    if declaration.name.as_str(syntax) != owner {
-                        return None;
-                    }
-                    member
-                } else {
-                    path
-                };
-                let case = self.carrier.cases.iter().position(|case| case == name)?;
+                let symbol = context
+                    .resolved
+                    .expression_symbol(context.dense_index, expression)?;
+                let (owner, ordinal) = context.resolved.variant_owner(symbol)?;
+                if owner.raw() != self.carrier.symbol {
+                    return None;
+                }
+                let case = ordinal as usize;
+                self.carrier.cases.get(case)?;
                 let fields = syntax.expressions.struct_fields(literal.fields);
                 if fields.len() != self.carrier.shape.arity(case) as usize {
                     return None;
@@ -341,8 +331,13 @@ impl Reader<'_, '_> {
                 Some(Value::Term(Operand::Constructor(case, terms)))
             }
             ExpressionNode::Call(call) => {
-                let function =
-                    super::contracts::find_inline_machine_by_name(context, &[], expression, call)?;
+                let function = super::contracts::resolved_inline_machine(
+                    context,
+                    None,
+                    &[],
+                    expression,
+                    call,
+                )?;
                 let state = entry(syntax, function)?;
                 if data_symbol(context, state.return_type) != Some(self.carrier.symbol)
                     || !function.service_reaches.is_empty()
@@ -390,10 +385,11 @@ impl Reader<'_, '_> {
                     };
                     let subject = self.proof_value(*subject, &locals, depth + 1)?;
                     let selection = match &subject {
-                        Value::Case(name) => Some((name.as_str(), &[][..])),
-                        Value::Term(Operand::Constructor(case, fields)) => {
-                            Some((self.carrier.cases[*case].as_str(), fields.as_slice()))
-                        }
+                        Value::Case { owner, ordinal } => Some(((*owner, *ordinal), &[][..])),
+                        Value::Term(Operand::Constructor(case, fields)) => Some((
+                            (self.carrier.symbol, u32::try_from(*case).ok()?),
+                            fields.as_slice(),
+                        )),
                         _ => None,
                     };
                     if let Some((selected, fields)) = selection {
@@ -406,9 +402,9 @@ impl Reader<'_, '_> {
                             }
                             match &pattern.pattern {
                                 MatchPattern::Value(head)
-                                    if leaf(syntax, *head)? == selected && fields.is_empty() => {}
+                                    if self.variant(*head)? == selected && fields.is_empty() => {}
                                 MatchPattern::Destructure(pattern)
-                                    if leaf(syntax, pattern.head)? == selected =>
+                                    if self.variant(pattern.head)? == selected =>
                                 {
                                     let captures = syntax.expressions.match_fields(pattern.fields);
                                     if pattern.guard.is_valid() || captures.len() != fields.len() {
@@ -459,9 +455,7 @@ impl Reader<'_, '_> {
 fn carrier_for(context: &SideTableContext<'_>, expression: ExpressionHandle) -> Option<u32> {
     let syntax = context.syntax;
     let operands = match syntax.expressions.expression(expression) {
-        ExpressionNode::Call(call)
-            if super::contracts::call_leaf_name(context, call) == "Identity" =>
-        {
+        ExpressionNode::Call(call) if super::contracts::is_identity(context, expression, call) => {
             let [left, right] = syntax.expressions.expression_handles(call.arguments) else {
                 return None;
             };
@@ -475,7 +469,7 @@ fn carrier_for(context: &SideTableContext<'_>, expression: ExpressionHandle) -> 
     operands.into_iter().find_map(|operand| {
         if let ExpressionNode::Call(call) = syntax.expressions.expression(operand)
             && let Some(function) =
-                super::contracts::find_inline_machine_by_name(context, &[], operand, call)
+                super::contracts::resolved_inline_machine(context, None, &[], operand, call)
             && let Some(state) = entry(syntax, function)
         {
             return data_symbol(context, state.return_type);
@@ -651,7 +645,7 @@ fn append_law(
     for (kind, expression) in facts {
         let (left, right) = match syntax.expressions.expression(expression) {
             ExpressionNode::Call(call)
-                if super::contracts::call_leaf_name(context, call) == "Identity" =>
+                if super::contracts::is_identity(context, expression, call) =>
             {
                 let [left, right] = syntax.expressions.expression_handles(call.arguments) else {
                     return Err(invalid());

@@ -2,6 +2,7 @@
 //! `SymbolTable`.
 
 use super::*;
+use semantic_vocabulary::{RequirementName, SourceLocator};
 
 impl SymbolTable {
     /// The owner must be the current declaration or one of its lexical
@@ -232,30 +233,31 @@ impl SymbolTable {
                     || self.fixed_core_declaration_for_symbol(symbol).is_some()
             },
         );
-        let requirement = if !builtin && let Some((owner, member)) = name.rsplit_once("::") {
-            // Only the requirements of a visible trait can name callable types.
-            // A same-spelled nested machine is executable code, not a type.
-            match self.lookup_top_level_by_name_and_kinds_from_source_matching(
-                owner,
-                &[SymbolKind::Trait],
-                reference,
-                |_| true,
-            ) {
-                SymbolLookup::Unique(owner) => SymbolLookup::from_candidates(
-                    self.child_handles(owner)
-                        .into_iter()
-                        .flatten()
-                        .filter(|child| {
-                            self.get(*child).kind == SymbolKind::State
-                                && self.name(*child) == member
-                                && self.symbol_source_is_selected(*child)
-                        }),
-                ),
-                other => other,
-            }
-        } else {
-            SymbolLookup::NotFound
-        };
+        let requirement =
+            if !builtin && let Some((owner, member)) = SourceLocator::qualified_member(name) {
+                // Only the requirements of a visible trait can name callable types.
+                // A same-spelled nested machine is executable code, not a type.
+                match self.lookup_top_level_by_name_and_kinds_from_source_matching(
+                    owner,
+                    &[SymbolKind::Trait],
+                    reference,
+                    |_| true,
+                ) {
+                    SymbolLookup::Unique(owner) => SymbolLookup::from_candidates(
+                        self.child_handles(owner)
+                            .into_iter()
+                            .flatten()
+                            .filter(|child| {
+                                self.get(*child).kind == SymbolKind::State
+                                    && self.name(*child) == member
+                                    && self.symbol_source_is_selected(*child)
+                            }),
+                    ),
+                    other => other,
+                }
+            } else {
+                SymbolLookup::NotFound
+            };
         let lookup = match (lookup, requirement) {
             (SymbolLookup::NotFound, found) | (found, SymbolLookup::NotFound) => found,
             (SymbolLookup::Unique(first), SymbolLookup::Unique(second)) if first != second => {
@@ -407,14 +409,13 @@ impl SymbolTable {
                 let position = position as u32;
                 index.root_count = position + 1;
                 super::indices::push_str_entry(&mut index.by_name, full_name, (position, symbol));
-                if let Some((_, leaf)) = full_name.rsplit_once("::") {
+                let component = RequirementName::parse(full_name);
+                if let Some(RequirementName { method: leaf, .. }) = component {
                     super::indices::push_str_entry(&mut index.by_leaf, leaf, (position, symbol));
                 }
                 if self.get(symbol).kind == SymbolKind::Domain {
                     index.domains.push(symbol);
-                    let domain_leaf = full_name
-                        .rsplit_once("::")
-                        .map_or(full_name, |(_, leaf)| leaf);
+                    let domain_leaf = component.map_or(full_name, |name| name.method);
                     if let Some((key, _)) = index
                         .by_leaf
                         .get_key_value(domain_leaf)
@@ -522,7 +523,8 @@ impl SymbolTable {
                     .root_names
                     .interned_name_key(full_name)
                     .unwrap_or_else(|| Arc::<str>::from(full_name));
-                let leaf = full_name.rsplit_once("::").map(|(_, leaf)| {
+                let leaf = RequirementName::parse(full_name).map(|component| {
+                    let leaf = component.method;
                     self.root_names
                         .interned_leaf_key(leaf)
                         .unwrap_or_else(|| Arc::<str>::from(leaf))
@@ -607,7 +609,7 @@ impl SymbolTable {
             super::indices::push_str_entry(&mut index.by_path, &path, (order, candidate));
         }
         if self.get(candidate).kind == SymbolKind::Domain
-            && let Some((_, leaf)) = name.rsplit_once("::")
+            && let Some(RequirementName { method: leaf, .. }) = RequirementName::parse(name)
         {
             if let Some(entries) = index.domain_leaves.get_mut(leaf) {
                 entries.push((order, candidate));
@@ -661,7 +663,7 @@ impl SymbolTable {
         source: SourceId,
         path: &str,
     ) -> Option<(&str, PackageKeyIdentity)> {
-        let (alias, _) = path.strip_prefix('|')?.split_once("|::")?;
+        let alias = SourceLocator::parse(path)?.alias?;
         let mut candidates = self.source_scoped_bindings_for(source).iter().filter(|binding| {
             matches!(&binding.target, BindingTarget::FileAlias(file) if file.as_ref() == alias)
         });
@@ -703,7 +705,9 @@ impl SymbolTable {
         path: &'a str,
         occurrence: SourceSpan,
     ) -> Option<ImportedProductMember<'a>> {
-        let (alias, member) = path.strip_prefix('|')?.split_once("|::")?;
+        let locator = SourceLocator::parse(path)?;
+        let alias = locator.alias?;
+        let member = locator.declaration;
         let is_build = self
             .source_file(occurrence)
             .is_some_and(|file| file.dependency_scope == source_provenance::DependencyScope::Build);
@@ -720,10 +724,7 @@ impl SymbolTable {
         declaration: SourceId,
         selected: SymbolHandle,
     ) -> impl Iterator<Item = String> + '_ {
-        let displayed = self.indexed_display_path(selected);
-        let member = self
-            .file_member_path(selected, displayed.as_ref())
-            .to_owned();
+        let member = self.file_member_path(selected);
         self.source_scoped_bindings_for(reference)
             .iter()
             .filter_map(move |binding| {
@@ -738,28 +739,24 @@ impl SymbolTable {
     }
 
     /// Return a declaration's path within its owning file.
-    pub fn file_member_path<'a>(&self, symbol: SymbolHandle, displayed: &'a str) -> &'a str {
-        fn strip_namespace<'a>(
-            table: &SymbolTable,
-            current: SymbolHandle,
-            displayed: &'a str,
-        ) -> Option<&'a str> {
-            let parent = table.namespace_parent(current);
-            let rest = if parent.is_valid() && parent != table.root {
-                strip_namespace(table, parent, displayed)?.strip_prefix("::")?
-            } else {
-                displayed
-            };
-            rest.strip_prefix(table.name(current))
+    /// Only physical declaration parents contribute to a file-local member.
+    /// Source modules are logical namespaces and are not physical parents.
+    pub fn file_member_path(&self, symbol: SymbolHandle) -> std::borrow::Cow<'_, str> {
+        let mut parent = self.get(symbol).parent;
+        if !parent.is_valid() || parent == self.root || self.get(parent).kind == SymbolKind::Module
+        {
+            return std::borrow::Cow::Borrowed(self.name(symbol));
         }
-
-        let module = self.symbol_module(symbol);
-        if !module.is_valid() || module == self.root {
-            return displayed.strip_prefix("::").unwrap_or(displayed);
+        let mut members = vec![self.name(symbol)];
+        while parent.is_valid()
+            && parent != self.root
+            && self.get(parent).kind != SymbolKind::Module
+        {
+            members.push(self.name(parent));
+            parent = self.get(parent).parent;
         }
-        strip_namespace(self, module, displayed)
-            .and_then(|name| name.strip_prefix("::"))
-            .unwrap_or(displayed)
+        members.reverse();
+        std::borrow::Cow::Owned(members.join("::"))
     }
 
     fn lookup_top_level_candidates(
@@ -779,10 +776,10 @@ impl SymbolTable {
         {
             return Vec::new();
         }
-        if let Some((alias, declaration)) = name
-            .strip_prefix('|')
-            .and_then(|path| path.split_once("|::"))
+        if let Some(locator) = SourceLocator::parse(name)
+            && let Some(alias) = locator.alias
         {
+            let declaration = locator.declaration;
             let Some(source) = self.file_alias_source(reference.source_id, alias, false) else {
                 return Vec::new();
             };
@@ -806,7 +803,7 @@ impl SymbolTable {
             }
             // A cast or qualification already supplies the carrier. Within the
             // selected file its domain may be named by its declared leaf.
-            let domain_leaf = kinds.contains(&SymbolKind::Domain) && !declaration.contains("::");
+            let domain_leaf = kinds.contains(&SymbolKind::Domain) && locator.member().is_none();
             let mut results = Vec::new();
             self.visit_top_level_children_matching_name(declaration, domain_leaf, |symbol| {
                 if self

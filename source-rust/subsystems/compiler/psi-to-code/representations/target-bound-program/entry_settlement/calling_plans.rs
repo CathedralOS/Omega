@@ -217,7 +217,10 @@ fn selected_method<'schema>(
     methods: &'schema [ServiceMethod],
     spelling: &str,
 ) -> Result<&'schema ServiceMethod, String> {
-    let (owner, name) = spelling.rsplit_once("::").ok_or_else(|| {
+    let semantic_vocabulary::RequirementName {
+        owner,
+        method: name,
+    } = semantic_vocabulary::RequirementName::parse(spelling).ok_or_else(|| {
         "selected ProgramEntry has an invalid target requirement spelling".to_owned()
     })?;
     let mut methods = methods

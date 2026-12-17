@@ -744,10 +744,7 @@ pub(crate) fn byte_domain_identity(
         .filter(|text| !text.is_empty())
         .ok_or("byte domain has no carrier identity")?;
     // Length prefixes keep separators in source or region names unambiguous.
-    let text = StructuralDomainDeclaration::carrier_qualified_identity(
-        &format!("{}:{family}", family.len()),
-        &format!("{}:{carrier_text}", carrier_text.len()),
-    );
+    let text = StructuralDomainDeclaration::carrier_qualified_identity(family, carrier_text);
     if identities.as_table().is_invocation_local(declaration)
         || identities.as_table().is_invocation_local(carrier)
     {

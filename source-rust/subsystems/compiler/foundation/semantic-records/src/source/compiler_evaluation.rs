@@ -10,6 +10,15 @@ pub enum DeclarationCustody {
     ToolchainContract,
 }
 
+impl DeclarationCustody {
+    pub fn package_identity(self) -> Option<PackageKeyIdentity> {
+        match self {
+            Self::Package(owner) => Some(owner),
+            Self::Toolchain | Self::UnownedUser | Self::Missing | Self::ToolchainContract => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct CompilerEvaluationEffects {
     pub services: Vec<String>,

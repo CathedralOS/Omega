@@ -54,7 +54,8 @@ fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tabl
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_side_table_program(
-    entry: MachineId,
+    entry: Option<MachineId>,
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
     domains: &[qualifications::ScalarApplication],
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
@@ -75,7 +76,7 @@ pub(crate) fn lower_side_table_program(
         &[],
         std::iter::empty(),
         publication,
-        Some(entry),
+        entry,
         &|_| None,
     )?;
     let sigs = body::Signatures {
@@ -87,7 +88,7 @@ pub(crate) fn lower_side_table_program(
         boundaries,
     };
     lower_program_with_parallel(
-        Some(entry),
+        entry,
         bodies,
         &components,
         sigs,
@@ -97,8 +98,7 @@ pub(crate) fn lower_side_table_program(
         boundaries,
         &publication::reach::ServiceMap::default(),
         publication,
-        None,
-        None,
+        declarations,
         Some((field_openings, schemas)),
         nominal,
         domains,
@@ -148,8 +148,7 @@ pub(super) fn lower_program_with_parallel(
     boundaries: &declare::boundaries::BoundaryNamespace,
     services: &publication::reach::ServiceMap,
     publication: terminal_codec::TerminalPublication,
-    _typed_source: Option<()>,
-    _declarations: Option<()>,
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
     packages: Option<(
         &read::field_openings::FieldOpenings,
         &[terminal_psi::TerminalPackageSchema],
@@ -268,6 +267,17 @@ pub(super) fn lower_program_with_parallel(
         &declared.records.inhabitation,
         components,
     )?;
+    for declaration in declarations.iter_mut() {
+        let outcome = terminal_check_tables::row(
+            &outcomes,
+            declaration.machine_id(),
+            diagnostic,
+            Construct::Machine,
+        )?;
+        if !outcome.service_reach.is_empty() || !outcome.synchronous_entries.is_empty() {
+            declaration.require_service_envelope();
+        }
+    }
     // Declaration checking publishes no executable arrival or root reach.
     if let Some(entry) = entry {
         module.interfaces.root_service_reach.concrete =
@@ -312,7 +322,7 @@ pub(super) fn lower_program_with_parallel(
         &plain_primitives,
     )?;
     qualifications.declare_applications(diagnostic, domains)?;
-    qualifications.declare_issued_domains(diagnostic, issued_domains, records)?;
+    qualifications.declare_issued_domains(diagnostic, issued_domains, declarations, records)?;
     for (_, record) in records.iter() {
         for field in record
             .fields()
@@ -738,6 +748,8 @@ pub(super) fn lower_program_with_parallel(
         boundaries: IdTable::default(),
         boundary_owners: IdTable::default(),
         build_request_boundaries: Vec::new(),
+        build_record_names: Vec::new(),
+        build_protocol_boundaries: Vec::new(),
         names: Default::default(),
         domain_sources: qualifications.domain_sources,
         calling_relationship_spans: Vec::new(),
@@ -774,6 +786,11 @@ pub(super) fn lower_program_with_parallel(
         clause_applications,
         build_selection_calls,
     };
+    crate::side_table_lowering::publish_machine_declarations(
+        declarations,
+        signatures.machines,
+        &mut program.module,
+    )?;
     let carried = references::results::publish(&mut program, &[], parallel)?;
     finish_storage(diagnostic, &mut program, &mut Vec::new(), carried, parallel)?;
     Ok(program)

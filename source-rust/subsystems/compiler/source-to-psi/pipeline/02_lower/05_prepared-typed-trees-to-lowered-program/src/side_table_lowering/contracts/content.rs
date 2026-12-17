@@ -9,12 +9,9 @@ use semantic_vocabulary::{
 
 pub(crate) type Definition = (ContentAlgebra, Projection);
 
-const CONTENT: &[&str] = &["language", "core", "memory", "content"];
-
-pub(super) fn intrinsic(
+pub(super) fn foundation_identity(
     context: &SideTableContext<'_>,
     call: &syntax_trees::expression::TableCallExpression,
-    name: &str,
 ) -> bool {
     if !call.callee.is_valid() {
         return false;
@@ -23,22 +20,12 @@ pub(super) fn intrinsic(
     let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
         return false;
     };
-    let path = expressions.identifier_path_members(*members);
-    if name == "Identity" {
-        return super::super::access::library_member(
-            context,
-            path,
-            &["language", "core", "proof", "foundation"],
-            name,
-        );
-    }
-    let [identifier] = path else { return false };
-    identifier.as_str(context.syntax) == name
-        && !context.syntax.root_items().any(|item| {
-            matches!(item,Item::Machine(machine)
-            if machine.name.source_span().source_id==identifier.source_span().source_id
-            && machine.name.as_str(context.syntax)==name)
-        })
+    super::super::access::library_member(
+        context,
+        expressions.identifier_path_members(*members),
+        &["language", "core", "proof", "foundation"],
+        "Identity",
+    )
 }
 
 fn natural(
@@ -54,17 +41,14 @@ fn natural(
     let expressions = &syntax.expressions;
     let nested = |expression| natural(context, subject, expression, depth + 1);
     match expressions.expression(value) {
-        ExpressionNode::Name { members, .. }
-            if expressions
-                .identifier_path_members(*members)
-                .iter()
-                .map(|member| member.as_str(syntax))
-                .eq(["Nat", "Zero"]) =>
+        ExpressionNode::Name { .. }
+            if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
         {
             Some(Scalar::Natural("0".to_owned()))
         }
         ExpressionNode::StructLiteral(literal)
-            if literal.constructor_name.as_str(syntax) == "Nat::Succ" =>
+            if intrinsic_expression(context, value)
+                == Some(IntrinsicDeclaration::NaturalSuccessor) =>
         {
             let [previous] = expressions.struct_fields(literal.fields) else {
                 return None;
@@ -73,12 +57,17 @@ fn natural(
                 .then(|| nested(previous.value).map(Box::new).map(Scalar::Successor))?
         }
         ExpressionNode::Cast(cast)
-            if carrier_name_for_type_reference(context, cast.target_type).as_deref()
-                == Some("Nat") =>
+            if context
+                .resolved
+                .type_symbol(context.dense_index, cast.target_type)
+                .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+                == Some(IntrinsicDeclaration::Natural) =>
         {
             nested(cast.value)
         }
-        ExpressionNode::Call(call) if intrinsic(context, call, "embed") => {
+        ExpressionNode::Call(call)
+            if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::Embed) =>
+        {
             let [argument] = expressions.expression_handles(call.arguments) else {
                 return None;
             };
@@ -169,11 +158,8 @@ fn read_projection(
             0,
         )
     };
-    let syntax_trees::types::TypeReferenceNode::Generic {
-        base_name,
-        arguments,
-        ..
-    } = syntax.type_references.type_reference(state.return_type)
+    let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+        syntax.type_references.type_reference(state.return_type)
     else {
         return None;
     };
@@ -181,13 +167,14 @@ fn read_projection(
         return None;
     };
     let parameter = carrier_name_for_type_reference(context, *unit)?;
-    let (_, constructor) = base_name.as_str(syntax).split_once("::")?;
-    if !super::super::access::library_member(
-        context,
-        std::slice::from_ref(base_name),
-        CONTENT,
-        constructor,
-    ) || literal.constructor_name.as_str(syntax) != base_name.as_str(syntax)
+    let symbol = context
+        .resolved
+        .type_symbol(context.dense_index, state.return_type)?;
+    let constructor = context.resolved.intrinsic(symbol.raw())?;
+    if context
+        .resolved
+        .expression_symbol(context.dense_index, value)
+        != Some(symbol)
         || literal.zero_omitted_fields
     {
         return None;
@@ -201,19 +188,18 @@ fn read_projection(
     else {
         return None;
     };
-    if context.format_schema_type_reference(*carrier)
-        != context.format_schema_type_reference(domain.target_type)
-        || context.format_schema_type_reference(*output)
-            != context.format_schema_type_reference(state.return_type)
+    if context.type_reference_type(*carrier)? != context.type_reference_type(domain.target_type)?
+        || context.type_reference_type(*output)?
+            != context.type_reference_type(state.return_type)?
     {
         return None;
     }
     let (kind, expression) = match constructor {
-        "CountedQuantity" if fields.len() == 1 => (
+        IntrinsicDeclaration::CountedQuantity if fields.len() == 1 => (
             ContentAlgebraKind::CountedQuantity,
             Projection::CountedQuantity(field("magnitude")?),
         ),
-        "IntervalSet" if fields.len() == 2 => {
+        IntrinsicDeclaration::IntervalSet if fields.len() == 2 => {
             let lower = field("start")?;
             let upper = field("end")?;
             (
@@ -249,24 +235,10 @@ pub(crate) fn is_projection(context: &SideTableContext<'_>, machine: &Machine) -
         })
 }
 
-fn projector<'a>(
-    context: &SideTableContext<'a>,
-    domain: &DomainDefinition,
-    machine: &'a Machine,
-) -> Option<&'a str> {
-    let syntax = context.syntax;
-    let (owner, member) = machine.name.as_str(syntax).rsplit_once("::")?;
-    let name = domain.name.as_str(syntax);
-    (machine.name.source_span().source_id == domain.name.source_span().source_id
-        && super::super::context::domain_spelling(name, owner))
-    .then_some(member)
-}
-
 pub(crate) fn has_projection(context: &SideTableContext<'_>, domain: &DomainDefinition) -> bool {
-    context
-        .content_projectors
-        .iter()
-        .any(|machine| projector(context, domain, machine).is_some())
+    context.content_projectors.iter().any(|(_, owner, _)| {
+        Some(owner.raw()) == super::super::access::domain_symbol(context, domain)
+    })
 }
 
 pub(crate) fn projection(
@@ -275,8 +247,9 @@ pub(crate) fn projection(
     machine_id: MachineId,
 ) -> Checked<Option<Definition>> {
     let mut result = None;
-    for machine in &context.content_projectors {
-        if projector(context, domain, machine).is_none() {
+    let symbol = super::super::access::domain_symbol(context, domain);
+    for &(_, owner, machine) in &context.content_projectors {
+        if Some(owner.raw()) != symbol {
             continue;
         }
         if result.is_some() {
@@ -308,7 +281,7 @@ fn term(
         return None;
     };
     let arguments = expressions.expression_handles(call.arguments);
-    if intrinsic(context, call, "separate") {
+    if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Snapshot) {
         let [first, rest @ ..] = arguments else {
             return None;
         };
@@ -321,27 +294,20 @@ fn term(
         }
         return (parts.len() >= 2).then_some((algebra, ProjectedContent::Separate(parts)));
     }
-    if !call.callee.is_valid() {
-        return None;
-    }
-    let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
-        return None;
-    };
-    let [owner, member] = expressions.identifier_path_members(*members) else {
-        return None;
-    };
-    let definition = context.domain_definition_by_name(owner.as_str(syntax))?;
-    let (algebra, expression) = projection(context, definition, scope.machine_id).ok()??;
-    if !context
+    let selected = context.effective_expression_symbol(None, handle)?;
+    let &(_, owner, _) = context
         .content_projectors
         .iter()
-        .any(|machine| projector(context, definition, machine) == Some(member.as_str(syntax)))
-    {
+        .find(|(symbol, _, _)| *symbol == selected)?;
+    let Item::Domain(definition) = syntax.items.item(context.item_for_symbol(owner.raw())?) else {
         return None;
-    }
+    };
+    let (algebra, expression) = projection(context, definition, scope.machine_id).ok()??;
     let [subject] = arguments else { return None };
     let (version, source) = match expressions.expression(*subject) {
-        ExpressionNode::Call(old) if intrinsic(context, old, "old") => {
+        ExpressionNode::Call(old)
+            if intrinsic_expression(context, *subject) == Some(IntrinsicDeclaration::Old) =>
+        {
             let [value] = expressions.expression_handles(old.arguments) else {
                 return None;
             };
@@ -391,7 +357,7 @@ pub(super) fn equation(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(handle) else {
         return None;
     };
-    if !intrinsic(context, call, "Identity") {
+    if !foundation_identity(context, call) {
         return None;
     }
     let [left, right] = context
@@ -408,7 +374,7 @@ pub(super) fn equation(
     let mut kept = None;
     for (candidate, opposite) in [(left, right), (right, left)] {
         if let ExpressionNode::Call(residual) = context.syntax.expressions.expression(candidate)
-            && intrinsic(context, residual, "residual")
+            && intrinsic_expression(context, candidate) == Some(IntrinsicDeclaration::Residual)
         {
             let [whole, part] = context
                 .syntax

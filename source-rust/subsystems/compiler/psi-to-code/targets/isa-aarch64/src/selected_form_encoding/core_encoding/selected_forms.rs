@@ -576,14 +576,14 @@ pub(crate) fn resolve_gpr64(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(id)
-        .ok_or(Error::UnknownOrNonGpr64View(id))?;
-    view.name
-        .strip_prefix('x')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 30 && view.bits == 64 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::X
+        .encoding(physical, id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::UnknownOrNonGpr64View(id))
 }
 

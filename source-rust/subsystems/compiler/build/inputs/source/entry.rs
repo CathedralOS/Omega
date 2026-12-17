@@ -222,12 +222,12 @@ fn build_profiles<'source>(
     let mut profiles = vec![("default", default)];
     // A standalone Product may have arbitrary helper names.
     if default.is_some() {
-        for (machine, span) in syntax.free_machine_declarations() {
-            let Some(name) =
-                machine.strip_prefix(source_compiler::BuildStageSource::PROFILE_PREFIX)
-            else {
-                continue;
-            };
+        for (name, span) in syntax
+            .free_machine_declarations()
+            .filter_map(|(machine, span)| {
+                source_compiler::BuildStageSource::named_profile(machine, span)
+            })
+        {
             if name.is_empty() || profiles.iter().any(|(prior, _)| *prior == name) {
                 return Err(profile_error(format!(
                     "invalid or duplicate Build profile `{name}` in {}",

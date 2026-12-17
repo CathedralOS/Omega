@@ -274,9 +274,11 @@ pub(super) fn require_numeric_support(
                 diagnostics::PublicationRefusalKind::TargetProviderValidationFailed,
             )]
         };
-    if boundary.numeric_intrinsic.is_none() {
-        return Err(fail("numeric primitive lost its semantic meaning"));
-    }
+    let meaning = boundary
+        .numeric_intrinsic
+        .ok_or_else(|| fail("numeric primitive lost its semantic meaning"))?;
+    let declaration =
+        terminal_semantics::numeric_primitives::float_declaration(meaning).map_err(fail)?;
     let support = support
         .filter(|support| support.target == target)
         .ok_or_else(|| fail("numeric primitive has no recognized target"))?;
@@ -286,7 +288,7 @@ pub(super) fn require_numeric_support(
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| fail("numeric primitive lost its exact declaration identity"))?;
     let support = support
-        .support_for(requirement)
+        .support_for_operation(declaration.id)
         .ok_or_else(|| fail("numeric primitive has no canonical target realization entry"))?;
     match support {
         NumericOperationSupport::Unsupported(constraint) => Err(vec![

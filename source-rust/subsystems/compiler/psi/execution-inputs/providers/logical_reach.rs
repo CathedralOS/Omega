@@ -535,7 +535,12 @@ fn close_roots_with_analyses(
                     language_core::float_operations::NumericOperationSupport::CheckedMachine(
                         expected,
                     ),
-                ) = support.support_for(requirement)
+                ) = declaration
+                    .numeric_intrinsic
+                    .and_then(|meaning| {
+                        terminal_semantics::numeric_primitives::float_declaration(meaning).ok()
+                    })
+                    .and_then(|operation| support.support_for_operation(operation.id))
                 {
                     let (_, candidate) =
                             terminal_semantics::numeric_primitives::checked_float_machine_candidate(

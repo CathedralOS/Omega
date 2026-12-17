@@ -326,17 +326,28 @@ pub fn structural_to_wit_type(
 
     match &layout.kind {
         WasmTypeLayoutKind::Scalar(sc) => Some(scalar_to_wit_type(*sc, is_memory64)),
-        WasmTypeLayoutKind::FatDescriptor => {
-            let lower_name = raw_name.to_ascii_lowercase();
-            if lower_name.contains("string")
-                || lower_name.contains("str")
-                || lower_name.contains("utf8")
-            {
-                Some(WitType::String)
-            } else {
+        // A pointer and length alone do not establish a UTF-8 contract.
+        WasmTypeLayoutKind::FatDescriptor => match &decl?.shape {
+            StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
                 Some(WitType::ListU8)
             }
-        }
+            StructuralTypeShape::ElementView { element, .. } => {
+                let element = module
+                    .types
+                    .structural_types
+                    .iter()
+                    .find(|record| record.id == *element)?;
+                match &element.shape {
+                    StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                        if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(8) =>
+                    {
+                        Some(WitType::ListU8)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
         WasmTypeLayoutKind::Record { fields } => {
             visiting.push(struct_id);
             let mut wit_fields = Vec::with_capacity(fields.len());

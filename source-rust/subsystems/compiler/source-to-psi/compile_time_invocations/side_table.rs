@@ -7,7 +7,7 @@
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use layout_plans::LayoutTargetFacts;
-use numeric_literals::EvaluatedConstant;
+use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, PreparedConstValue, PreparedSideTable, SpecId,
 };
@@ -171,105 +171,59 @@ pub fn build_time_value_to_prepared_const(
             Some(prepared.push_const_value(PreparedConstValue::Bool(*flag)))
         }
         BuildTimeValue::Text(bytes) => {
-            let encoded = match core::str::from_utf8(bytes) {
-                Ok(text) => format!("string:{text}"),
-                Err(_) => {
-                    let mut hex = String::with_capacity("bytes:".len() + bytes.len() * 2);
-                    hex.push_str("bytes:");
-                    for byte in bytes {
-                        use core::fmt::Write;
-                        let _ = write!(&mut hex, "{byte:02x}");
-                    }
-                    hex
-                }
-            };
-            Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
+            Some(prepared.push_payload(PreparedPayload::Bytes(bytes.clone().into())))
         }
         BuildTimeValue::Case { variant, payload } => {
-            if payload.is_empty()
-                && let Some(raw_id) = variant
-                    .strip_prefix("symbol:")
-                    .and_then(|rest| rest.parse::<u32>().ok())
-            {
-                Some(
-                    prepared
-                        .push_const_value(PreparedConstValue::NullaryCase { symbol_id: raw_id }),
-                )
-            } else {
-                let encoded = encode_build_time_value(value);
-                Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
-            }
+            let fields = prepare_fields(prepared, payload)?;
+            Some(prepared.push_payload(PreparedPayload::Case {
+                variant: variant.clone(),
+                fields,
+            }))
         }
-        BuildTimeValue::Struct { .. } | BuildTimeValue::Array(_) => {
-            let encoded = encode_build_time_value(value);
-            Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
+        BuildTimeValue::Struct { type_name, fields } => {
+            let fields = prepare_fields(prepared, fields)?;
+            Some(prepared.push_payload(PreparedPayload::Record {
+                owner: None,
+                application: None,
+                name: type_name.clone(),
+                fields,
+            }))
+        }
+        BuildTimeValue::Array(elements) => {
+            let elements = elements
+                .iter()
+                .map(|element| {
+                    let id = match element {
+                        BuildTimeValue::Int(word) if *word < 0 => {
+                            prepared.push_payload(PreparedPayload::Word(*word))
+                        }
+                        child => build_time_value_to_prepared_const(prepared, child)?,
+                    };
+                    prepared.const_value(id)
+                })
+                .collect::<Option<Box<[_]>>>()?;
+            Some(prepared.push_payload(PreparedPayload::Array(elements)))
         }
         _ => None,
     }
 }
 
-fn encode_build_time_value(value: &BuildTimeValue) -> String {
-    use core::fmt::Write;
-    match value {
-        BuildTimeValue::Unit => "unit".to_owned(),
-        BuildTimeValue::Bool(flag) => format!("b:{flag}"),
-        // Build transports both signed and unsigned integers in one i64.
-        // Preserve that distinction from an arithmetic constant until the
-        // aggregate field's checked type selects the interpretation.
-        BuildTimeValue::Int(word) => format!("word:{word}"),
-        BuildTimeValue::Text(bytes) => match core::str::from_utf8(bytes) {
-            Ok(text) => format!("string:{text}"),
-            Err(_) => {
-                let mut hex = String::with_capacity("bytes:".len() + bytes.len() * 2);
-                hex.push_str("bytes:");
-                for byte in bytes {
-                    let _ = write!(&mut hex, "{byte:02x}");
+fn prepare_fields(
+    prepared: &mut PreparedSideTable,
+    fields: &[(String, BuildTimeValue)],
+) -> Option<Box<[(String, PreparedConstValue)]>> {
+    fields
+        .iter()
+        .map(|(name, value)| {
+            let id = match value {
+                BuildTimeValue::Int(word) if *word < 0 => {
+                    prepared.push_payload(PreparedPayload::Word(*word))
                 }
-                hex
-            }
-        },
-        BuildTimeValue::Case { variant, payload } => {
-            let mut encoded = format!("case:{variant}(");
-            for (index, (field_name, field_value)) in payload.iter().enumerate() {
-                if index > 0 {
-                    encoded.push(',');
-                }
-                encoded.push_str(field_name);
-                encoded.push('=');
-                encoded.push_str(&encode_build_time_value(field_value));
-            }
-            encoded.push(')');
-            encoded
-        }
-        BuildTimeValue::Struct { type_name, fields } => {
-            let mut encoded = format!("record:{type_name}{{");
-            for (index, (field_name, field_value)) in fields.iter().enumerate() {
-                if index > 0 {
-                    encoded.push(',');
-                }
-                encoded.push_str(field_name);
-                encoded.push('=');
-                encoded.push_str(&encode_build_time_value(field_value));
-            }
-            encoded.push('}');
-            encoded
-        }
-        BuildTimeValue::Array(elements) => {
-            let mut encoded = String::from("array:[");
-            for (index, element) in elements.iter().enumerate() {
-                if index > 0 {
-                    encoded.push(',');
-                }
-                encoded.push_str(&encode_build_time_value(element));
-            }
-            encoded.push(']');
-            encoded
-        }
-        BuildTimeValue::Float(float_value) => format!("f:{float_value:?}"),
-        BuildTimeValue::UndeterminedNaN(format) => format!("nan:{format:?}"),
-        BuildTimeValue::LayoutTarget(target) => format!("target:{}", target.profile),
-        BuildTimeValue::StaticCallable { .. } => "callable".to_owned(),
-    }
+                child => build_time_value_to_prepared_const(prepared, child)?,
+            };
+            Some((name.clone(), prepared.const_value(id)?))
+        })
+        .collect()
 }
 
 /// Executes pure compile-time demands (constants, fixed-layout policies, domain
@@ -745,6 +699,18 @@ mod tests {
         assert!(decoded_plan.allows_direct_read);
         assert!(!decoded_plan.allows_direct_write);
 
+        let mut unrelated = returned_access;
+        let BuildTimeValue::Struct { fields, .. } = &mut unrelated else {
+            unreachable!()
+        };
+        let BuildTimeValue::Case { variant, .. } = &mut fields[0].1 else {
+            unreachable!()
+        };
+        *variant = "Other::Only".into();
+        assert!(
+            decode_returned_access_plan_from_side_tables(sym_domain.raw(), &unrelated).is_err()
+        );
+
         // 4. Planned calls + source-free invocation lowering
         assert_eq!(evaluated.planned_calls.len(), 1);
         assert_eq!(evaluated.planned_calls[0].caller_symbol_id, sym_main.raw());
@@ -1068,10 +1034,12 @@ machine compute_extent() -> i64 {
                 payload: Vec::new(),
             },
         )
-        .expect("nullary symbol case should encode");
-        assert_eq!(
-            prepared.const_value(case_id),
-            Some(PreparedConstValue::NullaryCase { symbol_id: 42 })
+        .expect("ordinary case should be retained");
+        let Some(PreparedConstValue::EvaluatedRef { index }) = prepared.const_value(case_id) else {
+            panic!("a case spelling cannot issue a SymbolId");
+        };
+        assert!(
+            matches!(prepared.payload(index), Some(PreparedPayload::Case { variant, .. }) if variant == "symbol:42")
         );
         let record_id = build_time_value_to_prepared_const(
             &mut prepared,
@@ -1090,7 +1058,31 @@ machine compute_extent() -> i64 {
             &BuildTimeValue::Array(vec![BuildTimeValue::Int(7), BuildTimeValue::Int(8)]),
         )
         .expect("array value should encode");
-        assert!(prepared.const_value(array_id).is_some());
+        assert_eq!(
+            prepared.const_array_element(array_id, 1),
+            Some(PreparedConstValue::Int(8))
+        );
+        let text = BuildTimeValue::Text(b"embedded,other=i:7}\xff".to_vec());
+        let compound = BuildTimeValue::Struct {
+            type_name: "Bytes".into(),
+            fields: vec![
+                ("first".into(), text),
+                ("last".into(), BuildTimeValue::Int(19)),
+            ],
+        };
+        let record = build_time_value_to_prepared_const(&mut prepared, &compound).unwrap();
+        assert_eq!(
+            prepared.const_record_field(record, "last"),
+            Some(PreparedConstValue::Int(19))
+        );
+        assert_eq!(prepared.const_record_field(record, "other"), None);
+        assert_eq!(
+            super::super::constants::side_table::prepared_const_to_build_time_value(
+                &prepared,
+                prepared.const_value(record).unwrap()
+            ),
+            Some(compound)
+        );
 
         // Exercise prepare_constants_from_side_tables on an empty-const unit (clean Ok([])).
         let constants =

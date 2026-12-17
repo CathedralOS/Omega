@@ -488,9 +488,8 @@ impl DirectBoundaryLeaf {
                 .ok_or("numeric leaf lost its closed meaning")?;
             let profile = target::TargetProfile::from_canonical_target_name(&self.plan.target)
                 .map_err(|_| "numeric leaf has an unknown target")?;
-            let expected = profile
-                .canonical_float_realization(route)
-                .ok_or("numeric leaf has no target table entry")?;
+            let declaration = terminal_semantics::numeric_primitives::float_declaration(meaning)?;
+            let expected = profile.float_realization(declaration);
             if self.target_realization != Some(expected) {
                 return Err(
                     "numeric leaf differs from its target realization and admissions".into(),

@@ -4,8 +4,8 @@
 use crate::source_symbols::{builtin_function_symbols, is_builtin_type_spelling};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
-    FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind, ResolvedSideTable,
-    SymbolId, TypeLookup,
+    CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind,
+    ResolvedSideTable, SymbolId, TypeLookup,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::ItemHandle;
@@ -334,6 +334,7 @@ pub(crate) struct SideTableSymbolIndex {
     toolchain_sources: Vec<SourceId>,
     /// Module scope of `<build-prelude>` when admitted in `SourceMap`.
     build_prelude_module: Option<SymbolId>,
+    pub(crate) build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
     /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
     build_scope_sources: Vec<SourceId>,
     /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
@@ -347,6 +348,7 @@ pub(crate) struct SideTableSymbolIndex {
     core_service_modules: Vec<SymbolId>,
     /// Selected modules whose complete source matches the installed core reflection library.
     pub(super) build_reflection_modules: Vec<SymbolId>,
+    pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
@@ -442,11 +444,13 @@ impl SideTableSymbolIndex {
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
             build_prelude_module: None,
+            build_members: Vec::new(),
             build_scope_sources: Vec::new(),
             core_nat_module: None,
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
+            builtin_modules: Vec::new(),
             layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
         };
@@ -655,6 +659,206 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
+    pub(crate) fn publish_intrinsics(
+        &self,
+        resolved: &mut symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        for (index, record) in self.records.iter().enumerate() {
+            let symbol = SymbolId::from_zero_based(index);
+            let Some(name) = self.names.spelling(record.name_id) else {
+                continue;
+            };
+            use language_core::bundled_files::BundledFile;
+            let module = record.parent.and_then(|parent| {
+                self.builtin_modules
+                    .iter()
+                    .find_map(|&(owner, file)| (owner == parent).then_some(file))
+            });
+            let intrinsic = match record.kind {
+                SideTableSymbolKind::Data
+                    if record.parent.is_some()
+                        && record.parent == self.build_prelude_module
+                        && self.is_toolchain_source(record.source_id) =>
+                {
+                    if name == "CompositionMode" {
+                        Intrinsic::CompositionMode
+                    } else {
+                        Intrinsic::BuildFacet(
+                            match language_core::build_operations::BuildFacet::installed(name) {
+                                Some(facet) => facet,
+                                None => continue,
+                            },
+                        )
+                    }
+                }
+                SideTableSymbolKind::Machine
+                    if module == Some(BundledFile::CoreAtomic) && name == "fence" =>
+                {
+                    Intrinsic::AtomicFence
+                }
+                SideTableSymbolKind::Domain if module == Some(BundledFile::CoreNumericPolicy) => {
+                    match name {
+                        "Wrapping" => Intrinsic::Wrapping,
+                        "Saturating" => Intrinsic::Saturating,
+                        "Trapping" => Intrinsic::Trapping,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Machine if module == Some(BundledFile::CoreInteger) => {
+                    match name {
+                        "bounds" => Intrinsic::IntegerBounds,
+                        "carrier" => Intrinsic::IntegerCarrier,
+                        "is_fixed_width_integer" => Intrinsic::FixedWidthInteger,
+                        "quotient" => Intrinsic::IntegerQuotient,
+                        "remainder" => Intrinsic::IntegerRemainder,
+                        "embed" => Intrinsic::Embed,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data
+                    if record.parent.is_some()
+                        && record.parent == self.core_nat_module
+                        && name == "Nat" =>
+                {
+                    Intrinsic::Natural
+                }
+                SideTableSymbolKind::Machine if module == Some(BundledFile::CoreReflect) => {
+                    match name {
+                        "inspect_record_fields" => Intrinsic::InspectRecordFields,
+                        "visit_runtime_fields" => Intrinsic::VisitRuntimeFields,
+                        "visit_runtime_fields_mut" => Intrinsic::VisitRuntimeFieldsMut,
+                        "visit_active_fields" => Intrinsic::VisitActiveFields,
+                        "visit_active_fields_mut" => Intrinsic::VisitActiveFieldsMut,
+                        "callable" | "field" | "parameter" => Intrinsic::Reflection,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreReflect) => match name
+                {
+                    "FieldInfo" => Intrinsic::FieldInfo,
+                    "CaseInfo" => Intrinsic::CaseInfo,
+                    _ => continue,
+                },
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreContent) => match name
+                {
+                    "CountedQuantity" => Intrinsic::CountedQuantity,
+                    "IntervalSet" => Intrinsic::IntervalSet,
+                    _ => continue,
+                },
+                SideTableSymbolKind::Variant
+                    if record
+                        .parent
+                        .and_then(|parent| self.record(parent))
+                        .is_some_and(|data| {
+                            data.kind == SideTableSymbolKind::Data
+                                && data.parent.is_some()
+                                && data.parent == self.core_nat_module
+                                && self.names.spelling(data.name_id) == Some("Nat")
+                        }) =>
+                {
+                    match name {
+                        "Zero" => Intrinsic::NaturalZero,
+                        "Succ" => Intrinsic::NaturalSuccessor,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data
+                    if name == "FloatMeaning"
+                        && resolved
+                            .core_float_meaning_sources
+                            .contains(&record.source_id) =>
+                {
+                    Intrinsic::FloatMeaning
+                }
+                SideTableSymbolKind::Data
+                    if name == "FloatClass"
+                        && resolved
+                            .core_float_operation_sources
+                            .contains(&record.source_id) =>
+                {
+                    Intrinsic::FloatClass
+                }
+                SideTableSymbolKind::Machine
+                    if resolved
+                        .core_float_operation_sources
+                        .contains(&record.source_id) =>
+                {
+                    let owner = record
+                        .parent
+                        .and_then(|parent| self.record(parent))
+                        .and_then(|parent| self.names.spelling(parent.name_id));
+                    match (owner, name) {
+                        (Some("F32"), "meaning") | (Some("Float"), "meaning32") => {
+                            Intrinsic::FloatProjection32
+                        }
+                        (Some("F64"), "meaning") | (Some("Float"), "meaning64") => {
+                            Intrinsic::FloatProjection64
+                        }
+                        (
+                            Some("FloatSemantics"),
+                            "to_i8" | "to_i16" | "to_i32" | "to_i64" | "to_u8" | "to_u16"
+                            | "to_u32" | "to_u64" | "to_i8_saturating" | "to_i16_saturating"
+                            | "to_i32_saturating" | "to_i64_saturating" | "to_u8_saturating"
+                            | "to_u16_saturating" | "to_u32_saturating" | "to_u64_saturating"
+                            | "equal" | "not_equal" | "less" | "less_or_equal" | "greater"
+                            | "greater_or_equal" | "is_finite" | "is_nan" | "is_infinite"
+                            | "is_normal" | "is_subnormal",
+                        ) => Intrinsic::FloatComparison,
+                        (Some("FloatSemantics"), _) => Intrinsic::FloatSemantics,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data if resolved.layout_storage_symbols.contains(&symbol) => {
+                    Intrinsic::LayoutStorage
+                }
+                SideTableSymbolKind::Data
+                    if record
+                        .parent
+                        .is_some_and(|scope| self.layout_modules.contains(&scope))
+                        && name == "Accessor" =>
+                {
+                    Intrinsic::Accessor
+                }
+                SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
+                    "Type" => Intrinsic::TypeWitness,
+                    "Int" => Intrinsic::MathematicalInteger,
+                    "f32" => Intrinsic::Binary32,
+                    "f64" => Intrinsic::Binary64,
+                    "Strict" => Intrinsic::Strict,
+                    "Squash" | "Box" | "Level" | "Prop" | "Proposition" | "Truth" => {
+                        Intrinsic::Proposition
+                    }
+                    "Identity" => Intrinsic::Identity,
+                    "Atomic" => Intrinsic::Atomic,
+                    "u" => Intrinsic::Unsigned,
+                    "i" => Intrinsic::Signed,
+                    _ => continue,
+                },
+                SideTableSymbolKind::BuiltinFunction | SideTableSymbolKind::Machine
+                    if record.kind == SideTableSymbolKind::BuiltinFunction
+                        || self.is_toolchain_source(record.source_id) =>
+                {
+                    match name {
+                        "code_layout" => Intrinsic::CodeLayout,
+                        "Identity" => Intrinsic::Identity,
+                        "ensures" | "requires" | "holds" => Intrinsic::Predicate,
+                        "old" => Intrinsic::Old,
+                        "separate" => Intrinsic::Snapshot,
+                        "residual" => Intrinsic::Residual,
+                        "embed" => Intrinsic::Embed,
+                        "size_of" | "align_of" => Intrinsic::Extent,
+                        "address_of" => Intrinsic::Address,
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            resolved.intrinsics.push((symbol, intrinsic));
+        }
+    }
+
+    #[inline]
     pub(crate) fn record(&self, symbol: SymbolId) -> Option<&SymbolRecord> {
         self.records.get(symbol.zero_based_index())
     }
@@ -717,6 +921,26 @@ impl SideTableSymbolIndex {
         self.toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
             .is_ok()
+    }
+
+    pub(crate) fn insert_build_member(
+        &mut self,
+        owner: SymbolId,
+        name_id: u32,
+        source: SourceId,
+        name: &str,
+    ) {
+        let member = self.insert_symbol(
+            SideTableSymbolKind::FixedCore,
+            Some(owner),
+            name_id,
+            source,
+            true,
+            None,
+        );
+        if let Some(operation) = symbol_resolved_trees::side_table::BuildCall::from_member(name) {
+            self.build_members.push((member, operation));
+        }
     }
 
     pub(crate) fn set_build_prelude_module(&mut self, module_scope: SymbolId) {
@@ -1185,30 +1409,42 @@ impl SideTableSymbolIndex {
         if segments.is_empty() {
             return QualifiedNameLookup::NotFound;
         }
-        if segments.len() == 1 {
-            // Check inline `|alias|::Member` spelling if parser kept it joined.
-            if let Some((alias, rest)) = segments[0]
-                .strip_prefix('|')
-                .and_then(|stripped| stripped.split_once("|::"))
-            {
-                return with_prefix_and_str_path_segments(alias, rest, |split_segments| {
-                    self.resolve_alias_qualified_path(
-                        side_table,
-                        source_id,
-                        split_segments,
-                        final_namespace_mask,
-                    )
-                });
+        let raw_head = segments[0];
+        // The parser can supply one qualified identifier or a sequence of
+        // identifiers. In both forms resolve the file alias in the importer's
+        // scope before traversing any of its members.
+        if let Some(locator) = semantic_vocabulary::SourceLocator::parse(raw_head)
+            && let Some(alias) = locator.alias
+        {
+            let mut stack = [""; 8];
+            let mut length = 0usize;
+            let mut overflow = None;
+            push_segment(&mut stack, &mut length, &mut overflow, alias);
+            for member in locator.components() {
+                push_segment(&mut stack, &mut length, &mut overflow, member);
             }
+            for &member in &segments[1..] {
+                push_segment(&mut stack, &mut length, &mut overflow, member);
+            }
+            return self.resolve_alias_qualified_path(
+                side_table,
+                source_id,
+                overflow.as_deref().unwrap_or(&stack[..length]),
+                final_namespace_mask,
+            );
+        }
+        if segments.len() == 1 {
             if let Some(symbol) = self.lexical_candidate(scope, segments[0], final_namespace_mask) {
                 return QualifiedNameLookup::Resolved {
                     symbol,
+                    call_route: None,
                     public_only: false,
                 };
             }
             if let Some(alias_entry) = self.lookup_file_alias(side_table, source_id, segments[0]) {
                 return QualifiedNameLookup::Resolved {
                     symbol: alias_entry.target_scope,
+                    call_route: None,
                     public_only: !alias_entry.same_instance,
                 };
             }
@@ -1217,33 +1453,7 @@ impl SideTableSymbolIndex {
 
         // Multi-segment path: first check if segment 0 is an inline `|alias|::Member`
         // prefix (e.g. `["|nat|::Nat", "Zero"]`), or a pipe-delimited / bare file alias.
-        let raw_head = segments[0];
-        if let Some((alias, rest)) = raw_head
-            .strip_prefix('|')
-            .and_then(|stripped| stripped.split_once("|::"))
-        {
-            let mut stack = [""; 8];
-            let mut len = 0usize;
-            let mut overflow: Option<Vec<&str>> = None;
-            push_segment(&mut stack, &mut len, &mut overflow, alias);
-            for_each_double_colon_segment(rest, |part| {
-                push_segment(&mut stack, &mut len, &mut overflow, part);
-            });
-            for &tail in &segments[1..] {
-                push_segment(&mut stack, &mut len, &mut overflow, tail);
-            }
-            let split_segments = overflow.as_deref().unwrap_or(&stack[..len]);
-            return self.resolve_alias_qualified_path(
-                side_table,
-                source_id,
-                split_segments,
-                final_namespace_mask,
-            );
-        }
-        let trimmed_alias = raw_head
-            .strip_prefix('|')
-            .and_then(|stripped| stripped.strip_suffix('|'));
-        if let Some(alias_name) = trimmed_alias {
+        if let Some(alias_name) = semantic_vocabulary::SourceLocator::alias_component(raw_head) {
             let mut stack = [""; 8];
             let mut len = 0usize;
             let mut overflow: Option<Vec<&str>> = None;
@@ -1279,6 +1489,14 @@ impl SideTableSymbolIndex {
         ) else {
             return QualifiedNameLookup::NotFound;
         };
+        let parameter = (segments.len() == 2
+            && self.record(current).is_some_and(|record| {
+                matches!(
+                    record.kind,
+                    SideTableSymbolKind::GenericConstParam | SideTableSymbolKind::GenericParam
+                )
+            }))
+        .then_some(current);
 
         // Follow type alias / const-parameter target if walking into a variant/member
         // (e.g. `SumAlias::Present`, `Implementation::read`).
@@ -1323,6 +1541,11 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: current,
+                        call_route: Some(match segment {
+                            "requires" => CallRouteKind::Requires,
+                            "ensures" => CallRouteKind::Ensures,
+                            _ => CallRouteKind::Holds,
+                        }),
                         public_only: false,
                     };
                 }
@@ -1336,6 +1559,7 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: domain_sym,
+                        call_route: None,
                         public_only: false,
                     };
                 }
@@ -1348,6 +1572,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
+            call_route: parameter.map(CallRouteKind::ParameterMember),
             public_only: false,
         }
     }
@@ -1453,6 +1678,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
+            call_route: None,
             public_only: require_public,
         }
     }
@@ -1573,124 +1799,73 @@ fn push_segment<'a>(
 }
 
 #[inline]
-pub(crate) fn find_double_colon(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 2 {
-        return None;
-    }
-    for (index, &byte) in bytes[..bytes.len() - 1].iter().enumerate() {
-        if byte == b':' && bytes[index + 1] == b':' {
-            return Some(index);
-        }
-    }
-    None
-}
-
-#[inline]
 pub(crate) fn contains_double_colon(text: &str) -> bool {
-    find_double_colon(text.as_bytes()).is_some()
+    semantic_vocabulary::SourceLocator::parse(text)
+        .is_some_and(|locator| locator.alias.is_some() || locator.member().is_some())
 }
 
-#[inline]
-pub(crate) fn rsplit_double_colon_last(text: &str) -> &str {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 {
-        return text;
-    }
-    let mut index = bytes.len() - 2;
-    loop {
-        if bytes[index] == b':' && bytes[index + 1] == b':' {
-            return &text[index + 2..];
-        }
-        if index == 0 {
-            return text;
-        }
-        index -= 1;
-    }
-}
-
-#[inline]
-fn for_each_double_colon_segment<'a>(mut rest: &'a str, mut visit: impl FnMut(&'a str)) {
-    while let Some(pos) = find_double_colon(rest.as_bytes()) {
-        visit(&rest[..pos]);
-        rest = &rest[pos + 2..];
-    }
-    visit(rest);
-}
-
-/// Splits a `::`-delimited path on the stack (spilling to a `Vec` only beyond 8 segments).
-#[inline]
-pub(crate) fn with_str_path_segments<R>(text: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
-        return f(&[text]);
-    };
+fn with_source_components<'source, R>(
+    parts: impl IntoIterator<Item = &'source str>,
+    f: impl FnOnce(&[&str]) -> R,
+) -> R {
+    use semantic_vocabulary::SourceLocator;
     let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
-    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
-        push_segment(&mut stack, &mut len, &mut overflow, part);
-    });
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    let mut length = 0;
+    let mut overflow = None;
+    for text in parts {
+        if SourceLocator::alias_component(text).is_some() && length == 0 {
+            push_segment(&mut stack, &mut length, &mut overflow, text);
+            continue;
+        }
+        let Some(locator) = SourceLocator::parse(text) else {
+            return f(&[]);
+        };
+        if let Some(alias) = locator.alias {
+            if length != 0 {
+                return f(&[]);
+            }
+            push_segment(
+                &mut stack,
+                &mut length,
+                &mut overflow,
+                &text[..alias.len() + 2],
+            );
+        }
+        for member in locator.components() {
+            push_segment(&mut stack, &mut length, &mut overflow, member);
+        }
+    }
+    f(overflow.as_deref().unwrap_or(&stack[..length]))
 }
 
-/// Splits `prefix` followed by a `::`-delimited `text` on the stack (spilling beyond 8 segments).
-#[inline]
+pub(crate) fn with_str_path_segments<R>(text: &str, f: impl FnOnce(&[&str]) -> R) -> R {
+    with_source_components([text], f)
+}
 pub(crate) fn with_prefix_and_str_path_segments<R>(
     prefix: &str,
     text: &str,
     f: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
-        return f(&[prefix, text]);
-    };
-    let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    push_segment(&mut stack, &mut len, &mut overflow, prefix);
-    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
-    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
-        push_segment(&mut stack, &mut len, &mut overflow, part);
-    });
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    with_source_components([prefix, text], f)
 }
-
-/// Flattens an `Identifier` slice (splitting any embedded `::`) onto a stack buffer.
-#[inline]
 pub(crate) fn with_identifier_path_segments<R>(
     syntax: &SyntaxTrees,
     idents: &[Identifier],
     f: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    if idents.len() == 1 {
-        let text = idents[0].as_str(syntax);
-        if !contains_double_colon(text) {
-            return f(&[text]);
-        }
-    } else if idents.len() == 2 {
-        let first = idents[0].as_str(syntax);
-        let second = idents[1].as_str(syntax);
-        if !contains_double_colon(first) && !contains_double_colon(second) {
-            return f(&[first, second]);
-        }
-    }
-    let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    for ident in idents {
-        for_each_double_colon_segment(ident.as_str(syntax), |part| {
-            push_segment(&mut stack, &mut len, &mut overflow, part);
-        });
-    }
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    with_source_components(idents.iter().map(|identifier| identifier.as_str(syntax)), f)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QualifiedNameLookup {
-    Resolved { symbol: SymbolId, public_only: bool },
-    UnknownMember { parent: SymbolId },
+    Resolved {
+        symbol: SymbolId,
+        public_only: bool,
+        call_route: Option<CallRouteKind>,
+    },
+    UnknownMember {
+        parent: SymbolId,
+    },
     NotFound,
 }
 
@@ -1935,6 +2110,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
+                call_route: None,
                 public_only: false,
             }
         );
@@ -1948,6 +2124,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
+                call_route: None,
                 public_only: true,
             }
         );
@@ -1983,14 +2160,16 @@ mod tests {
             );
         });
 
-        // Byte-level `::` helpers handle single colons, multi-segment paths, and trailing delimiters.
+        with_str_path_segments("|dep|::Alpha::method", |parts| {
+            assert_eq!(parts, &["|dep|", "Alpha", "method"])
+        });
+        with_str_path_segments("Alpha::::method", |parts| assert!(parts.is_empty()));
+        with_prefix_and_str_path_segments("Alpha", "|other|::method", |parts| {
+            assert!(parts.is_empty())
+        });
         assert!(!contains_double_colon(""));
         assert!(!contains_double_colon("a:b"));
         assert!(contains_double_colon("a::b"));
-        assert_eq!(rsplit_double_colon_last("Plain"), "Plain");
-        assert_eq!(rsplit_double_colon_last("a:b"), "a:b");
-        assert_eq!(rsplit_double_colon_last("a::b::Leaf"), "Leaf");
-        assert_eq!(rsplit_double_colon_last("a::"), "");
 
         // Dense and sparse source modules return stable SymbolIds.
         let sparse_mod = index.ensure_source_module(SourceId(DENSE_SOURCE_MODULE_LIMIT + 7));

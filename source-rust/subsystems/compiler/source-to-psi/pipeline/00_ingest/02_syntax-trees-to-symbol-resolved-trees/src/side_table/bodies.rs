@@ -210,6 +210,11 @@ pub(super) fn resolve_item_body(
         }
         Item::Data(data) => {
             let source_id = data.name.source_span().source_id;
+            if let Some(cleanup) = data.cleanup_selection.as_deref() {
+                resolve_static_machine_argument(
+                    ast, sink, symbols, item_scope, source_id, cleanup, NS_VALUE,
+                );
+            }
             resolve_type_parameter_types(
                 ast,
                 sink,
@@ -575,6 +580,28 @@ pub(super) fn resolve_item_body(
                     domain.target_type,
                 );
             }
+            if let Some(application) = domain
+                .access_policy
+                .as_deref()
+                .and_then(|policy| policy.application.as_ref())
+            {
+                for argument in &application.arguments {
+                    if argument.type_reference.is_valid()
+                        && let TypeReferenceNode::ConstExpression(expression) =
+                            ast.type_references.type_reference(argument.type_reference)
+                    {
+                        resolve_expression(
+                            ast,
+                            sink,
+                            symbols,
+                            item_scope,
+                            source_id,
+                            *expression,
+                            false,
+                        );
+                    }
+                }
+            }
             for &arg in ast
                 .type_references
                 .type_reference_handles(domain.index_arguments)
@@ -676,7 +703,12 @@ pub(super) fn resolve_item_body(
                     ast, sink, symbols, item_scope, source_id, arg,
                 );
             }
-            for member in ast.items.conformance_members(conformance.members) {
+            for (ordinal, member) in ast
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+            {
                 match member {
                     ConformanceMember::Machine(machine)
                     | ConformanceMember::TraitDefault { machine, .. }
@@ -691,32 +723,52 @@ pub(super) fn resolve_item_body(
                             .unwrap_or(item_scope);
                         resolve_machine_body(ast, sink, symbols, member_scope, machine);
                     }
-                    ConformanceMember::Selection { target, .. } => {
-                        let target_idents = ast.items.identifier_path_members(*target);
-                        if !target_idents.is_empty() {
-                            let is_missing =
-                                with_identifier_path_segments(ast, target_idents, |segments| {
-                                    matches!(
-                                        symbols.resolve_qualified_path(
-                                            sink.side_table,
-                                            item_scope,
-                                            source_id,
-                                            segments,
-                                            NS_VALUE,
-                                        ),
-                                        QualifiedNameLookup::NotFound
-                                            | QualifiedNameLookup::UnknownMember { .. }
-                                    )
-                                });
-                            if is_missing {
-                                SideTableSymbolIndex::record_refusal(
+                    ConformanceMember::Selection {
+                        declaring_trait,
+                        requirement,
+                        target,
+                    } => {
+                        let target_path = ast.items.identifier_path_members(*target);
+                        let parent = symbols
+                            .record(item_scope)
+                            .and_then(|record| record.parent)
+                            .unwrap_or(item_scope);
+                        let declared = symbols.resolve_path_str(
+                            sink.side_table,
+                            parent,
+                            source_id,
+                            declaring_trait.as_str(ast),
+                            NS_TYPE,
+                        );
+                        let selected =
+                            with_identifier_path_segments(ast, target_path, |segments| {
+                                symbols.resolve_qualified_path(
                                     sink.side_table,
-                                    ResolveRefusalKind::UndeclaredIdentifier,
-                                    target_idents[0].source_span(),
-                                    None,
-                                    None,
-                                );
-                            }
+                                    parent,
+                                    source_id,
+                                    segments,
+                                    NS_VALUE,
+                                )
+                            });
+                        if let QualifiedNameLookup::Resolved { symbol: owner, .. } = declared
+                            && sink.side_table.conformance_trait(item_scope) == Some(owner)
+                            && let QualifiedNameLookup::Resolved { symbol, .. } = selected
+                            && symbols
+                                .record(symbol)
+                                .is_some_and(|record| record.kind == SideTableSymbolKind::Machine)
+                            && let Some(member) = sink
+                                .side_table
+                                .conformance_member_symbol(item_scope.raw(), ordinal)
+                        {
+                            sink.side_table.selected_machines.push((member, symbol));
+                        } else {
+                            SideTableSymbolIndex::record_refusal(
+                                sink.side_table,
+                                ResolveRefusalKind::UndeclaredIdentifier,
+                                requirement.source_span(),
+                                None,
+                                Some(item_scope),
+                            );
                         }
                     }
                 }
@@ -905,6 +957,11 @@ fn resolve_machine_body(
     {
         let state = ast.items.state(state_handle);
         let state_scope = symbols.state_scope(ast, machine_scope, &state.name, source_id);
+        if state.name.is_source_backed() {
+            sink.side_table
+                .state_symbols
+                .push((state_handle, state_scope));
+        }
         if state_ordinal == 0 {
             entry_state_scope = Some(state_scope);
         }
@@ -997,9 +1054,10 @@ fn resolve_machine_body(
                         // private non-trait declarations remain strictly refused.
                         let private_boundary_trait = (segments.len() == 2)
                             .then(|| {
-                                let alias_name = segments[0]
-                                    .strip_prefix('|')
-                                    .and_then(|stripped| stripped.strip_suffix('|'))?;
+                                let alias_name =
+                                    semantic_vocabulary::SourceLocator::alias_component(
+                                        segments[0],
+                                    )?;
                                 let alias_entry = symbols.lookup_file_alias(
                                     sink.side_table,
                                     source_id,
@@ -1172,19 +1230,19 @@ fn resolve_conformance_bounds(
     bounds: &[syntax_trees::item::GenericConformanceBound],
 ) {
     for bound in bounds {
-        let trait_text = bound.trait_name.as_str(ast);
-        if !trait_text.is_empty()
-            && matches!(
-                symbols.resolve_path_str(
-                    sink.side_table,
-                    scope,
-                    source_id,
-                    trait_text,
-                    NS_TYPE | NS_CONFORMANCE,
-                ),
-                QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
-            )
+        if let QualifiedNameLookup::Resolved {
+            symbol: required, ..
+        } = symbols.resolve_path_str(
+            sink.side_table,
+            scope,
+            source_id,
+            bound.trait_name.as_str(ast),
+            NS_TYPE | NS_CONFORMANCE,
+        ) && let Some(parameter) =
+            symbols.lexical_candidate(scope, bound.binder.as_str(ast), NS_TYPE | NS_VALUE)
         {
+            sink.side_table.parameter_bounds.push((parameter, required));
+        } else {
             SideTableSymbolIndex::record_refusal(
                 sink.side_table,
                 ResolveRefusalKind::UndeclaredType,
@@ -1243,9 +1301,36 @@ pub(super) fn resolve_type_parameter_types(
             TypeParameterKind::Machine {
                 contract:
                     Some(MachineParameterContract::Nominal {
-                        trait_arguments, ..
+                        requirement,
+                        trait_arguments,
+                        ..
                     }),
             } => {
+                let path = ast.items.identifier_path_members(*requirement);
+                let selected = with_identifier_path_segments(ast, path, |segments| {
+                    symbols.resolve_qualified_path(
+                        sink.side_table,
+                        scope,
+                        source_id,
+                        segments,
+                        NS_VALUE | NS_TYPE,
+                    )
+                });
+                if let QualifiedNameLookup::Resolved { symbol, .. } = selected
+                    && let Some(parameter) =
+                        sink.side_table.parameter_symbol(param.name.source_span())
+                    && sink.side_table.trait_method(symbol).is_some()
+                {
+                    sink.side_table.nominal_contracts.push((parameter, symbol));
+                } else {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        param.name.source_span(),
+                        None,
+                        None,
+                    );
+                }
                 for &arg in ast.type_references.type_reference_handles(*trait_arguments) {
                     resolve_generic_argument_type_reference(
                         ast, sink, symbols, scope, source_id, arg,
@@ -1286,6 +1371,27 @@ fn resolve_contracts(
     contracts: arena::HandleSpan<CapabilityContract>,
 ) {
     for contract in ast.items.capability_contracts(contracts) {
+        if let CapabilityContractKind::EnsuresForResultCase { result_case } = contract.kind {
+            let path = ast.items.identifier_path_members(result_case);
+            if let Some(member) = path.last() {
+                with_identifier_path_segments(ast, path, |segments| {
+                    if let QualifiedNameLookup::Resolved { symbol, .. } = symbols
+                        .resolve_qualified_path(
+                            sink.side_table,
+                            scope,
+                            source_id,
+                            segments,
+                            NS_VALUE,
+                        )
+                        && sink.side_table.variant_owner(symbol).is_some()
+                    {
+                        sink.side_table
+                            .proof_memberships
+                            .push((member.source_span(), symbol));
+                    }
+                });
+            }
+        }
         let is_ensures = matches!(
             contract.kind,
             CapabilityContractKind::Ensures | CapabilityContractKind::EnsuresForResultCase { .. }
@@ -1381,26 +1487,31 @@ fn resolve_proof_facts(
                         source_text::Span::new(first_span.span.start, last_span.span.end),
                     );
                     with_identifier_path_segments(ast, domain_idents, |segments| {
-                        if !check_ambiguous_case_domain_membership(
+                        if check_ambiguous_case_domain_membership(
                             ast, sink, symbols, scope, segments, full_span,
-                        ) && matches!(
-                            symbols.resolve_qualified_path(
-                                sink.side_table,
-                                scope,
-                                source_id,
-                                segments,
-                                NS_DOMAIN | NS_TYPE | NS_VALUE,
-                            ),
-                            QualifiedNameLookup::NotFound
-                                | QualifiedNameLookup::UnknownMember { .. }
                         ) {
-                            SideTableSymbolIndex::record_refusal(
-                                sink.side_table,
-                                ResolveRefusalKind::UndeclaredType,
-                                domain_idents[0].source_span(),
-                                None,
-                                None,
-                            );
+                            return;
+                        }
+                        match symbols.resolve_qualified_path(
+                            sink.side_table,
+                            scope,
+                            source_id,
+                            segments,
+                            NS_DOMAIN | NS_TYPE | NS_VALUE,
+                        ) {
+                            QualifiedNameLookup::Resolved { symbol, .. } => {
+                                sink.side_table.proof_memberships.push((last_span, symbol));
+                            }
+                            QualifiedNameLookup::NotFound
+                            | QualifiedNameLookup::UnknownMember { .. } => {
+                                SideTableSymbolIndex::record_refusal(
+                                    sink.side_table,
+                                    ResolveRefusalKind::UndeclaredType,
+                                    domain_idents[0].source_span(),
+                                    None,
+                                    None,
+                                );
+                            }
                         }
                     });
                 }
@@ -1561,7 +1672,7 @@ fn resolve_reference(
             let text = name.as_str(ast);
             let named = matches!(node, TypeReferenceNode::Named(_));
             let reach = named && position == TypePosition::Reach;
-            if named && text.starts_with('\'') || reach && text == "_" {
+            if reach && text == "_" {
                 return None;
             }
             let namespaces = match position {
@@ -1616,8 +1727,13 @@ fn resolve_reference(
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {
+            let namespaces = if position == TypePosition::Argument {
+                NS_TYPE | NS_VALUE
+            } else {
+                NS_TYPE
+            };
             let resolved = resolve_static_machine_argument(
-                ast, sink, symbols, scope, source_id, argument, NS_TYPE,
+                ast, sink, symbols, scope, source_id, argument, namespaces,
             );
             if let Some(symbol) = resolved {
                 sink.bind_type_symbol(handle, symbol);
@@ -1653,10 +1769,8 @@ fn resolve_reference(
                         if single {
                             sink.bind_type_symbol(handle, symbol);
                         }
-                        if let Some(dependencies) = &mut sink.member_types
-                            && symbols.unique_domain_declaration(symbol)
-                        {
-                            if !single {
+                        if symbols.unique_domain_declaration(symbol) {
+                            if !single && let Some(dependencies) = &mut sink.member_types {
                                 dependencies.push(symbol);
                             }
                             if !sink.side_table.bind_constraint_domain(
@@ -1703,20 +1817,23 @@ fn resolve_reference(
             match length {
                 FixedArrayLength::ConstParameter(ident) | FixedArrayLength::ConstCall(ident) => {
                     let text = ident.as_str(ast);
-                    if let QualifiedNameLookup::NotFound = symbols.resolve_path_str(
+                    match symbols.resolve_path_str(
                         sink.side_table,
                         scope,
                         source_id,
                         text,
                         NS_VALUE | NS_TYPE,
                     ) {
-                        SideTableSymbolIndex::record_refusal(
+                        QualifiedNameLookup::Resolved { symbol, .. } => {
+                            sink.bind_type_symbol(handle, symbol);
+                        }
+                        _ => SideTableSymbolIndex::record_refusal(
                             sink.side_table,
                             ResolveRefusalKind::UndeclaredIdentifier,
                             ident.source_span(),
                             None,
                             None,
-                        );
+                        ),
                     }
                 }
                 FixedArrayLength::Expression(length_ref) => {
@@ -1812,23 +1929,14 @@ fn validate_package_type_application(
         .count();
     let public_count = type_params.len().saturating_sub(hidden_some_count);
 
-    let mut non_lifetime_count = 0usize;
-    let mut has_some_opening = false;
-    for &arg_handle in arg_handles {
-        match ast.type_references.type_reference(arg_handle) {
-            TypeReferenceNode::Named(ident) if ident.as_str(ast).starts_with('\'') => {}
-            TypeReferenceNode::SomeOpening(_) => {
-                non_lifetime_count += 1;
-                has_some_opening = true;
-            }
-            _ => {
-                non_lifetime_count += 1;
-            }
-        }
-    }
-
-    if has_some_opening {
-        if non_lifetime_count > type_params.len() {
+    // The parser stores lifetime arguments separately from the type arguments.
+    if arg_handles.iter().any(|&argument| {
+        matches!(
+            ast.type_references.type_reference(argument),
+            TypeReferenceNode::SomeOpening(_)
+        )
+    }) {
+        if arg_handles.len() > type_params.len() {
             SideTableSymbolIndex::record_refusal(
                 sink.side_table,
                 ResolveRefusalKind::InvalidConstructorApplication,
@@ -1838,31 +1946,24 @@ fn validate_package_type_application(
             );
             return;
         }
-        let mut arg_index = 0usize;
-        for &arg_handle in arg_handles {
-            match ast.type_references.type_reference(arg_handle) {
-                TypeReferenceNode::Named(ident) if ident.as_str(ast).starts_with('\'') => {}
-                TypeReferenceNode::SomeOpening(ident) => {
-                    if !matches!(
-                        type_params.get(arg_index).map(|param| &param.kind),
-                        Some(TypeParameterKind::SomeType)
-                    ) {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::InvalidConstructorApplication,
-                            ident.source_span(),
-                            None,
-                            Some(target),
-                        );
-                    }
-                    arg_index += 1;
-                }
-                _ => {
-                    arg_index += 1;
-                }
+        for (arg_index, &arg_handle) in arg_handles.iter().enumerate() {
+            if let TypeReferenceNode::SomeOpening(ident) =
+                ast.type_references.type_reference(arg_handle)
+                && !matches!(
+                    type_params.get(arg_index).map(|param| &param.kind),
+                    Some(TypeParameterKind::SomeType)
+                )
+            {
+                SideTableSymbolIndex::record_refusal(
+                    sink.side_table,
+                    ResolveRefusalKind::InvalidConstructorApplication,
+                    ident.source_span(),
+                    None,
+                    Some(target),
+                );
             }
         }
-    } else if hidden_some_count > 0 && non_lifetime_count != public_count {
+    } else if hidden_some_count > 0 && arg_handles.len() != public_count {
         SideTableSymbolIndex::record_refusal(
             sink.side_table,
             ResolveRefusalKind::InvalidConstructorApplication,
@@ -1873,6 +1974,49 @@ fn validate_package_type_application(
     }
 }
 
+fn resolve_applied_member(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    symbol: SymbolId,
+    span: SourceSpan,
+    member: Option<&StaticMachineArgument>,
+) -> Option<SymbolId> {
+    let Some(member) = member.filter(|_| {
+        symbols
+            .record(symbol)
+            .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
+    }) else {
+        return Some(symbol);
+    };
+    let [name] = member.path.as_ref() else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            span,
+            None,
+            Some(symbol),
+        );
+        return None;
+    };
+    let member_name = symbols.intern_identifier(ast, name);
+    let Some(selected) = symbols.find_direct_child_by_name_and_kind(
+        symbol,
+        member_name,
+        SideTableSymbolKind::Machine,
+    ) else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            name.source_span(),
+            None,
+            Some(symbol),
+        );
+        return None;
+    };
+
+    Some(selected)
+}
 fn resolve_static_machine_argument(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -1909,9 +2053,7 @@ fn resolve_static_machine_argument(
         return None;
     }
     with_identifier_path_segments(ast, &argument.path, |segments| {
-        if segments.len() == 1
-            && (segments[0].starts_with('\'') || matches!(segments[0], "true" | "false"))
-        {
+        if segments.len() == 1 && matches!(segments[0], "true" | "false") {
             return None;
         }
         match symbols.resolve_qualified_path(
@@ -1922,8 +2064,18 @@ fn resolve_static_machine_argument(
             namespace_mask | NS_CONFORMANCE,
         ) {
             QualifiedNameLookup::Resolved { symbol, .. } => {
-                if let [name] = argument.path.as_ref()
-                    && name.as_str(ast).starts_with('|')
+                let symbol = resolve_applied_member(
+                    ast,
+                    sink,
+                    symbols,
+                    symbol,
+                    argument.path[0].source_span(),
+                    argument
+                        .application
+                        .as_ref()
+                        .and_then(|application| ast.expressions.static_member(application.member)),
+                )?;
+                if let Some(name) = argument.path.last()
                     && let Some(declaration) = symbols.record(symbol)
                 {
                     let descriptor = match declaration.kind {
@@ -1933,7 +2085,7 @@ fn resolve_static_machine_argument(
                             symbol,
                             implemented_trait: declaration.alias_target_symbol,
                         },
-                        _ => return Some(symbol),
+                        _ => StaticDescriptor::Declaration(symbol),
                     };
                     if sink
                         .side_table
@@ -1949,15 +2101,6 @@ fn resolve_static_machine_argument(
                         None,
                     );
                     return None;
-                }
-                if let Some(last) = argument.path.last()
-                    && symbols
-                        .record(symbol)
-                        .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
-                {
-                    sink.side_table
-                        .static_conformances
-                        .push((last.source_span(), symbol));
                 }
                 Some(symbol)
             }
@@ -2484,6 +2627,16 @@ fn resolve_expression(
                     lookup_mask,
                 ) {
                     QualifiedNameLookup::Resolved { symbol, .. } => {
+                        let symbol = resolve_applied_member(
+                            ast,
+                            sink,
+                            symbols,
+                            symbol,
+                            member_idents[0].source_span(),
+                            application.as_ref().and_then(|application| {
+                                ast.expressions.static_member(application.member)
+                            }),
+                        )?;
                         if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
                             SideTableSymbolIndex::record_refusal(
                                 sink.side_table,
@@ -2769,10 +2922,27 @@ fn resolve_expression(
             {
                 resolve_type_reference(ast, sink, symbols, scope, source_id, arg);
             }
+            if let QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
+                sink.side_table,
+                scope,
+                source_id,
+                binding.trait_name.as_str(ast),
+                NS_TYPE,
+            ) && symbols
+                .record(symbol)
+                .is_some_and(|record| record.kind == SideTableSymbolKind::Trait)
+            {
+                sink.bind_expression_symbol(handle, symbol);
+                return Some(symbol);
+            }
             None
         }
         ExpressionNode::TypeExpression(type_ref) => {
-            resolve_generic_argument_type_reference(ast, sink, symbols, scope, source_id, *type_ref)
+            let symbol = resolve_generic_argument_type_reference(
+                ast, sink, symbols, scope, source_id, *type_ref,
+            )?;
+            sink.bind_expression_symbol(handle, symbol);
+            Some(symbol)
         }
         ExpressionNode::ZeroValue(type_ref) => {
             resolve_type_reference(ast, sink, symbols, scope, source_id, *type_ref)
@@ -2784,50 +2954,6 @@ fn resolve_expression(
         | ExpressionNode::Integer(_)
         | ExpressionNode::String(_) => None,
     }
-}
-
-fn designated_build_operation_for_call(
-    ast: &SyntaxTrees,
-    call: &TableCallExpression,
-) -> Option<language_core::build_operations::BuildOperation> {
-    if !call.receiver.is_valid() || call.machine_arguments.is_empty() {
-        return None;
-    }
-    let operation =
-        language_core::build_operations::BuildOperation::from_call_target(call.target.as_str(ast))?;
-    if operation == language_core::build_operations::BuildOperation::TestGroupRegistration {
-        if call.target_is_static {
-            return None;
-        }
-        let is_tests_facet = match ast.expressions.expression(call.receiver) {
-            ExpressionNode::Member(member) => {
-                member.case_variant.is_none() && member.member.as_str(ast) == "tests"
-            }
-            ExpressionNode::Name {
-                members,
-                application: None,
-            } => {
-                let parts = ast.expressions.identifier_path_members(*members);
-                parts.len() >= 2 && parts.last().is_some_and(|part| part.as_str(ast) == "tests")
-            }
-            _ => false,
-        };
-        return is_tests_facet.then_some(operation);
-    }
-    if !call.target_is_static {
-        return None;
-    }
-    let ExpressionNode::Name {
-        members,
-        application: None,
-    } = ast.expressions.expression(call.receiver)
-    else {
-        return None;
-    };
-    let [owner] = ast.expressions.identifier_path_members(*members) else {
-        return None;
-    };
-    (owner.as_str(ast) == "Build").then_some(operation)
 }
 
 /// Product declarations have no Build value. Only a selected core query can
@@ -2866,11 +2992,7 @@ fn product_description_operation(
     {
         return None;
     }
-    let (alias, _) = call
-        .target
-        .as_str(ast)
-        .strip_prefix('|')?
-        .split_once("|::")?;
+    let alias = semantic_vocabulary::SourceLocator::parse(call.target.as_str(ast))?.alias?;
     if symbols
         .lookup_file_alias(sink.side_table, source_id, alias)?
         .target_scope
@@ -2909,11 +3031,7 @@ fn product_description_operation(
     {
         return None;
     }
-    let (alias, _) = members
-        .first()?
-        .as_str(ast)
-        .strip_prefix('|')?
-        .split_once("|::")?;
+    let alias = semantic_vocabulary::SourceLocator::parse(members.first()?.as_str(ast))?.alias?;
     if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, alias)
         && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
     {
@@ -3005,7 +3123,38 @@ fn resolve_call_expression(
     } else {
         None
     };
-    let designated_build_operation = designated_build_operation_for_call(ast, call);
+    // Only designated declarations take product operands. Ordinary helpers in
+    // the Build namespace must be resolved and executed like any other call.
+    let build_call = if call.target_is_static
+        && symbols.is_build_scope_source(source_id)
+        && let Some(owner) = receiver_symbol
+        && let Some(name) = symbols.names.lookup(call.target.as_str(ast))
+    {
+        symbols
+            .build_members
+            .iter()
+            .find_map(|&(member, operation)| {
+                let declaration = symbols.record(member)?;
+                (declaration.parent == Some(owner) && declaration.name_id == name)
+                    .then_some(operation)
+            })
+    } else {
+        None
+    };
+    let designated_build_operation = build_call
+        .and_then(|operation| operation.selection())
+        .or_else(|| {
+            // Test operands belong to the Product graph. Typing authenticates the
+            // receiver before recording the operation on this expression.
+            (symbols.is_build_scope_source(source_id)
+                && call.receiver.is_valid()
+                && !call.target_is_static
+                && !call.machine_arguments.is_empty()
+                && language_core::build_operations::BuildFacet::BuildTests
+                    .method(call.target.as_str(ast))
+                    == Some(language_core::build_operations::BuildFacetMethod::Group))
+            .then_some(BuildOperation::TestGroupRegistration)
+        });
     for (position, static_arg) in call.machine_arguments.iter().enumerate() {
         // Designated Build product operands (e.g. `builder.tests.group::<|tests|::Suite::run>()`,
         // `Build::select::<...>`, `Build::bind_native::<...>`) name Product declarations that are
@@ -3032,7 +3181,8 @@ fn resolve_call_expression(
         && call.target_is_static
         && !call.receiver.is_valid()
         && !symbols.build_reflection_modules.is_empty()
-        && call.target.as_str(ast).starts_with('|');
+        && semantic_vocabulary::SourceLocator::parse(call.target.as_str(ast))
+            .is_some_and(|locator| locator.alias.is_some());
     if !possible_query {
         for (position, &argument) in arg_handles.iter().enumerate() {
             if is_root_binding_call && matches!(position, 1 | 2) {
@@ -3097,8 +3247,11 @@ fn resolve_call_expression(
                     QualifiedNameLookup::Resolved {
                         symbol,
                         public_only,
+                        call_route,
                     } => {
-                        if public_only {
+                        if let Some(selected_route) = call_route {
+                            route.kind = selected_route;
+                        } else if public_only {
                             route.kind = CallRouteKind::PublicOnly;
                         }
                         let selected = if symbols.is_overloaded_machine(symbol) {
@@ -3184,8 +3337,11 @@ fn resolve_call_expression(
                 QualifiedNameLookup::Resolved {
                     symbol,
                     public_only,
+                    call_route,
                 } => {
-                    if public_only {
+                    if let Some(selected_route) = call_route {
+                        route.kind = selected_route;
+                    } else if public_only {
                         route.kind = CallRouteKind::PublicOnly;
                     }
                     let selected = if symbols.is_overloaded_machine(symbol) {
@@ -3229,8 +3385,11 @@ fn resolve_call_expression(
                 QualifiedNameLookup::Resolved {
                     symbol,
                     public_only,
+                    call_route,
                 } => {
-                    if public_only {
+                    if let Some(selected_route) = call_route {
+                        route.kind = selected_route;
+                    } else if public_only {
                         route.kind = CallRouteKind::PublicOnly;
                     }
                     let selected = if symbols.is_overloaded_machine(symbol) {
@@ -3298,6 +3457,17 @@ fn resolve_call_expression(
     {
         route.kind = CallRouteKind::DataLayout(query);
     }
+    // Path callees and static receivers use the same declaration chosen at
+    // prelude registration, even when the Build namespace has its own file.
+    let build_call = resolved_callee.and_then(|selected| {
+        symbols
+            .build_members
+            .iter()
+            .find_map(|&(symbol, operation)| (symbol == selected).then_some(operation))
+    });
+    if let Some(operation) = build_call {
+        route.kind = CallRouteKind::DesignatedBuild(operation);
+    }
     sink.record_call_route(handle, route);
     if let Some(callee_symbol) = resolved_callee {
         sink.bind_expression_symbol(handle, callee_symbol);
@@ -3343,12 +3513,15 @@ fn check_ambiguous_case_domain_membership(
         .record(domain_sym)
         .and_then(|record| record.item_handle)
         .is_some_and(|item_handle| match ast.root_item(item_handle) {
-            Item::Domain(domain) => {
-                let raw = domain.name.as_str(ast);
-                raw.strip_suffix(segments[1])
-                    .and_then(|prefix| prefix.strip_suffix("::"))
-                    .is_some_and(|carrier| carrier == segments[0])
-            }
+            Item::Domain(domain) => semantic_vocabulary::RequirementName::parse(
+                domain.name.as_str(ast),
+            )
+            .is_some_and(|member| {
+                member.method == segments[1]
+                    && symbols
+                        .lexical_candidate(scope, member.owner, NS_TYPE)
+                        .is_some_and(|carrier| symbols.follow_alias_target(carrier) == owner_target)
+            }),
             _ => false,
         });
     if !domain_matches_owner {

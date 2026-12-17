@@ -119,9 +119,14 @@ fn hash_edge_parts(
     digest.bytes(alias.as_bytes());
     digest.raw(&target.digest());
     digest.byte(purpose.canonical_tag());
-    digest.u64(max_reach.services().count() as u64);
+    digest.u64((max_reach.services().count() + max_reach.deferred_service_paths().len()) as u64);
     for service in max_reach.services() {
         digest.bytes(service.as_bytes());
+    }
+    for path in max_reach.deferred_service_paths() {
+        // A service identity is UTF-8, so this framed byte cannot name one.
+        digest.bytes(&[0xff]);
+        digest.bytes(path.as_bytes());
     }
 }
 

@@ -81,7 +81,8 @@ fn resolve_root_grant_subject_in_syntax(
                     Some(subject)
                 }
                 Item::Trait(definition) if definition.is_boundary => {
-                    let (owner_path, method_name) = path.rsplit_once("::")?;
+                    let (owner_path, method_name) =
+                        semantic_vocabulary::SourceLocator::qualified_member(path)?;
                     let owner_scope = super::SideTableProductScope::new(
                         sources,
                         resolved,

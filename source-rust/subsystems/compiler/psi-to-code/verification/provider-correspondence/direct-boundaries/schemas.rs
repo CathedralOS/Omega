@@ -253,9 +253,9 @@ pub(crate) fn numeric_requirement_schema(
     {
         (text(module, boundary.identity)?, "realize")
     } else {
-        declaration
-            .rsplit_once("::")
-            .ok_or("numeric primitive has no declaration owner")?
+        let operation = language_core::float_operations::canonical_exact_entry(&declaration)
+            .ok_or("numeric primitive has no declaration owner")?;
+        (operation.owner_name, operation.member)
     };
     requirement_schema(
         module,

@@ -34,7 +34,7 @@ mod lookup;
 mod modules;
 mod mutation;
 
-pub use modules::{JoinedPath, same_semantic_name};
+pub use modules::JoinedPath;
 mod source_queries;
 #[cfg(test)]
 mod tests;
@@ -440,8 +440,7 @@ impl ImportedProductMember<'_> {
                                 dependencies.values().any(|target| *target == owner)
                             })
                     })));
-        visible
-            && symbols.file_member_path(symbol, &symbols.display_path(symbol, "::")) == self.member
+        visible && symbols.file_member_path(symbol) == self.member
     }
 }
 

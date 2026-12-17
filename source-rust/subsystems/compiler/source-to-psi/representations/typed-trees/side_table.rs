@@ -1102,6 +1102,19 @@ pub struct VisitorBinding {
     pub field_symbol: u32,
 }
 
+/// A method in a resolved trait's declaration-order signature table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct TraitMethodId {
+    pub trait_symbol: u32,
+    pub signature_index: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+struct TraitMethodCall {
+    expression_slot: u32,
+    method: TraitMethodId,
+}
+
 /// An applied static type written as a path without a type-reference handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 struct AppliedCallArgument {
@@ -1504,7 +1517,10 @@ pub struct TypedSideTable {
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
     pub call_targets: Vec<CallTargetEntry>,
+    build_methods: Vec<(u32, language_core::build_operations::BuildFacetMethod)>,
     visitor_bindings: Vec<VisitorBinding>,
+    trait_method_calls: Vec<TraitMethodCall>,
+    projected_methods: Vec<Option<TraitMethodId>>,
     applied_call_arguments: Vec<AppliedCallArgument>,
     pub trait_default_calls: Vec<TraitDefaultCall>,
     pub field_applications: Vec<FieldApplicationEntry>,
@@ -1516,6 +1532,8 @@ pub struct TypedSideTable {
     member_fields_index: ExpressionEntryIndex,
     #[record(skip)]
     call_targets_index: ExpressionEntryIndex,
+    #[record(skip)]
+    trait_method_calls_index: ExpressionEntryIndex,
     #[record(skip)]
     applied_call_arguments_index: SparseEntryIndex,
     #[record(skip)]
@@ -1538,7 +1556,10 @@ impl PartialEq for TypedSideTable {
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
             && self.call_targets == other.call_targets
+            && self.build_methods == other.build_methods
             && self.visitor_bindings == other.visitor_bindings
+            && self.trait_method_calls == other.trait_method_calls
+            && self.projected_methods == other.projected_methods
             && self.applied_call_arguments == other.applied_call_arguments
             && self.trait_default_calls == other.trait_default_calls
             && self.field_applications == other.field_applications
@@ -1566,7 +1587,10 @@ impl TypedSideTable {
             coercions: Vec::new(),
             member_fields: Vec::new(),
             call_targets: Vec::new(),
+            build_methods: Vec::new(),
             visitor_bindings: Vec::new(),
+            trait_method_calls: Vec::new(),
+            projected_methods: Vec::new(),
             applied_call_arguments: Vec::new(),
             trait_default_calls: Vec::new(),
             field_applications: Vec::new(),
@@ -1575,6 +1599,7 @@ impl TypedSideTable {
             coercions_index: SparseEntryIndex::default(),
             member_fields_index: ExpressionEntryIndex::Empty,
             call_targets_index: ExpressionEntryIndex::Empty,
+            trait_method_calls_index: ExpressionEntryIndex::Empty,
             applied_call_arguments_index: SparseEntryIndex::default(),
             trait_default_calls_index: SparseEntryIndex::default(),
             field_applications_index: SparseEntryIndex::default(),
@@ -1739,6 +1764,68 @@ impl TypedSideTable {
                     entry.expression_slot
                 })?;
         Some(self.call_targets[position].target_symbol)
+    }
+
+    pub fn record_build_method(
+        &mut self,
+        slot: u32,
+        method: language_core::build_operations::BuildFacetMethod,
+    ) {
+        match self
+            .build_methods
+            .binary_search_by_key(&slot, |entry| entry.0)
+        {
+            Ok(index) => self.build_methods[index].1 = method,
+            Err(index) => self.build_methods.insert(index, (slot, method)),
+        }
+    }
+
+    pub fn build_method(
+        &self,
+        slot: u32,
+    ) -> Option<language_core::build_operations::BuildFacetMethod> {
+        let index = self
+            .build_methods
+            .binary_search_by_key(&slot, |entry| entry.0)
+            .ok()?;
+        Some(self.build_methods[index].1)
+    }
+
+    /// Store the requirement implemented by a resolved conformance member.
+    pub fn bind_projected_method(&mut self, member: u32, method: TraitMethodId) {
+        let slot = member as usize;
+        if slot >= self.projected_methods.len() {
+            self.projected_methods.resize(slot + 1, None);
+        }
+        self.projected_methods[slot] = Some(method);
+    }
+
+    pub fn projected_method(&self, member: u32) -> Option<TraitMethodId> {
+        self.projected_methods
+            .get(member as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub fn record_trait_method(&mut self, expression_slot: u32, method: TraitMethodId) {
+        self.trait_method_calls_index.record(
+            &mut self.trait_method_calls,
+            TraitMethodCall {
+                expression_slot,
+                method,
+            },
+            self.expr_types.len(),
+            |entry| entry.expression_slot,
+        );
+    }
+
+    pub fn trait_method(&self, expression_slot: u32) -> Option<TraitMethodId> {
+        let position = self.trait_method_calls_index.find(
+            &self.trait_method_calls,
+            expression_slot,
+            |entry| entry.expression_slot,
+        )?;
+        Some(self.trait_method_calls[position].method)
     }
 
     #[inline]

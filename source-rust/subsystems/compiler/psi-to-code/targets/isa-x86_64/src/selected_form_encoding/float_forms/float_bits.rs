@@ -20,19 +20,9 @@ fn operands(
     } else {
         (destination, source)
     };
-    let float_view = physical
-        .model()
-        .view(float)
+    let float_reg = target_x86_64::X86VectorBank::Xmm
+        .encoding(physical, float)
         .ok_or(Error::UnknownOrNonGpr64View(float))?;
-    let float_reg = float_view
-        .name
-        .strip_prefix("xmm")
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&n| n <= 15)
-        .ok_or(Error::UnknownOrNonGpr64View(float))?;
-    if float_view.bits != 128 || !float_view.allocatable {
-        return Err(Error::UnknownOrNonGpr64View(float));
-    }
     Ok((
         float_reg,
         resolve_registers(physical, &[bits])?[0],

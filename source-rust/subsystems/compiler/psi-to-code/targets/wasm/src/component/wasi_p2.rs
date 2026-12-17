@@ -386,13 +386,11 @@ pub fn emit_component_imports(
         };
         let core_sig = core_types[tidx as usize].clone();
         if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
-            if let Some(res_name) = imp.name.strip_prefix("[resource-drop]") {
-                let res_type_idx = *reg
-                    .types_by_name
-                    .get(&(iface, static_resource_key(res_name)))
-                    .ok_or_else(|| {
-                        format!("missing resource type `{res_name}` on `{}`", imp.module)
-                    })?;
+            if let Some(resource) = WasiResource::drop_import(iface, &imp.name) {
+                let res_name = resource.export_name();
+                let res_type_idx = *reg.types_by_name.get(&(iface, res_name)).ok_or_else(|| {
+                    format!("missing resource type `{res_name}` on `{}`", imp.module)
+                })?;
                 planned.push(PlannedLoweredImport {
                     core_import_idx: import_index,
                     module: imp.module.clone(),
@@ -455,15 +453,42 @@ fn core_val_to_comp(vt: ValType) -> ComponentValType {
     }
 }
 
-fn static_resource_key(name: &str) -> &'static str {
-    match name {
-        "error" => "error",
-        "pollable" => "pollable",
-        "input-stream" => "input-stream",
-        "output-stream" => "output-stream",
-        "descriptor" => "descriptor",
-        "directory-entry-stream" => "directory-entry-stream",
-        _ => "",
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WasiResource {
+    Error,
+    Pollable,
+    InputStream,
+    OutputStream,
+    Descriptor,
+    DirectoryEntryStream,
+}
+impl WasiResource {
+    fn drop_import(interface: WasiP2Interface, import: &str) -> Option<Self> {
+        match (interface, import) {
+            (WasiP2Interface::IoError, "[resource-drop]error") => Some(Self::Error),
+            (WasiP2Interface::IoPoll, "[resource-drop]pollable") => Some(Self::Pollable),
+            (WasiP2Interface::IoStreams, "[resource-drop]input-stream") => Some(Self::InputStream),
+            (WasiP2Interface::IoStreams, "[resource-drop]output-stream") => {
+                Some(Self::OutputStream)
+            }
+            (WasiP2Interface::FilesystemTypes, "[resource-drop]descriptor") => {
+                Some(Self::Descriptor)
+            }
+            (WasiP2Interface::FilesystemTypes, "[resource-drop]directory-entry-stream") => {
+                Some(Self::DirectoryEntryStream)
+            }
+            _ => None,
+        }
+    }
+    fn export_name(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Pollable => "pollable",
+            Self::InputStream => "input-stream",
+            Self::OutputStream => "output-stream",
+            Self::Descriptor => "descriptor",
+            Self::DirectoryEntryStream => "directory-entry-stream",
+        }
     }
 }
 
@@ -1488,6 +1513,26 @@ mod tests {
                 WasiP2Interface::FilesystemTypes,
                 WasiP2Interface::FilesystemPreopens,
             ]
+        );
+    }
+
+    #[test]
+    fn resource_drop_requires_its_exact_owner_and_member() {
+        let name = "[resource-drop]output-stream";
+        assert_eq!(
+            WasiResource::drop_import(WasiP2Interface::IoStreams, name),
+            Some(WasiResource::OutputStream)
+        );
+        assert_eq!(
+            WasiResource::drop_import(WasiP2Interface::IoError, name),
+            None
+        );
+        assert_eq!(
+            WasiResource::drop_import(
+                WasiP2Interface::IoStreams,
+                "[resource-drop]output-stream-extra"
+            ),
+            None
         );
     }
 

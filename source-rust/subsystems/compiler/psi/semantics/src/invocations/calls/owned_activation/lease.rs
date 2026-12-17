@@ -301,15 +301,13 @@ fn lease_publication_anchor(
     Ok((field.id, field.identity))
 }
 
-fn strip_reference_type(ty: &str, mutable: bool, region: usize) -> Option<&str> {
+fn schema_reference_payload(ty: &str, mutable: bool, region: usize) -> Option<&str> {
     let form = if mutable {
         TypeForm::MutableReference
     } else {
         TypeForm::Reference
     };
-    let prefix = compound(form, ["\0".to_owned(), schema_region(region)]);
-    let (head, tail) = prefix.split_once('\0')?;
-    ty.strip_prefix(head)?.strip_suffix(tail)
+    application_identity::type_identity::schema_referent(ty, form, u32::try_from(region).ok()?)
 }
 
 pub fn lease_park_shape(
@@ -398,8 +396,9 @@ pub fn lease_park_shape(
     let declared_reply = text(source.result_type).ok_or("lease park lacks declared reply type")?;
     let payload_ref_text =
         text(*payload_declared).ok_or("lease park lacks declared payload reference type")?;
-    let declared_payload = strip_reference_type(payload_ref_text, mode == LeaseMode::Mutable, 1)
-        .ok_or("lease park payload parameter is not a reference with its expected region")?;
+    let declared_payload =
+        schema_reference_payload(payload_ref_text, mode == LeaseMode::Mutable, 1)
+            .ok_or("lease park payload parameter is not a reference with its expected region")?;
     let template =
         text(specialized.template_callable).ok_or("lease park lacks its template callable")?;
     let mut commitment = MachineApplicationCommitment::new(template)?;
@@ -898,7 +897,7 @@ pub fn lease_get_shape(
     }
     let exact_payload = text(payload)?;
     let exact_reply = text(reply)?;
-    let declared_payload = strip_reference_type(text(source.result_type)?, mutable_access, 0)
+    let declared_payload = schema_reference_payload(text(source.result_type)?, mutable_access, 0)
         .ok_or("lease get declared result is not a reference in region 0")?;
     let lease_operands = operands(module, lease_type, "SuspensionLease")?;
     let declared_reply = match lease_operands.as_slice() {

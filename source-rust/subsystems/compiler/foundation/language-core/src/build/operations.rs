@@ -209,3 +209,80 @@ impl BuildOperation {
         }
     }
 }
+/// Data declarations owned by the installed Build prelude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum BuildFacet {
+    BuildTests,
+    BuildDeclarations,
+    ProductEntryRef,
+    ProductTypeSchema,
+    ProductProviderRef,
+    RequiredOutput,
+    TestGroupSettings,
+    BuildLog,
+    Optimizations,
+}
+
+/// A method selected on an authenticated Build receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum BuildFacetMethod {
+    Group,
+    Entry,
+    Schema,
+    Provider,
+    ProductTypeSchemaPath,
+    ProductProviderRefPath,
+    RequiredOutputPath,
+    Engine,
+    Tag,
+    Stdin,
+    Stdout,
+    Stderr,
+    File,
+    Directory,
+    PrivateFilesystem,
+    WriteLine,
+    Enable,
+    EmitReport,
+}
+
+impl BuildFacet {
+    pub fn installed(name: &str) -> Option<Self> {
+        Some(match name {
+            "BuildTests" => Self::BuildTests,
+            "BuildDeclarations" => Self::BuildDeclarations,
+            "ProductEntryRef" => Self::ProductEntryRef,
+            "ProductTypeSchema" => Self::ProductTypeSchema,
+            "ProductProviderRef" => Self::ProductProviderRef,
+            "RequiredOutput" => Self::RequiredOutput,
+            "TestGroupSettings" => Self::TestGroupSettings,
+            "BuildLog" => Self::BuildLog,
+            "Optimizations" => Self::Optimizations,
+            _ => return None,
+        })
+    }
+
+    pub fn method(self, member: &str) -> Option<BuildFacetMethod> {
+        Some(match (self, member) {
+            (Self::BuildTests, "group") => BuildFacetMethod::Group,
+            (Self::BuildDeclarations, "entry") => BuildFacetMethod::Entry,
+            (Self::BuildDeclarations, "schema") => BuildFacetMethod::Schema,
+            (Self::BuildDeclarations, "provider") => BuildFacetMethod::Provider,
+            (Self::ProductTypeSchema, "path") => BuildFacetMethod::ProductTypeSchemaPath,
+            (Self::ProductProviderRef, "path") => BuildFacetMethod::ProductProviderRefPath,
+            (Self::RequiredOutput, "path") => BuildFacetMethod::RequiredOutputPath,
+            (Self::TestGroupSettings, "engine") => BuildFacetMethod::Engine,
+            (Self::TestGroupSettings, "tag") => BuildFacetMethod::Tag,
+            (Self::TestGroupSettings, "stdin") => BuildFacetMethod::Stdin,
+            (Self::TestGroupSettings, "stdout") => BuildFacetMethod::Stdout,
+            (Self::TestGroupSettings, "stderr") => BuildFacetMethod::Stderr,
+            (Self::TestGroupSettings, "file") => BuildFacetMethod::File,
+            (Self::TestGroupSettings, "directory") => BuildFacetMethod::Directory,
+            (Self::TestGroupSettings, "private_filesystem") => BuildFacetMethod::PrivateFilesystem,
+            (Self::BuildLog, "write_line") => BuildFacetMethod::WriteLine,
+            (Self::Optimizations, "enable") => BuildFacetMethod::Enable,
+            (Self::Optimizations, "emit_report") => BuildFacetMethod::EmitReport,
+            _ => return None,
+        })
+    }
+}

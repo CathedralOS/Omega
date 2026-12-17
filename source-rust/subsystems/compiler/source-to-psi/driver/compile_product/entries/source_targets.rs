@@ -52,7 +52,8 @@ impl SourceTarget {
     }
 
     pub fn entry_slot_for_binding(&self, binding_slot: &str) -> Option<SourceEntrySlot> {
-        let (owner, name) = binding_slot.rsplit_once("::")?;
+        let semantic_vocabulary::ProgramEntrySlotName { owner, name } =
+            semantic_vocabulary::ProgramEntrySlotName::parse(binding_slot)?;
         if owner != self.entry.owner {
             return None;
         }

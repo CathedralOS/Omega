@@ -294,9 +294,15 @@ fn read_authored_scope(
 }
 
 fn write_reach(writer: &mut Writer, reach: &DependencyReach) -> Result<(), Error> {
-    writer.number("max-reach", reach.services().count())?;
+    writer.number(
+        "max-reach",
+        reach.services().count() + reach.deferred_service_paths().len(),
+    )?;
     for service in reach.services() {
         writer.row("service", &[service.as_bytes()])?;
+    }
+    for path in reach.deferred_service_paths() {
+        writer.row("deferred-service", &[path.as_bytes()])?;
     }
     Ok(())
 }
@@ -305,17 +311,32 @@ fn read_reach(reader: &mut Reader<'_>, limits: Limits) -> Result<DependencyReach
     reader.expect("max-reach")?;
     let count = reader.count(limits.maximum_record_bytes)?;
     let mut identities = reader.budget.reserve::<String>(count)?;
-    for _ in 0..count {
-        reader.expect("service")?;
+    let mut pending_start = None;
+    for position in 0..count {
+        match reader.atom()? {
+            "service" if pending_start.is_none() => {}
+            "deferred-service" => {
+                pending_start.get_or_insert(position);
+            }
+            _ => return Err(Error::new("invalid or out-of-order service kind")),
+        }
         let identity = reader.string(limits.maximum_identity_bytes)?;
-        if identity.is_empty() || identities.last().is_some_and(|prior| prior >= &identity) {
+        if identity.is_empty()
+            || (pending_start != Some(position)
+                && identities.last().is_some_and(|prior| prior >= &identity))
+        {
             return Err(Error::new(
                 "ceiling services require distinct, ordered application identities",
             ));
         }
         identities.push(identity);
     }
-    Ok(DependencyReach::from_checked_services(identities))
+    let mut pending = Vec::new();
+    if let Some(start) = pending_start {
+        pending = reader.budget.reserve::<String>(count - start)?;
+        pending.extend(identities.drain(start..));
+    }
+    Ok(DependencyReach::from_checked_services(identities).with_deferred(pending))
 }
 
 fn read_purpose(reader: &mut Reader<'_>) -> Result<DependencyPurpose, Error> {
@@ -324,5 +345,26 @@ fn read_purpose(reader: &mut Reader<'_>) -> Result<DependencyPurpose, Error> {
         "product" => Ok(DependencyPurpose::Product),
         "build" => Ok(DependencyPurpose::Build),
         _ => Err(Error::new("unknown text dependency purpose")),
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    #[test]
+    fn unresolved_paths_cannot_grant_checked_service_identities() {
+        let limits = Limits::default();
+        let reach =
+            DependencyReach::from_checked_services(["deferred-product-service(Log)".to_owned()])
+                .with_deferred(["Log".to_owned()]);
+        let mut writer = Writer::new(limits.maximum_record_bytes, Budget::new(usize::MAX));
+        write_reach(&mut writer, &reach).unwrap();
+        let (text, budget) = writer.finish().unwrap();
+        let mut reader = Reader::new(&text, limits.maximum_record_bytes, budget).unwrap();
+        let decoded = read_reach(&mut reader, limits).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(decoded, reach);
+        assert!(!decoded.admits("Log"));
+        assert!(decoded.admits("deferred-product-service(Log)"));
     }
 }

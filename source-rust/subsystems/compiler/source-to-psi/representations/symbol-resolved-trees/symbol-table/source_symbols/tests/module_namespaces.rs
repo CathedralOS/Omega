@@ -733,6 +733,21 @@ fn qualified_generic_domain_does_not_select_a_root_or_module_local_leaf() {
             "a builtin carrier qualifier still reaches the local generic family"
         );
         assert!(symbols.domain_name_reaches(local, "Below", reference(1)));
+        for invalid in [
+            "|bounds2|::Below",
+            "|bounds|::Other::Below",
+            "Else::u64::Below",
+            "|bounds|::::Below",
+        ] {
+            assert!(
+                !symbols.domain_name_reaches(foreign, invalid, reference(1)),
+                "{invalid}"
+            );
+            assert!(
+                !symbols.domain_name_reaches(local, invalid, reference(1)),
+                "{invalid}"
+            );
+        }
         assert_eq!(
             domain_reference(&symbols, 1, "|bounds|::Below"),
             Some(foreign)

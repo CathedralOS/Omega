@@ -1152,103 +1152,74 @@ impl Denotation {
         Ok(self.arena.apply_arguments(law_term, operands))
     }
 
-    pub(super) fn parse_law_expr(
+    fn law_expression(
         &mut self,
-        remaining_source: &mut &[u8],
+        expression: vocabulary::LawExpression,
         depth: u32,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let expression_byte = remaining_source[0];
-        *remaining_source = &remaining_source[1..];
-        Ok(match expression_byte {
-            b'0'..=b'3' => self.var(depth - 1 - u32::from(expression_byte - b'0')),
-            b'z' => {
-                let zero_declaration = self.numeral_zero()?;
-                self.constant(zero_declaration)
+        use vocabulary::LawExpression;
+        Ok(match expression {
+            LawExpression::Variable(index) => self.var(depth - 1 - u32::from(index)),
+            LawExpression::Zero => {
+                let declaration = self.numeral_zero()?;
+                self.constant(declaration)
             }
-            b'#' => {
-                let is_negative = remaining_source[0] == b'-';
-                if is_negative {
-                    *remaining_source = &remaining_source[1..];
-                }
-                let magnitude = u128::from(remaining_source[0] - b'0');
-                *remaining_source = &remaining_source[1..];
-                self.binary_term(is_negative, magnitude)?
+            LawExpression::Literal(value) => {
+                self.binary_term(value.is_negative(), u128::from(value.unsigned_abs()))?
             }
-            b'd' | b'o' | b'n' => {
-                let numeral_constructor = match expression_byte {
-                    b'd' => NumeralCtor::Double,
-                    b'o' => NumeralCtor::Odd,
-                    _ => NumeralCtor::Negate,
-                };
-                debug_assert_eq!(remaining_source[0], b'(');
-                *remaining_source = &remaining_source[1..];
-                let operand = self.parse_law_expr(remaining_source, depth)?;
-                debug_assert_eq!(remaining_source[0], b')');
-                *remaining_source = &remaining_source[1..];
-                let constructor_declaration = self.numeral_ctor(numeral_constructor)?;
-                let constructor_term = self.constant(constructor_declaration);
-                self.app(constructor_term, operand)
+            LawExpression::Numeral(constructor, value) => {
+                let operand = self.law_expression(*value, depth)?;
+                let declaration = self.numeral_ctor(constructor)?;
+                let function = self.constant(declaration);
+                self.app(function, operand)
             }
-            b'(' => {
-                let left_operand = self.parse_law_expr(remaining_source, depth)?;
-                let operator_byte = remaining_source[0];
-                *remaining_source = &remaining_source[1..];
-                let right_operand = self.parse_law_expr(remaining_source, depth)?;
-                debug_assert_eq!(remaining_source[0], b')');
-                *remaining_source = &remaining_source[1..];
-                match operator_byte {
-                    b'+' => self.binary_terms(BinaryOp::Add, left_operand, right_operand)?,
-                    b'-' => self.binary_terms(BinaryOp::Sub, left_operand, right_operand)?,
-                    b'*' => self.binary_terms(BinaryOp::Mul, left_operand, right_operand)?,
-                    b'/' => self.int_quot_terms(left_operand, right_operand)?,
-                    _ => unreachable!("invalid law operator"),
-                }
+            LawExpression::Binary(operation, left, right) => {
+                let left = self.law_expression(*left, depth)?;
+                let right = self.law_expression(*right, depth)?;
+                self.binary_terms(operation, left, right)?
             }
-            _ => unreachable!("invalid law expression"),
+            LawExpression::Quotient(left, right) => {
+                let left = self.law_expression(*left, depth)?;
+                let right = self.law_expression(*right, depth)?;
+                self.int_quot_terms(left, right)?
+            }
         })
     }
 
     pub(super) fn build_law_formula(
         &mut self,
         arity: u8,
-        formula: &str,
+        formula: &[vocabulary::LawAtom],
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let parts: Vec<&str> = formula.split(" -> ").collect();
-        let k = u32::from(arity);
-        let int = self.integer_constant()?;
-        let mut built = Vec::with_capacity(parts.len());
-        for (j, raw) in parts.into_iter().enumerate() {
-            let depth = k + j as u32;
-            let (op, l_str, r_str) = if let Some((l, r)) = raw.split_once("<=") {
-                self.integer_less_or_equal()?;
-                (0u8, l, r)
-            } else if let Some((l, r)) = raw.split_once('<') {
-                self.integer_less_than()?;
-                (1u8, l, r)
-            } else {
-                let (l, r) = raw.split_once('=').expect("law atom relation");
-                (2u8, l, r)
-            };
-            let (mut lb, mut rb) = (l_str.as_bytes(), r_str.as_bytes());
-            let (lh, rh) = (
-                self.parse_law_expr(&mut lb, depth)?,
-                self.parse_law_expr(&mut rb, depth)?,
-            );
-            debug_assert!(lb.is_empty() && rb.is_empty());
-            built.push(match op {
-                0 => self.order_term(false, lh, rh)?,
-                1 => self.order_term(true, lh, rh)?,
-                _ => self.id(int, lh, rh),
+        let integer = self.integer_constant()?;
+        let mut built = Vec::with_capacity(formula.len());
+        for (ordinal, &vocabulary::LawAtom(relation, left, right)) in formula.iter().enumerate() {
+            let depth = u32::from(arity) + ordinal as u32;
+            match relation {
+                RelOp::Le => {
+                    self.integer_less_or_equal()?;
+                }
+                RelOp::Lt => {
+                    self.integer_less_than()?;
+                }
+                RelOp::Eq => {}
+            }
+            let left = self.law_expression(left, depth)?;
+            let right = self.law_expression(right, depth)?;
+            built.push(match relation {
+                RelOp::Le => self.order_term(false, left, right)?,
+                RelOp::Lt => self.order_term(true, left, right)?,
+                RelOp::Eq => self.id(integer, left, right),
             });
         }
-        let mut ty = built.pop().expect("law conclusion");
-        for dom in built.into_iter().rev() {
-            ty = self.pi(dom, ty);
+        let mut conclusion = built.pop().expect("law conclusion");
+        for premise in built.into_iter().rev() {
+            conclusion = self.pi(premise, conclusion);
         }
-        for _ in 0..k {
-            ty = self.pi(int, ty);
+        for _ in 0..arity {
+            conclusion = self.pi(integer, conclusion);
         }
-        Ok(ty)
+        Ok(conclusion)
     }
 
     pub(super) fn build_law_type(

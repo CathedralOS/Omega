@@ -10,6 +10,8 @@ pub struct LayoutApplicationId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StructuralRecordStorage {
     Packed,
+    /// Packed callable rows of one finite specialization family.
+    FiniteFamily,
     AccessView(AuthoredRecordStorage),
     Accessor(AuthoredRecordStorage),
     Authored(AuthoredRecordStorage),

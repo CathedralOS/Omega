@@ -33,6 +33,37 @@ use typed_trees::side_table::{
 
 use super::{SideTableLoweringInput, lower_from_side_tables, lower_from_side_tables_with_calls};
 
+pub(super) fn test_trait(
+    syntax: &mut SyntaxTrees,
+    name: Identifier,
+    method: Identifier,
+    result: syntax_trees::types::TypeReferenceHandle,
+) -> syntax_trees::item::ItemHandle {
+    let signature = syntax
+        .items
+        .insert_state_signature(&syntax_trees::item::StateSignature {
+            name: method,
+            return_type: result,
+            ..Default::default()
+        });
+    let slot = syntax.items.append_state_signature_handle(signature);
+    syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+        name,
+        is_boundary: false,
+        is_public: true,
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::from_parts(slot, 1),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }))
+}
+
 fn dummy_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
         source_id: SourceId(1),
@@ -362,6 +393,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     );
     assert!(elaboration.module.interfaces.service_schemas.is_empty());
 
+    // An unreachable method still contributes to the service schema.
     let attach = |result_type| {
         let mut elaboration = lowered_addition();
         let methods = [super::SideTableProviderMethodInput {
@@ -1095,6 +1127,10 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
     resolved.bind_local_symbol(&dense_index, local_f, local_f_sym);
     resolved.bind_expression_symbol(&dense_index, const_arg, limit_const_sym);
     resolved.bind_expression_symbol(&dense_index, flag_read, local_f_sym);
+    let on_symbol = SymbolId::new(8).unwrap();
+    resolved.record_variant_owner(on_symbol, flag_sym, 1);
+    resolved.bind_expression_symbol(&dense_index, flag_on_expr, on_symbol);
+    resolved.bind_expression_symbol(&dense_index, is_on_expr, on_symbol);
 
     let flag_type_id = typed.type_pool.intern_data(flag_sym.raw());
     let generic_t_id = typed.type_pool.intern(TypeKind::GenericParam, 10, 0, 0);
@@ -1445,6 +1481,11 @@ fn lowers_multi_state_loop_with_ranking() {
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let step_symbol = SymbolId::new(3).unwrap();
+    resolved.state_symbols.push((step_state, step_symbol));
+    for expression in [step_call, step_callee, loop_call, loop_callee] {
+        resolved.bind_expression_symbol(&dense_index, expression, step_symbol);
+    }
 
     for ty_ref in [u64_entry_param, u64_entry_ret, u64_loop_param, u64_loop_ret] {
         typed.bind_type_reference_type(
@@ -1620,6 +1661,9 @@ fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
     let machine_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let some_symbol = SymbolId::new(4).unwrap();
+    resolved.bind_expression_symbol(&dense_index, some_head, some_symbol);
+    resolved.record_variant_owner(some_symbol, sum_sym, 1);
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
     typed.bind_type_reference_type(
@@ -2652,6 +2696,7 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let target_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, target_item, target_sym);
+    resolved.bind_expression_symbol(&dense_index, fn_value_expr, target_sym);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
 
     let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
@@ -3021,6 +3066,7 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
     let helper_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+    resolved.bind_expression_symbol(&dense_index, req_machine, helper_sym);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
 
     let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
@@ -3194,6 +3240,8 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, self_call, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, self_callee, machine_sym);
 
     for ty_ref in [u64_param, u64_ret] {
         typed.bind_type_reference_type(
@@ -3440,6 +3488,12 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
     let machine_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let empty_symbol = SymbolId::new(4).unwrap();
+    let value_symbol = SymbolId::new(5).unwrap();
+    resolved.bind_expression_symbol(&dense_index, empty_head, empty_symbol);
+    resolved.bind_expression_symbol(&dense_index, value_head, value_symbol);
+    resolved.record_variant_owner(empty_symbol, sum_sym, 0);
+    resolved.record_variant_owner(value_symbol, sum_sym, 1);
 
     let sum_type = typed.type_pool.intern_data(sum_sym.raw());
     typed.bind_type_reference_type(
@@ -5508,6 +5562,24 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
         dense_index.expressions.len() as u32,
     );
 
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+    assert!(
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .is_err(),
+        "unregistered names must not acquire builtin representation"
+    );
+    resolved.intrinsics.extend([
+        (atomic_sym, IntrinsicDeclaration::Atomic),
+        (u_sym, IntrinsicDeclaration::Unsigned),
+    ]);
+
     let elaboration = lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
         dense_index: &dense_index,
@@ -6228,13 +6300,24 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     typed.bind_expression_type(dense_index.expression_slot(call2).unwrap(), TypeId::U64);
     typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
 
-    prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        dense_index.expressions.len() as u32,
-    );
+    let caller = prepared
+        .register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        )
+        .unwrap();
+    for handle in [call1, call2] {
+        assert!(prepared.record_closed_call(
+            caller,
+            dense_index.expression_slot(handle).unwrap(),
+            prepared_source::side_table::PreparedCallTarget::Boundary {
+                application_id: length.raw()
+            }
+        ));
+    }
 
     let elaboration = lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
@@ -6297,13 +6380,22 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
     neg_resolved.bind_item_symbol(&neg_dense, neg_machine, machine_sym);
     neg_typed
         .bind_type_reference_type(neg_dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
-    neg_prepared.register_monomorphic_specialization(
-        machine_sym.raw(),
-        0,
-        false,
-        0,
-        neg_dense.expressions.len() as u32,
-    );
+    let invalid_caller = neg_prepared
+        .register_monomorphic_specialization(
+            machine_sym.raw(),
+            0,
+            false,
+            0,
+            neg_dense.expressions.len() as u32,
+        )
+        .unwrap();
+    assert!(neg_prepared.record_closed_call(
+        invalid_caller,
+        neg_dense.expression_slot(neg_call).unwrap(),
+        prepared_source::side_table::PreparedCallTarget::Boundary {
+            application_id: length.raw()
+        }
+    ));
     let refusal = lower_from_side_tables(SideTableLoweringInput {
         syntax: &neg_syntax,
         dense_index: &neg_dense,
@@ -6569,12 +6661,7 @@ fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
             TypeId::U64,
         );
 
-        let mut cb_hash: u32 = 2_166_136_261;
-        for byte in b"ent_less" {
-            cb_hash ^= u32::from(*byte);
-            cb_hash = cb_hash.wrapping_mul(16_777_619);
-        }
-        let cb_tag = (cb_hash & 0x3fff_ffff) | 0x4000_0000;
+        let cb_tag = prepared_source::side_table::encode_spec_symbol(cb_sym.raw()).unwrap();
         prepared.register_monomorphic_specialization(
             cb_sym.raw(),
             0,

@@ -345,16 +345,16 @@ impl<'a> super::super::Storage<'a> {
         };
         let origins = references
             .try_symbolic_contents_origins(self.machine, at, query)
-            .map_err(|detail| {
-                if detail.ends_with("the descriptor has no established value at this point") {
-                    crate::refusal(
+            .map_err(|error| {
+                use terminal_semantics::descriptor_results::DescriptorReadError;
+                match error {
+                    DescriptorReadError::Unestablished(detail) => crate::refusal(
                         RefusalReason::Unestablished,
                         self.machine,
                         concerns,
                         &detail,
-                    )
-                } else {
-                    self.foreign(concerns, &detail)
+                    ),
+                    DescriptorReadError::Unavailable(detail) => self.foreign(concerns, &detail),
                 }
             })?;
         if origins.is_empty() {

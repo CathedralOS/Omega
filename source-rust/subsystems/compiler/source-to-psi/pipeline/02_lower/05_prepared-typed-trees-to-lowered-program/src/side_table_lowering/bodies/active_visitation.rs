@@ -182,8 +182,12 @@ impl<'syntax> BodyLowerer<'_, 'syntax> {
         } else {
             &[]
         };
-        let case_info = self.reflection_info_type("CaseInfo")?;
-        let field_info = self.reflection_info_type("FieldInfo")?;
+        let case_info = self.reflection_info_type(
+            symbol_resolved_trees::side_table::IntrinsicDeclaration::CaseInfo,
+        )?;
+        let field_info = self.reflection_info_type(
+            symbol_resolved_trees::side_table::IntrinsicDeclaration::FieldInfo,
+        )?;
         let bytes = self
             .context
             .lower_type(machine, TypeId::STR, &[])?

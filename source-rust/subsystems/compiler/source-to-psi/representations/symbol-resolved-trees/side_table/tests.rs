@@ -12,6 +12,31 @@ use syntax_trees::item::{Item, ItemHandle, UseItem};
 use syntax_trees::statement::{StatementHandle, StatementNode};
 use syntax_trees::types::TypeReferenceHandle;
 
+#[test]
+fn product_operands_preserve_importer_and_reject_shadowing_aliases() {
+    let mut table = ResolvedSideTable::default();
+    for (importer, target) in [(1, 2), (3, 4)] {
+        table
+            .product_aliases
+            .push((SourceId(importer), "clock".into(), SourceId(target)));
+    }
+    let path = "|clock|::Clock::now";
+    let (owner, method) = table
+        .product_path(SourceId(1), path)
+        .unwrap()
+        .member()
+        .unwrap();
+    assert_eq!(method, "now");
+    assert!(owner.names(SourceId(2), "Clock"));
+    assert!(!owner.names(SourceId(4), "Clock"));
+    assert!(!owner.names(SourceId(2), "FakeClock"));
+    assert!(table.product_path(SourceId(9), path).is_none());
+    table
+        .product_aliases
+        .push((SourceId(1), "clock".into(), SourceId(4)));
+    assert!(table.product_path(SourceId(1), path).is_none());
+}
+
 fn build_multi_page_syntax_trees() -> (
     SyntaxTrees,
     Vec<ItemHandle>,

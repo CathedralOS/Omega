@@ -580,12 +580,6 @@ fn prepare_admitted_saved_program(
     .map_err(Into::into)
 }
 
-fn strip_module_qualifier_prefix(path: &str) -> &str {
-    path.strip_prefix('|')
-        .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
-        .unwrap_or(path)
-}
-
 fn resolve_saved_shared_library_roots(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     profile: target::TargetProfile,
@@ -604,56 +598,30 @@ fn resolve_saved_shared_library_roots(
     let provenance = publication.machine_provenance();
     let target_name = profile.target_name();
     let mut roots = Vec::with_capacity(shared.exports.len());
-    let mut matching_data = Vec::new();
-    let mut exact = Vec::new();
-    let mut by_leaf = Vec::new();
     for export in &shared.exports {
         let path = export.declaration_path.as_str();
-        let lookup_path = strip_module_qualifier_prefix(path);
-        let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
-        let path_has_separator = path.contains("::");
-        let allow_leaf = !lookup_path.contains("::");
-        matching_data.clear();
-        for row in publication.exported_data() {
-            if row.target == target_name
-                && (row.declaration_path == path
-                    || (!path_has_separator
-                        && row.declaration_path.rsplit("::").next() == Some(leaf)))
-            {
-                matching_data.push(row);
-            }
-        }
-        exact.clear();
-        by_leaf.clear();
-        for machine in &module.machines {
-            let Some(name) = provenance.exact_name(machine.id) else {
-                continue;
-            };
-            if name == path || name == lookup_path {
-                exact.push(machine.id);
-            } else if allow_leaf && exact.is_empty() && name.rsplit("::").next() == Some(leaf) {
-                by_leaf.push(machine.id);
-            }
-        }
-        let matching_machines = if !exact.is_empty() {
-            exact.as_slice()
-        } else {
-            by_leaf.as_slice()
+        let matching_data = publication.exported_object(target_name, path);
+        let explicit = match &export.target {
+            target::ForeignSharedLibraryExportTarget::Function { machine_id } => Some(*machine_id),
+            _ => None,
         };
-        match (matching_data.as_slice(), matching_machines) {
-            ([data], []) => {
+        let matching_machine = publication
+            .selected_export_machine(target_name, path, explicit)
+            .filter(|&machine| module.machine(machine).is_some());
+        match (matching_data, matching_machine) {
+            (Some(data), None) => {
                 for reloc in &data.relocations {
                     if !roots.contains(&reloc.target_machine) {
                         roots.push(reloc.target_machine);
                     }
                 }
             }
-            ([], [machine_id]) => {
-                if !roots.contains(machine_id) {
-                    roots.push(*machine_id);
+            (None, Some(machine_id)) => {
+                if !roots.contains(&machine_id) {
+                    roots.push(machine_id);
                 }
             }
-            ([_, ..], [_, ..]) => {
+            (Some(_), Some(_)) => {
                 return Err(refuse(format!(
                     "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
                 )));
@@ -746,23 +714,4 @@ fn prepare_issued_program<Publisher>(
         isolated_execution_grant,
         installation_assumptions,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::strip_module_qualifier_prefix;
-
-    #[test]
-    fn strip_module_qualifier_prefix_handles_qualified_and_plain_paths() {
-        assert_eq!(strip_module_qualifier_prefix("|math|::add"), "add");
-        assert_eq!(
-            strip_module_qualifier_prefix("|pkg|::nested::fn"),
-            "nested::fn"
-        );
-        assert_eq!(
-            strip_module_qualifier_prefix("plain::entry"),
-            "plain::entry"
-        );
-        assert_eq!(strip_module_qualifier_prefix("|unclosed"), "|unclosed");
-    }
 }

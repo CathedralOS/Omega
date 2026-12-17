@@ -12,10 +12,7 @@ use provider_choice_inputs::{NativeBuildSupply, ProviderSelection, TargetProvide
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 mod demand;
 
-pub use source_provider_publication::{
-    PublishedTargetProviders, SourceNativeBinding, SourceNativeBindingInventory,
-    SourcePackageReviewRequirements, SourceProviderDemand,
-};
+pub use source_provider_publication::{PublishedTargetProviders, SourceProviderDemand};
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
 pub use validation::{SideTableMachineProvenance, SideTableTargetSupplyContext};

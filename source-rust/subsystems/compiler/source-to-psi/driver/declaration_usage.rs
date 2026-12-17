@@ -196,7 +196,7 @@ impl DeclarationUsageAdvisories {
                     span.source_id == entry
                         && machine.attached_data.is_none()
                         && (name == "build"
-                            || name.starts_with(crate::BuildStageSource::PROFILE_PREFIX))
+                            || crate::BuildStageSource::named_profile(name, span.span).is_some())
                 }
                 (Item::Machine(_), AdvisoryRoots::Product(selected)) => {
                     name == selected.unwrap_or("main")

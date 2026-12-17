@@ -74,59 +74,20 @@ fn prepare_published_application<Publisher>(
             roots.push(root);
             Ok(())
         };
-        enum ExportMatch<T> {
-            None,
-            Unique(T),
-            Ambiguous,
-        }
-        impl<T> ExportMatch<T> {
-            fn record(&mut self, value: T) {
-                *self = match std::mem::replace(self, Self::None) {
-                    Self::None => Self::Unique(value),
-                    Self::Unique(_) | Self::Ambiguous => Self::Ambiguous,
-                };
-            }
-        }
         for export in &mut shared.exports {
             let path = export.declaration_path.as_str();
-            let lookup_path = path
-                .strip_prefix('|')
-                .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
-                .unwrap_or(path);
-            let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
-            let path_is_unqualified = !path.contains("::");
-            let lookup_is_unqualified = !lookup_path.contains("::");
-
-            let mut matching_data = ExportMatch::None;
-            for row in publication.exported_data() {
-                if row.target == target_name
-                    && (row.declaration_path == path
-                        || (path_is_unqualified
-                            && row.declaration_path.rsplit("::").next() == Some(leaf)))
-                {
-                    matching_data.record(row);
+            let matching_data = publication.exported_object(target_name, path);
+            let explicit = match &export.target {
+                target::ForeignSharedLibraryExportTarget::Function { machine_id } => {
+                    Some(*machine_id)
                 }
-            }
-
-            let mut exact = ExportMatch::None;
-            let mut by_leaf = ExportMatch::None;
-            for machine in &module.machines {
-                let Some(name) = provenance.exact_name(machine.id) else {
-                    continue;
-                };
-                if name == path || name == lookup_path {
-                    exact.record(machine.id);
-                } else if lookup_is_unqualified && name.rsplit("::").next() == Some(leaf) {
-                    by_leaf.record(machine.id);
-                }
-            }
-            let matching_machine = match exact {
-                ExportMatch::None => by_leaf,
-                other => other,
+                _ => None,
             };
-
+            let matching_machine = publication
+                .selected_export_machine(target_name, path, explicit)
+                .filter(|&machine| module.machine(machine).is_some());
             match (matching_data, matching_machine) {
-                (ExportMatch::Unique(data), ExportMatch::None) => {
+                (Some(data), None) => {
                     let mut relocations = Vec::with_capacity(data.relocations.len());
                     for reloc in &data.relocations {
                         register_machine(
@@ -146,16 +107,13 @@ fn prepare_published_application<Publisher>(
                         relocations,
                     };
                 }
-                (ExportMatch::None, ExportMatch::Unique(machine_id)) => {
+                (None, Some(machine_id)) => {
                     export.target = target::ForeignSharedLibraryExportTarget::Function {
                         machine_id: machine_id.get(),
                     };
                     register_machine(&mut export_machines, &mut roots, machine_id, path)?;
                 }
-                (
-                    ExportMatch::Unique(_) | ExportMatch::Ambiguous,
-                    ExportMatch::Unique(_) | ExportMatch::Ambiguous,
-                ) => {
+                (Some(_), Some(_)) => {
                     return Err(refuse(format!(
                         "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
                     )));

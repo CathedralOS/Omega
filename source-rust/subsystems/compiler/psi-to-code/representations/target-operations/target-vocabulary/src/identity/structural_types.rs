@@ -361,6 +361,7 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
                     crate::codec_bytes::push_encoded(bytes, storage.byte_alignment.to_le_bytes());
                 }
                 terminal_psi::StructuralRecordStorage::Packed => bytes.push(2),
+                terminal_psi::StructuralRecordStorage::FiniteFamily => bytes.push(24),
                 terminal_psi::StructuralRecordStorage::Authored(storage) => {
                     bytes.push(10);
                     crate::codec_bytes::push_encoded(bytes, storage.byte_size.to_le_bytes());

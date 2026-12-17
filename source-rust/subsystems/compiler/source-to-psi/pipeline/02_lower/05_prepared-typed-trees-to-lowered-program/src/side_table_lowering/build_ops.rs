@@ -7,6 +7,8 @@
 //! `SideTableCallSite` entries.
 
 use language_core::build_operations::BuildOperation;
+use language_core::build_protocol::SelectionProtocolOperation as Selection;
+use symbol_resolved_trees::side_table::{BuildCall, CallRouteKind};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
 use terminal_check_tables::program::BuildRequestOperation;
@@ -51,8 +53,33 @@ pub(super) fn request_operation(name: &str) -> Option<BuildRequestOperation> {
     })
 }
 
-pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExpression) -> bool {
-    designated_statement_operation(syntax, call).is_some()
+fn binding_boundary(
+    context: &super::context::SideTableContext<'_>,
+    selected: Selection,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    use terminal_check_tables::program::BuildProtocolOperation;
+    let mut boundaries = context
+        .build_protocols
+        .iter()
+        .filter_map(|&(boundary, operation)| {
+            (operation == BuildProtocolOperation::Selection(selected)).then_some(boundary)
+        });
+    let boundary = boundaries.next()?;
+    boundaries.next().is_none().then_some(boundary)
+}
+
+pub(super) fn designated_call(
+    context: &super::context::SideTableContext<'_>,
+    handle: ExpressionHandle,
+) -> Option<BuildCall> {
+    match context
+        .resolved
+        .call_route_for_expression(context.dense_index, handle)?
+        .kind
+    {
+        CallRouteKind::DesignatedBuild(operation) => Some(operation),
+        _ => None,
+    }
 }
 
 fn try_lower_build_facet_statement(
@@ -67,65 +94,24 @@ fn try_lower_build_facet_statement(
     }
     let syntax = lowerer.context.syntax;
     let method_name = call.target.as_str(syntax);
-    let expected_facet = match method_name {
-        "group" => "BuildTests",
-        "write_line" => "BuildLog",
-        "enable" | "emit_report" => "Optimizations",
+    use language_core::build_operations::BuildFacetMethod as Method;
+    let expected_facet = match lowerer
+        .context
+        .dense_index
+        .expression_slot(expr_handle)
+        .and_then(|slot| lowerer.context.typed.build_method(slot))
+    {
+        Some(Method::WriteLine) => "BuildLog",
+        Some(Method::Enable | Method::EmitReport) => "Optimizations",
         _ => return Ok(None),
     };
-    let is_expected_facet = lowerer
-        .context
-        .effective_expression_type(None, call.receiver)
-        .and_then(|mut ty| {
-            let pool = &lowerer.context.typed.type_pool;
-            while let Some(row) = pool.row(ty) {
-                match row.kind {
-                    typed_trees::side_table::TypeKind::Reference => {
-                        ty = typed_trees::side_table::TypeId::new(row.data_first)?;
-                    }
-                    typed_trees::side_table::TypeKind::Data
-                    | typed_trees::side_table::TypeKind::GenericInstance => {
-                        return Some(row.data_first);
-                    }
-                    _ => return None,
-                }
-            }
-            None
-        })
-        .is_some_and(|data_sym| {
-            syntax.root_item_handles().iter().any(|&item_handle| {
-                let syntax_trees::item::Item::Data(data) = syntax.root_item(item_handle) else {
-                    return false;
-                };
-                data.name.as_str(syntax) == expected_facet
-                    && lowerer
-                        .context
-                        .resolved
-                        .item_symbol(lowerer.context.dense_index, item_handle)
-                        .is_some_and(|sym| sym.raw() == data_sym)
-            })
-        });
-    if !is_expected_facet {
-        return Ok(None);
-    }
     let _ = lowerer.lower_expression(call.receiver)?;
     let arguments: Vec<ExpressionHandle> = syntax
         .expressions
         .expression_handles(call.arguments)
         .to_vec();
-    if expected_facet == "BuildTests"
-        && (!arguments.is_empty() || !matches!(call.machine_arguments.len(), 1 | 2))
-    {
-        return Err(refuse(
-            lowerer.machine_id,
-            Construct::Machine,
-            Unserved::Call(
-                "BuildTests::group requires 1 or 2 type arguments and 0 value arguments",
-            ),
-        ));
-    }
-    for arg in arguments {
-        let _ = lowerer.lower_expression(arg)?;
+    for argument in arguments {
+        let _ = lowerer.lower_expression(argument)?;
     }
     let call_span = syntax.expressions.source_span(expr_handle);
     let call_origin = lowerer.origin_for_expression(expr_handle);
@@ -142,57 +128,6 @@ fn try_lower_build_facet_statement(
         });
     }
     Ok(Some(true))
-}
-
-fn designated_statement_operation<'a>(
-    syntax: &'a SyntaxTrees,
-    call: &'a TableCallExpression,
-) -> Option<&'a str> {
-    // Registration is executable even when its receipt is discarded. Keep
-    // every argument reachable and lower the same call as a bound receipt.
-    extract_build_operation_name(syntax, call).filter(|name| *name != "dependency")
-}
-
-fn extract_build_operation_name<'a>(
-    syntax: &'a SyntaxTrees,
-    call: &'a TableCallExpression,
-) -> Option<&'a str> {
-    if call.target_is_static && call.receiver.is_valid() {
-        let receiver_leaf = match syntax.expressions.expression(call.receiver) {
-            ExpressionNode::Name { members, .. } => syntax
-                .expressions
-                .identifier_path_members(*members)
-                .last()
-                .map(|ident| ident.as_str(syntax)),
-            ExpressionNode::TypeExpression(type_ref) => {
-                match syntax.type_references.type_reference(*type_ref) {
-                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                        Some(ident.as_str(syntax))
-                    }
-                    syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                        Some(base_name.as_str(syntax))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if receiver_leaf == Some("Build") {
-            return Some(call.target.as_str(syntax));
-        }
-    }
-    if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
-    {
-        let parts = syntax.expressions.identifier_path_members(*members);
-        if parts.len() >= 2 {
-            let head = parts[parts.len() - 2].as_str(syntax);
-            if head == "Build" {
-                return Some(parts[parts.len() - 1].as_str(syntax));
-            }
-        }
-    }
-    None
 }
 
 fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) -> Option<String> {
@@ -250,7 +185,7 @@ pub(super) fn try_lower_designated_build_statement(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
         return Ok(false);
     };
-    let Some(operation_name) = designated_statement_operation(syntax, call) else {
+    let Some(operation) = designated_call(lowerer.context, expr_handle) else {
         if let Some(handled) =
             try_lower_build_facet_statement(lowerer, expr_handle, call, is_tail, out)?
         {
@@ -258,7 +193,7 @@ pub(super) fn try_lower_designated_build_statement(
         }
         return Ok(false);
     };
-    let operation_name = operation_name.to_owned();
+    let operation_name = call.target.as_str(syntax);
     let call_span = syntax.expressions.source_span(expr_handle);
     let call_origin = lowerer.origin_for_expression(expr_handle);
     let arguments: Vec<ExpressionHandle> = syntax
@@ -266,8 +201,8 @@ pub(super) fn try_lower_designated_build_statement(
         .expression_handles(call.arguments)
         .to_vec();
 
-    match operation_name.as_str() {
-        "bind" => {
+    match operation {
+        BuildCall::Bind => {
             if arguments.len() != 3 {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -310,7 +245,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        "service" => {
+        BuildCall::Service => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -354,12 +289,8 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
-        "select_provider" | "bind_native" | "export_native" => {
-            let operation = match operation_name.as_str() {
-                "select_provider" => BuildOperation::ProviderSelection,
-                "export_native" => BuildOperation::NativeExport,
-                _ => BuildOperation::NativeBinding,
-            };
+        BuildCall::SelectProvider | BuildCall::BindNative | BuildCall::ExportNative => {
+            let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
             out.push(Statement::Evaluate {
@@ -372,22 +303,12 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        "select"
-        | "select_representation"
-        | "accept_boundary"
-        | "exclude"
-        | "exclude_service"
-        | "exclude_crash"
-        | "exclude_authority"
-        | "enable_unsafe"
-        | "require_wire_compatibility"
-        | "audit_service"
-        | "describe_service"
-        | "validate"
-        | "complete_artifact"
-        | "fail_artifact"
-        | "require_artifact"
-        | "application" => {
+        BuildCall::SelectRepresentation
+        | BuildCall::AcceptBoundary
+        | BuildCall::ExcludeService
+        | BuildCall::EnableUnsafe
+        | BuildCall::RequireWireCompatibility
+        | BuildCall::AuditService => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -402,7 +323,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        _ => {
+        BuildCall::Unsupported => {
             return Err(refuse(
                 lowerer.machine_id,
                 Construct::Machine,
@@ -481,15 +402,13 @@ pub(super) fn emit_root_binding(
         None
     };
 
-    let prepare_boundary = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare");
-    let commit_name = if delegated {
-        "BuildBindingOperations::bind_description"
+    let prepare_boundary = binding_boundary(lowerer.context, Selection::Prepare);
+    let commit = if delegated {
+        Selection::BindDescription
     } else {
-        "BuildBindingOperations::bind"
+        Selection::Bind
     };
-    let commit_boundary = lowerer.context.boundary_for_name(commit_name);
+    let commit_boundary = binding_boundary(lowerer.context, commit);
 
     if let (Some(builder_expr), Some(prepare_boundary), Some(commit_boundary)) =
         (builder_expr, prepare_boundary, commit_boundary)
@@ -602,6 +521,39 @@ pub(super) fn try_lower_designated_build_expression(
     source: SourceOrigin,
 ) -> Checked<Option<Expression>> {
     let syntax = lowerer.context.syntax;
+    if lowerer
+        .context
+        .dense_index
+        .expression_slot(expr_handle)
+        .and_then(|slot| lowerer.context.typed.build_method(slot))
+        == Some(language_core::build_operations::BuildFacetMethod::Group)
+    {
+        if !syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .is_empty()
+            || !call.receiver.is_valid()
+        {
+            return Err(refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Call("invalid test registration receiver or arguments"),
+            ));
+        }
+        let expression = lower_targeted_selection(
+            lowerer,
+            expr_handle,
+            call,
+            BuildOperation::TestGroupRegistration,
+            &[call.receiver],
+        )?;
+        lowerer.collected_calls.push(SideTableCallSite {
+            machine: lowerer.machine_id,
+            path: "BuildTests::group".into(),
+            span: syntax.expressions.source_span(expr_handle),
+        });
+        return Ok(Some(expression));
+    }
     if let Some(operation) = lowerer
         .context
         .resolved
@@ -659,18 +611,13 @@ pub(super) fn try_lower_designated_build_expression(
             source,
         )));
     }
-    if extract_build_operation_name(syntax, call) != Some("service") {
+    if designated_call(lowerer.context, expr_handle) != Some(BuildCall::Service) {
         return Ok(None);
     }
-    let Some(prepare_boundary) = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare")
-    else {
+    let Some(prepare_boundary) = binding_boundary(lowerer.context, Selection::Prepare) else {
         return Ok(None);
     };
-    let Some(describe_boundary) = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::describe_service")
+    let Some(describe_boundary) = binding_boundary(lowerer.context, Selection::DescribeService)
     else {
         return Ok(None);
     };
@@ -913,11 +860,12 @@ fn native_locator(
 // A user trait with the same spelling cannot issue a selection.
 fn specialized_protocol(
     lowerer: &mut BodyLowerer<'_, '_>,
-    method: &str,
+    operation: Selection,
     carrier: TypeId,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
     let context = &mut *lowerer.context;
-    let owner = "BuildBindingOperations";
+    let owner = language_core::build_protocol::SELECTION_PROTOCOL;
+    let method = operation.requirement_name();
     let syntax = context.syntax;
     let mut signatures =
         context
@@ -1012,25 +960,69 @@ fn lower_targeted_selection(
     if !operation.product_operand_count_valid(operands.len()) {
         return Err(invalid("wrong number of Build declaration operands"));
     }
-    let [builder, target, rest @ ..] = arguments else {
-        return Err(invalid("Build selection requires a builder and target"));
+    let [builder, options @ ..] = arguments else {
+        return Err(invalid("Build selection requires a builder"));
     };
-    let target = extract_build_operand_path(syntax, *target)
-        .and_then(|name| ProductTarget::from_canonical_name(&name))
-        .ok_or_else(|| invalid("Build selection requires a catalog target"))?;
+    let (target, rest) = if let [candidate, rest @ ..] = options
+        && let Some(target) = extract_build_operand_path(syntax, *candidate)
+            .and_then(|name| ProductTarget::from_canonical_name(&name))
+    {
+        (Some(target), rest)
+    } else {
+        (None, options)
+    };
     let builder_value = lowerer.lower_expression(*builder)?;
-    let (carrier, value, locator) = match (operation, rest) {
-        (BuildOperation::ProviderSelection, []) => (
-            TypeId::BOOL,
-            Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(false),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source: origin,
-            },
+    let (selection, value, locator) = match (operation, target, rest) {
+        (BuildOperation::TestGroupRegistration, None, []) => {
+            (Selection::RegisterTestGroup, None, None)
+        }
+        (BuildOperation::ProviderSelection, None, []) => (Selection::Select, None, None),
+        (BuildOperation::ProviderSelection, Some(_), []) => (
+            Selection::SelectProvider,
+            Some((
+                TypeId::BOOL,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source: origin,
+                },
+            )),
             None,
         ),
-        (BuildOperation::NativeBinding | BuildOperation::NativeExport, [argument]) => {
+        (BuildOperation::ProviderSelection, _, [option]) => {
+            let carrier = lowerer
+                .context
+                .effective_expression_type(None, *option)
+                .ok_or_else(|| invalid("missing provider selection type"))?;
+            let row = lowerer
+                .context
+                .typed
+                .type_pool
+                .row(carrier)
+                .ok_or_else(|| invalid("missing provider selection declaration"))?;
+            if row.kind != typed_trees::side_table::TypeKind::Data
+                || lowerer.context.resolved.intrinsic(row.data_first)
+                    != Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::CompositionMode,
+                    )
+            {
+                return Err(invalid(
+                    "provider selection needs the Build composition mode",
+                ));
+            }
+            let selection = if target.is_some() {
+                Selection::SelectProvider
+            } else {
+                Selection::SelectProviderOption
+            };
+            (
+                selection,
+                Some((carrier, lowerer.lower_expression(*option)?)),
+                None,
+            )
+        }
+        (BuildOperation::NativeBinding | BuildOperation::NativeExport, Some(_), [argument]) => {
             let carrier = lowerer
                 .context
                 .effective_expression_type(None, *argument)
@@ -1038,15 +1030,30 @@ fn lower_targeted_selection(
             let locator = native_locator(lowerer.context, operation, carrier).ok_or_else(|| {
                 invalid("native selection requires a matching closed bundled locator")
             })?;
-            (carrier, lowerer.lower_expression(*argument)?, Some(locator))
+            let selection = if operation == BuildOperation::NativeBinding {
+                Selection::BindNative
+            } else {
+                Selection::ExportNative
+            };
+            (
+                selection,
+                Some((carrier, lowerer.lower_expression(*argument)?)),
+                Some(locator),
+            )
         }
         _ => return Err(invalid("invalid targeted Build selection arguments")),
     };
-    let commit = specialized_protocol(lowerer, operation.authored_spelling(), carrier)
-        .ok_or_else(|| invalid("missing specialized Build binding boundary"))?;
-    let prepare = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare")
+    let commit = match value.as_ref() {
+        Some((carrier, _)) => specialized_protocol(lowerer, selection, *carrier),
+        None => binding_boundary(lowerer.context, selection),
+    }
+    .ok_or_else(|| invalid("missing Build binding boundary"))?;
+    let preparation = if selection == Selection::RegisterTestGroup {
+        Selection::PrepareTests
+    } else {
+        Selection::Prepare
+    };
+    let prepare = binding_boundary(lowerer.context, preparation)
         .ok_or_else(|| invalid("missing Build binding preparation"))?;
     let designated = Some(designated_selection(
         lowerer, operation, span, operands, locator,
@@ -1076,17 +1083,26 @@ fn lower_targeted_selection(
         designated,
         origin,
     );
-    let target = Expression {
-        call_context: None,
-        kind: ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
-        result: Some(ticket_type),
-        source: origin,
-    };
+    let mut inputs = vec![ticket];
+    if let Some(target) = target {
+        inputs.push(Expression {
+            call_context: None,
+            kind: ExpressionKind::Integer(IntegerValue::Unsigned(target.code().into())),
+            result: Some(ticket_type),
+            source: origin,
+        });
+    }
+    if let Some((_, value)) = value {
+        inputs.push(value);
+    }
+    let result = lowerer
+        .context
+        .boundaries
+        .row(commit)
+        .ok_or_else(|| invalid("missing Build selection signature"))?
+        .signature
+        .result;
     Ok(make_boundary_call(
-        commit,
-        vec![ticket, target, value],
-        None,
-        designated,
-        origin,
+        commit, inputs, result, designated, origin,
     ))
 }

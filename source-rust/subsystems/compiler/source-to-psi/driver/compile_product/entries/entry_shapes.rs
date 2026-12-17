@@ -41,10 +41,13 @@ pub fn bound_program_entry_shapes_from_side_tables(
     let mut shapes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let resolved_shape = (|| -> Result<_, Diagnostic> {
-            let (owner, name) = binding.slot.rsplit_once("::").ok_or_else(|| {
-                Diagnostic::error("root binding has no target-qualified slot")
-                    .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
-            })?;
+            let semantic_vocabulary::ProgramEntrySlotName { owner, name } =
+                semantic_vocabulary::ProgramEntrySlotName::parse(&binding.slot).ok_or_else(
+                    || {
+                        Diagnostic::error("root binding has no target-qualified slot")
+                            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+                    },
+                )?;
             let profile = crate::compile_product::source_targets::target_owner(targets, owner)
                 .map_err(|_| {
                     Diagnostic::error(format!("unknown root slot owner `{owner}`"))
@@ -138,10 +141,14 @@ fn core_arrival_requirement_in_syntax<'syntax>(
     sources: &crate::source_inputs::SourceMap,
     requirement: &str,
 ) -> Result<(ItemHandle, &'syntax StateSignature), String> {
-    let (owner_name, method) = requirement
-        .strip_prefix("core::")
-        .unwrap_or(requirement)
-        .split_once("::")
+    let (owner_name, method) = semantic_vocabulary::SourceLocator::parse(requirement)
+        .filter(|locator| locator.alias.is_none())
+        .and_then(|locator| match locator.namespace() {
+            Some(("core", local)) => {
+                semantic_vocabulary::SourceLocator::parse(local)?.direct_member()
+            }
+            _ => locator.direct_member(),
+        })
         .ok_or_else(|| "target semantic arrival has no requirement owner".to_owned())?;
     let mut matching_traits = syntax
         .root_item_handles()
@@ -186,7 +193,8 @@ fn target_arrival_requirement_in_syntax<'syntax>(
         )
     })?;
     let (owner_name, method) = super::entry_contracts::target_member(profile, requirement)
-        .and_then(|path| path.split_once("::"))
+        .and_then(semantic_vocabulary::SourceLocator::parse)
+        .and_then(semantic_vocabulary::SourceLocator::direct_member)
         .ok_or_else(|| "target physical arrival has no requirement owner".to_owned())?;
     let mut matching_files = sources.selected_files().filter(|file| contract.owns(file));
     let (Some(file), None) = (matching_files.next(), matching_files.next()) else {

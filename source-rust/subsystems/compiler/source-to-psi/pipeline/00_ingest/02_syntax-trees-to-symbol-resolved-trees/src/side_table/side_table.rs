@@ -164,6 +164,7 @@ fn resolve(
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
         if index_only {
+            symbol_index.publish_intrinsics(sink.side_table);
             return program;
         }
         if let Some(member) = member {
@@ -194,6 +195,7 @@ fn resolve(
         } else {
             bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
         }
+        symbol_index.publish_intrinsics(sink.side_table);
     }
 
     program
@@ -296,19 +298,20 @@ mod tests {
             let caller = SourceId(1);
             let policies = SourceId(2);
             let mut syntax = SyntaxTrees::new(caller);
-            let mut domain = |name: &str, is_public: bool| {
+            let mut domain = |member: &str, is_public: bool| {
                 let target_type = syntax
                     .type_references
                     .insert_named(make_ident("u64", policies));
                 syntax.push_root_item(Item::Domain(DomainDefinition {
-                    name: make_ident(name, policies),
+                    name: make_ident(&format!("u64::{member}"), policies),
+                    qualified_member: Some(Box::new(make_ident(member, policies))),
                     target_type,
                     is_public,
                     ..Default::default()
                 }))
             };
-            let provenance = domain("u64::Provenance", true);
-            let permitted = domain("u64::Permitted", visible);
+            let provenance = domain("Provenance", true);
+            let permitted = domain("Permitted", visible);
 
             let base = syntax
                 .type_references

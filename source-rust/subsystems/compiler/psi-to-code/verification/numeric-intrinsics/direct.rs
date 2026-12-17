@@ -23,9 +23,12 @@ pub fn direct_numeric_target(
         .text(boundary.identity)
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| fail("numeric primitive lost its exact declaration identity"))?;
-    let entry = profile
-        .canonical_float_realization(requirement)
-        .ok_or_else(|| fail("numeric primitive has no canonical target realization entry"))?;
+    let meaning = boundary
+        .numeric_intrinsic
+        .ok_or_else(|| fail("numeric primitive lost its meaning"))?;
+    let declaration =
+        terminal_semantics::numeric_primitives::float_declaration(meaning).map_err(fail)?;
+    let entry = profile.float_realization(declaration);
     if let target::CanonicalFloatRealization::Unsupported { constraint } = entry {
         return Err(vec![Diagnostic::error(format!(
             "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"

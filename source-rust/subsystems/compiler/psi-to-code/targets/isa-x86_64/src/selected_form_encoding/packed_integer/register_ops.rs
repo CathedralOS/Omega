@@ -5,6 +5,7 @@ use super::{
     fast_shuffle_reg, float_minmax_num_insns, mem_spec, pure_spec, resolve_gpr, resolve_xmm,
     signed_word_distance, table_lookup_2_u8x16_seq, table_selectors, width_changes,
 };
+use calling_conventions::MachineRegister;
 
 pub(super) fn spec(
     physical: &ValidatedPhysicalRegisterModel,
@@ -17,7 +18,7 @@ pub(super) fn spec(
         right_pointer_operand: 1,
         destination_pointer_operand: 2,
     };
-    const XMM01: &[&str] = &["xmm0", "xmm1"];
+    const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
 
     match kind {
         Kind::PackedClmulStepU64x2Reg => {
@@ -83,7 +84,14 @@ pub(super) fn spec(
                 },
             ];
             let mut spec = pure_spec(insns, operands, 3);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+                MachineRegister::X86Xmm(5),
+            ];
             Ok(spec)
         }
         Kind::PackedBitSelectI16x8Reg => {
@@ -118,7 +126,13 @@ pub(super) fn spec(
                 },
             ];
             let mut spec = pure_spec(insns, operands, 3);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+            ];
             Ok(spec)
         }
         Kind::PackedShuffleGeneralI16x8Reg { lanes } => {
@@ -157,7 +171,7 @@ pub(super) fn spec(
                 });
             }
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["rax"];
+            spec.clobbers = &[MachineRegister::X86Rax];
             Ok(spec)
         }
         Kind::PackedWidenI16x4ToI32x4Reg
@@ -185,7 +199,12 @@ pub(super) fn spec(
                 .find(|&candidate| candidate != l && candidate != r && candidate != d)
                 .expect("four candidates minus at most three operands");
             let mut spec = pure_spec(signed_word_distance(l, r, d, scratch).to_vec(), operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedWidenAddU8x8ToI16x8Reg | Kind::PackedWidenAddHighU8x16ToI16x8Reg => {
@@ -251,7 +270,12 @@ pub(super) fn spec(
                 right_xmm: second_dst,
             });
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedWidenMulU8x8ToU16x8Reg => {
@@ -311,7 +335,12 @@ pub(super) fn spec(
                 ]
             };
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
@@ -392,7 +421,12 @@ pub(super) fn spec(
                 ]
             };
             let mut spec = pure_spec(insns, operands, 3);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => {
@@ -471,7 +505,12 @@ pub(super) fn spec(
                 right_xmm: tmp,
             });
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedMulAddI16x8Reg | Kind::PackedMulSubI16x8Reg => {
@@ -526,7 +565,12 @@ pub(super) fn spec(
                 operands,
                 3,
             );
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedMulHighRoundScaleI16x8Reg => {
@@ -577,7 +621,12 @@ pub(super) fn spec(
                 operands,
                 2,
             );
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedTblU8x16Reg => {
@@ -646,7 +695,14 @@ pub(super) fn spec(
             ))
         }
         Kind::PackedTableLookup2U8x16Reg => {
-            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            const CLOBBERS: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+                MachineRegister::X86Xmm(5),
+            ];
             check_alt(physical, alternative, Family::PackedTableLookup2U8x16Reg)?;
             let &[
                 first_table_register,
@@ -1505,7 +1561,7 @@ pub(super) fn spec(
                 operands,
                 1,
             );
-            spec.clobbers = &["xmm0", "xmm1"];
+            spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
             Ok(spec)
         }
         Kind::PackedBitSelectF32x4Reg => {
@@ -1581,7 +1637,7 @@ pub(super) fn spec(
                 ]
             };
             let mut spec = pure_spec(insns, operands, 3);
-            spec.clobbers = &["xmm0", "xmm1"];
+            spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
             Ok(spec)
         }
         Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
@@ -1710,7 +1766,12 @@ pub(super) fn spec(
             }
             insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(d));
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedMinF32x4
@@ -1745,7 +1806,12 @@ pub(super) fn spec(
             Ok(mem_spec(
                 insns,
                 operands,
-                &["xmm0", "xmm1", "xmm2", "xmm3"],
+                &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                    MachineRegister::X86Xmm(3),
+                ],
                 BINARY_MEM,
             ))
         }
@@ -1773,7 +1839,12 @@ pub(super) fn spec(
             push_pair_to_xmm01(&mut insns, l, r);
             insns.extend(float_minmax_num_insns(is_max, lanes, d));
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
@@ -1857,7 +1928,12 @@ pub(super) fn spec(
                 });
             }
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedCmpGeU16x8Reg | Kind::PackedCmpGtU16x8Reg | Kind::PackedSubHalvingU16x8Reg => {
@@ -1969,7 +2045,12 @@ pub(super) fn spec(
                 _ => unreachable!(),
             }
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedShiftLanesI16x8Reg | Kind::PackedShiftLanesU16x8Reg => {
@@ -2160,7 +2241,14 @@ pub(super) fn spec(
                 right_xmm: 2,
             });
             let mut spec = pure_spec(insns, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+                MachineRegister::X86Xmm(5),
+            ];
             Ok(spec)
         }
         Kind::PackedAbsF32x4Reg | Kind::PackedAbsF64x2Reg | Kind::PackedNegF64x2Reg => {
@@ -2230,7 +2318,12 @@ pub(super) fn spec(
                 _ => unreachable!(),
             }
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedReduceIntReg { op } => {
@@ -2472,7 +2565,12 @@ pub(super) fn spec(
                 source_xmm: 0,
             });
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedReduceFloatReg { op } => {
@@ -2559,7 +2657,12 @@ pub(super) fn spec(
                 }
             }
             let mut spec = pure_spec(insns, operands, 1);
-            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            spec.clobbers = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+            ];
             Ok(spec)
         }
         Kind::PackedCopy128Reg => {

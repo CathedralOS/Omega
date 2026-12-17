@@ -40,7 +40,16 @@ pub struct ExportedDataObject {
     pub relocations: Vec<ExportedDataRelocation>,
 }
 
+/// Target-specific Product selection, already resolved to a checked machine.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct ExportedMachine {
+    pub target: String,
+    pub declaration_path: String,
+    pub machine: semantic_vocabulary::MachineId,
+}
+
 const EXPORTED_DATA_EXTENSION_TAG: u8 = 1;
+const EXPORTED_MACHINE_EXTENSION_TAG: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedEntryMetadata {
@@ -50,6 +59,7 @@ pub struct PublishedEntryMetadata {
     calling_custody: Result<Vec<DeclarationOwner>, String>,
     calling_locations: Vec<CallingLocationRow>,
     exported_data: Vec<ExportedDataObject>,
+    exported_machines: Vec<ExportedMachine>,
 }
 
 impl record_storage::Record for PublishedEntryMetadata {
@@ -68,6 +78,10 @@ impl record_storage::Record for PublishedEntryMetadata {
             record_storage::Record::write(&EXPORTED_DATA_EXTENSION_TAG, output)?;
             record_storage::Record::write(&self.exported_data, output)?;
         }
+        if !self.exported_machines.is_empty() {
+            record_storage::Record::write(&EXPORTED_MACHINE_EXTENSION_TAG, output)?;
+            record_storage::Record::write(&self.exported_machines, output)?;
+        }
         Ok(())
     }
 
@@ -80,19 +94,28 @@ impl record_storage::Record for PublishedEntryMetadata {
             let entry_custody = record_storage::Record::read(reader)?;
             let calling_custody = record_storage::Record::read(reader)?;
             let calling_locations = record_storage::Record::read(reader)?;
-            let exported_data = match reader.take(1) {
-                Err(_) => Vec::new(),
-                Ok([EXPORTED_DATA_EXTENSION_TAG]) => {
-                    let exports: Vec<ExportedDataObject> = record_storage::Record::read(reader)?;
-                    if exports.is_empty() {
+            let mut exported_data: Vec<ExportedDataObject> = Vec::new();
+            let mut exported_machines: Vec<ExportedMachine> = Vec::new();
+            if let Ok([tag]) = reader.take(1) {
+                let next = if *tag == EXPORTED_DATA_EXTENSION_TAG {
+                    exported_data = record_storage::Record::read(reader)?;
+                    if exported_data.is_empty() {
                         return Err(reader.error("non-canonical empty exported_data extension"));
                     }
-                    exports
+                    reader.take(1).ok().and_then(|bytes| bytes.first().copied())
+                } else {
+                    Some(*tag)
+                };
+                if let Some(tag) = next {
+                    if tag != EXPORTED_MACHINE_EXTENSION_TAG {
+                        return Err(reader.error("unknown PublishedEntryMetadata extension tag"));
+                    }
+                    exported_machines = record_storage::Record::read(reader)?;
+                    if exported_machines.is_empty() {
+                        return Err(reader.error("non-canonical empty exported_machines extension"));
+                    }
                 }
-                Ok(_) => {
-                    return Err(reader.error("unknown PublishedEntryMetadata extension tag"));
-                }
-            };
+            }
             Ok(Self {
                 provenance,
                 has_bound_applications,
@@ -100,6 +123,7 @@ impl record_storage::Record for PublishedEntryMetadata {
                 calling_custody,
                 calling_locations,
                 exported_data,
+                exported_machines,
             })
         })
     }
@@ -144,6 +168,7 @@ impl PublishedEntryMetadata {
             calling_custody,
             calling_locations,
             exported_data: Vec::new(),
+            exported_machines: Vec::new(),
         }
     }
 
@@ -166,6 +191,61 @@ impl PublishedEntryMetadata {
         }
         self.exported_data = exported_data;
         self
+    }
+
+    pub fn with_exported_machines(mut self, mut machines: Vec<ExportedMachine>) -> Self {
+        machines.sort_unstable_by(|left, right| {
+            (&left.target, &left.declaration_path).cmp(&(&right.target, &right.declaration_path))
+        });
+        self.exported_machines = machines;
+        self
+    }
+
+    pub fn exported_machines(&self) -> &[ExportedMachine] {
+        &self.exported_machines
+    }
+
+    /// The Build key is exact. A different alias or target is a different export.
+    pub fn exported_machine(
+        &self,
+        target: &str,
+        path: &str,
+    ) -> Option<semantic_vocabulary::MachineId> {
+        let index = self
+            .exported_machines
+            .binary_search_by(|row| {
+                (row.target.as_str(), row.declaration_path.as_str()).cmp(&(target, path))
+            })
+            .ok()?;
+        Some(self.exported_machines[index].machine)
+    }
+
+    /// Older publications may carry an explicit machine selection without the
+    /// export table. Verify the entire provenance name before using that ID.
+    pub fn selected_export_machine(
+        &self,
+        target: &str,
+        path: &str,
+        explicit: Option<u64>,
+    ) -> Option<semantic_vocabulary::MachineId> {
+        if !self.exported_machines.is_empty() {
+            let selected = self.exported_machine(target, path)?;
+            return explicit
+                .is_none_or(|machine| selected.get() == machine)
+                .then_some(selected);
+        }
+        let machine = semantic_vocabulary::MachineId::new(explicit?)?;
+        (self.provenance.exact_name(machine) == Some(path)).then_some(machine)
+    }
+
+    pub fn exported_object(&self, target: &str, path: &str) -> Option<&ExportedDataObject> {
+        let index = self
+            .exported_data
+            .binary_search_by(|row| {
+                (row.target.as_str(), row.declaration_path.as_str()).cmp(&(target, path))
+            })
+            .ok()?;
+        self.exported_data.get(index)
     }
 
     pub fn exported_data(&self) -> &[ExportedDataObject] {
@@ -213,6 +293,19 @@ impl PublishedEntryMetadata {
             }
             true
         });
+        if !self.exported_machines.windows(2).all(|pair| {
+            (&pair[0].target, &pair[0].declaration_path)
+                < (&pair[1].target, &pair[1].declaration_path)
+        }) || self.exported_machines.iter().any(|export| {
+            export.target.is_empty()
+                || export.declaration_path.is_empty()
+                || module.machine(export.machine).is_none()
+                || self
+                    .exported_object(&export.target, &export.declaration_path)
+                    .is_some()
+        }) {
+            return false;
+        }
         if !exported_data_valid {
             return false;
         }
@@ -472,6 +565,29 @@ mod tests {
             record_storage::decode(&populated_bytes, Default::default()).unwrap();
         assert_eq!(decoded_populated, with_data);
         assert_eq!(decoded_populated.exported_data().len(), 1);
+        let machine = MachineId::new(1).unwrap();
+        for base in [decoded_empty, decoded_populated] {
+            let publication = base.with_exported_machines(vec![ExportedMachine {
+                target: "linux_x86_64".into(),
+                declaration_path: "|math|::add".into(),
+                machine,
+            }]);
+            let bytes = record_storage::encode(&publication, Default::default()).unwrap();
+            let decoded: PublishedEntryMetadata =
+                record_storage::decode(&bytes, Default::default()).unwrap();
+            assert_eq!(decoded, publication);
+            assert_eq!(
+                decoded.exported_machine("linux_x86_64", "|math|::add"),
+                Some(machine)
+            );
+            for path in ["add", "|other|::add", "other::add", "|unclosed"] {
+                assert_eq!(decoded.exported_machine("linux_x86_64", path), None);
+            }
+            assert_eq!(
+                decoded.exported_machine("windows_x86_64", "|math|::add"),
+                None
+            );
+        }
     }
 
     #[test]

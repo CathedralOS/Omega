@@ -202,16 +202,31 @@ fn type_with_sensor_import(source: &str, definition: &str) -> TypedSyntaxProgram
 fn imported_visitor_checks_the_selected_machine_even_with_a_local_namesake() {
     let source = "
         data Reading { value: u64; }
-        trait Inspector { machine read(value: u64); }
-        machine inspect_record_fields<T, const Visitor: Inspector::read>() {}
+        machine inspect_record_fields<T, const Visitor: |sensor|::Inspector::read>() {}
         machine read(value: u64) requires value > 0u64 {}
         machine inspect() { inspect_record_fields::<Reading, |sensor|::read>(); }
     ";
-    let valid = type_with_sensor_import(source, "public machine read(value: u64) {}");
+    let unbound = type_with_sensor_import(
+        source,
+        "public trait Inspector { machine read(value: u64); }
+         public machine read(value: u64) {}",
+    );
+    assert!(
+        unbound
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch)
+    );
+    let valid = type_with_sensor_import(
+        source,
+        "public trait Inspector { machine read(value: u64); }
+         public machine read(value: u64) satisfies Inspector::read {}",
+    );
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
     let wrong = type_with_sensor_import(
         source,
-        "public machine read(value: u64) requires value > 0u64 {}",
+        "public trait Inspector { machine read(value: u64); }
+         public machine read(value: u64) satisfies Inspector::read requires value > 0u64 {}",
     );
     assert!(
         wrong
@@ -645,6 +660,12 @@ fn refuses_type_mismatch_non_bool_condition_and_alias_cycle_fail_closed() {
 }
 
 fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
+    type_fixture(source, false)
+}
+
+// Supply the admitted declarations that a real source map contributes.
+// The same syntax without the bindings must have ordinary user semantics.
+fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
     let tokens = crate::frontend_fixture::Lexer::new(source)
         .tokenize()
         .unwrap_or_else(|err| panic!("lexing failed: {err:?}"));
@@ -657,6 +678,31 @@ fn parse_resolve_and_type(source: &str) -> TypedSyntaxProgram {
             top_level_bindings: Vec::new(),
         },
     );
+    let mut resolved = resolved;
+    if layout_fixture {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+        for &item in &resolved.ast.roots.items {
+            let intrinsic = match resolved.ast.items.item(item) {
+                Item::Data(data) => match data.name.as_str(&resolved.ast) {
+                    "LayoutStorage" => IntrinsicDeclaration::LayoutStorage,
+                    "Accessor" => IntrinsicDeclaration::Accessor,
+                    _ => continue,
+                },
+                Item::Machine(machine)
+                    if matches!(machine.name.as_str(&resolved.ast), "parameter" | "callable") =>
+                {
+                    IntrinsicDeclaration::Reflection
+                }
+                _ => continue,
+            };
+            let symbol = resolved
+                .side_table
+                .item_symbol(&resolved.dense_index, item)
+                .unwrap();
+            resolved.side_table.intrinsics.push((symbol, intrinsic));
+        }
+        resolved.side_table.intrinsics.sort_by_key(|entry| entry.0);
+    }
     type_resolved_syntax_program(resolved)
 }
 
@@ -1950,7 +1996,11 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
             machine done(v: u64) -> u64 { v }
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        !parse_resolve_and_type(valid).is_ok(),
+        "user names cannot grant intrinsic conversions"
+    );
+    let typed_valid = type_fixture(valid, true);
     assert!(
         typed_valid.is_ok(),
         "address + u64, old(base), LayoutStorage field projection, compare_exchange_once, lexicographic measure, and diverging transition blocks must type cleanly, got stage02={:?}, stage03={:?}",
@@ -2672,7 +2722,11 @@ fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
             info.index
         }
     ";
-    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        !parse_resolve_and_type(valid).is_ok(),
+        "user names cannot grant intrinsic conversions"
+    );
+    let typed_valid = type_fixture(valid, true);
     assert!(
         typed_valid.is_ok(),
         "Accessor<T> field borrow, LayoutStorage<T, L> initialization from T, and parameter(decl) must type cleanly, got stage02={:?}, stage03={:?}, rows={:?}",
@@ -2696,7 +2750,7 @@ fn types_accessor_layout_storage_and_reflect_parameter_and_refuses_mismatch() {
         machine read_field<A, V>(field: @A) -> V { read_field::<A, V>(field) }
         machine bad(x: u64) -> u8 { read_field::<Accessor<u8>, u8>(@x) }
     ";
-    let typed_invalid = parse_resolve_and_type(invalid);
+    let typed_invalid = type_fixture(invalid, true);
     assert!(
         typed_invalid
             .refusals()

@@ -276,13 +276,9 @@ fn parse_asm_contract<'tokens, 'source>(
                     })?;
                 let members = syntax_trees.items.identifier_path_members(view);
                 // A file-qualified head reads `|nat|::Nat` as one member.
-                let descending = if let [.., order_member, last_member] = members {
-                    let order = order_member.as_str(syntax_trees);
-                    last_member.as_str(syntax_trees) == "Descending"
-                        && (order == "Nat" || order.ends_with("|::Nat"))
-                } else {
-                    false
-                };
+                let descending = matches!(members, [order, view]
+                    if order.locator(syntax_trees).is_some_and(|path| path.declaration == "Nat")
+                    && view.as_str(syntax_trees) == "Descending");
                 if !descending {
                     return Err(view_site.error_here_with_kind(
                         diagnostics::ParseRefusalKind::InvalidAssembly,

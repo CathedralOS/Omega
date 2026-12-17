@@ -55,19 +55,10 @@ fn resolve_xmm_128(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<(), Error> {
-    let view = physical
-        .model()
-        .view(view_id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    let number = view
-        .name
-        .strip_prefix("xmm")
-        .and_then(|s| s.parse::<u8>().ok());
-    if number.is_some_and(|n| n < 16) && view.bits == 128 && view.allocatable {
-        Ok(())
-    } else {
-        Err(Error::EncodedFormMismatch)
-    }
+    target_x86_64::X86VectorBank::Xmm
+        .encoding(physical, view_id)
+        .map(|_| ())
+        .ok_or(Error::EncodedFormMismatch)
 }
 
 fn parse_request(

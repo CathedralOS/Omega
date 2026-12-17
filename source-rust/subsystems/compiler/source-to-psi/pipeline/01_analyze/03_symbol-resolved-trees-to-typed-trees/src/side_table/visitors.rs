@@ -10,17 +10,31 @@ impl SideTableTyper<'_> {
         call: &TableCallExpression,
     ) {
         let syntax = self.ast;
-        let ExpressionNode::Name {
-            members,
-            application,
-        } = syntax.expressions.expression(call.callee)
+        let ExpressionNode::Name { application, .. } = syntax.expressions.expression(call.callee)
         else {
             return;
         };
-        let Some(name) = syntax.expressions.identifier_path_members(*members).last() else {
+        let resolved = self.resolved;
+        let dense = self.dense_index;
+        let machine_for = |symbol| {
+            syntax.root_item_handles().iter().find_map(|&item| {
+                if resolved.item_symbol(dense, item) != Some(symbol) {
+                    return None;
+                }
+                let Item::Machine(machine) = syntax.root_item(item) else {
+                    return None;
+                };
+                Some(machine)
+            })
+        };
+        let Some(primitive) = self
+            .resolved
+            .expression_symbol(self.dense_index, call.callee)
+            .and_then(machine_for)
+            .map(|machine| machine.name.as_str(syntax))
+        else {
             return;
         };
-        let primitive = name.as_str(syntax).rsplit("::").next().unwrap_or_default();
         let active = match primitive {
             "visit_active_fields" | "visit_active_fields_mut" => true,
             "visit_runtime_fields" | "visit_runtime_fields_mut" | "inspect_record_fields" => false,
@@ -48,33 +62,10 @@ impl SideTableTyper<'_> {
             let Some(callback) = argument.path.last() else {
                 return;
             };
-            let imported = self
+            let selected = self
                 .resolved
-                .static_machine_argument(callback.source_span());
-            let mut candidates = syntax.roots.items.iter().filter_map(|&item| {
-                let Item::Machine(machine) = syntax.items.item(item) else {
-                    return None;
-                };
-                let symbol = self.resolved.item_symbol(self.dense_index, item)?;
-                if let Some(selected) = imported {
-                    if selected != symbol {
-                        return None;
-                    }
-                } else if machine.name.as_str(syntax) != callback.as_str(syntax) {
-                    return None;
-                }
-                Some((machine, symbol.raw()))
-            });
-            let mut local = candidates.clone().filter(|(machine, _)| {
-                machine.name.source_span().source_id == callback.source_span().source_id
-            });
-            let selected = if argument.path.len() == 1
-                && let Some(candidate) = local.next()
-            {
-                local.next().is_none().then_some(candidate)
-            } else {
-                candidates.next().filter(|_| candidates.next().is_none())
-            };
+                .static_argument_symbol(self.dense_index, argument)
+                .and_then(|symbol| Some((machine_for(symbol)?, symbol.raw())));
             let Some((machine, symbol)) = selected else {
                 self.record_refusal(
                     TypeRefusalKind::NotCallable,

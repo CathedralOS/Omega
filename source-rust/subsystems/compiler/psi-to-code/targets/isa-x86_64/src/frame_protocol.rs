@@ -224,50 +224,32 @@ fn xmm_register_code(
     model: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
 ) -> Result<Option<u8>, X86_64FrameProtocolError> {
-    let name = model
+    if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
+        return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
+    }
+    model
         .model()
         .view(view)
-        .map(|row| row.name.as_str())
         .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
-    let Some(number) = name.strip_prefix("xmm") else {
-        return Ok(None);
-    };
-    let number = number
-        .parse::<u8>()
-        .ok()
-        .filter(|number| *number < 16)
-        .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
-    Ok(Some(number))
+    Ok(target_x86_64::X86VectorBank::Xmm.encoding(model, view))
 }
 
 fn register_code(
     model: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
 ) -> Result<u8, X86_64FrameProtocolError> {
-    let name = model
-        .model()
-        .view(view)
-        .map(|row| row.name.as_str())
-        .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
-    let code = match name {
-        "rax" => 0,
-        "rcx" => 1,
-        "rdx" => 2,
-        "rbx" => 3,
-        "rbp" => 5,
-        "rsi" => 6,
-        "rdi" => 7,
-        "r8" => 8,
-        "r9" => 9,
-        "r10" => 10,
-        "r11" => 11,
-        "r12" => 12,
-        "r13" => 13,
-        "r14" => 14,
-        "r15" => 15,
-        _ => return Err(X86_64FrameProtocolError::UnknownOrUnsupportedView(view)),
-    };
-    Ok(code)
+    use calling_conventions::MachineRegister;
+    let unsupported = X86_64FrameProtocolError::UnknownOrUnsupportedView(view);
+    match target_x86_64::x86_64_machine_register(model, view) {
+        Some(MachineRegister::X86Rbp) => Ok(5),
+        Some(register) => {
+            target_x86_64::form_effects::normalized_foreign_call::x86_64_machine_register_encoding(
+                register,
+            )
+            .ok_or(unsupported)
+        }
+        None => Err(unsupported),
+    }
 }
 
 fn append_stack_adjust(
@@ -466,19 +448,8 @@ fn encode_memory_signed(
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
-    let name = model
-        .model()
-        .view(view)
-        .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?
-        .name
-        .as_str();
     let mut bytes = Vec::with_capacity(12);
-    if let Some(number) = name.strip_prefix("xmm") {
-        let number = number
-            .parse::<u8>()
-            .ok()
-            .filter(|number| *number < 16)
-            .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
+    if let Some(number) = xmm_register_code(model, view)? {
         append_xmm_memory_signed(
             &mut bytes,
             number,

@@ -124,23 +124,19 @@ impl TargetProfile {
         self,
     ) -> language_core::float_operations::NumericTargetCapabilities {
         let mut operations = Vec::with_capacity(CANONICAL_FLOAT_OPERATIONS.len());
-        for operation in CANONICAL_FLOAT_OPERATIONS {
-            if let Some(realization) = self.classify_canonical_float_operation(operation) {
-                operations.push((
-                    operation,
-                    match realization {
-                        CanonicalFloatRealization::CatalogIntrinsic { .. } => {
-                            NumericOperationSupport::CatalogIntrinsic
-                        }
-                        CanonicalFloatRealization::CheckedMachine { machine, .. } => {
-                            NumericOperationSupport::CheckedMachine(machine)
-                        }
-                        CanonicalFloatRealization::Unsupported { constraint } => {
-                            NumericOperationSupport::Unsupported(constraint)
-                        }
-                    },
-                ));
-            }
+        for declaration in language_core::float_operations::CANONICAL_FLOAT_DECLARATIONS {
+            debug_assert_eq!(operations.len(), declaration.id.index());
+            operations.push(match self.float_realization(declaration) {
+                CanonicalFloatRealization::CatalogIntrinsic { .. } => {
+                    NumericOperationSupport::CatalogIntrinsic
+                }
+                CanonicalFloatRealization::CheckedMachine { machine, .. } => {
+                    NumericOperationSupport::CheckedMachine(machine)
+                }
+                CanonicalFloatRealization::Unsupported { constraint } => {
+                    NumericOperationSupport::Unsupported(constraint)
+                }
+            });
         }
         language_core::float_operations::NumericTargetCapabilities {
             target: self.target_name(),
@@ -153,17 +149,25 @@ impl TargetProfile {
         self,
         requirement: &str,
     ) -> Option<CanonicalFloatRealization> {
-        let operation = canonical_float_operation_name(requirement)?;
-        self.classify_canonical_float_operation(operation)
+        let declaration =
+            language_core::float_operations::canonical_float_declaration(requirement)?;
+        Some(self.float_realization(declaration))
     }
 
-    fn classify_canonical_float_operation(
+    pub fn float_realization(
         self,
-        operation: &'static str,
-    ) -> Option<CanonicalFloatRealization> {
-        let (owner, name) = operation.split_once("::")?;
-        let directed = name.contains("_toward_");
-        let fused = name.starts_with("fused_multiply_add");
+        declaration: language_core::float_operations::FloatDeclaration,
+    ) -> CanonicalFloatRealization {
+        let operation = declaration.kind;
+        use language_core::float_operations::FloatOperationKind;
+        let directed = matches!(
+            operation,
+            FloatOperationKind::Directed | FloatOperationKind::DirectedFused
+        );
+        let fused = matches!(
+            operation,
+            FloatOperationKind::Fused | FloatOperationKind::DirectedFused
+        );
         let controls = if directed {
             FloatControlObligation::DirectedRoundingRestored
         } else {
@@ -191,7 +195,7 @@ impl TargetProfile {
         } else {
             FloatControlObligation::CanonicalControls
         };
-        Some(if !(x86 || arm || alpha || wasm) {
+        if !(x86 || arm || alpha || wasm) {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the target declares no floating-point realization table",
             }
@@ -207,7 +211,7 @@ impl TargetProfile {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the WebAssembly scalar float provider does not admit fused multiply-add",
             }
-        } else if name == "multiply_then_add" && owner == "F32" {
+        } else if operation == FloatOperationKind::MultiplyThenAddF32 {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,
@@ -216,7 +220,7 @@ impl TargetProfile {
                 isa: baseline_isa,
                 controls: checked_controls,
             }
-        } else if name == "multiply_then_add" && owner == "F64" {
+        } else if operation == FloatOperationKind::MultiplyThenAddF64 {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {
                     file: BundledFile::CoreFloatOperations,
@@ -234,7 +238,7 @@ impl TargetProfile {
                 },
                 controls,
             }
-        })
+        }
     }
 }
 

@@ -414,20 +414,31 @@ fn contains_claim(
 
 fn field_segment(
     types: &[terminal_psi::StructuralTypeDeclaration],
+    roots: &[(PlaceId, StructuralTypeId)],
+    place: PlaceId,
+    path: &[P],
     id: semantic_vocabulary::StructuralFieldId,
 ) -> Result<P, &'static str> {
-    let mut identity = None;
-    for ty in types {
-        for field in ty.shape.fields().filter(|field| field.id == id) {
-            if identity.is_some_and(|found| found != field.identity) {
-                return Err("activation field identity is ambiguous");
-            }
-            identity = Some(field.identity);
-        }
+    // Field ordinals are local to a record or variant payload. Resolve the
+    // containing place before looking up its declaration.
+    let root = sorted_index_by_u64_id(roots, place.get(), |(candidate, _)| candidate.get())
+        .map(|index| roots[index].1)
+        .ok_or("activation field has no declared root")?;
+    let (carrier, case) = match path.split_last() {
+        Some((P::Case(case), carrier)) => (carrier, Some(*case)),
+        _ => (path, None),
+    };
+    let owner = crate::runtime_structural_path_tip(types.iter(), root, carrier)
+        .ok_or("activation field has no declared carrier")?;
+    let mut fields = owner
+        .shape
+        .fields_with_case()
+        .filter(|(payload, field)| field.id == id && payload.map(|declared| declared.id) == case);
+    match (fields.next(), fields.next()) {
+        (Some((_, field)), None) => Ok(P::Field(field.identity)),
+        (None, _) => Err("activation transport field is absent"),
+        _ => Err("activation field identity is ambiguous"),
     }
-    identity
-        .map(P::Field)
-        .ok_or("activation transport field is absent")
 }
 
 fn build_establish_references(
@@ -1181,7 +1192,13 @@ fn run_flow(
                             if let O::EstablishStructuralCase { result_case, .. } = operation.kind {
                                 path.push(P::Case(result_case));
                             }
-                            path.push(field_segment(types, field.field)?);
+                            path.push(field_segment(
+                                types,
+                                &roots,
+                                result.place,
+                                &path,
+                                field.field,
+                            )?);
                             state.assemble(
                                 &Place::argument(argument),
                                 &Place {
@@ -1220,7 +1237,7 @@ fn run_flow(
                         .ok_or("activation field move lost its result")?;
                     let mut path = path.clone();
                     if let Some(field) = field {
-                        path.push(field_segment(types, *field)?);
+                        path.push(field_segment(types, &roots, *source, &path, *field)?);
                     }
                     state.relocate(
                         &Place {
@@ -1256,7 +1273,7 @@ fn run_flow(
                         );
                     }
                     let field_seg = field
-                        .map(|field_id| field_segment(types, field_id))
+                        .map(|field_id| field_segment(types, &roots, *destination, path, field_id))
                         .transpose()?;
                     if has_state {
                         let mut path = path.clone();
@@ -1323,7 +1340,7 @@ fn run_flow(
                     ..
                 } => {
                     let field_seg = field
-                        .map(|field_id| field_segment(types, field_id))
+                        .map(|field_id| field_segment(types, &roots, *destination, path, field_id))
                         .transpose()?;
                     if !state.live.is_empty() || !state.loans.is_empty() {
                         let mut path = path.clone();

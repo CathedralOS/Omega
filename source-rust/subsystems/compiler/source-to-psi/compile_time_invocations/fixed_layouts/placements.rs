@@ -15,8 +15,7 @@ pub(super) fn field_plan(value: &BuildTimeValue) -> Result<LayoutPlacementReport
             .ok_or_else(|| format!("layout FieldPlan lacks {name}"))
             .and_then(|(_, value)| super::validation::count(value, name))
     };
-    let variant = variant.rsplit("::").next().unwrap_or(variant);
-    match (variant, payload.as_slice()) {
+    match (variant.as_str(), payload.as_slice()) {
         ("At", [(label, offset)]) if label == "offset" => Ok(LayoutPlacementReport::At {
             offset: super::validation::count(offset, "offset")?,
         }),

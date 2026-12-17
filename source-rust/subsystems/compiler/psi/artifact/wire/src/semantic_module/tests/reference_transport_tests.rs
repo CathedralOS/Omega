@@ -7,6 +7,20 @@ use terminal_psi::{
     StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
 };
 
+#[test]
+fn finite_family_rejects_non_callable_fields() {
+    let mut module = inline_carrier_module(false);
+    let StructuralTypeShape::Record { storage, .. } = &mut module.types.structural_types[2].shape
+    else {
+        panic!("expected record")
+    };
+    *storage = StructuralRecordStorage::FiniteFamily;
+    assert!(matches!(
+        encode_module(&module),
+        Err(CodecError::MalformedStructuralFoundation(_))
+    ));
+}
+
 fn reference_module(foreign_descriptor: bool) -> TerminalModule {
     let mut module = TerminalModule::declarations();
     module.identities = identity_table(4);

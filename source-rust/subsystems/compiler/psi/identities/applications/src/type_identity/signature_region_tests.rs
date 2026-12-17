@@ -43,7 +43,24 @@ fn selected_carrier_reopens_only_the_declared_region_nodes() {
     };
     let packet = compound(TypeForm::Generic, [name("Packet"), schema_region(2)]);
     let bare_packet = compound(TypeForm::Named, [name("Packet")]);
-    let declared = compound(TypeForm::MutableReference, [packet, schema_region(1)]);
+    let declared = compound(
+        TypeForm::MutableReference,
+        [packet.clone(), schema_region(1)],
+    );
+    assert_eq!(
+        schema_referent(&declared, TypeForm::MutableReference, 1),
+        Some(packet.as_str())
+    );
+    assert_eq!(schema_referent(&declared, TypeForm::Reference, 1), None);
+    assert_eq!(
+        schema_referent(&declared, TypeForm::MutableReference, 2),
+        None
+    );
+    assert_eq!(
+        schema_referent(&format!("{declared})"), TypeForm::MutableReference, 1),
+        None
+    );
+    assert!(!is_runtime_value_carrier("runtime-value-carrier("));
     let carrier = compound(TypeForm::MutableReference, [bare_packet.clone()]);
     assert_eq!(
         schema_carrier_region_count(&declared, &carrier, Some(1)),

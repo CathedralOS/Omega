@@ -1012,19 +1012,6 @@ pub fn validate_descriptor_refinement_evidence(
     Ok(accepted)
 }
 
-fn matches_ensures_output_field(actual: Option<&str>, position: u32) -> bool {
-    let Some(text) = actual else {
-        return false;
-    };
-    let Some(digits) = text.strip_prefix('$') else {
-        return false;
-    };
-    if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) {
-        return false;
-    }
-    digits.parse::<u32>().ok() == Some(position)
-}
-
 fn lookup_unique_row<K: Copy + Ord, T: PartialEq>(rows: &[(K, &T)], key: K, expected: &T) -> bool {
     let start_index = rows.partition_point(|(row_key, _)| *row_key < key);
     let Some((first_key, first_row)) = rows.get(start_index) else {
@@ -1124,7 +1111,8 @@ pub fn validate_callable_evidence_contracts_in(
             previous = Some(key);
             let output_field_matches = match expected.kind {
                 EvidenceContractLaneKind::Ensures => {
-                    matches_ensures_output_field(actual.output_field.as_deref(), expected.position)
+                    actual.output_field.as_deref()
+                        == Some(format!("${}", expected.position).as_str())
                 }
                 EvidenceContractLaneKind::Requires => actual.output_field.is_none(),
             };

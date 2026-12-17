@@ -215,7 +215,7 @@ pub(super) fn memory(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1"],
+                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
                 MemEff::PackedBinary16BytesV1 {
                     left_pointer_operand: 0,
                     right_pointer_operand: 1,
@@ -293,9 +293,9 @@ pub(super) fn memory(
         ops,
         operands,
         if matches!(op, Unary::Round(_)) {
-            &["xmm0", "xmm1"]
+            &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)]
         } else {
-            &["xmm0"]
+            &[MachineRegister::X86Xmm(0)]
         },
         eff,
     ))
@@ -387,7 +387,7 @@ pub(super) fn register(
                 count,
             );
             let mut spec = pure_spec(ops, operands, 2);
-            spec.clobbers = &["xmm0", "xmm1"];
+            spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
             return Ok(spec);
         }
         Kind::PackedPackI32x4PairToI16x8SaturatingReg
@@ -445,7 +445,7 @@ pub(super) fn register(
     let scratch = u8::from(dst == 0);
     let mut spec = pure_spec(instructions(op, src, dst, scratch), operands, 1);
     if matches!(op, Unary::Round(_)) {
-        spec.clobbers = &["xmm0", "xmm1"];
+        spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
     }
     Ok(spec)
 }

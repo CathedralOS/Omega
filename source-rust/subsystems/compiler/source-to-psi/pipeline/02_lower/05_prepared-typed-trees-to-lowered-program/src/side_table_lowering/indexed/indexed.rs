@@ -171,6 +171,7 @@ pub(super) fn declare(
     let mut cases = Vec::new();
     let mut shape = Vec::new();
     let mut metadata = LoweredRecordMetadata {
+        owner: symbol_resolved_trees::SymbolId::new(symbol),
         field_names: Vec::new(),
         case_names: Vec::new(),
         case_field_names: Vec::new(),
@@ -333,6 +334,20 @@ fn single_state<'a>(syntax: &'a SyntaxTrees, machine: &Machine) -> Option<&'a St
         return None;
     };
     Some(syntax.items.state(*state))
+}
+
+fn case_position(
+    context: &SideTableContext<'_>,
+    family: usize,
+    expression: ExpressionHandle,
+) -> Option<usize> {
+    let record = context.indexed.records.get(family)?;
+    let symbol = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)?;
+    let (owner, ordinal) = context.resolved.variant_owner(symbol)?;
+    (owner.raw() == record.declaration.arena_index() && (ordinal as usize) < record.cases.len())
+        .then_some(ordinal as usize)
 }
 
 fn variant<'a>(

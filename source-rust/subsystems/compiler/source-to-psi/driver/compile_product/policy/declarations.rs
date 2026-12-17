@@ -17,6 +17,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedProductDeclarations {
     pub service_audits: Vec<SymbolId>,
+    pub service_descriptions: Vec<(String, SymbolId)>,
 }
 
 fn find_unique_boundary_trait_in_syntax(
@@ -127,7 +128,7 @@ pub fn admit_from_side_tables(
             service_audits.push(symbol);
         }
     }
-    let mut deferred_services = Vec::new();
+    let mut service_descriptions: Vec<(String, SymbolId)> = Vec::new();
     for request in declared
         .iter()
         .filter(|request| request.operation == BuildOperation::ServiceDescription)
@@ -146,7 +147,7 @@ pub fn admit_from_side_tables(
                 "service description requires one exact boundary trait operand",
             ));
         };
-        let Some((_, name)) = find_unique_boundary_trait_in_syntax(
+        let Some((symbol, _)) = find_unique_boundary_trait_in_syntax(
             syntax,
             dense_index,
             resolved,
@@ -163,14 +164,25 @@ pub fn admit_from_side_tables(
                 ),
             ));
         };
-        if !deferred_services
+        if let Some((_, previous)) = service_descriptions
             .iter()
-            .any(|(path, _): &(String, Vec<String>)| path == &operand.path)
+            .find(|(path, _)| path == &operand.path)
         {
-            deferred_services.push((operand.path.clone(), vec![name]));
+            if *previous != symbol {
+                return Err(refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    "one deferred service path denotes distinct declarations",
+                ));
+            }
+        } else {
+            service_descriptions.push((operand.path.clone(), symbol));
         }
     }
-    Ok(SideTableAdmittedProductDeclarations { service_audits })
+    Ok(SideTableAdmittedProductDeclarations {
+        service_audits,
+        service_descriptions,
+    })
 }
 
 #[derive(Default)]

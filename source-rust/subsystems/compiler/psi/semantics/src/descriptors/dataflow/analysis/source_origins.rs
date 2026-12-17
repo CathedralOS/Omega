@@ -284,7 +284,7 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         position: DescriptorPosition,
         location: &DescriptorLocation,
-    ) -> Result<Vec<DescriptorSourceOrigin>, String> {
+    ) -> Result<Vec<DescriptorSourceOrigin>, DescriptorReadError> {
         self.try_symbolic_read_at(
             identity,
             position,
@@ -300,7 +300,7 @@ impl<'a> DescriptorAnalysis<'a> {
         identity: MachineId,
         position: DescriptorPosition,
         query: &DescriptorContentsQuery,
-    ) -> Result<Vec<DescriptorSourceOrigin>, String> {
+    ) -> Result<Vec<DescriptorSourceOrigin>, DescriptorReadError> {
         if let Some(location) = query.exact_location() {
             return self.try_symbolic_source_origins(identity, position, &location);
         }
@@ -322,26 +322,25 @@ impl<'a> DescriptorAnalysis<'a> {
             &DescriptorMachine,
             &State,
         ) -> super::super::engine::Value,
-    ) -> Result<Vec<DescriptorSourceOrigin>, String> {
-        self.dataflow.prepare_states(identity).ok_or_else(|| {
-            format!(
-                "{}: descriptor snapshots cannot be reconstructed",
-                context()
-            )
-        })?;
+    ) -> Result<Vec<DescriptorSourceOrigin>, DescriptorReadError> {
+        let unavailable =
+            |reason: &str| DescriptorReadError::Unavailable(format!("{}: {reason}", context()));
+        self.dataflow
+            .prepare_states(identity)
+            .ok_or_else(|| unavailable("descriptor snapshots cannot be reconstructed"))?;
         let machine = self
             .dataflow
             .machine(identity)
-            .ok_or_else(|| format!("{}: descriptor machine is absent", context()))?;
+            .ok_or_else(|| unavailable("descriptor machine is absent"))?;
         let prepared = self
             .dataflow
             .snapshots
             .get(&identity)
             .and_then(|entry| entry.ready())
-            .ok_or_else(|| format!("{}: descriptor snapshots are absent", context()))?;
+            .ok_or_else(|| unavailable("descriptor snapshots are absent"))?;
         let state = prepared
             .state_at(&position)
-            .ok_or_else(|| format!("{}: the query point is unreachable", context()))?;
+            .ok_or_else(|| unavailable("the query point is unreachable"))?;
         let value = read(&self.dataflow, machine, state);
         let missing_value = value.is_none();
         if let Some(value) = value
@@ -349,12 +348,16 @@ impl<'a> DescriptorAnalysis<'a> {
         {
             return Ok(origins);
         }
-        let detail = if missing_value {
-            "the descriptor has no established value at this point"
+        if missing_value {
+            Err(DescriptorReadError::Unestablished(format!(
+                "{}: the descriptor has no established value at this point",
+                context()
+            )))
         } else {
-            "the descriptor's original borrow cannot be represented"
-        };
-        Err(format!("{}: {detail}", context()))
+            Err(unavailable(
+                "the descriptor's original borrow cannot be represented",
+            ))
+        }
     }
 
     #[cfg(test)]

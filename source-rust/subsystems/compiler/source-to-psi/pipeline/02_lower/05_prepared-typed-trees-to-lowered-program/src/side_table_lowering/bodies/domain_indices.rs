@@ -232,7 +232,7 @@ impl BodyLowerer<'_, '_> {
                 .iter()
                 .zip(self.spec_type_args)
                 .filter_map(|(parameter, &argument)| {
-                    super::super::declarations::operator_supplier(syntax, parameter, argument)
+                    super::super::declarations::operator_supplier(self.context, parameter, argument)
                 });
         let (conformance, definition) = suppliers.next()?;
         if suppliers.next().is_some() {

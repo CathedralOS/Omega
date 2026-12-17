@@ -86,8 +86,11 @@ impl NestedData {
         let applied = scope.requires_arguments(syntax);
         let names: Vec<_> = names.iter().map(|name| name.as_str(syntax)).collect();
         let matches_head = |name: &Identifier| {
-            let text = name.as_str(syntax);
-            names.contains(&text.split_once("::").map_or(text, |(head, _)| head))
+            let Some(path) = name.locator(syntax) else {
+                return false;
+            };
+            path.alias.is_none()
+                && names.contains(&path.namespace().map_or(path.declaration, |(head, _)| head))
         };
         // A path retains separate identifiers. Once its head is qualified,
         // it cannot match another scope's single-segment declaration name.
