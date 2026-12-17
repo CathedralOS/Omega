@@ -1,0 +1,45 @@
+// Unified entrypoints for all 4 `paths_and_copying` modules:
+// `body_copy_rules`, `item_copy_and_expressions`, `statement_paths`,
+// and `static_arg_remap`.
+
+use body_copy_rules.omg as bcr;
+use item_copy_and_expressions.omg as ice;
+use statement_paths.omg as sp;
+use static_arg_remap.omg as sar;
+
+// 1. body_copy_rules.omg
+public machine pac_decide_supplied_type_disposition(
+    from_lexical_binder: bool,
+    alias_origin_count: u64
+) -> |bcr|::SuppliedTypeDisposition {
+    |bcr|::decide_supplied_type_disposition(from_lexical_binder, alias_origin_count)
+}
+
+// 2. item_copy_and_expressions.omg
+public machine pac_plan_binder_shadowing(
+    scoped_arg_count: u64,
+    scoped_lifetime_count: u64,
+    param_count: u64,
+    lifetime_count: u64
+) -> |ice|::BinderShadowingPlan {
+    |ice|::plan_binder_shadowing(scoped_arg_count, scoped_lifetime_count, param_count, lifetime_count)
+}
+
+// 3. statement_paths.omg
+public machine pac_expression_identifier_path(
+    nodes: @[|sp|::PathExprNode],
+    base_members: @[u32],
+    root_expr: u32,
+    output: @mutable [u32]
+) -> |sp|::PathExtractResult
+    ensures result.len <= output.length
+{
+    |sp|::expression_identifier_path(nodes, base_members, root_expr, output)
+}
+
+// 4. static_arg_remap.omg
+public machine pac_classify_actual_type_for_static_arg(
+    kind: |sar|::ActualTypeKind
+) -> |sar|::StaticArgKind {
+    |sar|::classify_actual_type_for_static_arg(kind)
+}
