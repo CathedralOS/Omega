@@ -97,8 +97,9 @@ public data SpecializationTable {
     is_nested: [bool; MAX_SPECS];
     arg_start: [u32; MAX_SPECS];
     arg_count: [u32; MAX_SPECS];
-    // Simple operands keep declaration symbols. Structured types instead
-    // have a zero symbol and the canonical ID in the batch's type pool.
+    // Named operands are declaration symbols or closed callback references
+    // (above the symbol range). Structured types instead have a zero symbol
+    // and the canonical ID in the batch's type pool.
     type_args: [u32; MAX_SPEC_ARGS];
     structured_types: [u32; MAX_SPEC_ARGS];
     has_const_value: [bool; MAX_SPEC_ARGS];
@@ -110,6 +111,30 @@ public data SpecializationTable {
     app_buckets: [u32; SPEC_HASH_BUCKETS];
     index_epoch: u16;
     indexed_count: u32;
+}
+
+// An applied callback owns a specialization, not just a declaration.
+// Include that identity in ordinary key comparison and forwarding. Never
+// use it as a symbol or expose an unspecialized type to a type-only reader.
+public machine callback_argument(
+    spec: u32
+) -> u32 {
+    match spec > 0 && (spec as u64) <= MAX_SPECS {
+        true -> (MAX_PREPARED_SYMS as u32) +| spec,
+        false -> 0
+    }
+}
+
+public machine callback_spec(
+    specs: @SpecializationTable,
+    operand: u32
+) -> u32 {
+    let spec: u32 = operand -| (MAX_PREPARED_SYMS as u32);
+    let slot: u64 = (spec as u64) -| 1;
+    match slot < specs.arg_count.length && spec > 0 && spec <= specs.count && specs.arg_count[slot] > 0 {
+        true -> spec,
+        false -> SPEC_NONE
+    }
 }
 
 // Both preparation and lowering read the same concrete argument. A named
@@ -126,7 +151,7 @@ public machine argument_type(
             let structure: u32 = specs.structured_types[index];
             transition {
                 symbol == 0 -> structure,
-                structure != 0 || symbol > symbol_types.length -> 0,
+                structure != 0 || symbol > MAX_PREPARED_SYMS || symbol > symbol_types.length -> 0,
                 _ -> symbol_types[symbol - 1]
             }
         }
@@ -179,6 +204,9 @@ public data OpenArgument [copy] {
 
 public data OpenTarget [copy] {
     case Machine(symbol: u32, first: u32, count: u32);
+    // Select the implementation with the receiver binder, then specialize
+    // the selected method with its own (separate) ordered operands.
+    case Requirement(symbol: u32, receiver: u32, first: u32, count: u32, arity: u32);
     case Boundary(application: u32);
 }
 

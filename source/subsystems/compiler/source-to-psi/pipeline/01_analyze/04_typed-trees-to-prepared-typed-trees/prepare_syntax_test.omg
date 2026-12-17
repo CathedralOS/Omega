@@ -1719,6 +1719,63 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_layout_query_requires_one_closed_type()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let query_name: u32 = |rside|::intern_name(@mutable resolved.names, "size_of");
+    let record_name: u32 = |rside|::intern_name(@mutable resolved.names, "Record");
+    let query: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        query_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let record: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, record_name, true, 0, 0, 0);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let carrier: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, record, 0, 0);
+    require_ok(query > 0 && record > 0 && (record as u64) <= typed.sym_types.length);
+    typed.sym_types[(record - 1) as u64] = carrier;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.nodes[0] = make_name_node();
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0),
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.count = 2;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    tables.expressions.static_count = 1;
+    resolved.expr_syms[1] = query;
+    resolved.static_syms[0] = record;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared) && prepared.specs.count == 0);
+    typed.static_types[0] = |tside|::TYPE_BOOL;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
 public machine test_const_callable_param_and_machine_static_arg()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
@@ -1817,6 +1874,48 @@ public machine test_const_callable_param_and_machine_static_arg()
         |pside|::CallTarget::Machine { spec } -> require_ok(spec == witness_spec),
         _ -> require_ok(false)
     };
+
+    // Apply the same callback template to a closed machine operand. The
+    // inner call must point at the applied body, never its bare symbol.
+    let pair_name: u32 = |rside|::intern_name(@mutable resolved.names, "pair");
+    let pair: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, pair_name, true, 3, 0, 0);
+    require_ok(pair > 0 && (pair as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(pair - 1) as u64] = make_span(0, 1);
+    typed.sym_types[(pair - 1) as u64] = observe_fn_ty;
+    tables.text.sources[0].generation = 1;
+    tables.expressions.static_count = 2;
+    tables.expressions.static_arguments[1] = tables.expressions.static_arguments[0];
+    resolved.static_syms[1] = witness_sym;
+    resolved.static_syms[0] = pair;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+        path: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { arguments: make_span(1, 1), .. }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, witness_decl, witness_sym, 1, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, pair, 3, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 0, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    let outer: u32 = |pside|::machine_spec(prepared.calls[3]);
+    require_ok(|prep|::is_ok(@prepared) && outer != 0);
+    match |pside|::closed_call_target(@prepared, outer, 1) {
+        |pside|::CallTarget::Machine { spec } -> {
+            require_ok(spec > 0 && (spec as u64) <= prepared.specs.template_sym.length);
+            let slot: u64 = (spec - 1) as u64;
+            let first: u64 = prepared.specs.arg_start[slot] as u64;
+            require_ok(prepared.specs.template_sym[slot] == pair && prepared.specs.arg_count[slot] == 1);
+            require_ok(first < prepared.specs.type_args.length && prepared.specs.type_args[first] == witness_sym);
+        },
+        _ -> require_ok(false)
+    };
+    resolved.static_syms[1] = |rside|::SYMBOL_NONE;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, pair, 3, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 0, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET && prepared.closed_count == 0);
 
     // Negative twin: calling a non-callable generic parameter fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
     match observe_sym > 0u32 && (observe_sym as u64) <= typed.sym_types.length {
@@ -2779,6 +2878,52 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
         |pside|::CallTarget::Machine { spec } -> require_ok(spec == helper_spec),
         _ -> require_ok(false)
     };
+
+    // The receiver occupies a slot in apply, not a slot in combine.
+    // A literal supplied to the requirement must reach the selected method.
+    require_ok(req_sym > 0 && (req_sym as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(req_sym - 1) as u64] = make_span(2, 1);
+    tables.generics.types[2] = |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Const { .. }, .. };
+    tables.generics.type_count = 3;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(0),
+            target_is_static: true,
+            machine_arguments: make_span(0, 1),
+            ..
+        }
+    };
+    tables.expressions.static_count = 1;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 7,.. }, .. };
+    let method: |machines|::Machine = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(2, 1), .. },
+        ..
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, method, impl_sym, 3, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 4, @mutable prepared);
+    let caller_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 4, false, 101, @conf_args[..]);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    match |pside|::closed_call_target(@prepared, caller_spec, 1) {
+        |pside|::CallTarget::Machine { spec } -> {
+            require_ok(spec > 0 && (spec as u64) <= prepared.specs.template_sym.length);
+            let slot: u64 = (spec - 1) as u64;
+            require_ok(prepared.specs.template_sym[slot] == impl_sym && prepared.specs.arg_count[slot] == 1);
+            let operand: |pside|::ConstValue = |pside|::argument_const_value(@prepared.specs, prepared.specs.arg_start[slot] as u64);
+            require_ok(operand.kind == |pside|::CONST_UINT && operand.u64_val == 7);
+        },
+        _ -> require_ok(false)
+    };
+    // A monomorphic implementation cannot satisfy this generic member.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, empty_decl, impl_sym, 3, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 4, @mutable prepared);
+    _ = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 4, false, 101, @conf_args[..]);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, apply_decl, apply_sym, @mutable prepared);
+    |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.closed_count == 0);
 
     // Negative twin: non-callable generic instance (`Plain<u64>`) callback param refuses fail-closed.
     set_sym(@mutable typed, cb_sym, plain_inst_ty);
