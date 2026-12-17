@@ -649,24 +649,28 @@ mod tests {
             "invalid contract must fail closed in ProductStage::check_targets"
         );
 
-        // 3. Real repository sample check through ProductStage::check_targets.
-        let sample_path =
-            repo_root().join("samples/spec/language/abstract_signature_call/local/main.omg");
-        if sample_path.is_file() {
-            let sample_product = open_standalone_product(&sample_path, target);
-            let sample_stage = sample_product.product_stage(&[target]).unwrap();
-            assert!(
-                sample_stage.is_side_table_eligible(&sample_stage.source()),
-                "standalone sample ProductStage should be eligible for side-table compilation"
-            );
-            let mut sample_timings = source_compiler::CompileTimings::enabled();
-            let sample_checked = sample_stage
-                .check_targets(&[target], None, &mut sample_timings)
-                .expect("abstract_signature_call/local sample should pass check_targets");
-            sample_checked
-                .for_target(target)
-                .expect("abstract_signature_call/local sample should pass for_target");
-        }
+        // 3. Check the standalone source in isolation. A package review in the sample
+        // directory can leave an omega.lock bound to a different compiler.
+        let sample_dir = TemporaryDirectory::create("product-side-table-sample", false).unwrap();
+        let sample_path = sample_dir.path().join("main.omg");
+        std::fs::copy(
+            repo_root().join("samples/spec/language/abstract_signature_call/local/main.omg"),
+            &sample_path,
+        )
+        .expect("copy the abstract_signature_call/local sample");
+        let sample_product = open_standalone_product(&sample_path, target);
+        let sample_stage = sample_product.product_stage(&[target]).unwrap();
+        assert!(
+            sample_stage.is_side_table_eligible(&sample_stage.source()),
+            "standalone sample ProductStage should be eligible for side-table compilation"
+        );
+        let mut sample_timings = source_compiler::CompileTimings::enabled();
+        let sample_checked = sample_stage
+            .check_targets(&[target], None, &mut sample_timings)
+            .expect("abstract_signature_call/local sample should pass check_targets");
+        sample_checked
+            .for_target(target)
+            .expect("abstract_signature_call/local sample should pass for_target");
     }
 
     #[test]
