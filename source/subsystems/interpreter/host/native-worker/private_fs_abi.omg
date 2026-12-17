@@ -86,9 +86,9 @@ public machine darwin_errno(
         36i64 -> 63i32,
         39i64 -> 66i32,
         40i64 -> 62i32,
-        other ->
-            match other >= 0i64 && other <= 2147483647i64 {
-                true -> other as i32,
+        _ ->
+            match errno >= 0i64 && errno <= 2147483647i64 {
+                true -> errno as i32,
                 false -> 22i32
             }
     }
