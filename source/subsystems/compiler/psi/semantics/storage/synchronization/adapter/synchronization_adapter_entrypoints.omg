@@ -1,0 +1,38 @@
+// Canonical facade entrypoints for the synchronization adapter package.
+// Wires all 4 sibling modules (kernel, masked_cycles, orbit, predicates).
+
+use kernel.omg as kr;
+use masked_cycles.omg as mc;
+use orbit.omg as orb;
+use predicates.omg as pr;
+
+public machine sync_adapter_check_lock_order_acyclic(
+    node_count: u64,
+    conflict_masks: @[u64],
+    edges: @[|kr|::LockEdge],
+    edge_count: u64
+) -> u32
+    requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length
+{
+    |kr|::check_lock_order_acyclic(node_count, conflict_masks, edges, edge_count)
+}
+
+public machine sync_adapter_bit_u64(
+    index: u64
+) -> u64 {
+    |mc|::bit_u64(index)
+}
+
+public machine sync_adapter_word_mask(
+    width: u64
+) -> u64
+    requires width >= 1u64 && width <= 64u64
+{
+    |orb|::word_mask(width)
+}
+
+public machine sync_adapter_pred_eq(
+    k: u64
+) -> |pr|::ValuePredicate {
+    |pr|::pred_eq(k)
+}
