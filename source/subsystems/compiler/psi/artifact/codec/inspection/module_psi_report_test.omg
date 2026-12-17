@@ -1228,9 +1228,6 @@ public machine test_module_report_populated_and_fail_closed(
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start && s_len <= 4096u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
@@ -1280,9 +1277,6 @@ public machine test_module_report_populated_and_fail_closed(
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 4096u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             let fp: [u8; 32] = summary.identity.program_fingerprint;
                             verify_populated_report(@bufs.report[0u64..written], @fp);
@@ -1325,6 +1319,9 @@ public machine test_module_report_populated_and_fail_closed(
                                 @mutable bufs.report[0u64..short_len]
                             );
                             require_ok(!trunc_edge.ok && trunc_edge.written == 0u64);
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
 
@@ -1374,6 +1371,9 @@ public machine test_module_report_populated_and_fail_closed(
                         @mutable bufs.report[..]
                     );
                     require_ok(!short_ids.ok && short_ids.written == 0u64);
+                },
+                false -> {
+                    crash Trap;
                 }
             };
         },
@@ -1415,9 +1415,6 @@ public machine test_module_report_proof_sealed(
 
     // Negative twin: tampering the PSIOEVD seal digest at the tail of the artifact fails closed.
     match art_len > 0u64 && art_len <= 8192u64 {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let tail_idx: u64 = art_len - 1u64;
             let saved_tail: u8 = bufs.artifact[tail_idx];
@@ -1429,6 +1426,9 @@ public machine test_module_report_proof_sealed(
             );
             require_ok(!tampered.ok && tampered.written == 0u64);
             bufs.artifact[tail_idx] = saved_tail;
+        },
+        false -> {
+            crash Trap;
         }
     };
 
@@ -1460,9 +1460,6 @@ public machine test_module_report_proof_sealed(
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     let res: |report|::ReportWriteResult = |report|::format_module_summary(
@@ -1474,9 +1471,6 @@ public machine test_module_report_proof_sealed(
                     );
                     let written: u64 = res.written;
                     match res.ok && written > 64u64 && written <= 4096u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             verify_populated_report_with_header(@bufs.report[0u64..written], @fp, false, ReportFixture::Sealed);
 
@@ -1489,8 +1483,14 @@ public machine test_module_report_proof_sealed(
                                 @mutable bufs.report[0u64..short_len]
                             );
                             require_ok(!trunc.ok && trunc.written == 0u64);
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
+                },
+                false -> {
+                    crash Trap;
                 }
             };
         },
@@ -1723,9 +1723,6 @@ public machine test_module_report_boundary_and_contract_details(
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start && s_len <= 4096u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     // Positive twin: exact byte-for-byte verification of boundary services/requirements
@@ -1739,9 +1736,6 @@ public machine test_module_report_boundary_and_contract_details(
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 4096u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             let fp: [u8; 32] = summary.identity.program_fingerprint;
                             verify_boundary_and_contract_report(@bufs.report[0u64..written], @fp);
@@ -1766,6 +1760,9 @@ public machine test_module_report_boundary_and_contract_details(
                                 @mutable bufs.report[0u64..short_len]
                             );
                             require_ok(!trunc_out.ok && trunc_out.written == 0u64);
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
 
@@ -1773,9 +1770,6 @@ public machine test_module_report_boundary_and_contract_details(
                     let saved_c_start: u64 = bufs.tables.machines[0u64].contract.start;
                     let saved_c_end: u64 = bufs.tables.machines[0u64].contract.end;
                     match saved_c_start < saved_c_end && saved_c_end <= s_len && 9u64 <= saved_c_end - saved_c_start && s_start + saved_c_start + 8u64 < 8192u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             bufs.tables.machines[0u64].contract.end = saved_c_end - 1u64;
                             let trunc_contract: |report|::ReportWriteResult = |report|::format_module_summary(
@@ -1801,6 +1795,9 @@ public machine test_module_report_boundary_and_contract_details(
                             );
                             require_ok(!corrupt_contract.ok && corrupt_contract.written == 0u64);
                             bufs.artifact[c_corrupt_idx] = saved_c_byte;
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
 
@@ -1808,9 +1805,6 @@ public machine test_module_report_boundary_and_contract_details(
                     let saved_bm_start: u64 = bufs.tables.boundary_machines[0u64].start;
                     let saved_bm_end: u64 = bufs.tables.boundary_machines[0u64].end;
                     match saved_bm_start < saved_bm_end && saved_bm_end <= s_len && 9u64 <= saved_bm_end - saved_bm_start && s_start + saved_bm_start + 8u64 < 8192u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             bufs.tables.boundary_machines[0u64].end = saved_bm_end - 1u64;
                             let trunc_bm: |report|::ReportWriteResult = |report|::format_module_summary(
@@ -1835,8 +1829,14 @@ public machine test_module_report_boundary_and_contract_details(
                             );
                             require_ok(!corrupt_bm.ok && corrupt_bm.written == 0u64);
                             bufs.artifact[bm_corrupt_idx] = saved_bm_byte;
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
+                },
+                false -> {
+                    crash Trap;
                 }
             };
         },
@@ -1932,9 +1932,6 @@ public machine test_module_report_content_projection_and_sync_layout(
             );
             let written: u64 = inspected.written;
             match inspected.ok && written > 64u64 && written <= 4096u64 {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     verify_content_projection_and_sync_report(@bufs.report[0u64..written], @fp);
 
@@ -1953,6 +1950,9 @@ public machine test_module_report_content_projection_and_sync_layout(
                         @mutable bufs.report[0u64..written - 1u64]
                     );
                     require_ok(!short_out.ok && short_out.written == 0u64);
+                },
+                false -> {
+                    crash Trap;
                 }
             };
 
@@ -1960,9 +1960,6 @@ public machine test_module_report_content_projection_and_sync_layout(
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     let saved_dom_end: u64 = bufs.tables.structural_domains[0u64].end;
@@ -1976,6 +1973,9 @@ public machine test_module_report_content_projection_and_sync_layout(
                     );
                     require_ok(!bad_dom.ok && bad_dom.written == 0u64);
                     bufs.tables.structural_domains[0u64].end = saved_dom_end;
+                },
+                false -> {
+                    crash Trap;
                 }
             };
         },
@@ -2564,9 +2564,6 @@ public machine test_module_report_machine_bodies_and_control_cycle(
             let s_start: u64 = summary.sections.semantic_start;
             let s_len: u64 = summary.sections.semantic_len;
             match s_start <= art_len && s_len <= art_len - s_start {
-                false -> {
-                    crash Trap;
-                },
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
@@ -2595,9 +2592,6 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                     );
                     let written: u64 = full.written;
                     match full.ok && written > 64u64 && written <= 8192u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             verify_machine_bodies_report(@bufs.report[0u64..written], @fp);
 
@@ -2620,6 +2614,9 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                                 @mutable bufs.report[0u64..written - 1u64]
                             );
                             require_ok(!short_out.ok && short_out.written == 0u64);
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
 
@@ -2627,9 +2624,6 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                     let m1_start: u64 = bufs.tables.machines[0u64].body.start;
                     let m1_end: u64 = bufs.tables.machines[0u64].body.blocks_end;
                     match m1_start <= m1_end && m1_end <= s_len && 162u64 <= m1_end - m1_start && s_start + m1_start + 161u64 < 8192u64 {
-                        false -> {
-                            crash Trap;
-                        },
                         true -> {
                             let tag_idx: u64 = s_start + m1_start + 161u64;
                             require_ok(bufs.artifact[tag_idx] == 94u8);
@@ -2655,8 +2649,14 @@ public machine test_module_report_machine_bodies_and_control_cycle(
                             require_ok(!unsup_tag.ok && unsup_tag.written == 0u64);
 
                             bufs.artifact[tag_idx] = 94u8;
+                        },
+                        false -> {
+                            crash Trap;
                         }
                     };
+                },
+                false -> {
+                    crash Trap;
                 }
             };
         },

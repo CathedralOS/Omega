@@ -76,13 +76,10 @@ public machine decode(
                         schema_application: application.value,
                         ..
                     };
-                    let digest: |wire|::WireCursor = |wire|::copy_bytes_loop(
-                        @mutable row.physical_source_digest[..],
-                        0,
-                        @input[end + 16..end + FIXED_FIELDS],
-                        0
-                    );
-                    Decoded { code: digest.code, offset: end + FIXED_FIELDS, value: row }
+                    let digest_end: u64 = end + FIXED_FIELDS;
+                    let digest_start: u64 = digest_end - 32u64;
+                    let digest: |wire|::WireCursor = |wire|::copy_bytes_loop(@mutable row.physical_source_digest[..], 0, @input[digest_start..digest_end], 0);
+                    Decoded { code: digest.code, offset: digest_end, value: row }
                 }
             }
         }

@@ -1756,6 +1756,23 @@ machine find_entry_block_slot(
     }
 }
 
+machine copy_scalar_intervals(
+    src: @[ScalarInterval; 256],
+    dst: @mutable [ScalarInterval; 256],
+    index: u64
+)
+    requires index <= 256u64
+    terminates by 256u64 - index
+{
+    match index == 256u64 {
+        true -> {},
+        false -> {
+            dst[index] = src[index];
+            copy_scalar_intervals(src, dst, index + 1u64)
+        }
+    }
+}
+
 machine check_all_return_blocks(
     input: @CanonicalPublishInput,
     m_idx: u64,
@@ -1779,7 +1796,8 @@ machine check_all_return_blocks(
                     transition row.param_count != 0u64 {
                         true -> false,
                         false -> {
-                            mutable branch_env: [ScalarInterval; 256] = entry_env;
+                            mutable branch_env: [ScalarInterval; 256];
+                            copy_scalar_intervals(entry_env, @mutable branch_env, 0u64);
                             match row.id == spec.entry_block {
                                 true -> {},
                                 false -> eval_block_ops_intervals(input, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
