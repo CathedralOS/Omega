@@ -95,7 +95,9 @@ binary-search dispatch), storage location queries (`ObserveStorageLocation`
 `Address` and `Alignment`), byte runs (`InitializeByteRun`, `SplitRun`,
 `MergeRun`, `EstablishRunSlice`), native raw borrows (`BorrowAt` and
 `UpgradeMutability` over scalar references, structural references, element
-views, and byte views), single-threaded atomic cells (`AtomicAccess`
+views, and byte views), activation-storage claims (`EstablishActivationClaim`,
+`SplitActivationClaim`, `MergeActivationClaim`, `ReleaseActivationClaim`),
+single-threaded atomic cells (`AtomicAccess`
 `Load`/`Store`/`Swap`/`ReadModifyWrite`/`CompareExchange`/`CompareExchangeOnce`
 over 1/2/4/8-byte integers and Booleans, plus `AtomicFence`), edge and return
 cleanup calls, no-normal calls, empty-type elimination, returns and traps.
