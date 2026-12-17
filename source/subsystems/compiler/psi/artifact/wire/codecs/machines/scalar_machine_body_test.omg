@@ -1,3 +1,4 @@
+use codecs/layout/place_set.omg as sets;
 // Rust named Psi export of tick(x: u32) = x +% 1. The source artifact has
 // SHA-256 97b75d57873d067578543718b411605d6a07cb215ce97833b1f1053d18c71f87.
 // Join its checked declaration (semantic bytes 994..1057) to the complete
@@ -366,6 +367,42 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     }
 }
 
+public machine test_cleanup_and_arrivals_keep_distinct_place_words()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = |sets|::CAPACITY;
+    locals.slots[0].order = 1;
+    locals.slots[64].order = 65;
+    locals.slots[128].order = 129;
+    locals.slots[255].order = 256;
+    let low: |sets|::PlaceSet = |sets|::single(1);
+    let pair: |sets|::PlaceSet = |sets|::set(low, 65, true);
+    locals.roots = |sets|::set(|sets|::set(pair, 129, true), 256, true);
+    locals.plain = locals.roots;
+    mutable actions: [u8; 36];
+    actions[0] = 1;
+    actions[2] = 1;
+    actions[9] = 1;
+    actions[10] = 129;
+    actions[18] = 1;
+    actions[19] = 65;
+    actions[27] = 1;
+    actions[28] = 1;
+    mutable pos: |cursor|::Cursor;
+    let half: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    require_true(half.ok && |sets|::equal(half.roots, pair));
+    require_true(|homes|::record_arrival(@mutable locals, 42, half.roots));
+    require_true(!|homes|::record_arrival(@mutable locals, 42, low));
+    pos.offset = 0;
+    let all: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false);
+    require_true(all.ok && |sets|::empty(all.roots) && pos.offset == actions.length);
+    actions[1] = 1;
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false).ok);
+}
+
 public machine test_block_arrivals_agree_on_the_live_affine_root()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -379,19 +416,19 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
         ..
     };
     locals.ordered = true;
-    locals.roots = 1;
-    locals.plain = 1;
-    require_true(|homes|::record_arrival(@mutable locals, 800, 1));
-    require_true(|homes|::record_arrival(@mutable locals, 900, 0));
-    require_true(!|homes|::record_arrival(@mutable locals, 900, 1));
-    require_true(!|homes|::record_arrival(@mutable locals, 800, 0));
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    require_true(|homes|::record_arrival(@mutable locals, 800, |sets|::single(1)));
+    require_true(|homes|::record_arrival(@mutable locals, 900, |sets|::PlaceSet { .. }));
+    require_true(!|homes|::record_arrival(@mutable locals, 900, |sets|::single(1)));
+    require_true(!|homes|::record_arrival(@mutable locals, 800, |sets|::PlaceSet { .. }));
     locals.closed = true;
     require_true(|homes|::enter_branch(@mutable locals, 900));
     require_true(!|homes|::readable_record(@locals, 1));
     require_true(|homes|::enter_branch(@mutable locals, 800));
     require_true(|homes|::readable_record(@locals, 1));
-    require_true(|homes|::record_arrival(@mutable locals, 800, 1));
-    require_true(!|homes|::record_arrival(@mutable locals, 700, 2));
+    require_true(|homes|::record_arrival(@mutable locals, 800, |sets|::single(1)));
+    require_true(!|homes|::record_arrival(@mutable locals, 700, |sets|::single(2)));
 }
 
 public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
@@ -409,9 +446,9 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     };
     locals.slots[0] = locals.slots[63];
     locals.slots[0].order = 2;
-    let high: u64 = |homes|::bit(64);
-    require_true(high != 0 && |homes|::bit(65) == 0);
-    locals.roots = high | 1u64;
+    let high: |sets|::PlaceSet = |sets|::single(64);
+    require_true(|sets|::contains (high, 64) && !|sets|::contains (high, 65));
+    locals.roots = |sets|::set(high, 1, true);
     locals.plain = locals.roots;
     locals.ordered = true;
     // DiscardRoot(1), DiscardRoot(64). The lower ID was established last.
@@ -422,11 +459,11 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     actions[10] = 64;
     mutable pos: |cursor|::Cursor;
     let left: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
-    require_true(left.ok && left.roots == high && pos.offset == 9);
+    require_true(left.ok && |sets|::equal(left.roots, high) && pos.offset == 9);
     require_true(|homes|::record_arrival(@mutable locals, 30, left.roots));
     pos.offset = 0;
     let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
-    require_true(right.ok && right.roots == 0 && pos.offset == 18);
+    require_true(right.ok && |sets|::empty(right.roots) && pos.offset == 18);
     require_true(!|homes|::record_arrival(@mutable locals, 30, right.roots));
     // This machine follows 64 earlier places. Neither a prior machine's
     // last place nor a later place may alias a local ownership bit.
@@ -435,7 +472,7 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     actions[10] = 128;
     pos.offset = 0;
     let shifted: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
-    require_true(shifted.ok && shifted.roots == 0 && pos.offset == 18);
+    require_true(shifted.ok && |sets|::empty(shifted.roots) && pos.offset == 18);
     actions[1] = 64;
     pos.offset = 0;
     require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);

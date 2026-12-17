@@ -1,3 +1,4 @@
+use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 // Canonical Terminal Machine, BlockRow, OperationRow and Contract for an
 // unranked scalar control-flow graph.
@@ -286,11 +287,11 @@ public const CRASH_MASK_ABORT: u8 = 2u8;
 // scalar admission. Places and operation results use separate namespaces.
 public data FieldLayout [copy] {
     parameters: |inputs|::Formals;
-    first: [u8; 64];
+    first: [u8; |sets|::CAPACITY];
     fields: [ScalarType; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
-    element_sources: [u8; 64];
+    element_sources: [u16; 64];
 }
 
 machine field_layout(
@@ -298,12 +299,12 @@ machine field_layout(
     out: @mutable FieldLayout,
     index: u64
 ) -> bool
-    requires index <= 64
-    terminates by 64 - index
+    requires index <= |sets|::CAPACITY
+    terminates by |sets|::CAPACITY - index
 {
     transition {
         index >= locals.count && index >= locals.total -> true,
-        index >= 64 -> false,
+        index >= |sets|::CAPACITY || locals.total > out.fields.length -> false,
         // An array after a full table consumes no field slots.
         index < locals.count && locals.slots[index].first > 64 -> false,
         _ -> {
@@ -313,7 +314,7 @@ machine field_layout(
                 },
                 false -> {}
             };
-            match index < locals.total {
+            match index < locals.total && index < out.fields.length && index < locals.scalars.length {
                 true -> {
                     out.fields[index] = admitted_type(locals.scalars[index]);
                 },
@@ -1188,7 +1189,7 @@ machine read_membership(
     let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let id: u64 = |local_records|::local_id(locals, place.value);
     transition {
-        !place.ok || id == 0 || id > locals.slots.length || locals.roots != |local_records|::bit(id) || locals.selected_case == 0 -> false,
+        !place.ok || id == 0 || id > locals.slots.length || !|sets|::equal(locals.roots, |sets|::single(id)) || locals.selected_case == 0 -> false,
         !is_boolean(op.result.scalar_type) || !count_is(bytes, pos, 0) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[id - 1];
@@ -1282,7 +1283,7 @@ machine record_arguments(
         !count.ok -> false,
         count.value == 0 -> op.kind == UNIT_CALL,
         count.value > 64 || (!entry && (!locals.ordered || locals.closed)) -> false,
-        !read(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, 0) -> false,
+        !read(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |sets|::PlaceSet { .. }) -> false,
         _ -> {
             op.kind = match op.kind == UNIT_CALL {
                 true -> UNIT_CALL,
@@ -1299,7 +1300,7 @@ machine record_arguments(
         span: @mutable |inputs|::Span,
         locals: @mutable |local_records|::Locals,
         remaining: u64,
-        borrowed: u64
+        borrowed: |sets|::PlaceSet
     ) -> bool
         terminates by remaining
     {
@@ -1310,11 +1311,10 @@ machine record_arguments(
                 mutable source: |operands|::StructuralArgument;
                 let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
                 pos.offset = reader.offset;
-                let mask: u64 = |local_records|::bit(source.place);
                 let shared: bool = source.access == |tags|::ACCESS_SHARED_BORROW;
                 transition {
                     status != |err|::CODEC_OK || source.path.len != 0 || source.place == 0 || source.place > locals.slots.length -> false,
-                    !shared && (borrowed & mask) != 0 -> false,
+                    !shared && |sets|::contains (borrowed, source.place) -> false,
                     !|local_records|::pass_record(locals, source.place, source.access) -> false,
                     _ -> {
                         let home: |local_records|::Place = locals.slots[source.place - 1];
@@ -1325,8 +1325,8 @@ machine record_arguments(
                             access: source.access,
                             ..
                         };
-                        let next: u64 = match shared {
-                            true -> borrowed | mask,
+                        let next: |sets|::PlaceSet = match shared {
+                            true -> |sets|::set(borrowed, source.place, true),
                             false -> borrowed
                         };
                         transition |inputs|::append(records, span, value) {
@@ -1352,7 +1352,7 @@ machine read_operands(
     layout: @mutable FieldLayout,
     entry: bool
 ) -> bool {
-    locals.retire = 0;
+    locals.retire = |sets|::PlaceSet { .. };
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
@@ -1399,7 +1399,7 @@ machine read_operands(
                 row.place_start < home.first || base > arguments.length || row.count > arguments.length - base -> false,
                 _ -> {
                     op.left = produced.prefix.slot_id;
-                    match locals.roots == |local_records|::bit(produced.prefix.slot_id) {
+                    match |sets|::equal(locals.roots, |sets|::single(produced.prefix.slot_id)) {
                         true -> {
                             locals.selected_case = id.value;
                         },
@@ -1782,7 +1782,7 @@ machine edge_cleanup(
         _ -> {
             let straight: bool = jump && !locals.closed;
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, straight);
-            locals.ordered = locals.ordered || locals.roots != 0;
+            locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
             transition {
                 !result.ok -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
@@ -1969,12 +1969,12 @@ machine read_blocks(
                                         };
                                         match locals.closed {
                                             true -> {
-                                                locals.roots = 0;
+                                                locals.roots = |sets|::PlaceSet { .. };
                                             },
                                             false -> {}
                                         };
                                         locals.discard = 0;
-                                        locals.retire = 0;
+                                        locals.retire = |sets|::PlaceSet { .. };
                                         body.has_runtime_arrival = body.has_runtime_arrival || passes_arguments(row.exit);
                                         table.rows[index] = row;
                                         table.guards[index] = guards;
@@ -2113,7 +2113,7 @@ machine read_exit(
 ) -> bool {
     let offset: u64 = pos.offset;
     transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH {
-        true -> locals.roots == 0 && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        true -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
         false -> read_ordinary_exit(locals, bytes, pos, arguments, body, row)
     }
 }
@@ -2139,7 +2139,7 @@ machine read_ordinary_exit(
                 false -> ScalarExit::ReturnUnit { edge: head.primary_id }
             };
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, head.list_count_a as u64, false);
-            result.ok && result.roots == 0 && byte_is(bytes, pos, 0)
+            result.ok && |sets|::empty(result.roots) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_JUMP -> {
             let jump: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
@@ -4046,7 +4046,7 @@ public machine read_with_records(
         ..
     };
     mutable tails: TailSites;
-    mutable array_blocks: [u64; 64];
+    mutable array_blocks: [u64; |sets|::CAPACITY];
     mutable locals: |local_records|::Locals;
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
@@ -4058,7 +4058,7 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !field_layout(@locals, @mutable body.layout, 0) -> body,
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
-        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established != locals.count || locals.roots != 0 ->
+        !read_blocks(@mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @mutable body) -> body,
