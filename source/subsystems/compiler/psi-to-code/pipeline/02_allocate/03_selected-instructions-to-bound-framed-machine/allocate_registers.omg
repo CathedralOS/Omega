@@ -40,6 +40,14 @@ public const STAGE03_ERR_FRAME_STORAGE_ALIGN: u64 = 2u64;
 public const STAGE03_ERR_FRAME_PROTOCOL_CODEC: u64 = 3u64;
 public const STAGE03_ERR_MANIFEST_ROOTS: u64 = 4u64;
 public const STAGE03_ERR_COPY_ROW_CLASS: u64 = 5u64;
+public const STAGE03_ERR_FIXED_OCCURRENCE: u64 = 6u64;
+public const STAGE03_ERR_FIXED_VIEW_COPY: u64 = 7u64;
+public const STAGE03_ERR_PROTOCOL_MISSING: u64 = 8u64;
+public const STAGE03_ERR_CALLEE_SAVED_FILTER: u64 = 9u64;
+public const STAGE03_ERR_SPILL_SLOT_MERGE: u64 = 10u64;
+public const STAGE03_ERR_SURVIVING_HOME: u64 = 11u64;
+public const STAGE03_ERR_DOMINANCE_REACH: u64 = 12u64;
+public const STAGE03_ERR_TRAFFIC_INVARIANTS: u64 = 13u64;
 
 public data Stage03AllocationEnvelopeResult [copy] {
     status: u64;
@@ -187,13 +195,13 @@ public machine validate_stage03_allocation_envelope(
                                         true -> {
                                             let intersects: bool = |s3_ccs|::unit_mask_intersects(mask_a, mask_b);
                                             let recipe: u8 = |s3_ep|::select_import_recipe(object_format, arch_u8, has_imports);
-                                            let _local_occ: bool = |s3_fo|::is_instruction_local_occurrence(false, occ_refs, occ_refs.length);
-                                            let _fvc_res: |s3_fvc|::DeriveResult = |s3_fvc|::derive_register_boundaries(0u32, fvc_segments, fvc_out);
+                                            let local_occ: bool = |s3_fo|::is_instruction_local_occurrence(false, occ_refs, occ_refs.length);
+                                            let fvc_res: |s3_fvc|::DeriveResult = |s3_fvc|::derive_register_boundaries(0u32, fvc_segments, fvc_out);
                                             let graph: |s3_ha|::ChordalGraph = |s3_ha|::build_chordal_graph(vertex_ids, graph_edges);
-                                            let _ipra_mask: |s3_ipra|::UnitMask128 = |s3_ipra|::unit_mask_single(0u16);
-                                            let _proto_idx: u64 = |s3_or|::find_protocol_by_machine(protocol_rows, protocol_rows.length, 1u64);
+                                            let ipra_mask: |s3_ipra|::UnitMask128 = |s3_ipra|::unit_mask_single(0u16);
+                                            let proto_idx: u64 = |s3_or|::find_protocol_by_machine(protocol_rows, protocol_rows.length, 1u64);
                                             let clobbers: bool = |s3_pao|::may_preserve_clobbers_family(opt_family);
-                                            let _csr_filter: |s3_pc|::CalleeSavedFilter = |s3_pc|::build_callee_saved_filter(
+                                            let csr_filter: |s3_pc|::CalleeSavedFilter = |s3_pc|::build_callee_saved_filter(
                                                 callee_saved,
                                                 callee_saved.length,
                                                 callee_high_out
@@ -202,14 +210,49 @@ public machine validate_stage03_allocation_envelope(
                                             let r_sum: u64 = |s3_rrem|::sat_add_u64(frame_bytes, 8u64);
                                             let weight: u64 = |s3_rsr|::loop_depth_weight(loop_depth);
                                             let span: u64 = |s3_rssel|::clamp_relief_span(live_points);
-                                            let _merged_slot: u64 = |s3_rssl|::merge_reaching_mask(slot_parents, 0u64);
-                                            let _has_home: bool = |s3_rssp|::surviving_home_exists_mask(alloc_views, 0u64);
-                                            let _dom_reach: bool = |s3_rsu|::dominance_is_reachable(dom_ws, 0u64);
-                                            _ = |s3_sc|::is_direct_frame_access(|s3_sc|::INST_STORE64);
-                                            _ = |s3_tsch|::zero_traffic();
-                                            _ = |s3_tr|::is_copy_instruction_kind(|s3_sc|::INST_COPY_I64);
+                                            let merged_slot: u64 = |s3_rssl|::merge_reaching_mask(slot_parents, 3u64);
+                                            let has_home: bool = |s3_rssp|::surviving_home_exists_mask(alloc_views, 0u64);
+                                            let dom_reach: bool = |s3_rsu|::dominance_is_reachable(dom_ws, 0u64);
+                                            let direct_frame_ok: bool = |s3_sc|::is_direct_frame_access(|s3_sc|::INST_STORE64);
+                                            let base_traffic: |s3_tsch|::TrafficCount = |s3_tsch|::zero_traffic();
+                                            let copy_kind_ok: bool = |s3_tr|::is_copy_instruction_kind(|s3_sc|::INST_COPY_I64);
+                                            let csr_ok: bool = !csr_filter.overflow && (csr_filter.low_mask != 0u64 || csr_filter.high_count > 0u64);
+                                            let traffic_ok: bool = ipra_mask.lo == 1u64 && ipra_mask.hi == 0u64 && direct_frame_ok && base_traffic.stores == 0u64
+                                                && base_traffic.reloads == 0u64 && copy_kind_ok;
+                                            let final_status: u64 = match !local_occ {
+                                                true -> STAGE03_ERR_FIXED_OCCURRENCE,
+                                                false ->
+                                                    match fvc_res.status != |s3_fvc|::EVIDENCE_OK {
+                                                        true -> STAGE03_ERR_FIXED_VIEW_COPY,
+                                                        false ->
+                                                            match proto_idx >= protocol_rows.length {
+                                                                true -> STAGE03_ERR_PROTOCOL_MISSING,
+                                                                false ->
+                                                                    match !csr_ok {
+                                                                        true -> STAGE03_ERR_CALLEE_SAVED_FILTER,
+                                                                        false ->
+                                                                            match merged_slot >= slot_parents.length {
+                                                                                true -> STAGE03_ERR_SPILL_SLOT_MERGE,
+                                                                                false ->
+                                                                                    match !has_home {
+                                                                                        true -> STAGE03_ERR_SURVIVING_HOME,
+                                                                                        false ->
+                                                                                            match !dom_reach {
+                                                                                                true -> STAGE03_ERR_DOMINANCE_REACH,
+                                                                                                false ->
+                                                                                                    match !traffic_ok {
+                                                                                                        true -> STAGE03_ERR_TRAFFIC_INVARIANTS,
+                                                                                                        false -> STAGE03_OK
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            };
                                             Stage03AllocationEnvelopeResult {
-                                                status: STAGE03_OK,
+                                                status: final_status,
                                                 import_recipe: recipe,
                                                 aligned_frame_bytes: align_res.value,
                                                 frame_codec: codec,

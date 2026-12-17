@@ -540,12 +540,15 @@ public machine test_stage03_allocation_envelope()
     let vregs: [|s3_cp|::DescriptorVreg; 0] = [];
     let mask_a: |s3_ccs|::UnitMask128 = |s3_ccs|::UnitMask128 { lo: 3u64, hi: 0u64 };
     let mask_b: |s3_ccs|::UnitMask128 = |s3_ccs|::UnitMask128 { lo: 2u64, hi: 0u64 };
-    let occ_refs: [|s3_fo|::OccurrenceRef; 0] = [];
+    let occ_refs: [|s3_fo|::OccurrenceRef; 1] = [|s3_fo|::OccurrenceRef { block_index: 0u64, inst_position: 0u64, is_transport: false, access: |s3_fo|::ACCESS_DEF, has_fixed_view: false, has_tied_to: false, early_clobber: false, is_constrained: true, destructive_prefix: 0u64 }];
+    let empty_occ_refs: [|s3_fo|::OccurrenceRef; 0] = [];
     let fvc_segments: [|s3_fvc|::SegmentRow; 0] = [];
+    let bad_fvc_segments: [|s3_fvc|::SegmentRow; 1] = [|s3_fvc|::SegmentRow { block_id: 1u32, is_fragment_start: false, is_fragment_end: true, opening_kind: |s3_fvc|::OPENING_SOURCE_RANGE_START, source_segment: 0u32, allocation_domain: 0u32, view: 0u16, expected_dest_view: 0u16, has_incoming: false, connector_source: 0u32, connector_target: 0u32, connector_terminator: 0u32, site_instruction: 0u32, site_operand: 0u16 }];
     mutable fvc_out: [|s3_fvc|::AuthenticatedBoundary; 0] = [];
     let vertex_ids: [u64; 2] = [1u64, 2u64];
     let graph_edges: [|s3_ha|::GraphEdge; 0] = [];
-    let protocol_rows: [|s3_or|::FunctionProtocolMeta; 0] = [];
+    let protocol_rows: [|s3_or|::FunctionProtocolMeta; 1] = [|s3_or|::FunctionProtocolMeta { machine_id: 1u64, is_x86_recipe: true, frame_size_bytes: 32u64, slot_count: 2u64, probe_touches: 0u64 }];
+    let empty_protocol_rows: [|s3_or|::FunctionProtocolMeta; 0] = [];
     let manifest_roots: |s3_pam|::ManifestRoots = |s3_pam|::ManifestRoots {
         legality_selected_id: 1u64,
         ranges_selected_id: 1u64,
@@ -564,10 +567,16 @@ public machine test_stage03_allocation_envelope()
     let assigned_views: [u16; 0] = [];
     mutable overflow_scratch: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
     let callee_saved: [u16; 2] = [3u16, 12u16];
+    let empty_callee_saved: [u16; 0] = [];
     mutable callee_high_out: [u16; 2] = [0u16, 0u16];
     mutable slot_parents: [u64; 2] = [0u64, 1u64];
-    let alloc_views: [|s3_rssp|::AllocatableViewRow; 0] = [];
-    let dom_ws: |s3_rsu|::BlockDominanceWorkspace;
+    mutable empty_slot_parents: [u64; 0] = [];
+    let alloc_views: [|s3_rssp|::AllocatableViewRow; 1] = [|s3_rssp|::AllocatableViewRow { allocatable: true, unit_mask: 1u64 }];
+    let empty_alloc_views: [|s3_rssp|::AllocatableViewRow; 0] = [];
+    mutable dom_ws: |s3_rsu|::BlockDominanceWorkspace;
+    dom_ws.block_count = 1u64;
+    dom_ws.enter[0u64] = 0u32;
+    let unreach_dom_ws: |s3_rsu|::BlockDominanceWorkspace;
     let copy_row: |s3_rsplit|::CopyRowSpec = |s3_rsplit|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -655,6 +664,259 @@ public machine test_stage03_allocation_envelope()
         1u64
     );
     require_ok(bad_abi.status == |ar|::STAGE03_ERR_FRAME_PROTOCOL_CODEC);
+
+    // Negative twins for each newly enforced Stage 03 fail-closed check.
+    let bad_occ: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @empty_occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_occ.status == |ar|::STAGE03_ERR_FIXED_OCCURRENCE);
+
+    let bad_fvc: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @bad_fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_fvc.status == |ar|::STAGE03_ERR_FIXED_VIEW_COPY);
+
+    let bad_proto: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @empty_protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_proto.status == |ar|::STAGE03_ERR_PROTOCOL_MISSING);
+
+    let bad_csr: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @empty_callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_csr.status == |ar|::STAGE03_ERR_CALLEE_SAVED_FILTER);
+
+    let bad_slot: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable empty_slot_parents[..],
+        @alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_slot.status == |ar|::STAGE03_ERR_SPILL_SLOT_MERGE);
+
+    let bad_home: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @empty_alloc_views[..],
+        @dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_home.status == |ar|::STAGE03_ERR_SURVIVING_HOME);
+
+    let bad_dom: |ar|::Stage03AllocationEnvelopeResult = |ar|::validate_stage03_allocation_envelope(
+        guard_spec,
+        @scalar_args[..],
+        @block_insts[..],
+        @vregs[..],
+        mask_a,
+        mask_b,
+        |s3_ep|::FMT_ELF,
+        0u8,
+        false,
+        @occ_refs[..],
+        @fvc_segments[..],
+        @mutable fvc_out[..],
+        24u64,
+        16u64,
+        |s3_fp|::ABI_SYSV_AMD64,
+        @vertex_ids[..],
+        @graph_edges[..],
+        @protocol_rows[..],
+        manifest_roots,
+        @transforms[..],
+        @assigned_views[..],
+        @mutable overflow_scratch[..],
+        |s3_pao|::FAMILY_FRAME_ADDRESS,
+        @callee_saved[..],
+        @mutable callee_high_out[..],
+        2u32,
+        5u64,
+        @mutable slot_parents[..],
+        @alloc_views[..],
+        @unreach_dom_ws,
+        copy_row,
+        1u64
+    );
+    require_ok(bad_dom.status == |ar|::STAGE03_ERR_DOMINANCE_REACH);
 }
 
 public machine test_canonical_allocate_and_bind_function_pipeline()

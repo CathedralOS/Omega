@@ -581,18 +581,10 @@ machine plan_contiguous_runs_loop(
                     let first: AuthenticatedBoundary = boundaries[run_start];
                     let scanned: SortedRunScan = scan_contiguous_group_run(boundaries, first, run_start + 1u64, first.has_incoming);
                     let next_start: u64 = scanned.run_end;
-                    transition next_start > run_start && next_start <= boundaries.length {
-                        true -> {
-                            let member_count: u64 = next_start - run_start;
-                            let step: EmitStepResult = emit_group_summary(first, member_count, scanned.shares_exit, out, written);
-                            match step.ok {
-                                true -> plan_contiguous_runs_loop(boundaries, next_start, remaining_steps - 1u64, out, step.written),
-                                false -> {
-                                    clear_copy_summaries_loop(out, written, 0u64);
-                                    0u64
-                                }
-                            }
-                        },
+                    let member_count: u64 = next_start - run_start;
+                    let step: EmitStepResult = emit_group_summary(first, member_count, scanned.shares_exit, out, written);
+                    match step.ok {
+                        true -> plan_contiguous_runs_loop(boundaries, next_start, remaining_steps - 1u64, out, step.written),
                         false -> {
                             clear_copy_summaries_loop(out, written, 0u64);
                             0u64
@@ -943,25 +935,12 @@ machine collect_sorted_runs_loop(
                             let first_boundary: AuthenticatedBoundary = boundaries[first_index];
                             let scanned: SortedRunScan = scan_sorted_group_run(boundaries, ordered_indices, ordered_len, first_boundary, run_start + 1u64, true);
                             let next_start: u64 = scanned.run_end;
-                            transition next_start > run_start && next_start <= ordered_len {
-                                true -> {
-                                    runs[run_count] = GroupRun {
-                                        first_boundary_index: first_index,
-                                        run_start: run_start,
-                                        run_end: next_start
-                                    };
-                                    collect_sorted_runs_loop(
-                                        boundaries,
-                                        ordered_indices,
-                                        ordered_len,
-                                        next_start,
-                                        remaining_steps - 1u64,
-                                        runs,
-                                        run_count + 1u64
-                                    )
-                                },
-                                false -> run_count
-                            }
+                            runs[run_count] = GroupRun {
+                                first_boundary_index: first_index,
+                                run_start: run_start,
+                                run_end: next_start
+                            };
+                            collect_sorted_runs_loop(boundaries, ordered_indices, ordered_len, next_start, remaining_steps - 1u64, runs, run_count + 1u64)
                         },
                         false -> run_count
                     }
@@ -1307,18 +1286,10 @@ machine plan_sorted_runs_loop(
                                 first_boundary.has_incoming
                             );
                             let next_start: u64 = scanned.run_end;
-                            transition next_start > run_start && next_start <= ordered_indices.length {
-                                true -> {
-                                    let member_count: u64 = next_start - run_start;
-                                    let step: EmitStepResult = emit_group_summary(first_boundary, member_count, scanned.shares_exit, out, written_count);
-                                    match step.ok {
-                                        true -> plan_sorted_runs_loop(boundaries, ordered_indices, next_start, remaining_steps - 1u64, out, step.written),
-                                        false -> {
-                                            clear_copy_summaries_loop(out, written_count, 0u64);
-                                            0u64
-                                        }
-                                    }
-                                },
+                            let member_count: u64 = next_start - run_start;
+                            let step: EmitStepResult = emit_group_summary(first_boundary, member_count, scanned.shares_exit, out, written_count);
+                            match step.ok {
+                                true -> plan_sorted_runs_loop(boundaries, ordered_indices, next_start, remaining_steps - 1u64, out, step.written),
                                 false -> {
                                     clear_copy_summaries_loop(out, written_count, 0u64);
                                     0u64
