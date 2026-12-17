@@ -336,18 +336,11 @@ impl PackageCompilationInputs {
                     // Replace deferred service paths resolved by the requester's own
                     // Build handoff; leave any unresolved path intact so product
                     // compilation refuses it with a diagnostic.
-                    if let Ok(updated) = edge.max_reach.resolve_deferred(|path| {
+                    if let Ok(updated) = edge.max_reach.resolve_available(|path| {
                         Ok(resolved
                             .iter()
                             .find(|(authored, _)| authored == path)
-                            .map(|(_, identities)| identities.clone())
-                            .unwrap_or_else(|| {
-                                vec![
-                                    semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
-                                        path,
-                                    ),
-                                ]
-                            }))
+                            .map(|(_, identities)| identities.clone()))
                     }) {
                         edge.max_reach = updated;
                     }

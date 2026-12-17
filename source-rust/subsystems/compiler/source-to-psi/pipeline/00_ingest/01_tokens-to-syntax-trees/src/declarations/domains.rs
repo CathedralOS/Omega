@@ -96,6 +96,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     // The declaring file exposes Carrier::Domain for a fixed carrier. A
     // carrier supplied by a type parameter is determined at the use.
     let include_target = parameters.is_empty() || fixed_name;
+    let qualified_member = (include_target || !parent_path.is_empty()).then(|| member.clone());
     let name = if !include_target && parent_path.is_empty() {
         member
     } else {
@@ -200,6 +201,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     Ok((
         DomainDefinition {
             name,
+            qualified_member,
             type_parameters: generic_parameters.type_parameters,
             target_type,
             index_arguments,

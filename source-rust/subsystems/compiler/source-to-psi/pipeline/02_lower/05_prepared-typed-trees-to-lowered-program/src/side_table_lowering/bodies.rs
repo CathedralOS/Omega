@@ -7899,197 +7899,169 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(expected_ty) = result_type else {
                     return Ok(None);
                 };
-                let Some(evaluated) = self
-                    .context
-                    .prepared
-                    .evaluated_constants
-                    .get(index as usize)
-                else {
-                    return Ok(None);
-                };
-                match evaluated {
-                    numeric_literals::EvaluatedConstant::Encoded(encoded) => {
-                        Ok(self.decode_encoded_const_expression(encoded, expected_ty, source))
-                    }
-                    _ => Ok(None),
-                }
+                Ok(self.lower_constant_payload(index, expected_ty, source))
             }
         }
     }
 
-    fn split_top_level_commas(input: &str) -> Vec<&str> {
-        let mut parts = Vec::new();
-        let mut depth = 0usize;
-        let mut start = 0usize;
-        for (idx, ch) in input.char_indices() {
-            match ch {
-                '{' | '(' | '[' => depth += 1,
-                '}' | ')' | ']' => depth = depth.saturating_sub(1),
-                ',' if depth == 0 => {
-                    parts.push(&input[start..idx]);
-                    start = idx + 1;
-                }
-                _ => {}
-            }
-        }
-        if start < input.len() {
-            parts.push(&input[start..]);
-        }
-        parts
-    }
-
-    fn decode_encoded_const_expression(
+    fn lower_constant_payload(
         &self,
-        encoded: &str,
-        expected_ty: ValueType,
+        index: u32,
+        expected: ValueType,
         source: SourceOrigin,
     ) -> Option<Expression> {
-        if let Some(rest) = encoded.strip_prefix("b:") {
-            let flag = match rest {
-                "true" => true,
-                "false" => false,
-                _ => return None,
-            };
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(flag),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("word:") {
-            let word = rest.parse::<i64>().ok()?;
-            let integer = expected_ty.scalar()?.as_integer()?;
-            let value = match integer.sign() {
-                IntegerSign::Signed => i128::from(word),
-                IntegerSign::Unsigned => i128::from(word.cast_unsigned()),
-            };
-            return Self::lower_prepared_integer(value, integer.sign(), Some(expected_ty), source);
-        }
-        if let Some(rest) = encoded.strip_prefix("i:") {
-            let signed_val = rest.parse::<i128>().ok()?;
-            let int_val = match expected_ty.scalar().and_then(|s| s.as_integer()) {
-                Some(int_ty) if int_ty.sign() == IntegerSign::Unsigned => {
-                    IntegerValue::Unsigned(u128::try_from(signed_val).ok()?)
-                }
-                _ => IntegerValue::Signed(signed_val),
-            };
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Integer(int_val),
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("string:") {
-            if let ValueType::Record(record_id, _, _) = expected_ty
-                && self
-                    .context
-                    .records
-                    .get(record_id)
-                    .is_some_and(|rec| matches!(rec.shape, StorageShape::FixedArray { .. }))
-            {
-                let u8_int = IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
-                let u8_val_ty = ValueType::plain(ScalarType::Integer(u8_int));
-                let elements = rest
-                    .as_bytes()
-                    .iter()
-                    .map(|&byte| Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(byte))),
-                        result: Some(u8_val_ty),
-                        source,
-                    })
-                    .collect();
-                return Some(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Array { elements },
-                    result: Some(expected_ty),
-                    source,
-                });
-            }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::ByteLiteral(rest.as_bytes().to_vec()),
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("record:") {
-            let open = rest.find('{')?;
-            let body = rest.get(open + 1..rest.len().checked_sub(1)?)?;
-            let ValueType::Record(record_id, _, _) = expected_ty else {
-                return None;
-            };
-            let record_fields: Vec<(String, ValueType)> =
-                match &self.context.records.get(record_id)?.shape {
-                    StorageShape::Record(fields) => fields
-                        .iter()
-                        .map(|f| (f.identity.clone(), f.value_type))
-                        .collect(),
-                    _ => return None,
+        use prepared_source::side_table::PreparedPayload;
+        let nested = |value, ty| {
+            self.lower_prepared_const(value, Some(ty), source)
+                .ok()
+                .flatten()
+        };
+        let kind = match self.context.prepared.payload(index)? {
+            PreparedPayload::Word(word) => {
+                let integer = expected.scalar()?.as_integer()?;
+                let value = match integer.sign() {
+                    IntegerSign::Signed => i128::from(*word),
+                    IntegerSign::Unsigned => i128::from(word.cast_unsigned()),
                 };
-            let mut lowered_fields = Vec::with_capacity(record_fields.len());
-            if !body.is_empty() {
-                for (pos, entry) in Self::split_top_level_commas(body).into_iter().enumerate() {
-                    let eq = entry.find('=')?;
-                    let fname = &entry[..eq];
-                    let fval = &entry[eq + 1..];
-                    let field_index = record_fields
+                return Self::lower_prepared_integer(value, integer.sign(), Some(expected), source);
+            }
+            PreparedPayload::Signed(number) => {
+                return Self::lower_prepared_integer(
+                    *number,
+                    IntegerSign::Signed,
+                    Some(expected),
+                    source,
+                );
+            }
+            PreparedPayload::Unsigned(number) => {
+                let integer = expected.scalar()?.as_integer()?;
+                let value = match integer.sign() {
+                    IntegerSign::Unsigned => IntegerValue::Unsigned(*number),
+                    IntegerSign::Signed => IntegerValue::Signed(i128::try_from(*number).ok()?),
+                };
+                if !integer.admits(value) {
+                    return None;
+                }
+                ExpressionKind::Integer(value)
+            }
+            PreparedPayload::Bytes(bytes) => {
+                if let ValueType::Record(record, ..) = expected
+                    && let StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length,
+                    } = self.context.records.get(record)?.shape
+                {
+                    let element_type =
+                        element_value_type_for_record(self.context, element, qualification)?;
+                    let integer = element_type.scalar()?.as_integer()?;
+                    if integer.sign() != IntegerSign::Unsigned
+                        || integer.bits() != Some(8)
+                        || !matches!(length, terminal_psi::ArrayExtent::Literal(count) if count as usize == bytes.len())
+                    {
+                        return None;
+                    }
+                    let elements = bytes
                         .iter()
-                        .position(|(name, _)| name == fname)
-                        .unwrap_or(pos);
-                    let (_, fty) = record_fields.get(field_index)?;
-                    let expr = self.decode_encoded_const_expression(fval, *fty, source)?;
-                    lowered_fields.push((field_index, expr));
+                        .map(|byte| {
+                            nested(PreparedConstValue::Uint(u64::from(*byte)), element_type)
+                        })
+                        .collect::<Option<_>>()?;
+                    ExpressionKind::Array { elements }
+                } else {
+                    ExpressionKind::ByteLiteral(bytes.to_vec())
                 }
             }
-            // A partial encoding lacks the source omission marker. Let the
-            // ordinary literal path generate the missing initializers.
-            if lowered_fields.len() != record_fields.len() {
-                return None;
-            }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Record {
+            PreparedPayload::Record {
+                owner,
+                application,
+                name,
+                fields,
+            } => {
+                let ValueType::Record(record, ..) = expected else {
+                    return None;
+                };
+                let definition = self.context.records.get(record)?;
+                let metadata = self.context.record_metadata_for(record)?;
+                let StorageShape::Record(declarations) = &definition.shape else {
+                    return None;
+                };
+                if fields.len() != declarations.len() || metadata.field_names.len() != fields.len()
+                {
+                    return None;
+                }
+                // The ordinary constructor supplies erased witnesses and
+                // establishes indexed invariants at the construction site.
+                if !definition.erased.is_empty() || !definition.requires.is_empty() {
+                    return None;
+                }
+                if let Some(application) = application
+                    && self.context.record_for_type(*application) != Some(record)
+                {
+                    return None;
+                }
+                if let Some(owner) = owner {
+                    if metadata.owner?.raw() != owner.arena_index() {
+                        return None;
+                    }
+                } else if definition.identity != *name {
+                    return None;
+                }
+                let mut lowered = Vec::with_capacity(fields.len());
+                for (field, value) in fields {
+                    let ordinal = metadata
+                        .field_names
+                        .iter()
+                        .position(|known| known == field)?;
+                    if lowered.iter().any(|(prior, _)| *prior == ordinal) {
+                        return None;
+                    }
+                    lowered.push((
+                        ordinal,
+                        nested(*value, declarations.get(ordinal)?.value_type)?,
+                    ));
+                }
+                ExpressionKind::Record {
                     mutable_omission: None,
                     package_witnesses: Vec::new(),
                     erased: Vec::new(),
-                    fields: lowered_fields,
-                },
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        if let Some(rest) = encoded.strip_prefix("array:[")
-            && let Some(body) = rest.strip_suffix(']')
-        {
-            let ValueType::Record(record_id, _, _) = expected_ty else {
-                return None;
-            };
-            let StorageShape::FixedArray {
-                element,
-                qualification,
-                ..
-            } = self.context.records.get(record_id)?.shape
-            else {
-                return None;
-            };
-            let elem_ty = element_value_type_for_record(self.context, element, qualification)?;
-            let mut elements = Vec::new();
-            if !body.is_empty() {
-                for entry in Self::split_top_level_commas(body) {
-                    elements.push(self.decode_encoded_const_expression(entry, elem_ty, source)?);
+                    fields: lowered,
                 }
             }
-            return Some(Expression {
-                call_context: None,
-                kind: ExpressionKind::Array { elements },
-                result: Some(expected_ty),
-                source,
-            });
-        }
-        None
+            PreparedPayload::Array(values) => {
+                let ValueType::Record(record, ..) = expected else {
+                    return None;
+                };
+                let StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    length,
+                } = self.context.records.get(record)?.shape
+                else {
+                    return None;
+                };
+                if !matches!(length, terminal_psi::ArrayExtent::Literal(count) if count as usize == values.len())
+                {
+                    return None;
+                }
+                let element_type =
+                    element_value_type_for_record(self.context, element, qualification)?;
+                let elements = values
+                    .iter()
+                    .map(|value| nested(*value, element_type))
+                    .collect::<Option<_>>()?;
+                ExpressionKind::Array { elements }
+            }
+            PreparedPayload::Receipt
+            | PreparedPayload::DeferredLayout { .. }
+            | PreparedPayload::Case { .. } => return None,
+        };
+        Some(Expression {
+            call_context: None,
+            kind,
+            result: Some(expected),
+            source,
+        })
     }
 
     fn resolve_type_operand_for_equality(

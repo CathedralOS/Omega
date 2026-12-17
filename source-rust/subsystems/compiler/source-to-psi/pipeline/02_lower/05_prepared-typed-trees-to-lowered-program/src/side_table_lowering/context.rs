@@ -2937,7 +2937,7 @@ impl<'a> SideTableContext<'a> {
         self.type_to_record[slot_index] = Some(record_id);
     }
 
-    fn record_for_type(&self, type_id: TypeId) -> Option<StructuralTypeId> {
+    pub(super) fn record_for_type(&self, type_id: TypeId) -> Option<StructuralTypeId> {
         self.type_to_record
             .get((type_id.raw() - 1) as usize)
             .copied()

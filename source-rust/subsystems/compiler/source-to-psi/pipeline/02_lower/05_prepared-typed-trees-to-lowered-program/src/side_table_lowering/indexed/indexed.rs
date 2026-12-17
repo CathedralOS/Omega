@@ -336,6 +336,20 @@ fn single_state<'a>(syntax: &'a SyntaxTrees, machine: &Machine) -> Option<&'a St
     Some(syntax.items.state(*state))
 }
 
+fn case_position(
+    context: &SideTableContext<'_>,
+    family: usize,
+    expression: ExpressionHandle,
+) -> Option<usize> {
+    let record = context.indexed.records.get(family)?;
+    let symbol = context
+        .resolved
+        .expression_symbol(context.dense_index, expression)?;
+    let (owner, ordinal) = context.resolved.variant_owner(symbol)?;
+    (owner.raw() == record.declaration.arena_index() && (ordinal as usize) < record.cases.len())
+        .then_some(ordinal as usize)
+}
+
 fn variant<'a>(
     context: &'a SideTableContext<'_>,
     index: usize,

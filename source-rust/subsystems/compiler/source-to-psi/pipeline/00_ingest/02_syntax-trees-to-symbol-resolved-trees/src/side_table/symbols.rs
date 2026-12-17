@@ -1757,24 +1757,6 @@ pub(crate) fn contains_double_colon(text: &str) -> bool {
 }
 
 #[inline]
-pub(crate) fn rsplit_double_colon_last(text: &str) -> &str {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 {
-        return text;
-    }
-    let mut index = bytes.len() - 2;
-    loop {
-        if bytes[index] == b':' && bytes[index + 1] == b':' {
-            return &text[index + 2..];
-        }
-        if index == 0 {
-            return text;
-        }
-        index -= 1;
-    }
-}
-
-#[inline]
 fn for_each_double_colon_segment<'a>(mut rest: &'a str, mut visit: impl FnMut(&'a str)) {
     while let Some(pos) = find_double_colon(rest.as_bytes()) {
         visit(&rest[..pos]);
@@ -2161,10 +2143,6 @@ mod tests {
         assert!(!contains_double_colon(""));
         assert!(!contains_double_colon("a:b"));
         assert!(contains_double_colon("a::b"));
-        assert_eq!(rsplit_double_colon_last("Plain"), "Plain");
-        assert_eq!(rsplit_double_colon_last("a:b"), "a:b");
-        assert_eq!(rsplit_double_colon_last("a::b::Leaf"), "Leaf");
-        assert_eq!(rsplit_double_colon_last("a::"), "");
 
         // Dense and sparse source modules return stable SymbolIds.
         let sparse_mod = index.ensure_source_module(SourceId(DENSE_SOURCE_MODULE_LIMIT + 7));

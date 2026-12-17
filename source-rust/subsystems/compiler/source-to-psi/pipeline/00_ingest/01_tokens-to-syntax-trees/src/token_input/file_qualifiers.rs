@@ -184,12 +184,9 @@ impl<'source> FileQualifiers<'source> {
         let ExpressionNode::Call(call) = trees.expressions.expression(expression) else {
             return;
         };
-        if let Some((_, member)) = call
-            .target
-            .as_str(trees)
-            .strip_prefix('|')
-            .and_then(|path| path.split_once("|::"))
-            && matches!(member, "parameter" | "field" | "case_of")
+        if let Some(locator) = call.target.locator(trees)
+            && locator.alias.is_some()
+            && matches!(locator.declaration, "parameter" | "field" | "case_of")
             && call.target_is_static
             && !call.receiver.is_valid()
             && call.machine_arguments.is_empty()
@@ -201,7 +198,10 @@ impl<'source> FileQualifiers<'source> {
         {
             // Reuse the spelling recorded at the opening bar. The composed
             // call target belongs to the syntax page and can be rewound.
-            let Some(alias) = self.alias_at(call.target.source_span().span.start) else {
+            let Some(alias) = self
+                .alias_at(call.target.source_span().span.start)
+                .filter(|alias| Some(*alias) == locator.alias)
+            else {
                 return;
             };
             let role = QualifierUse::Description(alias);

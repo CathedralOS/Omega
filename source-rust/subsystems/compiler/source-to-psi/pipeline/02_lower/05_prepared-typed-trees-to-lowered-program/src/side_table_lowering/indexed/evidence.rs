@@ -274,28 +274,18 @@ impl EvidenceScope {
         let invalid = || unsupported(id, "malformed indexed evidence constructor");
         let applied = self.application(context, id, reference, &[])?;
         let record = &context.indexed.records[applied.family];
-        let (qualifier, tag, fields) = match syntax.expressions.expression(expression) {
+        let fields = match syntax.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
-                match syntax.expressions.identifier_path_members(*members) {
-                    [_] => {
-                        self.require(syntax, scope, id, expression, &applied)?;
-                        return Ok(applied);
-                    }
-                    [qualifier, case] => (qualifier.as_str(syntax), case.as_str(syntax), &[][..]),
-                    _ => return Err(invalid()),
+                if members.len() == 1
+                    && case_position(context, applied.family, expression).is_none()
+                {
+                    self.require(syntax, scope, id, expression, &applied)?;
+                    return Ok(applied);
                 }
+                &[][..]
             }
             ExpressionNode::StructLiteral(literal) => {
-                let (qualifier, case) = literal
-                    .constructor_name
-                    .as_str(syntax)
-                    .rsplit_once("::")
-                    .ok_or_else(invalid)?;
-                (
-                    qualifier,
-                    case,
-                    syntax.expressions.struct_fields(literal.fields),
-                )
+                syntax.expressions.struct_fields(literal.fields)
             }
             ExpressionNode::Call(call) => {
                 self.identity(context, scope, id, call, &applied)?;
@@ -303,14 +293,7 @@ impl EvidenceScope {
             }
             _ => return Err(invalid()),
         };
-        if qualifier != context.indexed.names[applied.family] {
-            return Err(invalid());
-        }
-        let position = record
-            .cases
-            .iter()
-            .position(|case| case.name == tag)
-            .ok_or_else(invalid)?;
+        let position = case_position(context, applied.family, expression).ok_or_else(invalid)?;
         let case = &record.cases[position];
         let variant = variant(context, applied.family, position).ok_or_else(invalid)?;
         let declared = syntax.items.data_payload_fields(variant.payload);
@@ -446,7 +429,7 @@ impl EvidenceScope {
             };
             // Mathematical annotations may have no runtime type row. Check
             // both ends of the identity against the unique family in scope.
-            let TypeReferenceNode::Generic { base_name, .. } =
+            let TypeReferenceNode::Generic { .. } =
                 syntax.type_references.type_reference(*reference)
             else {
                 return Err(invalid());
@@ -458,15 +441,7 @@ impl EvidenceScope {
                     .type_symbol(context.dense_index, *reference)
                     .map(|symbol| symbol.raw())
             });
-            if owner.is_some_and(|symbol| symbol != family.declaration.arena_index())
-                || context.indexed.names[expected.family] != base_name.as_str(syntax)
-                || context
-                    .indexed
-                    .names
-                    .iter()
-                    .filter(|name| *name == base_name.as_str(syntax))
-                    .count()
-                    != 1
+            if owner != Some(family.declaration.arena_index())
                 || self.apply(context, id, expected.family, *reference, &bindings)? != *expected
             {
                 return Err(invalid());

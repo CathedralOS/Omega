@@ -9,6 +9,8 @@ use crate::item::*;
 )]
 pub struct DomainDefinition {
     pub name: Identifier,
+    /// Authored member retained before the parser includes a carrier or parent.
+    pub qualified_member: Option<Identifier>,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub target_type: crate::types::TypeReferenceHandle,
     pub index_arguments: HandleSpan<crate::types::TypeReferenceHandle>,
@@ -41,6 +43,7 @@ impl Default for DomainDefinition {
     fn default() -> Self {
         Self {
             name: Identifier::generated(""),
+            qualified_member: None,
             type_parameters: HandleSpan::empty(),
             target_type: crate::types::TypeReferenceHandle::invalid(),
             index_arguments: HandleSpan::empty(),

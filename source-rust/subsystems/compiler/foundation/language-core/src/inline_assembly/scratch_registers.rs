@@ -184,10 +184,10 @@ pub fn scratch_register(
 }
 
 pub fn is_unmodeled_aarch64_scratch_view(name: &str) -> bool {
-    matches!(name, "wsp" | "xzr" | "wzr" | "x31" | "w31" | "w29" | "w30")
-        || name
-            .strip_prefix('x')
-            .is_some_and(|number| number.parse::<u8>().is_ok_and(|register| register <= 30))
+    matches!(
+        name,
+        "wsp" | "xzr" | "wzr" | "x31" | "w31" | "w29" | "w30" | "x29" | "x30"
+    ) || ASM_ARM_CLOBBERS.contains(&name)
 }
 
 #[cfg(test)]

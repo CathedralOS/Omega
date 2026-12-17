@@ -384,6 +384,7 @@ impl IssuedDependencyOptions {
         let mut visited = Vec::new();
         let mut work = Vec::new();
         let mut reach_services = Vec::new();
+        let mut pending = Vec::new();
         let mut options = RegistrationOptions::default();
         while let Some(index) = node {
             let row = &sets[index];
@@ -398,11 +399,7 @@ impl IssuedDependencyOptions {
                     }
                 }
                 EdgeOption::DeferredService(path) => {
-                    reach_services.push(
-                        semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
-                            path,
-                        ),
-                    );
+                    pending.push(path.clone());
                 }
                 EdgeOption::Program(path) => {
                     if options.programs.contains(path) {
@@ -444,7 +441,8 @@ impl IssuedDependencyOptions {
                 }
             }
         }
-        options.reach = DependencyReach::from_checked_services(reach_services);
+        options.reach =
+            DependencyReach::from_checked_services(reach_services).with_deferred(pending);
         Ok(options)
     }
 }
@@ -634,8 +632,8 @@ mod tests {
                 "svc.root".to_owned(),
                 "svc.mid".to_owned(),
                 "svc.leaf".to_owned(),
-                DependencyReach::deferred_service("dep::Service"),
             ])
+            .with_deferred(["dep::Service".to_owned()])
         );
 
         let dup = options

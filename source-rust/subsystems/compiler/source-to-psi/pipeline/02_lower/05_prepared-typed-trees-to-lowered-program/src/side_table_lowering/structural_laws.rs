@@ -195,7 +195,7 @@ impl Inductive {
 enum Value {
     Term(Operand),
     Input(usize),
-    Case(String),
+    Case { owner: u32, ordinal: u32 },
 }
 
 struct Reader<'a, 'syntax> {
@@ -243,23 +243,16 @@ fn proof_facts(
     Some(facts)
 }
 
-fn leaf(syntax: &syntax_trees::SyntaxTrees, expression: ExpressionHandle) -> Option<&str> {
-    if !expression.is_valid() {
-        return None;
-    }
-    let ExpressionNode::Name { members, .. } = syntax.expressions.expression(expression) else {
-        return None;
-    };
-    Some(
-        syntax
-            .expressions
-            .identifier_path_members(*members)
-            .last()?
-            .as_str(syntax),
-    )
-}
-
 impl Reader<'_, '_> {
+    fn variant(&self, expression: ExpressionHandle) -> Option<(u32, u32)> {
+        let symbol = self
+            .context
+            .resolved
+            .expression_symbol(self.context.dense_index, expression)?;
+        let (owner, ordinal) = self.context.resolved.variant_owner(symbol)?;
+        Some((owner.raw(), ordinal))
+    }
+
     fn proof_value(
         &mut self,
         expression: ExpressionHandle,
@@ -273,21 +266,25 @@ impl Reader<'_, '_> {
         let syntax = context.syntax;
         match syntax.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
-                let name = leaf(syntax, expression)?;
-                if members.len() == 1 {
-                    return bindings
-                        .iter()
-                        .rev()
-                        .find(|(parameter, _)| parameter == name)
-                        .map(|(_, value)| value.clone());
-                }
-                if let Some(case) = self.carrier.cases.iter().position(|case| case == name) {
+                if let Some((owner, ordinal)) = self.variant(expression) {
+                    if owner != self.carrier.symbol {
+                        return Some(Value::Case { owner, ordinal });
+                    }
+                    let case = ordinal as usize;
+                    self.carrier.cases.get(case)?;
                     if self.carrier.shape.arity(case) != 0 {
                         return None;
                     }
                     return Some(Value::Term(Operand::Constructor(case, Vec::new())));
                 }
-                Some(Value::Case(name.to_owned()))
+                let [name] = syntax.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                bindings
+                    .iter()
+                    .rev()
+                    .find(|(parameter, _)| parameter == name.as_str(syntax))
+                    .map(|(_, value)| value.clone())
             }
             ExpressionNode::Member(member) => {
                 let ExpressionNode::SavedSubject(saved) =
@@ -383,10 +380,11 @@ impl Reader<'_, '_> {
                     };
                     let subject = self.proof_value(*subject, &locals, depth + 1)?;
                     let selection = match &subject {
-                        Value::Case(name) => Some((name.as_str(), &[][..])),
-                        Value::Term(Operand::Constructor(case, fields)) => {
-                            Some((self.carrier.cases[*case].as_str(), fields.as_slice()))
-                        }
+                        Value::Case { owner, ordinal } => Some(((*owner, *ordinal), &[][..])),
+                        Value::Term(Operand::Constructor(case, fields)) => Some((
+                            (self.carrier.symbol, u32::try_from(*case).ok()?),
+                            fields.as_slice(),
+                        )),
                         _ => None,
                     };
                     if let Some((selected, fields)) = selection {
@@ -399,9 +397,9 @@ impl Reader<'_, '_> {
                             }
                             match &pattern.pattern {
                                 MatchPattern::Value(head)
-                                    if leaf(syntax, *head)? == selected && fields.is_empty() => {}
+                                    if self.variant(*head)? == selected && fields.is_empty() => {}
                                 MatchPattern::Destructure(pattern)
-                                    if leaf(syntax, pattern.head)? == selected =>
+                                    if self.variant(pattern.head)? == selected =>
                                 {
                                     let captures = syntax.expressions.match_fields(pattern.fields);
                                     if pattern.guard.is_valid() || captures.len() != fields.len() {

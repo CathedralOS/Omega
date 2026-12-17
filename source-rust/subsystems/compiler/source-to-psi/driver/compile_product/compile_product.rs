@@ -2567,9 +2567,7 @@ mod tests {
                 requester: Some(root_key),
                 package: child_key,
                 alias: "child".to_owned(),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             }],
             ..Default::default()
         });
@@ -2600,9 +2598,7 @@ mod tests {
                 requester: Some(child_key),
                 package: child_key,
                 alias: "nested".to_owned(),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             }],
             ..Default::default()
         });
@@ -2625,16 +2621,11 @@ mod tests {
                 requester: None,
                 package: child,
                 alias: format!("child{index}"),
-                max_reach: DependencyReach::from_checked_services([
-                    DependencyReach::deferred_service("dep::Log"),
-                ]),
+                max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
             })
             .collect::<Vec<_>>();
-        edges[16].max_reach = DependencyReach::from_checked_services([
-            "app::clock".to_owned(),
-            DependencyReach::deferred_service("dep::Log"),
-            DependencyReach::deferred_service("dep::Read"),
-        ]);
+        edges[16].max_reach = DependencyReach::from_checked_services(["app::clock".to_owned()])
+            .with_deferred(["dep::Log".to_owned(), "dep::Read".to_owned()]);
         let policy = Arc::new(ExecutionReachPolicy {
             edges,
             ..Default::default()

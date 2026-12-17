@@ -5,8 +5,7 @@
 use super::ResolveSink;
 use super::symbols::{
     NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_MEASURE, NS_TYPE, NS_VALUE,
-    SideTableSymbolIndex, SideTableSymbolKind, contains_double_colon, rsplit_double_colon_last,
-    with_str_path_segments,
+    SideTableSymbolIndex, SideTableSymbolKind, with_str_path_segments,
 };
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spelling};
@@ -608,7 +607,7 @@ pub(crate) fn index_all_declarations(
     symbols: &mut SideTableSymbolIndex,
     sources: Option<&SourceMap>,
 ) {
-    let mut deferred_nested_data: Vec<(SymbolId, ItemHandle)> = Vec::new();
+    let mut deferred_nested_data = Vec::new();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
     let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for &item_handle in ast.root_item_handles() {
@@ -616,9 +615,13 @@ pub(crate) fn index_all_declarations(
         let source_id = item_source_id(ast, item);
         let module_scope = symbols.ensure_source_module(source_id);
         match item {
-            Item::Data(data) if contains_double_colon(data.name.as_str(ast)) => {
-                deferred_nested_data.push((module_scope, item_handle));
-                continue;
+            Item::Data(data) => {
+                if let Some((owner, member)) =
+                    data.name.locator(ast).and_then(|locator| locator.member())
+                {
+                    deferred_nested_data.push((module_scope, item_handle, owner, member));
+                    continue;
+                }
             }
             Item::Machine(machine) if machine.attached_data.is_some() => {
                 deferred_attached_machines.push((module_scope, item_handle));
@@ -626,7 +629,11 @@ pub(crate) fn index_all_declarations(
             }
             Item::Const(constant)
                 if !constant.scope.as_str(ast).is_empty()
-                    || contains_double_colon(constant.name.as_str(ast)) =>
+                    || constant
+                        .name
+                        .locator(ast)
+                        .and_then(|locator| locator.member())
+                        .is_some() =>
             {
                 deferred_qualified_consts.push((module_scope, item_handle));
                 continue;
@@ -650,12 +657,10 @@ pub(crate) fn index_all_declarations(
 
     // Index nested data declarations (e.g. `Command::Operation`, `Command::Operation::Account`)
     // outer-before-inner so deeper nested types attach cleanly to their owning nested type.
-    deferred_nested_data.sort_by_key(|&(_, item_handle)| match ast.root_item(item_handle) {
-        Item::Data(data) => data.name.as_str(ast).matches("::").count(),
-        _ => 0,
-    });
-    for (module_scope, item_handle) in deferred_nested_data {
-        index_nested_data_item(ast, sink, symbols, module_scope, item_handle);
+    // The owner's declaration is strictly shorter than any path nested in it.
+    deferred_nested_data.sort_by_key(|(_, _, owner, _)| owner.declaration.len());
+    for (module_scope, item_handle, owner, member) in deferred_nested_data {
+        index_nested_data_item(ast, sink, symbols, module_scope, item_handle, owner, member);
     }
 
     // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
@@ -1016,13 +1021,16 @@ fn index_item(
         }
         Item::Domain(domain) => {
             let source_id = domain.name.source_span().source_id;
-            let raw_domain_name = domain.name.as_str(ast);
-            let leaf_domain_name = rsplit_double_colon_last(raw_domain_name);
+            let leaf_domain_name = domain
+                .qualified_member
+                .as_ref()
+                .unwrap_or(&domain.name)
+                .as_str(ast);
             let name_id = symbols.names.intern(leaf_domain_name);
             // Domains with distinct carriers (e.g. `domain [u8; 31]::Utf8` and
             // `domain [u8; 4]::Utf8`) share a leaf name legally; only refuse duplicate
             // bare domains (no carrier prefix) in the same module scope.
-            if leaf_domain_name.len() == raw_domain_name.len()
+            if domain.qualified_member.is_none()
                 && let Some(existing) =
                     symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_DOMAIN)
             {
@@ -1297,26 +1305,43 @@ fn index_nested_data_item(
     symbols: &mut SideTableSymbolIndex,
     module_scope: SymbolId,
     item_handle: ItemHandle,
+    owner: semantic_vocabulary::SourceLocator<'_>,
+    leaf_name: &str,
 ) {
     let Item::Data(data) = ast.root_item(item_handle) else {
         return;
     };
     let source_id = data.name.source_span().source_id;
-    let raw_name = data.name.as_str(ast);
-    let Some((owner_prefix, leaf_name)) = raw_name.rsplit_once("::") else {
-        index_item(ast, sink, symbols, module_scope, item_handle, false);
-        return;
-    };
-    let owner_scope = match symbols.resolve_path_str(
+    let super::symbols::QualifiedNameLookup::Resolved {
+        symbol: owner_scope,
+        ..
+    } = symbols.resolve_path_str(
         sink.side_table,
         module_scope,
         source_id,
-        owner_prefix,
+        owner.declaration,
         NS_TYPE,
-    ) {
-        super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
-        _ => module_scope,
+    )
+    else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredType,
+            data.name.source_span(),
+            None,
+            None,
+        );
+        return;
     };
+    if owner.alias.is_some() {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::InvalidHandle,
+            data.name.source_span(),
+            None,
+            None,
+        );
+        return;
+    }
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_TYPE) {
         SideTableSymbolIndex::record_refusal(
@@ -1380,10 +1405,21 @@ fn index_qualified_const_item(
     let raw_name = constant.name.as_str(ast);
     let (owner_prefix, leaf_name) = if !scope_text.is_empty() {
         (scope_text, raw_name)
-    } else if let Some(split) = raw_name.rsplit_once("::") {
-        split
+    } else if let Some((owner, member)) = constant
+        .name
+        .locator(ast)
+        .and_then(|locator| locator.member())
+        && owner.alias.is_none()
+    {
+        (owner.declaration, member)
     } else {
-        index_item(ast, sink, symbols, module_scope, item_handle, false);
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::InvalidHandle,
+            span,
+            None,
+            None,
+        );
         return;
     };
     let owner_scope = with_str_path_segments(owner_prefix, |owner_segments| {
@@ -1417,6 +1453,16 @@ fn index_qualified_const_item(
             _ => module_scope,
         }
     });
+    if owner_scope == module_scope {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            span,
+            None,
+            None,
+        );
+        return;
+    }
     let name_id = symbols.names.intern(leaf_name);
     if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_VALUE) {
         SideTableSymbolIndex::record_refusal(

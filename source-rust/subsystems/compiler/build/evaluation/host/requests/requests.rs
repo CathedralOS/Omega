@@ -1076,7 +1076,10 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             }
             _ => {}
         }
-        let mut retained_text: Vec<&str> = max_reach.services().collect();
+        let mut retained_text: Vec<&str> = max_reach
+            .services()
+            .chain(max_reach.deferred_service_paths())
+            .collect();
         if let Some(BuildRequest::Dependency { alias, source, .. }) = forwarded
             .as_ref()
             .map(|binding| binding.library().request())

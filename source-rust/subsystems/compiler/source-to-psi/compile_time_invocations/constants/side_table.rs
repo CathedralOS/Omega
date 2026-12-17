@@ -7,7 +7,7 @@
 //! canonical encodings.
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use numeric_literals::EvaluatedConstant;
+use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
@@ -219,15 +219,45 @@ pub fn prepared_const_to_build_time_value(
             payload: Vec::new(),
         }),
         PreparedConstValue::EvaluatedRef { index } => {
-            match prepared.evaluated_constants.get(index as usize)? {
-                EvaluatedConstant::Encoded(encoded) => {
-                    if let Some(text) = encoded.strip_prefix("string:") {
-                        Some(BuildTimeValue::Text(text.as_bytes().to_vec()))
-                    } else {
-                        Some(BuildTimeValue::Text(encoded.as_bytes().to_vec()))
-                    }
+            let project = |value| prepared_const_to_build_time_value(prepared, value);
+            let fields = |entries: &[(String, PreparedConstValue)]| {
+                entries
+                    .iter()
+                    .map(|(name, value)| Some((name.clone(), project(*value)?)))
+                    .collect::<Option<Vec<_>>>()
+            };
+            match prepared.payload(index)? {
+                PreparedPayload::Bytes(bytes) => Some(BuildTimeValue::Text(bytes.to_vec())),
+                PreparedPayload::Record {
+                    name,
+                    fields: entries,
+                    ..
+                } => Some(BuildTimeValue::Struct {
+                    type_name: name.clone(),
+                    fields: fields(entries)?,
+                }),
+                PreparedPayload::Case {
+                    variant,
+                    fields: entries,
+                } => Some(BuildTimeValue::Case {
+                    variant: variant.clone(),
+                    payload: fields(entries)?,
+                }),
+                PreparedPayload::Array(elements) => Some(BuildTimeValue::Array(
+                    elements
+                        .iter()
+                        .copied()
+                        .map(project)
+                        .collect::<Option<_>>()?,
+                )),
+                PreparedPayload::Word(word) => Some(BuildTimeValue::Int(*word)),
+                PreparedPayload::Signed(number) => {
+                    Some(BuildTimeValue::Int(i64::try_from(*number).ok()?))
                 }
-                EvaluatedConstant::UndeterminedNaN(_) => None,
+                PreparedPayload::Unsigned(number) => {
+                    Some(BuildTimeValue::Int(i64::try_from(*number).ok()?))
+                }
+                PreparedPayload::Receipt | PreparedPayload::DeferredLayout { .. } => None,
             }
         }
     }
@@ -244,8 +274,7 @@ fn canonical_const_encoding(
         PreparedConstValue::FloatBits(bits) => Some(format!("float_bits:{bits:016x}")),
         PreparedConstValue::NullaryCase { symbol_id } => Some(format!("case:{symbol_id}")),
         PreparedConstValue::EvaluatedRef { index } => prepared
-            .evaluated_constants
-            .get(index as usize)
+            .receipt(index)
             .and_then(|evaluated| evaluated.encoding().map(str::to_owned)),
     }
 }

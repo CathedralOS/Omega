@@ -526,13 +526,74 @@ impl BuiltinFunction {
         )
     }
 
-    /*
-        Whether this builtin is one of the instruction-bearing asm
-        intrinsics. Membership reads [`Self::ALL`]'s own spellings: every asm
-        intrinsic is installed with the unnameable `asm#` prefix.
-    */
-    pub fn is_asm_intrinsic(self) -> bool {
-        self.name().starts_with("asm#")
+    /// Instruction-bearing intrinsics are a closed set of builtin variants.
+    pub const fn is_asm_intrinsic(self) -> bool {
+        matches!(
+            self,
+            Self::AsmHlt
+                | Self::AsmPortOut
+                | Self::AsmPortIn
+                | Self::AsmLoadFence
+                | Self::AsmStoreFence
+                | Self::AsmFullFence
+                | Self::AsmDisableInterrupts
+                | Self::AsmEnableInterrupts
+                | Self::AsmSnapshotFlags
+                | Self::AsmRestoreFlags
+                | Self::AsmReadMsr
+                | Self::AsmWriteMsr
+                | Self::AsmReadCr0
+                | Self::AsmReadCr2
+                | Self::AsmReadCr3
+                | Self::AsmReadCr4
+                | Self::AsmWriteCr0
+                | Self::AsmWriteCr3
+                | Self::AsmWriteCr4
+                | Self::AsmSerialize
+                | Self::AsmInstructionSyncBarrier
+                | Self::AsmSpinPause
+                | Self::AsmYieldHint
+                | Self::AsmWriteBackInvalidate
+                | Self::AsmInvalidate
+                | Self::AsmWriteBackNoInvalidate
+                | Self::AsmNop
+                | Self::AsmWaitForEvent
+                | Self::AsmWaitForInterrupt
+                | Self::AsmSendEvent
+                | Self::AsmSendEventLocal
+                | Self::AsmReadSctlrEl1
+                | Self::AsmReadTcrEl1
+                | Self::AsmReadTtbr0El1
+                | Self::AsmReadTtbr1El1
+                | Self::AsmReadMairEl1
+                | Self::AsmReadVbarEl1
+                | Self::AsmReadTpidrEl1
+                | Self::AsmReadEsrEl1
+                | Self::AsmReadFarEl1
+                | Self::AsmWriteSctlrEl1
+                | Self::AsmWriteTcrEl1
+                | Self::AsmWriteTtbr0El1
+                | Self::AsmWriteTtbr1El1
+                | Self::AsmWriteMairEl1
+                | Self::AsmWriteVbarEl1
+                | Self::AsmWriteTpidrEl1
+                | Self::AsmAarch64LoadFence
+                | Self::AsmAarch64StoreFence
+                | Self::AsmAarch64FullFence
+                | Self::AsmStoreGdtr
+                | Self::AsmLoadGdtr
+                | Self::AsmInterruptReturn
+                | Self::AsmSystemReturn
+                | Self::AsmFxSave64
+                | Self::AsmFxRstor64
+                | Self::AsmSwapGs
+                | Self::AsmSoftwareInterrupt
+                | Self::AsmPortIn16
+                | Self::AsmPortOut16
+                | Self::AsmPortIn32
+                | Self::AsmPortOut32
+                | Self::AsmReadTsc
+        )
     }
 }
 

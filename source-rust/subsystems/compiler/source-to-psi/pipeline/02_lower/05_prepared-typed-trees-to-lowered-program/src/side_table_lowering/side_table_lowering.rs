@@ -3230,77 +3230,68 @@ pub fn lower_side_table_declaration_forms(
     let entry_id = MachineId::new(1).expect("entry machine id");
 
     // 1. Generic integer width positivity checks (`ObligationKind::IntegerWidthPositive`).
-    fn collect_width_param_names_in_type_ref(
-        syntax: &syntax_trees::SyntaxTrees,
+    use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
+    fn collect_width_parameters(
+        context: &SideTableContext<'_>,
         handle: syntax_trees::types::TypeReferenceHandle,
-        const_params: &[String],
-        used: &mut Vec<String>,
+        const_params: &[(SymbolId, String)],
+        used: &mut Vec<usize>,
     ) {
         if !handle.is_valid() {
             return;
         }
+        let syntax = context.syntax;
         match syntax.type_references.type_reference(handle) {
-            TypeReferenceNode::Generic {
-                base_name,
-                arguments,
-                ..
-            } => {
-                let leaf = base_name.as_str(syntax);
+            TypeReferenceNode::Generic { arguments, .. } => {
                 let arg_handles = syntax.type_references.type_reference_handles(*arguments);
-                if matches!(leaf, "u" | "i") && arg_handles.len() == 1 {
-                    match syntax.type_references.type_reference(arg_handles[0]) {
-                        TypeReferenceNode::Named(ident) => {
-                            let name = ident.as_str(syntax);
-                            if const_params.iter().any(|p| p == name)
-                                && !used.iter().any(|u| u == name)
-                            {
-                                used.push(name.to_owned());
-                            }
+                let constructor = context
+                    .resolved
+                    .type_symbol(context.dense_index, handle)
+                    .and_then(|symbol| context.resolved.intrinsic(symbol.raw()));
+                if let (
+                    Some(IntrinsicDeclaration::Signed | IntrinsicDeclaration::Unsigned),
+                    [width],
+                ) = (constructor, arg_handles)
+                {
+                    let selected = match syntax.type_references.type_reference(*width) {
+                        TypeReferenceNode::Named(_) => {
+                            context.resolved.type_symbol(context.dense_index, *width)
                         }
-                        TypeReferenceNode::ConstExpression(expr_handle) => {
-                            if let syntax_trees::expression::ExpressionNode::Name {
-                                members, ..
-                            } = syntax.expressions.expression(*expr_handle)
-                                && let [ident] =
-                                    syntax.expressions.identifier_path_members(*members)
-                            {
-                                let name = ident.as_str(syntax);
-                                if const_params.iter().any(|p| p == name)
-                                    && !used.iter().any(|u| u == name)
-                                {
-                                    used.push(name.to_owned());
-                                }
-                            }
-                        }
-                        _ => {}
+                        TypeReferenceNode::ConstExpression(expression) => context
+                            .resolved
+                            .expression_symbol(context.dense_index, *expression),
+                        _ => None,
+                    };
+                    if let Some(symbol) = selected
+                        && let Some(index) = const_params
+                            .iter()
+                            .position(|(binder, _)| *binder == symbol)
+                        && !used.contains(&index)
+                    {
+                        used.push(index);
                     }
                 }
                 for &arg in arg_handles {
-                    collect_width_param_names_in_type_ref(syntax, arg, const_params, used);
+                    collect_width_parameters(context, arg, const_params, used);
                 }
             }
             TypeReferenceNode::Reference { referee, .. } => {
-                collect_width_param_names_in_type_ref(syntax, *referee, const_params, used);
+                collect_width_parameters(context, *referee, const_params, used);
             }
             TypeReferenceNode::Constrained { base_type, .. } => {
-                collect_width_param_names_in_type_ref(syntax, *base_type, const_params, used);
+                collect_width_parameters(context, *base_type, const_params, used);
             }
             TypeReferenceNode::FixedArray { element_type, .. }
             | TypeReferenceNode::Slice { element_type } => {
-                collect_width_param_names_in_type_ref(syntax, *element_type, const_params, used);
+                collect_width_parameters(context, *element_type, const_params, used);
             }
             TypeReferenceNode::Callable { signature } => {
                 let sig = syntax.items.state_signature(*signature);
                 for &param_handle in syntax.items.state_parameters(sig.parameters) {
                     let param = syntax.items.state_parameter(param_handle);
-                    collect_width_param_names_in_type_ref(
-                        syntax,
-                        param.type_reference,
-                        const_params,
-                        used,
-                    );
+                    collect_width_parameters(context, param.type_reference, const_params, used);
                 }
-                collect_width_param_names_in_type_ref(syntax, sig.return_type, const_params, used);
+                collect_width_parameters(context, sig.return_type, const_params, used);
             }
             _ => {}
         }
@@ -3319,32 +3310,33 @@ pub fn lower_side_table_declaration_forms(
             let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
                 continue;
             };
-            let const_params: Vec<String> = input
+            let const_params: Vec<(SymbolId, String)> = input
                 .syntax
                 .items
                 .type_parameters(machine_def.type_parameters)
                 .iter()
                 .filter_map(|tp| match tp.kind {
-                    TypeParameterKind::Const { .. } => {
-                        Some(tp.name.as_str(input.syntax).to_owned())
-                    }
+                    TypeParameterKind::Const { .. } => Some((
+                        input.resolved.parameter_symbol(tp.name.source_span())?,
+                        tp.name.as_str(input.syntax).to_owned(),
+                    )),
                     _ => None,
                 })
                 .collect();
-            let mut used_width_params: Vec<String> = Vec::new();
+            let mut used_width_params = Vec::new();
             for &state_handle in input.syntax.items.state_handles(machine_def.states) {
                 let state = input.syntax.items.state(state_handle);
                 for &param_handle in input.syntax.items.state_parameters(state.parameters) {
                     let param = input.syntax.items.state_parameter(param_handle);
-                    collect_width_param_names_in_type_ref(
-                        input.syntax,
+                    collect_width_parameters(
+                        &context,
                         param.type_reference,
                         &const_params,
                         &mut used_width_params,
                     );
                 }
-                collect_width_param_names_in_type_ref(
-                    input.syntax,
+                collect_width_parameters(
+                    &context,
                     state.return_type,
                     &const_params,
                     &mut used_width_params,
@@ -3353,8 +3345,8 @@ pub fn lower_side_table_declaration_forms(
                     if let syntax_trees::statement::StatementNode::LocalData(local) =
                         input.syntax.statements.statement(stmt_handle)
                     {
-                        collect_width_param_names_in_type_ref(
-                            input.syntax,
+                        collect_width_parameters(
+                            &context,
                             local.type_reference,
                             &const_params,
                             &mut used_width_params,
@@ -3417,7 +3409,11 @@ pub fn lower_side_table_declaration_forms(
                 }
             }
             let mut all_formal_names = vec![String::new(); width_count];
-            all_formal_names.extend(used_width_params.iter().cloned());
+            all_formal_names.extend(
+                used_width_params
+                    .iter()
+                    .map(|&index| const_params[index].1.clone()),
+            );
             signature.requires = contracts::lower_generic_width_requires(
                 &context,
                 entry_id,

@@ -252,7 +252,37 @@ pub enum PreparedConstValue {
     EvaluatedRef { index: u32 },
 }
 
-/// Constant evaluation cycle-tracking state (mirrors `CONST_STATE_*` in Omega).
+/// Payloads are interned in topological order. A receipt is only for external
+/// declaration transport. It is never parsed to recover a type or an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreparedPayload {
+    Receipt,
+    Bytes(Box<[u8]>),
+    Word(i64),
+    Signed(i128),
+    Unsigned(u128),
+    DeferredLayout {
+        expression_slot: u32,
+    },
+    Array(Box<[PreparedConstValue]>),
+    Record {
+        owner: Option<symbols::SymbolHandle>,
+        application: Option<typed_trees::side_table::TypeId>,
+        name: String,
+        fields: Box<[(String, PreparedConstValue)]>,
+    },
+    Case {
+        variant: String,
+        fields: Box<[(String, PreparedConstValue)]>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreparedConstant {
+    payload: PreparedPayload,
+    receipt: EvaluatedConstant,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ConstEvalState {
@@ -486,7 +516,7 @@ struct EvaluatedConstantIndex {
 impl EvaluatedConstantIndex {
     fn rebuild(
         &mut self,
-        entries: &[EvaluatedConstant],
+        entries: &[PreparedConstant],
         const_values: &[PreparedConstValue],
         min_entries: usize,
     ) {
@@ -511,7 +541,7 @@ impl EvaluatedConstantIndex {
         }
         let mask = capacity - 1;
         for (index, entry) in entries.iter().enumerate() {
-            let mut bucket = hash_evaluated_constant(entry) & mask;
+            let mut bucket = hash_evaluated_constant(&entry.receipt) & mask;
             loop {
                 let slot = self.buckets[bucket];
                 if slot == 0 {
@@ -608,7 +638,7 @@ pub struct PreparedSideTable {
     /// including those folded inside another specialization, share one ID per value.
     boolean_ids: [Option<ConstValueId>; 2],
     /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].
-    pub evaluated_constants: Vec<EvaluatedConstant>,
+    evaluated_constants: Vec<PreparedConstant>,
     /// Open-addressed hash index deduplicating [`Self::evaluated_constants`] in O(1).
     evaluated_constants_index: EvaluatedConstantIndex,
     /// Sparse declaration constant values keyed by `symbol_id`.
@@ -753,7 +783,90 @@ impl PreparedSideTable {
     /// Interns a rich [`EvaluatedConstant`] into [`Self::evaluated_constants`]
     /// (deduplicating identical constants in O(1) amortized time so specialization
     /// keys remain canonical) and returns a 1-based [`ConstValueId`] referencing it.
-    pub fn push_evaluated_constant(&mut self, constant: EvaluatedConstant) -> ConstValueId {
+    pub fn push_evaluated_constant(&mut self, receipt: EvaluatedConstant) -> ConstValueId {
+        self.intern_payload(PreparedPayload::Receipt, receipt)
+    }
+
+    pub fn payload(&self, index: u32) -> Option<&PreparedPayload> {
+        Some(&self.evaluated_constants.get(index as usize)?.payload)
+    }
+
+    pub fn receipt(&self, index: u32) -> Option<&EvaluatedConstant> {
+        Some(&self.evaluated_constants.get(index as usize)?.receipt)
+    }
+
+    pub fn push_payload(&mut self, payload: PreparedPayload) -> ConstValueId {
+        use std::fmt::Write;
+        let mut output = String::new();
+        let append = |value: &PreparedConstValue, output: &mut String| {
+            match value {
+                PreparedConstValue::Uint(value) => write!(output, "u:{value}"),
+                PreparedConstValue::Int(value) => write!(output, "i:{value}"),
+                PreparedConstValue::Bool(value) => write!(output, "b:{value}"),
+                PreparedConstValue::FloatBits(bits) => write!(output, "f:{bits:016x}"),
+                PreparedConstValue::NullaryCase { symbol_id } => write!(output, "c:{symbol_id}"),
+                PreparedConstValue::EvaluatedRef { index } => {
+                    let receipt = self
+                        .receipt(*index)
+                        .expect("constant child precedes its parent");
+                    let bytes = receipt.encoding().unwrap_or("nan");
+                    write!(output, "{}:{bytes}", bytes.len())
+                }
+            }
+            .expect("write to string")
+        };
+        match &payload {
+            PreparedPayload::Bytes(bytes) => {
+                output.push_str("bytes:");
+                for byte in bytes {
+                    write!(output, "{byte:02x}").unwrap();
+                }
+            }
+            PreparedPayload::Word(number) => output = format!("word:{number}"),
+            PreparedPayload::Signed(number) => output = format!("i:{number}"),
+            PreparedPayload::Unsigned(number) => output = format!("u:{number}"),
+            PreparedPayload::DeferredLayout { expression_slot } => {
+                output = format!("layout_query:{expression_slot}")
+            }
+            PreparedPayload::Array(elements) => {
+                output.push_str("array:[");
+                for element in elements {
+                    append(element, &mut output);
+                    output.push(',');
+                }
+                output.push(']');
+            }
+            PreparedPayload::Record { name, fields, .. }
+            | PreparedPayload::Case {
+                variant: name,
+                fields,
+            } => {
+                output.push_str(if matches!(payload, PreparedPayload::Case { .. }) {
+                    "case:"
+                } else {
+                    "record:"
+                });
+                write!(output, "{}:{name}{{", name.len()).unwrap();
+                for (field, value) in fields {
+                    write!(output, "{}:{field}=", field.len()).unwrap();
+                    append(value, &mut output);
+                    output.push(',');
+                }
+                output.push('}');
+            }
+            PreparedPayload::Receipt => {
+                unreachable!("use push_evaluated_constant for external receipts")
+            }
+        }
+        self.intern_payload(payload, EvaluatedConstant::Encoded(output))
+    }
+
+    fn intern_payload(
+        &mut self,
+        payload: PreparedPayload,
+        receipt: EvaluatedConstant,
+    ) -> ConstValueId {
+        let constant = PreparedConstant { payload, receipt };
         let len = self.evaluated_constants.len();
         if self.evaluated_constants_index.indexed_len != len
             || self.evaluated_constants_index.const_ids.len() != len
@@ -767,7 +880,7 @@ impl PreparedSideTable {
             );
         }
         let mask = self.evaluated_constants_index.buckets.len() - 1;
-        let mut bucket = hash_evaluated_constant(&constant) & mask;
+        let mut bucket = hash_evaluated_constant(&constant.receipt) & mask;
         loop {
             let slot = self.evaluated_constants_index.buckets[bucket];
             if slot == 0 {
@@ -798,9 +911,7 @@ impl PreparedSideTable {
     #[inline]
     pub fn evaluated_constant(&self, value_id: ConstValueId) -> Option<&EvaluatedConstant> {
         match self.const_value(value_id)? {
-            PreparedConstValue::EvaluatedRef { index } => {
-                self.evaluated_constants.get(index as usize)
-            }
+            PreparedConstValue::EvaluatedRef { index } => self.receipt(index),
             _ => None,
         }
     }
@@ -824,44 +935,34 @@ impl PreparedSideTable {
         }
     }
 
-    /// Extracts the `element_index`-th scalar element from a composite encoded array
-    /// constant (`EvaluatedConstant::Encoded("array:[u:3,u:7]")`).
     pub fn const_array_element(
         &self,
         value_id: ConstValueId,
         element_index: usize,
     ) -> Option<PreparedConstValue> {
-        let EvaluatedConstant::Encoded(encoded) = self.evaluated_constant(value_id)? else {
+        let PreparedConstValue::EvaluatedRef { index } = self.const_value(value_id)? else {
             return None;
         };
-        let inner = encoded.strip_prefix("array:[")?.strip_suffix(']')?;
-        let token = nth_top_level_csv_item(inner, element_index)?;
-        parse_encoded_prepared_const(token)
+        let PreparedPayload::Array(elements) = self.payload(index)? else {
+            return None;
+        };
+        elements.get(element_index).copied()
     }
 
-    /// Extracts the named scalar field from a composite encoded record constant
-    /// (`EvaluatedConstant::Encoded("record:Configuration{minimum=u:7}")`).
     pub fn const_record_field(
         &self,
         value_id: ConstValueId,
         field_name: &str,
     ) -> Option<PreparedConstValue> {
-        let EvaluatedConstant::Encoded(encoded) = self.evaluated_constant(value_id)? else {
+        let PreparedConstValue::EvaluatedRef { index } = self.const_value(value_id)? else {
             return None;
         };
-        let rest = encoded.strip_prefix("record:")?;
-        let open_brace = rest.find('{')?;
-        let inner = rest.get(open_brace + 1..)?.strip_suffix('}')?;
-        let mut cursor = 0usize;
-        while let Some((item, next_cursor)) = next_top_level_csv_item(inner, cursor) {
-            if let Some((key, value)) = item.split_once('=')
-                && key == field_name
-            {
-                return parse_encoded_prepared_const(value);
-            }
-            cursor = next_cursor;
-        }
-        None
+        let PreparedPayload::Record { fields, .. } = self.payload(index)? else {
+            return None;
+        };
+        let mut matching = fields.iter().filter(|(field, _)| field == field_name);
+        let (_, value) = matching.next()?;
+        matching.next().is_none().then_some(*value)
     }
 
     /// Records or updates the evaluated constant bound to declaration `symbol_id` in O(1)
@@ -1714,74 +1815,6 @@ const fn hash_closed_call_key(key: (SpecId, u32)) -> usize {
     let mixed = (key.0.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (key.1 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     (mixed ^ (mixed >> 30)) as usize
-}
-
-fn next_top_level_csv_item(text: &str, start: usize) -> Option<(&str, usize)> {
-    if start > text.len() || (start == text.len() && text.is_empty()) {
-        return None;
-    }
-    if start == text.len() {
-        return None;
-    }
-    let bytes = text.as_bytes();
-    let mut depth_bracket: usize = 0;
-    let mut depth_brace: usize = 0;
-    let mut index = start;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'[' => depth_bracket += 1,
-            b']' => depth_bracket = depth_bracket.saturating_sub(1),
-            b'{' => depth_brace += 1,
-            b'}' => depth_brace = depth_brace.saturating_sub(1),
-            b',' if depth_bracket == 0 && depth_brace == 0 => {
-                return Some((&text[start..index], index + 1));
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    Some((&text[start..], text.len()))
-}
-
-fn nth_top_level_csv_item(text: &str, target_index: usize) -> Option<&str> {
-    let mut cursor = 0usize;
-    let mut current = 0usize;
-    while let Some((item, next_cursor)) = next_top_level_csv_item(text, cursor) {
-        if current == target_index {
-            return Some(item);
-        }
-        current += 1;
-        cursor = next_cursor;
-    }
-    None
-}
-
-fn parse_encoded_prepared_const(token: &str) -> Option<PreparedConstValue> {
-    if let Some(rest) = token.strip_prefix("u:") {
-        return rest.parse::<u64>().ok().map(PreparedConstValue::Uint);
-    }
-    if let Some(rest) = token.strip_prefix("i:") {
-        return rest.parse::<i64>().ok().map(PreparedConstValue::Int);
-    }
-    if let Some(rest) = token.strip_prefix("b:") {
-        return match rest {
-            "true" => Some(PreparedConstValue::Bool(true)),
-            "false" => Some(PreparedConstValue::Bool(false)),
-            _ => None,
-        };
-    }
-    if let Some(rest) = token.strip_prefix("f:") {
-        return u64::from_str_radix(rest, 16)
-            .ok()
-            .map(PreparedConstValue::FloatBits);
-    }
-    if let Some(rest) = token.strip_prefix("c:") {
-        return rest
-            .parse::<u32>()
-            .ok()
-            .map(|symbol_id| PreparedConstValue::NullaryCase { symbol_id });
-    }
-    None
 }
 
 #[cfg(test)]

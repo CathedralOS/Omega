@@ -116,21 +116,7 @@ pub(in super::super) fn prepare(
             if !matches!(arm.guard, TransitionGuardNode::Always) || pattern.guard.is_valid() {
                 return Err(invalid());
             }
-            let ExpressionNode::Name { members, .. } = syntax.expressions.expression(pattern.head)
-            else {
-                return Err(invalid());
-            };
-            let [qualifier, tag] = syntax.expressions.identifier_path_members(*members) else {
-                return Err(invalid());
-            };
-            if qualifier.as_str(syntax) != context.indexed.names[index] {
-                return Err(invalid());
-            }
-            let position = record
-                .cases
-                .iter()
-                .position(|case| case.name == tag.as_str(syntax))
-                .ok_or_else(invalid)?;
+            let position = case_position(context, index, pattern.head).ok_or_else(invalid)?;
             let case = &record.cases[position];
             let TransitionTargetNode::Named(target) =
                 syntax.statements.transition_target(arm.target)

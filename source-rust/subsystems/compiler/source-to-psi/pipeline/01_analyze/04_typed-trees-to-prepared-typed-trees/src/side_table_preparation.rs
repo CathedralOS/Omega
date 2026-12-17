@@ -15,6 +15,7 @@ use language_core::data_layout_queries::DataLayoutQueryKind;
 use numeric_literals::EvaluatedConstant;
 use numerics::arithmetic::ArithmeticDomain;
 use numerics::integer_carrier::FixedInteger;
+use prepared_source::side_table::PreparedPayload;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, NONE_SENTINEL, PrepareRefusal, PrepareRefusalKind,
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, ProviderBindingEntry,
@@ -2509,10 +2510,8 @@ fn evaluate_const_expression_inner(
             if is_signed || literal.is_negative() {
                 if let Some(signed_value) = literal.value_i64() {
                     Some(PreparedConstValue::Int(signed_value))
-                } else if let Some(encoded) = encode_wide_integer_literal(literal, true, bit_width)
-                {
-                    let value_id =
-                        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+                } else if let Some(encoded) = wide_integer_literal(literal, true, bit_width) {
+                    let value_id = prepared.push_payload(encoded);
                     if spec_const_env.is_empty() {
                         prepared.record_expression_const(expression_slot, value_id);
                     }
@@ -2534,9 +2533,8 @@ fn evaluate_const_expression_inner(
                 }
             } else if let Some(unsigned_value) = literal.value_u64() {
                 Some(PreparedConstValue::Uint(unsigned_value))
-            } else if let Some(encoded) = encode_wide_integer_literal(literal, false, bit_width) {
-                let value_id =
-                    prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            } else if let Some(encoded) = wide_integer_literal(literal, false, bit_width) {
+                let value_id = prepared.push_payload(encoded);
                 if spec_const_env.is_empty() {
                     prepared.record_expression_const(expression_slot, value_id);
                 }
@@ -2591,20 +2589,8 @@ fn evaluate_const_expression_inner(
             return Some(value_id);
         }
         ExpressionNode::String(source_bytes) => {
-            let raw_bytes: &[u8] = source_bytes.as_ref();
-            let encoded = match core::str::from_utf8(raw_bytes) {
-                Ok(text) => format!("string:{text}"),
-                Err(_) => {
-                    let mut hex = String::with_capacity("bytes:".len() + raw_bytes.len() * 2);
-                    hex.push_str("bytes:");
-                    for byte in raw_bytes {
-                        use core::fmt::Write;
-                        let _ = write!(&mut hex, "{byte:02x}");
-                    }
-                    hex
-                }
-            };
-            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            let value_id =
+                prepared.push_payload(PreparedPayload::Bytes(source_bytes.as_ref().into()));
             prepared.record_expression_const(expression_slot, value_id);
             prepared.metrics.const_folded_count =
                 prepared.metrics.const_folded_count.saturating_add(1);
@@ -2666,17 +2652,9 @@ fn evaluate_const_expression_inner(
                     spec_const_env,
                     non_const_exprs.as_deref_mut(),
                 )?;
-                evaluated_elements.push(element_id);
+                evaluated_elements.push(prepared.const_value(element_id)?);
             }
-            let mut encoded = String::from("array:[");
-            for (element_index, element_id) in evaluated_elements.into_iter().enumerate() {
-                if element_index > 0 {
-                    encoded.push(',');
-                }
-                append_prepared_const_encoding(prepared, element_id, &mut encoded);
-            }
-            encoded.push(']');
-            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            let value_id = prepared.push_payload(PreparedPayload::Array(evaluated_elements.into()));
             if spec_const_env.is_empty() {
                 prepared.record_expression_const(expression_slot, value_id);
             }
@@ -2701,21 +2679,21 @@ fn evaluate_const_expression_inner(
                     spec_const_env,
                     non_const_exprs.as_deref_mut(),
                 )?;
-                evaluated_fields.push((field.name.as_str(syntax), field_id));
+                evaluated_fields.push((
+                    field.name.as_str(syntax).to_owned(),
+                    prepared.const_value(field_id)?,
+                ));
             }
-            let mut encoded = String::from("record:");
-            encoded.push_str(literal.constructor_name.as_str(syntax));
-            encoded.push('{');
-            for (field_index, (field_name, field_id)) in evaluated_fields.into_iter().enumerate() {
-                if field_index > 0 {
-                    encoded.push(',');
-                }
-                encoded.push_str(field_name);
-                encoded.push('=');
-                append_prepared_const_encoding(prepared, field_id, &mut encoded);
-            }
-            encoded.push('}');
-            let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+            let value_id = prepared.push_payload(PreparedPayload::Record {
+                owner: resolved
+                    .expression_symbol(dense_index, expression)
+                    .map(|symbol| symbols::SymbolHandle::from_parts(symbol.raw(), 1)),
+                application: typed
+                    .expression_type(expression_slot)
+                    .filter(|ty| typed.type_pool.kind(*ty) == Some(TypeKind::GenericInstance)),
+                name: literal.constructor_name.as_str(syntax).to_owned(),
+                fields: evaluated_fields.into(),
+            });
             if spec_const_env.is_empty() {
                 prepared.record_expression_const(expression_slot, value_id);
             }
@@ -3036,13 +3014,8 @@ fn evaluate_const_expression_inner(
                 if is_deferred_layout_query_const(prepared, left_value)
                     || is_deferred_layout_query_const(prepared, right_value)
                 {
-                    let mut encoded = String::from("layout_query:bin(");
-                    append_prepared_const_encoding(prepared, left_id, &mut encoded);
-                    encoded.push(',');
-                    append_prepared_const_encoding(prepared, right_id, &mut encoded);
-                    encoded.push(')');
                     let value_id =
-                        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+                        prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot });
                     prepared.record_expression_const(expression_slot, value_id);
                     prepared.metrics.const_folded_count =
                         prepared.metrics.const_folded_count.saturating_add(1);
@@ -3216,8 +3189,8 @@ fn is_deferred_layout_query_const(prepared: &PreparedSideTable, value: PreparedC
         return false;
     };
     matches!(
-        prepared.evaluated_constants.get(index as usize),
-        Some(EvaluatedConstant::Encoded(text)) if text.starts_with("layout_query:")
+        prepared.payload(index),
+        Some(PreparedPayload::DeferredLayout { .. })
     )
 }
 
@@ -3314,56 +3287,13 @@ fn evaluate_const_layout_query_call(
     let value_id = if let Some(bytes) = primitive_bytes {
         prepared.push_const_value(PreparedConstValue::Uint(bytes))
     } else {
-        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
-            "layout_query:{}",
-            query.target_name()
-        )))
+        prepared.push_payload(PreparedPayload::DeferredLayout { expression_slot })
     };
     prepared.record_expression_const(expression_slot, value_id);
     prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
     value_id
 }
 
-fn append_prepared_const_encoding(
-    prepared: &PreparedSideTable,
-    value_id: ConstValueId,
-    out: &mut String,
-) {
-    use core::fmt::Write;
-    let Some(value) = prepared.const_value(value_id) else {
-        out.push_str("none");
-        return;
-    };
-    match value {
-        PreparedConstValue::Uint(unsigned_value) => {
-            let _ = write!(out, "u:{unsigned_value}");
-        }
-        PreparedConstValue::Int(signed_value) => {
-            let _ = write!(out, "i:{signed_value}");
-        }
-        PreparedConstValue::Bool(flag) => {
-            let _ = write!(out, "b:{flag}");
-        }
-        PreparedConstValue::FloatBits(bits) => {
-            let _ = write!(out, "f:{bits:016x}");
-        }
-        PreparedConstValue::NullaryCase { symbol_id } => {
-            let _ = write!(out, "c:{symbol_id}");
-        }
-        PreparedConstValue::EvaluatedRef { index } => {
-            if let Some(evaluated) = prepared.evaluated_constants.get(index as usize) {
-                match evaluated {
-                    EvaluatedConstant::Encoded(encoded) => out.push_str(encoded),
-                    EvaluatedConstant::UndeterminedNaN(_) => out.push_str("nan"),
-                }
-            } else {
-                let _ = write!(out, "ref:{index}");
-            }
-        }
-    }
-}
-
-#[inline]
 fn is_builtin_atomic_type_name(name: &str) -> bool {
     matches!(
         name,
@@ -3547,11 +3477,11 @@ fn integer_carrier_bit_width(type_id: TypeId, typed: &TypedSideTable) -> Option<
     }
 }
 
-fn encode_wide_integer_literal(
+fn wide_integer_literal(
     literal: &numeric_literals::IntegerLiteral,
     is_signed: bool,
     bit_width: Option<u32>,
-) -> Option<String> {
+) -> Option<PreparedPayload> {
     let width = bit_width.or_else(|| {
         literal
             .landing()
@@ -3584,16 +3514,12 @@ fn encode_wide_integer_literal(
                 return None;
             }
         }
-        Some(format!("i:{signed_value}"))
+        Some(PreparedPayload::Signed(signed_value))
     } else {
         if width < 128 && magnitude >= (1u128 << width) {
             return None;
         }
-        if let Ok(signed_fits) = i128::try_from(magnitude) {
-            Some(format!("i:{signed_fits}"))
-        } else {
-            Some(format!("u:{magnitude}"))
-        }
+        Some(PreparedPayload::Unsigned(magnitude))
     }
 }
 
@@ -6533,7 +6459,7 @@ fn visit_expression_tree(
 
 #[cfg(test)]
 mod wide_integer_const_tests {
-    use super::encode_wide_integer_literal;
+    use super::{PreparedPayload, wide_integer_literal};
     use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
     use numerics::arithmetic::ArithmeticDomain;
 
@@ -6551,17 +6477,14 @@ mod wide_integer_const_tests {
                 .expect("u128")
                 .with_landing(landing("u128"));
         assert_eq!(
-            encode_wide_integer_literal(&opt_all_mask, false, Some(128)).as_deref(),
-            Some("i:1180591620717411303422")
+            wide_integer_literal(&opt_all_mask, false, Some(128)),
+            Some(PreparedPayload::Unsigned(1180591620717411303422))
         );
         assert_eq!(
-            encode_wide_integer_literal(&opt_all_mask, false, None).as_deref(),
-            Some("i:1180591620717411303422")
+            wide_integer_literal(&opt_all_mask, false, None),
+            Some(PreparedPayload::Unsigned(1180591620717411303422))
         );
-        assert_eq!(
-            encode_wide_integer_literal(&opt_all_mask, false, Some(64)),
-            None
-        );
+        assert_eq!(wide_integer_literal(&opt_all_mask, false, Some(64)), None);
 
         let u128_max = IntegerLiteral::from_parts(
             false,
@@ -6571,8 +6494,8 @@ mod wide_integer_const_tests {
         .expect("u128 max")
         .with_landing(landing("u128"));
         assert_eq!(
-            encode_wide_integer_literal(&u128_max, false, Some(128)).as_deref(),
-            Some("u:340282366920938463463374607431768211455")
+            wide_integer_literal(&u128_max, false, Some(128)),
+            Some(PreparedPayload::Unsigned(u128::MAX))
         );
 
         let i128_min = IntegerLiteral::from_parts(
@@ -6583,8 +6506,8 @@ mod wide_integer_const_tests {
         .expect("i128 min")
         .with_landing(landing("i128"));
         assert_eq!(
-            encode_wide_integer_literal(&i128_min, true, Some(128)).as_deref(),
-            Some("i:-170141183460469231731687303715884105728")
+            wide_integer_literal(&i128_min, true, Some(128)),
+            Some(PreparedPayload::Signed(i128::MIN))
         );
 
         let i128_pos_overflow = IntegerLiteral::from_parts(
@@ -6595,7 +6518,7 @@ mod wide_integer_const_tests {
         .expect("i128 overflow")
         .with_landing(landing("i128"));
         assert_eq!(
-            encode_wide_integer_literal(&i128_pos_overflow, true, Some(128)),
+            wide_integer_literal(&i128_pos_overflow, true, Some(128)),
             None
         );
 
@@ -6605,9 +6528,6 @@ mod wide_integer_const_tests {
             "79228162514264337593543950336",
         )
         .expect("2^96");
-        assert_eq!(
-            encode_wide_integer_literal(&u96_overflow, false, Some(96)),
-            None
-        );
+        assert_eq!(wide_integer_literal(&u96_overflow, false, Some(96)), None);
     }
 }
