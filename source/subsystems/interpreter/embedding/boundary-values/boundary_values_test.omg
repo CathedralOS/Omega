@@ -1,3 +1,4 @@
+use boundary_values_entrypoints.omg as bvep;
 use memory_ordering_and_layouts.omg as mol;
 use result_custody_and_entry_results.omg as rcer;
 use adapters_and_observations.omg as aao;
@@ -1275,4 +1276,38 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
+}
+
+public machine test_wired_all_boundary_values_entrypoints()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+{
+    let adapter: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
+        completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
+        structural_parameter_count: 0u64,
+        result_kind: |aao|::IMPORT_RESULT_SCALAR,
+        result_scalar_carrier: 7u32,
+        serves_contained: true
+    };
+    require_true(|bvep|::bv_validate_scalar_import_contract(adapter) == |aao|::ADAPTER_CONTRACT_OK);
+
+    let elem: |ap|::IndexedNodeSummary = |ap|::IndexedNodeSummary {
+        structural_type_id: 1u64,
+        has_count: true,
+        leaf_count: 2u64,
+        requires_erased_establishment: false,
+        is_scalar_only: true
+    };
+    let arr_sum: |ap|::AggregateSummaryResult = |bvep|::bv_summarize_fixed_array_aggregate(elem, 4u64);
+    require_true(arr_sum.has_count && arr_sum.leaf_count == 8u64 && arr_sum.is_scalar_only);
+
+    let err: |bve|::InterpretErrorRecord = |bvep|::bv_interpret_error_malformed(42u32);
+    require_true(err.check_line == 42u32);
+
+    let ord_arm: |mol|::MemoryOrderingOption = |bvep|::bv_private_sequential_memory_ordering(|mol|::TARGET_ARCH_AARCH64);
+    require_true(ord_arm.has_environment && ord_arm.environment.target_architecture == |mol|::TARGET_ARCH_AARCH64);
+
+    let totals0: |rcer|::CustodyTotals = |rcer|::new_custody_totals();
+    let totals1: |rcer|::CustodyTotals = |bvep|::bv_add_custody_payload_bytes(totals0, 128u64);
+    require_true(totals1.status == |rcer|::CUSTODY_STATUS_OK && totals1.payload_byte_count == 128u64);
 }

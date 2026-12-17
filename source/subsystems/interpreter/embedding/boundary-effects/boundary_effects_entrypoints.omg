@@ -1,0 +1,54 @@
+// Package facade wiring all 6 canonical `interpreter_embedding_boundary_effects` modules:
+// - `boundary_predicates`
+// - `boundary_results`
+// - `byte_buffers`
+// - `crash_and_loans`
+// - `original_storage`
+// - `processor_state_and_supplies`
+
+use boundary_predicates.omg as bp;
+use boundary_results.omg as br;
+use byte_buffers.omg as bb;
+use crash_and_loans.omg as cal;
+use original_storage.omg as os;
+use processor_state_and_supplies.omg as pss;
+
+public machine be_scalar_value_has_literal(
+    argument: |bp|::ScalarArgumentSummary
+) -> u8 {
+    |bp|::scalar_value_has_literal(argument)
+}
+
+public machine be_validate_boundary_crash_admission(
+    request: |br|::BoundaryCrashAdmissionRequest
+) -> u32 {
+    |br|::validate_boundary_crash_admission(request)
+}
+
+public machine be_effective_parameter_access(
+    parameter_access: u8,
+    has_borrowed_storage_ceiling: bool,
+    borrowed_storage_ceiling: u8
+) -> u8 {
+    |bb|::effective_parameter_access(parameter_access, has_borrowed_storage_ceiling, borrowed_storage_ceiling)
+}
+
+public machine be_validate_byte_buffer_replace_request(
+    write_scope: u8,
+    capacity: u64,
+    replacement_length: u64
+) -> u8 {
+    |cal|::validate_byte_buffer_replace_request(write_scope, capacity, replacement_length)
+}
+
+public machine be_root_allocation(
+    root: |os|::TerminalOriginalStorageRoot
+) -> u64 {
+    |os|::root_allocation(root)
+}
+
+public machine be_admit_x86_flags_environment(
+    rflags: u64
+) -> |pss|::X86FlagsAdmitResult {
+    |pss|::admit_x86_flags_environment(rflags)
+}

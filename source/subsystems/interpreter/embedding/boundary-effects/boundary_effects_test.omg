@@ -1,3 +1,4 @@
+use boundary_effects_entrypoints.omg as bee;
 use boundary_predicates.omg as bp;
 use boundary_results.omg as br;
 use byte_buffers.omg as bb;
@@ -2163,4 +2164,42 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
     require_true(|pss|::classify_default_handler_buffers(0u64, 0u64) == |pss|::HANDLER_BUFFER_DISPATCH_RESULT);
     require_true(|pss|::classify_default_handler_buffers(1u64, 0u64) == |pss|::HANDLER_BUFFER_ERR_STORAGE_LOANS_UNSUPPORTED);
     require_true(|pss|::classify_default_handler_buffers(0u64, 2u64) == |pss|::HANDLER_BUFFER_ERR_BYTE_BUFFERS_UNSUPPORTED);
+}
+
+public machine test_wired_all_boundary_effects_entrypoints()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    let arg_ok: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
+        value_kind: |bp|::SCALAR_VALUE_INTEGER,
+        type_tag: 1u64,
+        raw_bits: 7u64,
+        literal_valid: true
+    };
+    require_true(|bee|::be_scalar_value_has_literal(arg_ok) == |bp|::PRED_STATUS_OK);
+
+    let crash_ok: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
+        effect_is_boundary_call: true,
+        program_matches: true,
+        machine_matches: true,
+        block_matches: true,
+        boundary_matches: true,
+        scalar_arguments_valid: true,
+        crash_outcome_permitted: true
+    };
+    require_true(|bee|::be_validate_boundary_crash_admission(crash_ok) == |br|::RESULT_OK);
+
+    require_true(|bee|::be_effective_parameter_access(|bb|::BUFFER_ACCESS_MUTABLE_BORROW, true, |bb|::BUFFER_ACCESS_SHARED_BORROW) == |bb|::BUFFER_ACCESS_SHARED_BORROW);
+    require_true(|bee|::be_validate_byte_buffer_replace_request(|cal|::BYTE_WRITE_SCOPE_OWNER, 16u64, 16u64) == |cal|::WRITEBACK_STATUS_OK);
+    require_true(|bee|::be_validate_byte_buffer_replace_request(|cal|::BYTE_WRITE_SCOPE_OWNER, 16u64, 32u64) != |cal|::WRITEBACK_STATUS_OK);
+
+    let root: |os|::TerminalOriginalStorageRoot = |os|::TerminalOriginalStorageRoot {
+        artifact_identity: 1u64,
+        namespace_id: 2u64,
+        allocation_id: 33u64
+    };
+    require_true(|bee|::be_root_allocation(root) == 33u64);
+
+    require_true(|bee|::be_admit_x86_flags_environment(|pss|::RFLAGS_ALWAYS_ONE_BIT).status == |pss|::STATE_OK);
+    require_true(|bee|::be_admit_x86_flags_environment(0u64).status != |pss|::STATE_OK);
 }

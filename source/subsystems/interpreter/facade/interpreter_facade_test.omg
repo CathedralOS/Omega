@@ -10,9 +10,14 @@ use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_e
 use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
 use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
 use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
+use {interpreter_embedding_boundary_inputs}/reference_outputs_and_storage_buffers.omg as binputs_rosb;
 use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
+use {interpreter_embedding_boundary_values}/aggregate_plans.omg as bvalues_ap;
+use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as bvalues_mol;
 use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
 use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as beffects_cal;
+use {interpreter_embedding_boundary_effects}/original_storage.omg as beffects_os;
 use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
 use {interpreter_activation_funding}/activation_funding.omg as funding;
 use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
@@ -1171,4 +1176,55 @@ public machine test_memory_storage_subsystem_entrypoints_wiring()
     bad_req.mutated_identity = bad_req.lent_identity;
     let bad: |memrec|::MemoryStorageSubsystemOutcome = |memrec|::execute_memory_storage_subsystem_roundtrip(@bad_req, @mutable arena, @mutable spill[..]);
     assert_true(bad.status == |memrec|::MEMORY_ERR_MEMORY_STORAGE_SUBSYSTEM && bad.failed_stage == |mstor_ep|::MSE_ERR_ARRAY_RECORD_OR_STORAGE);
+}
+
+public machine test_embedding_boundary_subsystem_entrypoints_wiring()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let root: |beffects_os|::TerminalOriginalStorageRoot = |beffects_os|::TerminalOriginalStorageRoot {
+        artifact_identity: 1u64,
+        namespace_id: 2u64,
+        allocation_id: 33u64
+    };
+    let elem: |bvalues_ap|::IndexedNodeSummary = |bvalues_ap|::IndexedNodeSummary {
+        structural_type_id: 1u64,
+        has_count: true,
+        leaf_count: 2u64,
+        requires_erased_establishment: false,
+        is_scalar_only: true
+    };
+    let ok: |admit|::EmbeddingBoundarySubsystemSummary = |admit|::verify_embedding_boundary_subsystems(
+        |binputs_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        |binputs_rosb|::STORAGE_BUFFER_STRUCTURAL,
+        |beffects_cal|::BYTE_WRITE_SCOPE_OWNER,
+        32u64,
+        16u64,
+        |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
+        root,
+        elem,
+        4u64,
+        |bvalues_mol|::TARGET_ARCH_AARCH64,
+        128u64
+    );
+    assert_true(ok.status == |admit|::ADMISSION_OK && ok.root_allocation_id == 33u64 && ok.fixed_array_leaves == 8u64 && ok.custody_payload_bytes == 128u64
+        && ok.ordering_target_arch == |bvalues_mol|::TARGET_ARCH_AARCH64);
+
+    // Negative twin: byte-view buffer reference selection disallowed fails closed.
+    let bad: |admit|::EmbeddingBoundarySubsystemSummary = |admit|::verify_embedding_boundary_subsystems(
+        |binputs_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        |binputs_rosb|::STORAGE_BUFFER_BYTE_VIEW,
+        |beffects_cal|::BYTE_WRITE_SCOPE_OWNER,
+        32u64,
+        16u64,
+        |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
+        root,
+        elem,
+        4u64,
+        |bvalues_mol|::TARGET_ARCH_AARCH64,
+        128u64
+    );
+    assert_true(bad.status == |admit|::ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM);
 }
