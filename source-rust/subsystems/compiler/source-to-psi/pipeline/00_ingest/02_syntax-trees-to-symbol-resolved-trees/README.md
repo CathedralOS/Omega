@@ -8,6 +8,8 @@ Start at [resolve.rs](resolve.rs). Its `resolve` entry point indexes declaration
 
 Each dependent arrow binds a local symbol scoped to its codomain. Mathematical application arguments and result types can see symbols bound earlier in the same parameter list.
 
+The [side-table resolver](src/side_table/declarations.rs) records the declaring data symbol for each case when it allocates the case symbol. Stage 03 uses that pair for constructors and patterns, including cases reached through file aliases.
+
 | If you want to know… | Start here |
 | --- | --- |
 | Which targets accept a machine's inline assembly? | [Assembly preparation](src/declarations/assembly/assembly.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that target set when place instructions become ordinary assignments. |

@@ -6790,45 +6790,42 @@ fn resolve_inline_callable_body(
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<(Vec<String>, ExpressionHandle)> {
-    let leaf = call_leaf_name(context, call);
-    // 1. Check `MathematicalDefinition`s (`let no_wrap(...) = ...`) across all parsed roots.
-    if !leaf.is_empty() {
-        let mut matched_def = None;
-        for &def_handle in context.syntax.root_mathematical_definition_handles() {
-            let def = context.syntax.items.mathematical_definition(def_handle);
-            if def.name.as_str(context.syntax) == leaf {
-                if matched_def.is_some() {
-                    matched_def = None;
-                    break;
-                }
-                matched_def = Some(def_handle);
-            }
+    // Build and product scopes can each contain the same mathematical source.
+    // Only expand the definition selected for this occurrence by Stage 02.
+    if let Some(symbol) = context
+        .resolved
+        .expression_symbol(context.dense_index, call_expr)
+        && let Some(&(_, handle)) = context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find(|(candidate, _)| *candidate == symbol)
+    {
+        let definition = context.syntax.items.mathematical_definition(handle);
+        let MathematicalDefinitionBody::Definition(body) = definition.body else {
+            return None;
+        };
+        if !body.is_valid() {
+            return None;
         }
-        if let Some(def_handle) = matched_def {
-            let def = context.syntax.items.mathematical_definition(def_handle);
-            if let MathematicalDefinitionBody::Definition(body_expr) = def.body
-                && body_expr.is_valid()
-            {
-                let params: Vec<String> = context
+        let parameters = context
+            .syntax
+            .items
+            .mathematical_parameters(definition.parameters)
+            .iter()
+            .map(|&parameter| {
+                context
                     .syntax
                     .items
-                    .mathematical_parameters(def.parameters)
-                    .iter()
-                    .map(|&param_handle| {
-                        context
-                            .syntax
-                            .items
-                            .mathematical_parameter(param_handle)
-                            .name
-                            .as_str(context.syntax)
-                            .to_owned()
-                    })
-                    .collect();
-                return Some((params, body_expr));
-            }
-        }
+                    .mathematical_parameter(parameter)
+                    .name
+                    .as_str(context.syntax)
+                    .to_owned()
+            })
+            .collect();
+        return Some((parameters, body));
     }
-    // 2. Check pure single-expression helper `Item::Machine`s (root, conformance member, or nested).
+    // Check pure single-expression helpers (root, conformance member, or nested).
     let machine = find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)?;
     let state_handles = context.syntax.items.state_handles(machine.states);
     if state_handles.len() != 1 {
