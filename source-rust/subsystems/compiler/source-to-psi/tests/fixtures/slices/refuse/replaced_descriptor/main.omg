@@ -1,0 +1,20 @@
+data Buffer<'held> {
+    bytes: @'held[u8];
+}
+
+machine replace<'held>(
+    buffer: @mutable Buffer<'held>,
+    shorter: @'held[u8]
+) {
+    buffer.bytes = shorter;
+}
+
+machine read_after<'held>(
+    buffer: @mutable Buffer<'held>,
+    shorter: @'held[u8]
+) -> u8
+    requires 4u64 <= buffer.bytes.length && shorter.length == 2u64
+{
+    replace(buffer, shorter);
+    buffer.bytes[3u64]
+}

@@ -946,6 +946,48 @@ impl Backing {
         })
     }
 
+    /// A window keeps its enclosing collection as an overlap bound. A write
+    /// through the captured window can change its elements, but cannot
+    /// replace that collection's descriptor or change its extent.
+    pub(in crate::storage::places) fn writes_payload_below_extent(
+        &self,
+        storage: &Storage,
+        watched: &Self,
+        concerns: Construct,
+    ) -> bool {
+        let (Some(extent), [window]) = (watched.single_place(), self.regions.as_slice()) else {
+            return false;
+        };
+        let Some((Segment::Extent, parent)) = extent.segments.split_last() else {
+            return false;
+        };
+        let Some(DescriptorCallOrigin::Argument { source, projection }) = &window.origin else {
+            return false;
+        };
+        if window.place_is_exact
+            || window.native_storage
+            || self.native_operand.is_some()
+            || projection.is_within_region_enclosing_storage()
+            || projection.is_resident_extent_view()
+            || window.place.root != extent.root
+            || window.place.segments != parent
+        {
+            return false;
+        }
+        let Some(path) =
+            projection.window_presentation_input_path(storage.type_index, |(block, index)| {
+                storage
+                    .block(block)
+                    .is_ok_and(|block| (index as usize) < block.operations.len())
+            })
+        else {
+            return false;
+        };
+        storage
+            .stored_at(*source, path, concerns)
+            .is_ok_and(|input| input == window.place)
+    }
+
     /// Whether every overlapping pair between `self` and `watched` has `self`
     /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
     /// a reference carrier slot changes that slot, never the remote storage

@@ -1366,6 +1366,61 @@ machine main() {{ overwrite(@mutable NAME[{range}]); }}
 }
 
 #[test]
+fn writes_through_fixed_windows_preserve_parent_slice_length() {
+    let source = include_str!("../../tests/fixtures/slices/run/window_writes/main.omg");
+    assert_main_returns_true(source);
+    assert_main_returns_true(&source.replace("fill(first);", "first[0u64] = 5u8;"));
+    assert_main_returns_true(&source.replace("fill(first);", "$first = [5u8, 6u8];"));
+
+    let outside = source.replace("bytes[2u64..4u64]", "bytes[3u64..5u64]");
+    let errors = check_additive_pipeline(&outside)
+        .err()
+        .expect("window exceeds the proven length");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove subslice range")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn writing_a_window_invalidates_the_previous_element_value() {
+    use diagnostics::CheckingRefusalKind::UnprovedCallRequirement;
+
+    let source = include_str!("../../tests/fixtures/slices/refuse/stale_window_contents/main.omg");
+    check_additive_pipeline(&source.replace("first[0u64] = 5u8;", ""))
+        .expect("the borrow alone preserves the element");
+    let errors = check_additive_pipeline(source)
+        .err()
+        .expect("the written element can differ from the original");
+    assert_eq!(errors.len(), 1, "the index is still in bounds: {errors:?}");
+    assert_eq!(errors[0].refusal_kind, Some(UnprovedCallRequirement.into()));
+}
+
+#[test]
+fn replacing_a_slice_descriptor_invalidates_the_old_length() {
+    let source = include_str!("../../tests/fixtures/slices/refuse/replaced_descriptor/main.omg");
+    let call = "replace(buffer, shorter);";
+    check_additive_pipeline(&source.replace(call, "")).expect("parent extent is unchanged");
+    for source in [
+        source.to_string(),
+        source.replace(" && shorter.length == 2u64", ""),
+        source.replace(call, "buffer.bytes = shorter;"),
+    ] {
+        let errors = check_additive_pipeline(&source)
+            .err()
+            .expect("replacement can shrink the slice");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("cannot prove index is within length")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn observed_temporaries_survive_local_reads_but_cannot_escape() {
     let source = include_str!("../../tests/fixtures/borrows/run/observed_temporary/main.omg");
     assert_main_returns_true(source);

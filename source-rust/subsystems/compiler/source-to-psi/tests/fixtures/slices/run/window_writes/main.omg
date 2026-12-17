@@ -1,0 +1,34 @@
+machine fill(
+    window: @mutable [u8; 2]
+) {
+    $window = [5u8, 6u8];
+}
+
+machine last_byte(
+    bytes: @[u8],
+    count: u64
+) -> u8
+    requires count <= bytes.length && 4u64 <= count
+{
+    bytes[3u64]
+}
+
+machine write(
+    bytes: @mutable [u8],
+    count: u64
+) -> u8
+    requires count <= bytes.length && 4u64 <= count
+{
+    let first: @mutable [u8; 2] = @mutable bytes[0u64..2u64] as @mutable [u8; 2];
+    fill(first);
+    let second: @mutable [u8; 2] = @mutable bytes[2u64..4u64] as @mutable [u8; 2];
+    fill(second);
+    last_byte(@bytes[..], count)
+}
+
+machine main(
+) -> bool {
+    mutable bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let result: u8 = write(@mutable bytes[..], 4u64);
+    result == 6u8 && bytes[0u64] == 5u8
+}
