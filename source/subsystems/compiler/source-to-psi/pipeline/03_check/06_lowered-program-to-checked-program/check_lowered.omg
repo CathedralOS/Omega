@@ -194,20 +194,16 @@ machine valid_layout_query_type(
 }
 
 machine layout_query_interval(
+    pool: @|tside|::TypePool,
     op: u8,
     queried_ty: u32
 ) -> |cverdict|::Interval {
-    let min_val: u64 = match op == |lpir|::OP_ALIGN_OF {
-        true -> 1u64,
-        false -> 0u64
-    };
+    let alignment: bool = op == |lpir|::OP_ALIGN_OF;
+    let result: |tside|::LayoutQueryResult = |tside|::primitive_layout_query(pool, queried_ty, alignment);
     match {
-        queried_ty == |tside|::TYPE_UNIT -> |cverdict|::unsigned_interval(min_val, min_val),
-        queried_ty == |tside|::TYPE_BOOL || queried_ty == |tside|::TYPE_U8 || queried_ty == |tside|::TYPE_I8 -> |cverdict|::unsigned_interval(1u64, 1u64),
-        queried_ty == |tside|::TYPE_U16 || queried_ty == |tside|::TYPE_I16 -> |cverdict|::unsigned_interval(2u64, 2u64),
-        queried_ty == |tside|::TYPE_U32 || queried_ty == |tside|::TYPE_I32 || queried_ty == |tside|::TYPE_F32 -> |cverdict|::unsigned_interval(4u64, 4u64),
-        queried_ty == |tside|::TYPE_U64 || queried_ty == |tside|::TYPE_I64 || queried_ty == |tside|::TYPE_F64 -> |cverdict|::unsigned_interval(8u64, 8u64),
-        _ -> |cverdict|::unsigned_interval(min_val, 18446744073709551615u64)
+        result.known -> |cverdict|::unsigned_interval(result.bytes, result.bytes),
+        alignment -> |cverdict|::unsigned_interval(1, 18446744073709551615u64),
+        _ -> |cverdict|::unsigned_interval(0, 18446744073709551615u64)
     }
 }
 
@@ -6514,7 +6510,7 @@ machine check_instruction(
         },
         op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF -> {
             match inst.type_id == |tside|::TYPE_U64 && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 && valid_layout_query_type(typed, inst.arg_a) {
-                true -> |cverdict|::set_value_range(verdict, inst_id, layout_query_interval(op, inst.arg_a)),
+                true -> |cverdict|::set_value_range(verdict, inst_id, layout_query_interval(@typed.pool, op, inst.arg_a)),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
