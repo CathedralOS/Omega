@@ -3894,6 +3894,41 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         .unwrap();
     sel.structural_byte_sequence_field_read(&owned_holder, Some(f(2)), &[], v(3), u8_closed, v(8))
         .unwrap();
+    // ByteSequenceOperand::Field (holder.f2 == "world!") and projected ByteSequenceOperand::Whole (holder.f1 != "hello").
+    let field_f2 = ByteSequenceOperand::Field {
+        source: shared_holder.clone(),
+        field: f(2),
+        length: v(7),
+    };
+    let whole_p3 = ByteSequenceOperand::Whole {
+        source: StructuralArgument {
+            place: p(3),
+            access: StructuralAccess::SharedBorrow,
+            path: vec![],
+        },
+        length: v(7),
+    };
+    let projected_f1 = ByteSequenceOperand::Whole {
+        source: StructuralArgument {
+            place: p(1),
+            access: StructuralAccess::SharedBorrow,
+            path: vec![terminal_psi::StructuralPathSegment::Field(
+                TerminalIdentityIndex(10),
+            )],
+        },
+        length: v(5),
+    };
+    let whole_p2 = ByteSequenceOperand::Whole {
+        source: StructuralArgument {
+            place: p(2),
+            access: StructuralAccess::SharedBorrow,
+            path: vec![],
+        },
+        length: v(5),
+    };
+    sel.byte_sequence_equal(&field_f2, &whole_p3, v(9)).unwrap();
+    sel.byte_sequence_equal(&projected_f1, &whole_p2, v(10))
+        .unwrap();
     let inputs = [
         (v(1), 5),
         (v(2), 1),
@@ -3903,6 +3938,8 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         (v(6), 0),
         (v(7), 0),
         (v(8), 0),
+        (v(9), 0),
+        (v(10), 0),
     ];
     let total_words = holder_words + 8;
     assert_eq!(
@@ -3920,6 +3957,14 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     assert_eq!(
         eval_selected_with_locals(&sel.code, &inputs, v(8), total_words).unwrap(),
         u64::from(b'!')
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(9), total_words).unwrap(),
+        1
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(10), total_words).unwrap(),
+        0
     );
 }
 
@@ -8476,4 +8521,205 @@ fn scalar_representation_view_handles_float_bitcasts() {
     assert_eq!(run(f64_ty, i64_ty, neg_pi_f64), neg_pi_f64);
     assert_eq!(run(u64_ty, f64_ty, neg_pi_f64), neg_pi_f64);
     assert_eq!(run(i64_ty, f64_ty, neg_pi_f64), neg_pi_f64);
+}
+
+#[test]
+fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
+    use calling_conventions::{
+        ConventionalSumCaseLayout, ConventionalSumLayout, PackedFieldLayout,
+        SumDiscriminantEncoding,
+    };
+    use optimization_core::AcceptedObligationFactIdentity;
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, ObligationId, PlaceId,
+    };
+    use target_vocabulary::{LegalizedRuntimeIndexOperand, TargetCasePointerSlot};
+
+    let p = |n| PlaceId::new(n).unwrap();
+    let v = |n| ValueId::new(n).unwrap();
+    let b = |n| BlockId::new(n).unwrap();
+    let u64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    // Sum layout: 16 bytes — 8-byte tag at offset 0, 8-byte u64 payload at offset 8.
+    let sum_layout = ConventionalSumLayout {
+        shape: calling_conventions::ValueShape::integer(16, 8),
+        tag_byte_offset: 0,
+        tag_shape: calling_conventions::ValueShape::integer(8, 8),
+        case_tag_values: None,
+        common_fields: vec![],
+        payload_byte_offset: 8,
+        cases: vec![
+            ConventionalSumCaseLayout { fields: vec![] },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    byte_offset: 8,
+                    shape: calling_conventions::ValueShape::integer(8, 8),
+                }],
+            },
+        ],
+        discriminant: SumDiscriminantEncoding::Tagged,
+    };
+
+    // Place 1 holds a local 16-byte slice descriptor [ptr, len] at slot 0;
+    // pointer_slots chases offset 0 (no pre-chase indices), then runtime index v(1)
+    // with stride 16 selects element i of the backing array of sums!
+    let ptr_slots = [TargetCasePointerSlot {
+        byte_offset: 0,
+        index_start: 0,
+        index_end: 0,
+        scalar_descriptor: false,
+    }];
+    let idx_op = LegalizedRuntimeIndexOperand {
+        operand: abstract_operations::AbstractResult {
+            value: v(1),
+            scalar_type: u64_ty.into(),
+        },
+        stride: 16,
+        extent: Some(2),
+        obligation: ObligationId::new(1).unwrap(),
+        accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+    };
+
+    // Place 2 holds two backing 16-byte sum elements (32 bytes = 4 words):
+    //   elem 0: tag=0, payload=0
+    //   elem 1: tag=1, payload=777
+    let mut s = selector();
+    s.locals = vec![(p(1), 0), (p(2), 2)];
+    s.value_types = vec![
+        (v(1), u64_ty),
+        (v(2), ClosedScalarType::Boolean),
+        (v(3), u64_ty),
+    ];
+    // Write backing base address (&place 2) into place 1 word 0, and elem 1 into place 2.
+    s.local_address(p(2)).unwrap();
+    s.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    s.local_address(p(1)).unwrap();
+    s.code.push(Instruction::Store(SCRATCH, TEMP1));
+    s.local_address(p(2)).unwrap();
+    s.code.extend([
+        Instruction::Imm(TEMP2, 0),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 1),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 777),
+        Instruction::Store(SCRATCH, TEMP2),
+    ]);
+    s.case_membership_projected(
+        p(1),
+        &ptr_slots,
+        &[idx_op],
+        1,
+        0,
+        8,
+        SumDiscriminantEncoding::Tagged,
+        v(2),
+    )
+    .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&s.code, &[(v(1), 0)], v(2), 6).unwrap(),
+        0
+    );
+    assert_eq!(
+        eval_selected_with_locals(&s.code, &[(v(1), 1)], v(2), 6).unwrap(),
+        1
+    );
+
+    // Projected dispatch: select arm 0 (-> 10) vs arm 1 (-> payload + 100 = 877).
+    let mut d = selector();
+    d.locals = vec![(p(1), 0), (p(2), 2)];
+    d.value_types = vec![(v(1), u64_ty), (v(2), u64_ty), (v(3), u64_ty)];
+    d.local_address(p(2)).unwrap();
+    d.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    d.local_address(p(1)).unwrap();
+    d.code.push(Instruction::Store(SCRATCH, TEMP1));
+    d.local_address(p(2)).unwrap();
+    d.code.extend([
+        Instruction::Imm(TEMP2, 0),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 1),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 777),
+        Instruction::Store(SCRATCH, TEMP2),
+    ]);
+    let branches = [
+        CaseBranch {
+            target: b(2),
+            case_tag: 0,
+            payloads: vec![],
+            structural_bindings: &[],
+            cleanup_calls: &[],
+        },
+        CaseBranch {
+            target: b(3),
+            case_tag: 1,
+            payloads: vec![CasePayloadLoad {
+                field_byte_offset: 8,
+                destination: v(2),
+                scalar_type: u64_ty,
+            }],
+            structural_bindings: &[],
+            cleanup_calls: &[],
+        },
+    ];
+    d.emit_case_dispatch_projected(p(1), &ptr_slots, &[idx_op], 0, &sum_layout, &branches)
+        .unwrap();
+    let done = d.label();
+    d.code.extend([
+        Instruction::Label(Label::Block(d.machine, b(2))),
+        Instruction::Imm(Value(v(3)), 10),
+        Instruction::Jump(done),
+        Instruction::Label(Label::Block(d.machine, b(3))),
+        Instruction::Mov(SCRATCH, Value(v(2))),
+        Instruction::Imm(RIGHT_SCRATCH, 100),
+        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+        Instruction::Mov(Value(v(3)), SCRATCH),
+        Instruction::Label(done),
+    ]);
+    assert_eq!(
+        eval_selected_with_locals(&d.code, &[(v(1), 0), (v(2), 0)], v(3), 6).unwrap(),
+        10
+    );
+    assert_eq!(
+        eval_selected_with_locals(&d.code, &[(v(1), 1), (v(2), 0)], v(3), 6).unwrap(),
+        877
+    );
+
+    // Fail-closed: scalar_descriptor pointer slot and out-of-bounds index range reject.
+    let mut bad = selector();
+    bad.locals = vec![(p(1), 0)];
+    assert!(
+        bad.emit_case_base_address(
+            p(1),
+            &[TargetCasePointerSlot {
+                byte_offset: 0,
+                index_start: 0,
+                index_end: 0,
+                scalar_descriptor: true,
+            }],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.emit_case_base_address(
+            p(1),
+            &[TargetCasePointerSlot {
+                byte_offset: 0,
+                index_start: 0,
+                index_end: 2,
+                scalar_descriptor: false,
+            }],
+            &[idx_op]
+        )
+        .is_err()
+    );
 }
