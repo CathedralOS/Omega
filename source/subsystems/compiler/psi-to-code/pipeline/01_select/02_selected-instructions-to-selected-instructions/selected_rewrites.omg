@@ -12,6 +12,11 @@ use {selected_address_cse}/large_offset_split.omg as s2_acse;
 use {selected_address_fold_and_state}/address_fold.omg as s2_afs;
 use {address_mode_fold}/address_mode_fold.omg as s2_amf;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as s2_ab;
+use {selected_aegraph_bridge}/placement.omg as s2_ab_pl;
+use {selected_aegraph_bridge}/analysis/known_bits_and_entry_ranges.omg as s2_ab_kb;
+use {selected_aegraph_bridge}/bytes/byte_matrix_and_report.omg as s2_ab_bmr;
+use {selected_aegraph_bridge}/bytes/packed_isolated_replay.omg as s2_ab_pir;
+use {selected_aegraph_bridge}/aegraph_bridge_entrypoints.omg as s2_ab_entry;
 use {selected_aegraph_dp_extract}/bounded.omg as s2_adp;
 use {selected_aegraph_dp_extract}/byte_placement.omg as s2_adp_bp;
 use {selected_aegraph_dp_extract}/cost_model.omg as s2_adp_cm;
@@ -105,7 +110,7 @@ machine check_acse_empty_inst(
 
 machine check_ab_zero_s128(
 ) -> bool {
-    let z: |s2_ab|::Signed128 = |s2_ab|::s128_zero();
+    let z: |s2_ab|::Signed128 = |s2_ab_entry|::ab_s128_zero();
     z.high == 0u64 && z.low == 0u64
 }
 
@@ -546,4 +551,101 @@ public machine stage02_dp_forest_score_lt(
     right: |s2_adp_dp|::ForestScore
 ) -> bool {
     |s2_dpe_entry|::dpe_forest_score_lt(left, right)
+}
+
+public machine stage02_ab_slot_mask_zero(
+) -> |s2_ab_pl|::SlotMask128 {
+    |s2_ab_entry|::ab_slot_mask_zero()
+}
+
+public machine stage02_ab_slot_mask_bit(
+    slot_index: u64
+) -> |s2_ab_pl|::SlotMask128
+    requires slot_index < 128u64
+{
+    |s2_ab_entry|::ab_slot_mask_bit(slot_index)
+}
+
+public machine stage02_ab_slot_mask_is_empty(
+    mask: |s2_ab_pl|::SlotMask128
+) -> bool {
+    |s2_ab_entry|::ab_slot_mask_is_empty(mask)
+}
+
+public machine stage02_ab_is_schedule_strictly_better(
+    baseline_cycles: u32,
+    orig_len: u64,
+    old_peak: u64,
+    new_cycles: u32,
+    total_new_insts: u64,
+    new_peak: u64
+) -> bool {
+    |s2_ab_entry|::ab_is_schedule_strictly_better(baseline_cycles, orig_len, old_peak, new_cycles, total_new_insts, new_peak)
+}
+
+public machine stage02_ab_known_bits_unknown(
+) -> |s2_ab_kb|::KnownBits {
+    |s2_ab_entry|::ab_known_bits_unknown()
+}
+
+public machine stage02_ab_known_bits_constant(
+    value: u64
+) -> |s2_ab_kb|::KnownBits {
+    |s2_ab_entry|::ab_known_bits_constant(value)
+}
+
+public machine stage02_ab_known_bits_equal(
+    left: |s2_ab_kb|::KnownBits,
+    right: |s2_ab_kb|::KnownBits
+) -> bool {
+    |s2_ab_entry|::ab_known_bits_equal(left, right)
+}
+
+public machine stage02_ab_row_safe_for_live_units(
+    row_clobber_mask: u64,
+    live_unit_mask: u64
+) -> bool {
+    |s2_ab_entry|::ab_row_safe_for_live_units(row_clobber_mask, live_unit_mask)
+}
+
+public machine stage02_ab_target_literal_price(
+    target_is_x86: bool,
+    bits: u64
+) -> u32 {
+    |s2_ab_entry|::ab_target_literal_price(target_is_x86, bits)
+}
+
+public machine stage02_ab_decode_ascii_hex_nibble(
+    byte_value: u8
+) -> u8 {
+    |s2_ab_entry|::ab_decode_ascii_hex_nibble(byte_value)
+}
+
+public machine stage02_ab_u128_from_u64(
+    value: u64
+) -> |s2_ab_bmr|::Unsigned128 {
+    |s2_ab_entry|::ab_u128_from_u64(value)
+}
+
+public machine stage02_ab_u128_add_u64(
+    base: |s2_ab_bmr|::Unsigned128,
+    delta: u64
+) -> |s2_ab_bmr|::Unsigned128 {
+    |s2_ab_entry|::ab_u128_add_u64(base, delta)
+}
+
+public machine stage02_ab_u128_ge(
+    left: |s2_ab_bmr|::Unsigned128,
+    right: |s2_ab_bmr|::Unsigned128
+) -> bool {
+    |s2_ab_entry|::ab_u128_ge(left, right)
+}
+
+public machine stage02_ab_mixed_op_cost(
+    op_kind: u8,
+    imm_bits: u64,
+    imm_is_signed: bool,
+    is_arm: bool
+) -> |s2_ab_pir|::MixedCostResult {
+    |s2_ab_entry|::ab_mixed_op_cost(op_kind, imm_bits, imm_is_signed, is_arm)
 }

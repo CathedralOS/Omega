@@ -1,0 +1,273 @@
+// Package facade wiring all 20 Stage 02 `selected_aegraph_bridge` modules
+// (`placement`, `pressure_and_accept`, 7 `analysis/*`, 4 `audit/*`, and
+// 7 `bytes/*`) behind a single package entrypoint.
+
+use placement.omg as pl;
+use pressure_and_accept.omg as pa;
+use analysis/algebra_values.omg as av;
+use analysis/flow_dominance.omg as fd;
+use analysis/known_bits_and_entry_ranges.omg as kb;
+use analysis/region_partition.omg as rp;
+use analysis/shared_literal_group.omg as slg;
+use analysis/shift_catalog_and_call_literal.omg as sc;
+use analysis/visibility.omg as vis;
+use audit/bindings_and_arguments_audit.omg as ba;
+use audit/replay_audit.omg as ra;
+use audit/sealed_invocations_audit.omg as sa;
+use audit/visits_and_arm_inputs_audit.omg as va;
+use bytes/byte_capture_and_dag_profile.omg as bcp;
+use bytes/byte_matrix_and_report.omg as bmr;
+use bytes/byte_sites_and_invocations.omg as bsi;
+use bytes/copy_transfer_replay.omg as ctr;
+use bytes/correspondence_checks.omg as cc;
+use bytes/packed_isolated_replay.omg as pir;
+use bytes/packed_regions_replay.omg as prr;
+
+public machine ab_slot_mask_zero(
+) -> |pl|::SlotMask128 {
+    |pl|::slot_mask_zero()
+}
+
+public machine ab_slot_mask_bit(
+    slot_index: u64
+) -> |pl|::SlotMask128
+    requires slot_index < 128u64
+{
+    |pl|::slot_mask_bit(slot_index)
+}
+
+public machine ab_slot_mask_is_empty(
+    mask: |pl|::SlotMask128
+) -> bool {
+    |pl|::slot_mask_is_empty(mask)
+}
+
+public machine ab_is_schedule_strictly_better(
+    baseline_cycles: u32,
+    orig_len: u64,
+    old_peak: u64,
+    new_cycles: u32,
+    total_new_insts: u64,
+    new_peak: u64
+) -> bool {
+    |pa|::is_schedule_strictly_better(baseline_cycles, orig_len, old_peak, new_cycles, total_new_insts, new_peak)
+}
+
+public machine ab_s128_zero(
+) -> |av|::Signed128 {
+    |av|::s128_zero()
+}
+
+public machine ab_s128_from_u64(
+    value: u64
+) -> |av|::Signed128 {
+    |av|::s128_from_u64(value)
+}
+
+public machine ab_flow_classify_comparison(
+    inp: |fd|::FlowComparisonInput
+) -> |fd|::FlowTest {
+    |fd|::flow_classify_comparison(inp)
+}
+
+public machine ab_known_bits_unknown(
+) -> |kb|::KnownBits {
+    |kb|::known_bits_unknown()
+}
+
+public machine ab_known_bits_constant(
+    value: u64
+) -> |kb|::KnownBits {
+    |kb|::known_bits_constant(value)
+}
+
+public machine ab_known_bits_equal(
+    left: |kb|::KnownBits,
+    right: |kb|::KnownBits
+) -> bool {
+    |kb|::known_bits_equal(left, right)
+}
+
+public machine ab_row_safe_for_live_units(
+    row_clobber_mask: u64,
+    live_unit_mask: u64
+) -> bool {
+    |rp|::row_safe_for_live_units(row_clobber_mask, live_unit_mask)
+}
+
+public machine ab_target_literal_price(
+    target_is_x86: bool,
+    bits: u64
+) -> u32 {
+    |slg|::target_literal_price(target_is_x86, bits)
+}
+
+public machine ab_is_typed_scalar_single_def(
+    registers: @[|sc|::ShiftRegisterInfo],
+    reg_index: u64
+) -> bool {
+    |sc|::is_typed_scalar_single_def(registers, reg_index)
+}
+
+public machine ab_is_foldable_producer_kind(
+    kind: u8
+) -> bool {
+    |vis|::is_foldable_producer_kind(kind)
+}
+
+public machine ab_is_safe_separator_kind(
+    kind: u8
+) -> bool {
+    |vis|::is_safe_separator_kind(kind)
+}
+
+public machine ab_masked_store_guard_threshold(
+    is_increment: bool,
+    mask_bits: u8
+) -> u8 {
+    |ba|::masked_store_guard_threshold(is_increment, mask_bits)
+}
+
+public machine ab_displacement_interval_overlaps_field(
+    displacement: i64,
+    write_width_bytes: u64,
+    field_offset: u64,
+    field_end: u64
+) -> bool {
+    |ba|::displacement_interval_overlaps_field(displacement, write_width_bytes, field_offset, field_end)
+}
+
+public machine ab_empty_final_totals(
+) -> |ra|::FinalAuditTotals {
+    |ra|::empty_final_totals()
+}
+
+public machine ab_is_valid_hosted_target(
+    target_arch: u8,
+    target_format: u8,
+    pointer_size: u8,
+    pointer_alignment: u8,
+    expected_target_arch: u8
+) -> bool {
+    |sa|::is_valid_hosted_target(target_arch, target_format, pointer_size, pointer_alignment, expected_target_arch)
+}
+
+public machine ab_decode_ascii_hex_nibble(
+    byte_value: u8
+) -> u8 {
+    |sa|::decode_ascii_hex_nibble(byte_value)
+}
+
+public machine ab_seal_visit(
+    calls: @[|va|::VisitCall],
+    contracts: @[|va|::VisitContract],
+    expected_call_count: u64,
+    expected_contract_count: u64
+) -> u8 {
+    |va|::seal_visit(calls, contracts, expected_call_count, expected_contract_count)
+}
+
+public machine ab_classify_capture_row_mode(
+    joined: bool,
+    has_rewrite: bool
+) -> u8 {
+    |bcp|::classify_capture_row_mode(joined, has_rewrite)
+}
+
+public machine ab_u128_from_u64(
+    value: u64
+) -> |bmr|::Unsigned128 {
+    |bmr|::u128_from_u64(value)
+}
+
+public machine ab_u128_add_u64(
+    base: |bmr|::Unsigned128,
+    delta: u64
+) -> |bmr|::Unsigned128 {
+    |bmr|::u128_add_u64(base, delta)
+}
+
+public machine ab_u128_ge(
+    left: |bmr|::Unsigned128,
+    right: |bmr|::Unsigned128
+) -> bool {
+    |bmr|::u128_ge(left, right)
+}
+
+public machine ab_should_record_opcode(
+    site_tag: u8,
+    opcode_class: u8,
+    include_calls: bool,
+    include_control: bool
+) -> bool {
+    |bsi|::should_record_opcode(site_tag, opcode_class, include_calls, include_control)
+}
+
+public machine ab_classify_instruction_site(
+    is_terminator: bool,
+    block_is_settled: bool,
+    instruction_admitted: bool,
+    is_select_i64: bool,
+    clobbers_empty: bool
+) -> u8 {
+    |bsi|::classify_instruction_site(is_terminator, block_is_settled, instruction_admitted, is_select_i64, clobbers_empty)
+}
+
+public machine ab_transfer_price_row(
+    row: |ctr|::TransferInstRow,
+    target_is_x86: bool
+) -> |ctr|::TransferPriceResult {
+    |ctr|::transfer_price_row(row, target_is_x86)
+}
+
+public machine ab_check_binary_effects(
+    op_kind: u8,
+    flag_unit: u32,
+    clobbers_flags: bool,
+    clobber_unit: u32
+) -> u8 {
+    |cc|::check_binary_effects(op_kind, flag_unit, clobbers_flags, clobber_unit)
+}
+
+public machine ab_mixed_op_cost(
+    op_kind: u8,
+    imm_bits: u64,
+    imm_is_signed: bool,
+    is_arm: bool
+) -> |pir|::MixedCostResult {
+    |pir|::mixed_op_cost(op_kind, imm_bits, imm_is_signed, is_arm)
+}
+
+public machine ab_verify_packed_region(
+    vector_bank: u16,
+    is_rewrite: bool,
+    before_bytes: u32,
+    after_bytes: u32,
+    original: @[|prr|::PackedRegionRow],
+    retained: @[|prr|::PackedRegionRow],
+    premises: @[|prr|::PackedPremiseLiteral],
+    classes: @[|prr|::PackedGraphClass],
+    forms: @[|prr|::PackedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    expected_leaves: @[u32],
+    expected_cutoffs: @[u64],
+    ws: @mutable |prr|::PackedRegionWorkspace
+) -> u8 {
+    |prr|::verify_packed_region(
+        vector_bank,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        original,
+        retained,
+        premises,
+        classes,
+        forms,
+        picks,
+        roots,
+        expected_leaves,
+        expected_cutoffs,
+        ws
+    )
+}

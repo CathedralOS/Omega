@@ -26,6 +26,7 @@ use audit/sealed_invocations_audit.omg as sa;
 use bytes/byte_matrix_and_report.omg as bmr;
 use bytes/byte_capture_and_dag_profile.omg as bcp;
 use bytes/byte_sites_and_invocations.omg as bsi;
+use aegraph_bridge_entrypoints.omg as abe;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
@@ -8768,4 +8769,172 @@ public machine test_known_bits_projection_width_contract_parity(
     require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[3u64], |kb|::known_bits_unknown()));
     require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[4u64], |kb|::known_bits_unknown()));
     require_true(|kb|::known_bits_equal(bufs.kb_ws.facts[5u64], |kb|::known_bits_unknown()));
+}
+
+public machine test_wired_all_aegraph_bridge_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. placement
+    require_true(|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_zero()));
+    require_true(!|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_bit(5u64)));
+
+    // 2. pressure_and_accept
+    require_true(|abe|::ab_is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
+    require_true(!|abe|::ab_is_schedule_strictly_better(8u32, 4u64, 3u64, 10u32, 4u64, 3u64));
+
+    // 3. analysis/algebra_values
+    let z: |av|::Signed128 = |abe|::ab_s128_zero();
+    let v42: |av|::Signed128 = |abe|::ab_s128_from_u64(42u64);
+    require_true(z.high == 0u64 && z.low == 0u64 && v42.high == 0u64 && v42.low == 42u64);
+
+    // 4. analysis/flow_dominance
+    let empty_flow_cmp: |fd|::FlowComparisonInput = |fd|::FlowComparisonInput {
+        compare_read_count: 0u8,
+        compare_source: 0u64,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: 0u32,
+        used_flags: 0u32,
+        used_pc: 0u32,
+        counter_pc: 0u32,
+        branch_kind: 0u8,
+        compare_kind: 0u8,
+        compare_imm: 0u16
+    };
+    require_true(!|abe|::ab_flow_classify_comparison(empty_flow_cmp).valid);
+
+    // 5. analysis/known_bits_and_entry_ranges
+    let kb_c: |kb|::KnownBits = |abe|::ab_known_bits_constant(0xFFu64);
+    let kb_u: |kb|::KnownBits = |abe|::ab_known_bits_unknown();
+    require_true(|abe|::ab_known_bits_equal(kb_c, |abe|::ab_known_bits_constant(0xFFu64)));
+    require_true(!|abe|::ab_known_bits_equal(kb_c, kb_u));
+
+    // 6. analysis/region_partition
+    require_true(|abe|::ab_row_safe_for_live_units(0x1u64, 0x2u64));
+    require_true(!|abe|::ab_row_safe_for_live_units(0x3u64, 0x2u64));
+
+    // 7. analysis/shared_literal_group
+    require_true(|abe|::ab_target_literal_price(true, 42u64) == 5u32);
+    require_true(|abe|::ab_target_literal_price(false, 42u64) == 4u32);
+    require_true(|abe|::ab_target_literal_price(false, 70000u64) == 0u32);
+
+    // 8. analysis/shift_catalog_and_call_literal
+    let empty_shift_regs: [|sc|::ShiftRegisterInfo; 0] = [];
+    require_true(!|abe|::ab_is_typed_scalar_single_def(@empty_shift_regs[..], 0u64));
+
+    // 9. analysis/visibility
+    require_true(|abe|::ab_is_foldable_producer_kind(|vis|::PROD_COPY_I64));
+    require_true(!|abe|::ab_is_foldable_producer_kind(255u8));
+    require_true(|abe|::ab_is_safe_separator_kind(|vis|::SEP_LOAD8));
+    require_true(!|abe|::ab_is_safe_separator_kind(255u8));
+
+    // 10. audit/bindings_and_arguments_audit
+    require_true(|abe|::ab_masked_store_guard_threshold(false, 4u8) == 1u8);
+    require_true(|abe|::ab_masked_store_guard_threshold(true, 4u8) == 15u8);
+    require_true(|abe|::ab_masked_store_guard_threshold(true, 0u8) == 0u8);
+    require_true(|abe|::ab_displacement_interval_overlaps_field(4i64, 8u64, 8u64, 16u64));
+    require_true(!|abe|::ab_displacement_interval_overlaps_field(0i64, 4u64, 8u64, 16u64));
+
+    // 11. audit/replay_audit
+    let totals: |ra|::FinalAuditTotals = |abe|::ab_empty_final_totals();
+    require_true(totals.checked == 0u64 && !totals.word_mismatch);
+
+    // 12. audit/sealed_invocations_audit
+    require_true(|abe|::ab_is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 8u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
+    require_true(!|abe|::ab_is_valid_hosted_target(|sa|::SEALED_TARGET_ARCH_X86_64, |sa|::SEALED_TARGET_FORMAT_ELF, 4u8, 8u8, |sa|::SEALED_TARGET_ARCH_X86_64));
+    require_true(|abe|::ab_decode_ascii_hex_nibble(97u8) == 10u8);
+    require_true(|abe|::ab_decode_ascii_hex_nibble(122u8) == 255u8);
+
+    // 13. audit/visits_and_arm_inputs_audit
+    let empty_calls: [|va|::VisitCall; 0] = [];
+    let empty_contracts: [|va|::VisitContract; 0] = [];
+    require_true(|abe|::ab_seal_visit(@empty_calls[..], @empty_contracts[..], 0u64, 0u64) == |va|::VISIT_STATUS_OK);
+    require_true(|abe|::ab_seal_visit(@empty_calls[..], @empty_contracts[..], 1u64, 0u64) == |va|::VISIT_STATUS_WRONG_CALL_COUNT);
+
+    // 14. bytes/byte_capture_and_dag_profile
+    require_true(|abe|::ab_classify_capture_row_mode(true, false) == |bcp|::CAPTURE_MODE_JOINED);
+    require_true(|abe|::ab_classify_capture_row_mode(false, true) == |bcp|::CAPTURE_MODE_REWRITE);
+    require_true(|abe|::ab_classify_capture_row_mode(false, false) == |bcp|::CAPTURE_MODE_KEEP);
+
+    // 15. bytes/byte_matrix_and_report
+    let base128: |bmr|::Unsigned128 = |abe|::ab_u128_from_u64(10u64);
+    let sum128: |bmr|::Unsigned128 = |abe|::ab_u128_add_u64(base128, 5u64);
+    require_true(|abe|::ab_u128_ge(sum128, base128) && !|abe|::ab_u128_ge(base128, sum128));
+
+    // 16. bytes/byte_sites_and_invocations
+    require_true(|abe|::ab_should_record_opcode(|bsi|::SITE_PURE_NO_CLOBBER, |bsi|::OPCODE_OTHER, false, false));
+    require_true(!|abe|::ab_should_record_opcode(|bsi|::SITE_EXCLUDED_BODY, |bsi|::OPCODE_CALL, false, false));
+    require_true(|abe|::ab_classify_instruction_site(true, false, false, false, true) == |bsi|::SITE_TERMINATOR);
+
+    // 17. bytes/copy_transfer_replay
+    let xfer_ok: |ctr|::TransferInstRow = |ctr|::TransferInstRow {
+        instruction_id: 1u32,
+        inst_kind: |ctr|::XINST_MATERIALIZE_U64,
+        read_count: 0u8,
+        read0: 0u32,
+        read1: 0u32,
+        destination: 1u32,
+        uses: 1u32,
+        imm_value: 0u64,
+        mask_width: 0u8,
+        has_bytes: true,
+        encoded_bytes: 5u32,
+        clobbers_flags: false
+    };
+    let xfer_bad: |ctr|::TransferInstRow = |ctr|::TransferInstRow {
+        instruction_id: 1u32,
+        inst_kind: |ctr|::XINST_MATERIALIZE_U64,
+        read_count: 0u8,
+        read0: 0u32,
+        read1: 0u32,
+        destination: 1u32,
+        uses: 1u32,
+        imm_value: 0u64,
+        mask_width: 0u8,
+        has_bytes: true,
+        encoded_bytes: 9u32,
+        clobbers_flags: false
+    };
+    let xp_ok: |ctr|::TransferPriceResult = |abe|::ab_transfer_price_row(xfer_ok, true);
+    let xp_bad: |ctr|::TransferPriceResult = |abe|::ab_transfer_price_row(xfer_bad, true);
+    require_true(xp_ok.status == |ctr|::XFER_STATUS_OK && xp_ok.total_bytes == 5u32);
+    require_true(xp_bad.status == |ctr|::XFER_STATUS_WRONG_PRICE);
+
+    // 18. bytes/correspondence_checks
+    require_true(|abe|::ab_check_binary_effects(|cc|::BIN_OP_ADD, 96u32, false, 0u32) == |cc|::CORR_STATUS_OK);
+    require_true(|abe|::ab_check_binary_effects(|cc|::BIN_OP_ADD, 96u32, true, 96u32) == |cc|::CORR_STATUS_WRONG_BINARY_CLOBBERS);
+
+    // 19. bytes/packed_isolated_replay
+    let arm_pcopy: |pir|::MixedCostResult = |abe|::ab_mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, true);
+    let x86_pcopy: |pir|::MixedCostResult = |abe|::ab_mixed_op_cost(|pir|::MIX_OP_PACKED_COPY, 0u64, false, false);
+    require_true(arm_pcopy.supported && arm_pcopy.bytes == 4u32 && !x86_pcopy.supported);
+
+    // 20. bytes/packed_regions_replay: unsupported vector bank fails closed.
+    let empty_rows: [|prr|::PackedRegionRow; 0] = [];
+    let empty_premises: [|prr|::PackedPremiseLiteral; 0] = [];
+    let empty_classes: [|prr|::PackedGraphClass; 0] = [];
+    let empty_forms: [|prr|::PackedGraphForm; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let preg_bad: u8 = |abe|::ab_verify_packed_region(
+        99u16,
+        false,
+        0u32,
+        0u32,
+        @empty_rows[..],
+        @empty_rows[..],
+        @empty_premises[..],
+        @empty_classes[..],
+        @empty_forms[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @mutable bufs.preg_ws
+    );
+    require_true(preg_bad == |prr|::PREG_STATUS_UNSUPPORTED);
 }
