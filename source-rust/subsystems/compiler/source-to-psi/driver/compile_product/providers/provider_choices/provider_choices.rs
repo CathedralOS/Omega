@@ -323,6 +323,7 @@ fn slot_matches_declaration(
 }
 
 const SEEN_TARGET_INLINE_LIMIT: usize = 16;
+const EMPTY_TARGET_SLOT: u32 = u32::MAX;
 
 fn target_name_hash(target_name: &str) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, target_name)
@@ -331,7 +332,7 @@ fn target_name_hash(target_name: &str) -> u64 {
 #[derive(Default)]
 struct SeenTargetSet<'a> {
     entries: Vec<&'a str>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'a> SeenTargetSet<'a> {
@@ -341,24 +342,32 @@ impl<'a> SeenTargetSet<'a> {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
-            if self.entries[entry_index] == target_name {
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_TARGET_SLOT {
+                return false;
+            }
+            if self.entries[entry_slot as usize] == target_name {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_TARGET_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, target_name) in self.entries.iter().copied().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("seen target index fits u32");
+            assert!(
+                entry_slot != EMPTY_TARGET_SLOT,
+                "seen target index collides with empty slot sentinel"
+            );
             let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_TARGET_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -374,12 +383,17 @@ impl<'a> SeenTargetSet<'a> {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let entry_slot = u32::try_from(entry_index).expect("seen target index fits u32");
+                assert!(
+                    entry_slot != EMPTY_TARGET_SLOT,
+                    "seen target index collides with empty slot sentinel"
+                );
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (target_name_hash(target_name) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_TARGET_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = entry_slot;
             }
         } else if self.entries.len() > SEEN_TARGET_INLINE_LIMIT {
             self.rebuild_slots(64);

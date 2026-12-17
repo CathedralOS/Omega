@@ -24,6 +24,9 @@ type MemberOwnerKey = (u32, u32, usize, usize, usize);
 const MEMBER_OWNER_INLINE_LIMIT: usize = 16;
 
 #[cfg(test)]
+const EMPTY_MEMBER_OWNER_SLOT: u32 = u32::MAX;
+
+#[cfg(test)]
 fn member_owner_key_hash(owner_key: MemberOwnerKey) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, owner_key)
 }
@@ -32,7 +35,7 @@ fn member_owner_key_hash(owner_key: MemberOwnerKey) -> u64 {
 #[derive(Clone)]
 struct MemberOwnerTable<V> {
     entries: Vec<(MemberOwnerKey, Vec<V>)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 #[cfg(test)]
@@ -57,7 +60,11 @@ impl<V> MemberOwnerTable<V> {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (member_owner_key_hash(owner_key) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_MEMBER_OWNER_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
             if self.entries[entry_index].0 == owner_key {
                 return Some(entry_index);
             }
@@ -66,14 +73,19 @@ impl<V> MemberOwnerTable<V> {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_MEMBER_OWNER_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, (owner_key, _)) in self.entries.iter().enumerate() {
+            let entry_slot = u32::try_from(entry_index).expect("member owner table index fits u32");
+            assert!(
+                entry_slot != EMPTY_MEMBER_OWNER_SLOT,
+                "member owner table index collides with empty slot sentinel"
+            );
             let mut slot_position = (member_owner_key_hash(*owner_key) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_MEMBER_OWNER_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
@@ -95,12 +107,18 @@ impl<V> MemberOwnerTable<V> {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let entry_slot =
+                    u32::try_from(entry_index).expect("member owner table index fits u32");
+                assert!(
+                    entry_slot != EMPTY_MEMBER_OWNER_SLOT,
+                    "member owner table index collides with empty slot sentinel"
+                );
                 let slot_mask = slots.len() - 1;
                 let mut slot_position = (member_owner_key_hash(owner_key) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_MEMBER_OWNER_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = entry_slot;
             }
         } else if self.entries.len() > MEMBER_OWNER_INLINE_LIMIT {
             self.rebuild_slots(64);
