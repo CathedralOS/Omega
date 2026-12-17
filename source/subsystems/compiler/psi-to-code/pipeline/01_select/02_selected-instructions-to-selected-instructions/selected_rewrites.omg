@@ -13,6 +13,11 @@ use {selected_address_fold_and_state}/address_fold.omg as s2_afs;
 use {address_mode_fold}/address_mode_fold.omg as s2_amf;
 use {selected_aegraph_bridge}/analysis/algebra_values.omg as s2_ab;
 use {selected_aegraph_dp_extract}/bounded.omg as s2_adp;
+use {selected_aegraph_dp_extract}/byte_placement.omg as s2_adp_bp;
+use {selected_aegraph_dp_extract}/cost_model.omg as s2_adp_cm;
+use {selected_aegraph_dp_extract}/dag_oracle_and_calibrator.omg as s2_adp_doc;
+use {selected_aegraph_dp_extract}/dp_extract.omg as s2_adp_dp;
+use {selected_aegraph_dp_extract}/dp_extract_entrypoints.omg as s2_dpe_entry;
 use {selected_aegraph_egraph}/egraph.omg as s2_aeg;
 use {selected_aegraph_rewrites}/capabilities.omg as s2_arw;
 use {selected_aegraph_trial}/trial.omg as s2_atr;
@@ -106,7 +111,7 @@ machine check_ab_zero_s128(
 
 machine check_adp_zero_mask(
 ) -> bool {
-    let m: |s2_adp|::Mask128 = |s2_adp|::mask128_zero();
+    let m: |s2_adp|::Mask128 = |s2_dpe_entry|::dpe_mask128_zero();
     m.lo == 0u64 && m.hi == 0u64
 }
 
@@ -494,4 +499,51 @@ public machine stage02_eliminate_dead_pure_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
     |s2_pipe|::eliminate_dead_pure_instructions(program)
+}
+
+public machine stage02_dp_x86_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    |s2_dpe_entry|::dpe_x86_mov_imm64_bytes(bits)
+}
+
+public machine stage02_dp_arm64_mov_imm64_bytes(
+    bits: u64
+) -> u32 {
+    |s2_dpe_entry|::dpe_arm64_mov_imm64_bytes(bits)
+}
+
+public machine stage02_dp_copy_bytes_for_class(
+    copy: |s2_adp_bp|::CopyBytes,
+    is_vector: bool
+) -> |s2_adp_bp|::CopyPrice {
+    |s2_dpe_entry|::dpe_copy_bytes_for_class(copy, is_vector)
+}
+
+public machine stage02_dp_target_cost_model_for_arch(
+    arch: u8
+) -> |s2_adp_cm|::TargetCostModel {
+    |s2_dpe_entry|::dpe_target_cost_model_for_arch(arch)
+}
+
+public machine stage02_dp_const_materialize_cost(
+    arch: u8,
+    value: u64
+) -> u32 {
+    |s2_dpe_entry|::dpe_const_materialize_cost(arch, value)
+}
+
+public machine stage02_dp_quantize_op_measurement(
+    timing: |s2_adp_doc|::RawOpTiming,
+    cycle_ps: u64,
+    subtract_cycles_q4: u64
+) -> |s2_adp_doc|::QuantizedOpMeasurement {
+    |s2_dpe_entry|::dpe_quantize_op_measurement(timing, cycle_ps, subtract_cycles_q4)
+}
+
+public machine stage02_dp_forest_score_lt(
+    left: |s2_adp_dp|::ForestScore,
+    right: |s2_adp_dp|::ForestScore
+) -> bool {
+    |s2_dpe_entry|::dpe_forest_score_lt(left, right)
 }
