@@ -57,10 +57,12 @@ fn completed_shape_hash(semantic: StructuralTypeId, public: u16) -> u64 {
     value ^ (value >> 31)
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 #[derive(Default)]
 struct CompletedShapeTable {
     entries: Vec<(StructuralTypeId, u16, usize)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl CompletedShapeTable {
@@ -76,7 +78,11 @@ impl CompletedShapeTable {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let raw_index = slots[slot_position];
+            if raw_index == EMPTY_SLOT {
+                return None;
+            }
+            let entry_index = raw_index as usize;
             let (existing_ty, existing_public, _) = self.entries[entry_index];
             if existing_ty == semantic && existing_public == public {
                 return Some(entry_index);
@@ -86,14 +92,15 @@ impl CompletedShapeTable {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &(semantic, public, _)) in self.entries.iter().enumerate() {
+            let slot_value = u32::try_from(entry_index).expect("completed shape table exceeds u32");
             let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = slot_value;
         }
         self.slots = Some(slots);
     }
@@ -115,13 +122,15 @@ impl CompletedShapeTable {
                 let next_slot_count = (slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
+                let slot_value =
+                    u32::try_from(entry_index).expect("completed shape table exceeds u32");
                 let slot_mask = slots.len() - 1;
                 let mut slot_position =
                     (completed_shape_hash(semantic, public) as usize) & slot_mask;
-                while slots[slot_position].is_some() {
+                while slots[slot_position] != EMPTY_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = Some(entry_index);
+                slots[slot_position] = slot_value;
             }
         } else if self.entries.len() > COMPLETED_SHAPE_INLINE_LIMIT {
             self.rebuild_slots(64);
