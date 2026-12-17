@@ -122,18 +122,25 @@ pub fn analyze_source_rewrites(
     {
         return Ok(analysis);
     }
-    let subject = source.product.subject;
-    let files = Arc::clone(&source.parsed.files);
-    let (product, resolved) = source.resolve(timings)?;
-    let mut accounting = Default::default();
-    let checked = product.judge(
-        resolved,
-        ProductEntry::BuildBindings,
-        &mut accounting,
-        timings,
-    )?;
-    checked.admit_dependency_uses()?;
-    analyze_checked_product(&checked, &files, query, writable_root, subject)
+    #[cfg(feature = "legacy-typed-trees")]
+    {
+        let subject = source.product.subject;
+        let files = Arc::clone(&source.parsed.files);
+        let (product, resolved) = source.resolve(timings)?;
+        let mut accounting = Default::default();
+        let checked = product.judge(
+            resolved,
+            ProductEntry::BuildBindings,
+            &mut accounting,
+            timings,
+        )?;
+        checked.admit_dependency_uses()?;
+        analyze_checked_product(&checked, &files, query, writable_root, subject)
+    }
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    {
+        analyze_source_rewrites_from_side_tables(&source.parsed, query, writable_root, timings)
+    }
 }
 
 /// Staged edited source bytes plus sorted non-overlapping byte-range edits
@@ -604,6 +611,20 @@ fn remap_span_with_edits(span: Span, edits: &[(usize, usize, usize)]) -> Result<
     Ok(Span::new(start, end))
 }
 
+#[cfg(not(feature = "legacy-typed-trees"))]
+fn analyze_checked_product(
+    _checked: &CompletedProductSource,
+    _files: &crate::source_inputs::SourceMap,
+    _query: SourceRewriteQuery,
+    _writable_root: &Path,
+    _subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
+    Err(vec![Diagnostic::error(
+        "source-free side-table publication does not retain legacy TypedTrees publication state",
+    )])
+}
+
+#[cfg(feature = "legacy-typed-trees")]
 fn analyze_checked_product(
     checked: &CompletedProductSource,
     files: &crate::source_inputs::SourceMap,

@@ -2,14 +2,15 @@
 //! This chooses source records; their full contracts are still questions of the
 //! ordinary lowered judgment. No native/ABI ProviderPlan is fabricated here.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests;
 
 mod authored_defaults;
 #[allow(unused_imports)]
+#[cfg(feature = "legacy-typed-trees")]
+pub use authored_defaults::retain_provider_defaults;
 pub use authored_defaults::{
-    SideTableTargetProviderDefaults, retain_provider_defaults,
-    retain_provider_defaults_from_side_tables,
+    SideTableTargetProviderDefaults, retain_provider_defaults_from_side_tables,
 };
 
 use crate::compile_product::provider_declarations::SideTableProviderSelection;
@@ -301,6 +302,7 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
 fn diagnostic(kind: DriverRefusalKind, reason: impl Into<String>) -> Vec<Diagnostic> {
     vec![Diagnostic::error(reason).with_refusal_kind(kind)]
 }
+#[cfg(feature = "legacy-typed-trees")]
 fn application(
     typed: &TypedTrees,
     scope: &AppliedTraitScope<'_>,
@@ -319,6 +321,7 @@ fn application(
 
 /// Source-normalized choices and their exact declaration/calling dependencies.
 /// These inputs must be bound to this same typed owner before judgment.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct PreparedProviderChoices {
     pub selections: Vec<ProviderSelectionInput>,
     pub declaration_roots: Vec<SymbolHandle>,
@@ -327,6 +330,7 @@ pub struct PreparedProviderChoices {
 
 /// A runtime-selected record and a Build-selected record need the same
 /// signatures. Only schemas with a Calling policy have a calling plan.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn include_calling_application(
     source: &FrozenTypedTrees,
     schema: &TraitApplicationEnvironment,
@@ -352,6 +356,7 @@ pub(in super::super) fn include_calling_application(
 
 /// A supplier names its implementation directly. No target precedence or
 /// search through the other implementations of this requirement is involved.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn prepare_export(
     typed: &TypedTrees,
     export: &ProviderSelection,
@@ -506,6 +511,7 @@ impl SourceDeclaration<'_> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn validate_operand_application(
     typed: &TypedTrees,
     identity: &provider_choice_inputs::ProviderSelectionIdentity,
@@ -555,6 +561,7 @@ fn validate_operand_application(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn declaration<'a>(
     typed: &TypedTrees,
     source: &'a ProviderSelection,
@@ -734,6 +741,7 @@ fn declaration<'a>(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn prepare_with_source_defaults(
     source: &Arc<FrozenTypedTrees>,
     targets: &[&str],
@@ -751,6 +759,7 @@ pub fn prepare_with_source_defaults(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn prepare_in_scope(
     source: &Arc<FrozenTypedTrees>,
     targets: &[&str],

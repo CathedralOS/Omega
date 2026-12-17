@@ -342,6 +342,7 @@ impl FrontendStageStats {
             }
             return;
         }
+        #[cfg(feature = "legacy-typed-trees")]
         if let Ok(accepted) = checked.terminal_publication.accepted() {
             self.record_resolved_table(&accepted.source().symbols);
             self.record_typed(accepted.source());

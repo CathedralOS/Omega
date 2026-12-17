@@ -15,6 +15,13 @@ path = "src/main.rs"
 test = true
 
 [features]
+default = ["legacy-typed-trees"]
+legacy-typed-trees = [
+    "compiler/legacy-typed-trees",
+    "package-compilation/legacy-typed-trees",
+    "package-manager/legacy-typed-trees",
+    "project-build/legacy-typed-trees",
+]
 compile-page-faults = []
 
 [dependencies]
@@ -25,16 +32,16 @@ product-publication = { path = "../subsystems/compiler/build/publication" }
 worker-budget = { path = "../subsystems/compiler/foundation/worker-budget" }
 terminal-runtime = { path = "../subsystems/interpreter/host" }
 mimalloc = { version = "0.1", default-features = false }
-compiler = { path = "../subsystems/compiler" }
-project-build = { path = "../subsystems/compiler/build" }
+compiler = { path = "../subsystems/compiler", default-features = false }
+project-build = { path = "../subsystems/compiler/build", default-features = false }
 artifacts = { path = "../subsystems/compiler/foundation/measurements" }
 compiler-identity = { path = "../subsystems/compiler/foundation/compiler-identity" }
 optimization-selections = { path = "../subsystems/compiler/foundation/optimization-selections" }
 platform-custody = { path = "../foundation/filesystem" }
 wire = { path = "../foundation/wire" }
-package-manager = { path = "../subsystems/package-manager" }
+package-manager = { path = "../subsystems/package-manager", default-features = false }
 build-consent = { path = "../subsystems/compiler/build/evaluation/authority/consent" }
-package-compilation = { path = "../subsystems/compiler/build/inputs" }
+package-compilation = { path = "../subsystems/compiler/build/inputs", default-features = false }
 target = { path = "../subsystems/compiler/psi-to-code/targets/target" }
 semantic-vocabulary = { path = "../subsystems/compiler/foundation/semantic-records" }
 diagnostics = { path = "../foundation/diagnostics" }

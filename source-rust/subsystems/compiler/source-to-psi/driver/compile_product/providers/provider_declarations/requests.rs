@@ -2,12 +2,14 @@
 //! Targets and composition come from execution; source supplies the exact slot,
 //! provider, and lexical author. Nothing here executes or accepts a provider body.
 
+#[cfg(feature = "legacy-typed-trees")]
+use super::form;
 use super::record::{SideTableProviderSelection, resolve_provider_operand_in_syntax};
-use super::{
-    ProviderPlanningContext, ProviderSelection, ProviderSelectionIdentity, form, identity,
-};
+use super::{ProviderPlanningContext, ProviderSelection, ProviderSelectionIdentity, identity};
+#[cfg(feature = "legacy-typed-trees")]
+use crate::compile_product::declaration_lookup::authored_requests::AuthoredRequests;
 use crate::compile_product::declaration_lookup::authored_requests::{
-    AuthoredRequests, SideTableAuthoredRequests, refusal,
+    SideTableAuthoredRequests, refusal,
 };
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
@@ -154,6 +156,7 @@ struct Operand {
     open: bool,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn operand(
     context: ProviderPlanningContext<'_>,
     declarations: &ProductDeclarationLookup<'_>,
@@ -221,6 +224,7 @@ fn operand(
 /// The selection a request describes under `environment`, or `None` for a
 /// request authored inside a generic helper and read without the helper's
 /// arguments: its operands name no application yet.
+#[cfg(feature = "legacy-typed-trees")]
 fn formation(
     context: ProviderPlanningContext<'_>,
     declarations: &ProductDeclarationLookup<'_>,
@@ -293,6 +297,7 @@ fn formation(
     .map_err(|diagnostic| vec![diagnostic.with_source_span(request.source_span)])
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn collect_product_provider_selections(
     context: ProviderPlanningContext<'_>,
     activation: Option<SymbolHandle>,
@@ -311,6 +316,7 @@ pub fn collect_product_provider_selections(
 /// Export and local dispatch name the same kind of closed satisfaction. Keep
 /// their executed authorizations separate: exporting a provider never selects
 /// it for bare calls in the supplier.
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn collect_provider_records(
     context: ProviderPlanningContext<'_>,
     activation: Option<SymbolHandle>,

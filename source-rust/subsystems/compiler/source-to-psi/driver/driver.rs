@@ -77,10 +77,9 @@ use crate::{
     SourceTypingCheckpoint, StageSource,
 };
 use artifacts::compile_timings::source as stages;
-use compile_product::{
-    CompletedProductSource, ProductEntry, ProductSourceInputs, admit_test_discovery,
-    prepare_lower_and_check,
-};
+use compile_product::{CompletedProductSource, ProductEntry, ProductSourceInputs};
+#[cfg(feature = "legacy-typed-trees")]
+use compile_product::{admit_test_discovery, prepare_lower_and_check};
 use diagnostics::Diagnostic;
 
 pub(crate) fn publish_stage(
@@ -178,59 +177,108 @@ pub(crate) fn publish_stage_with_typing_and_stats(
             return Ok((psi, completed));
         }
     }
-    if let Some(stats) = stats.as_deref_mut() {
-        stats.record_syntax(&source.parsed.syntax.trees);
-    }
-    let (product, continuation) = match retained {
-        Some(checkpoint) => (source.product, checkpoint),
-        None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
-            #[cfg(feature = "publication-profile")]
-            let _window = profile::start(timings.is_enabled(), "resolve");
-            source.resolve(timings)
-        })?,
-    };
-    let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
-        #[cfg(feature = "publication-profile")]
-        let _window = profile::start(timings.is_enabled(), "judge");
-        product.judge(continuation, entry, accounting, timings)
-    })?;
-    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-        #[cfg(feature = "publication-profile")]
-        let _window = profile::start(timings.is_enabled(), "publish");
-        // A root application is reviewed as an executable even when the
-        // package manager requested the judgment. Only entryless package
-        // inventories can carry pending native registrations.
-        if matches!(entry, ProductEntry::PackageReview)
-            && checked.terminal_publication.accepted()?.entry().is_none()
-        {
-            checked.terminal_publication.review_package(
-                &product.optimizations,
-                product.declaration_scope.as_deref().map(|scope| scope as _),
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    {
+        let _ = (retained, accounting);
+        let entry_name = match entry {
+            ProductEntry::BuildBindings => None,
+            ProductEntry::Inspection(machine) => Some(machine),
+            _ => {
+                return Err(vec![Diagnostic::error(
+                    "source-free side-table publication does not support legacy ProductEntry fallback",
+                )]);
+            }
+        };
+        let mut observed_usage = declaration_usage
+            .as_ref()
+            .map(|_| crate::DeclarationUsageAdvisories::default());
+        let (psi, checked_side_table) =
+            side_table_pipeline::publish_standalone_stage_via_side_tables(
+                &source.parsed,
+                &source.product,
+                entry_name,
+                observed_usage.as_mut(),
                 timings,
-            )
-        } else {
-            product.publish(&checked, timings)
+            )?;
+        if let Some(stats) = stats {
+            *stats = checked_side_table.stats;
+            if let Some(started) = started_at {
+                stats.record_baseline(started.elapsed());
+            }
         }
-    })?;
-    if let Some(stats) = stats {
-        stats.record_completed_product(&checked, started_at.map(|instant| instant.elapsed()));
+        if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
+            target_usage.extend(&observed);
+        }
+        if let Some(advisories) = advisories {
+            let found = timings
+                .record_result(artifacts::compile_timings::source::ADVISORIES, || {
+                    Ok::<_, Vec<Diagnostic>>(checked_side_table.advisories.get())
+                })?;
+            advisories.extend_from_slice(found);
+        }
+        let completed = CompletedProductSource::from_side_table(
+            checked_side_table.advisories,
+            checked_side_table.stats,
+        );
+        return Ok((psi, completed));
     }
-    if let Some(declaration_usage) = declaration_usage {
-        declaration_usage.extend(&checked.declaration_usage);
+    #[cfg(feature = "legacy-typed-trees")]
+    {
+        if let Some(stats) = stats.as_deref_mut() {
+            stats.record_syntax(&source.parsed.syntax.trees);
+        }
+        let (product, continuation) = match retained {
+            Some(checkpoint) => (source.product, checkpoint),
+            None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
+                #[cfg(feature = "publication-profile")]
+                let _window = profile::start(timings.is_enabled(), "resolve");
+                source.resolve(timings)
+            })?,
+        };
+        let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+            #[cfg(feature = "publication-profile")]
+            let _window = profile::start(timings.is_enabled(), "judge");
+            product.judge(continuation, entry, accounting, timings)
+        })?;
+        let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+            #[cfg(feature = "publication-profile")]
+            let _window = profile::start(timings.is_enabled(), "publish");
+            // A root application is reviewed as an executable even when the
+            // package manager requested the judgment. Only entryless package
+            // inventories can carry pending native registrations.
+            if matches!(entry, ProductEntry::PackageReview)
+                && checked.terminal_publication.accepted()?.entry().is_none()
+            {
+                checked.terminal_publication.review_package(
+                    &product.optimizations,
+                    product.declaration_scope.as_deref().map(|scope| scope as _),
+                    timings,
+                )
+            } else {
+                product.publish(&checked, timings)
+            }
+        })?;
+        if let Some(stats) = stats {
+            stats.record_completed_product(&checked, started_at.map(|instant| instant.elapsed()));
+        }
+        if let Some(declaration_usage) = declaration_usage {
+            declaration_usage.extend(&checked.declaration_usage);
+        }
+        if let Some(advisories) = advisories {
+            // The checker searches for its advisories only when they are read,
+            // so their cost is recorded here rather than in Psi 06.
+            let found = timings
+                .record_result(artifacts::compile_timings::source::ADVISORIES, || {
+                    Ok::<_, Vec<Diagnostic>>(checked.terminal_publication.advisories())
+                })?;
+            advisories.extend_from_slice(found);
+        }
+        Ok((psi, checked))
     }
-    if let Some(advisories) = advisories {
-        // The checker searches for its advisories only when they are read,
-        // so their cost is recorded here rather than in Psi 06.
-        let found = timings
-            .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                Ok::<_, Vec<Diagnostic>>(checked.terminal_publication.advisories())
-            })?;
-        advisories.extend_from_slice(found);
-    }
-    Ok((psi, checked))
 }
 
 impl ProductSourceInputs<'_> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn admit_tests(
         &self,
         continuation: SourceTypingCheckpoint,
@@ -256,6 +304,7 @@ impl ProductSourceInputs<'_> {
         registered_tests::discover_stage_tests_via_side_tables(source, name_prefix, timings)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn judge(
         &self,
         continuation: SourceTypingCheckpoint,
@@ -266,6 +315,7 @@ impl ProductSourceInputs<'_> {
         prepare_lower_and_check(continuation, self.clone(), entry, accounting, timings)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn publish(
         &self,
         checked: &CompletedProductSource,
@@ -281,6 +331,19 @@ impl ProductSourceInputs<'_> {
 
 /// One deployment of a checked source judgment. Several deployments of the
 /// same judgment share its artifact and differ only in their provider supply.
+#[cfg(not(feature = "legacy-typed-trees"))]
+pub(crate) fn published_target(
+    _artifact: PublishedPsi,
+    _checked: &compile_product::CompletedProductSource,
+    _target: &str,
+    _subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
+    Err(vec![Diagnostic::error(
+        "source-free side-table publication does not retain legacy TypedTrees publication state",
+    )])
+}
+
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn published_target(
     artifact: PublishedPsi,
     checked: &compile_product::CompletedProductSource,
@@ -399,6 +462,7 @@ machine main() -> u64 { helper(41u64) }
         completed
             .admit_dependency_uses()
             .expect("standalone admission");
+        #[cfg(feature = "legacy-typed-trees")]
         assert!(completed.terminal_publication().accepted().is_err());
         assert!(published_target(psi, &completed, "linux_x86_64", None).is_err());
 

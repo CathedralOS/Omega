@@ -1,9 +1,9 @@
 //! A Build choice names the storage of an opaque value. Check each authored
 //! choice, then retain only the ones the authoritative Build actually executed.
 
-use super::authored_requests::{
-    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use super::authored_requests::AuthoredRequests;
+use super::authored_requests::{SideTableAuthoredRequests, has_operation, refusal};
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
 };
@@ -557,7 +557,7 @@ pub fn collect_opaque_representations(
     Ok(selected)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::collect_opaque_representations;
     use crate::declaration_selection::{

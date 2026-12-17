@@ -1,20 +1,24 @@
 //! Prepare the exact entries, target contracts and provider declarations that
 //! one Product judgment needs. The Product driver owns any subsequent work.
+use super::ProductEntry;
 use super::bindings::native_bindings::SideTableNativeBuildSupply;
 use super::entries::entry_roots::SideTableRootBinding;
 use super::entries::entry_shapes::{
     SideTableBoundCallableShape, bound_program_entry_shapes_from_side_tables,
 };
 use super::entry_contracts::selected_program_entry;
+#[cfg(feature = "legacy-typed-trees")]
+use super::layout_scopes::layout_target_scopes;
 use super::layout_scopes::{
-    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope, layout_target_scopes,
+    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
     layout_target_scopes_from_side_tables,
 };
 use super::providers::provider_choices::{
     SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
 };
 use super::providers::provider_declarations::SideTableProviderSelection;
-use super::{PreparedProduct, ProductEntry, ProductSourcePass};
+#[cfg(feature = "legacy-typed-trees")]
+use super::{PreparedProduct, ProductSourcePass};
 use crate::driver::prepare_typed_source;
 use crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext;
 use diagnostics::{Diagnostic, DriverRefusalKind};

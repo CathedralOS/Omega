@@ -229,6 +229,7 @@ fn harvest_side_table_defaults(
 /// becomes one selection, read from the typed trees: this is source
 /// policy, not code the Product runs. Machines of one target share a
 /// row, and rows come out ordered by target.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn retain_provider_defaults(
     context: ProviderPlanningContext<'_>,
 ) -> Result<Vec<TargetProviderDefaults>, Vec<Diagnostic>> {
@@ -259,6 +260,7 @@ pub fn retain_provider_defaults(
 ///
 /// Every statement must form a selection. Report an explicit composition
 /// mode or an applied slot or provider at its authored occurrence.
+#[cfg(feature = "legacy-typed-trees")]
 mod defaults {
     use super::{CompositionMode, ProviderPlanningContext, ProviderSelection};
     use crate::compile_product::provider_declarations::{form, identity};

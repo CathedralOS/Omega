@@ -4,13 +4,18 @@ pub mod authored_requests;
 mod opaque_representations;
 mod root_bindings;
 mod root_grants;
+#[cfg(feature = "legacy-typed-trees")]
+pub use opaque_representations::collect_opaque_representations;
 pub use opaque_representations::{
-    SideTableOpaqueRepresentationSelection, collect_opaque_representations,
-    collect_opaque_representations_from_side_tables,
+    SideTableOpaqueRepresentationSelection, collect_opaque_representations_from_side_tables,
 };
-pub use root_bindings::{collect_root_bindings, collect_root_bindings_from_side_tables};
+#[cfg(feature = "legacy-typed-trees")]
+pub use root_bindings::collect_root_bindings;
+pub use root_bindings::collect_root_bindings_from_side_tables;
+#[cfg(feature = "legacy-typed-trees")]
+pub use root_grants::collect_product_root_grants;
 pub use root_grants::{
-    SideTableAuthoredRootGrant, SideTableRootGrantSubject, collect_product_root_grants,
+    SideTableAuthoredRootGrant, SideTableRootGrantSubject,
     collect_product_root_grants_from_side_tables,
 };
 
@@ -113,6 +118,7 @@ impl<V> MemberOwnerTable<V> {
 
 /// Typed Product declarations available to a suspended Build query.
 #[derive(Clone)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct ProductDeclarations {
     pub(in crate::driver) typed: std::sync::Arc<TypedTrees>,
     member_owners: MemberOwnerTable<PreparedMemberOwner>,
@@ -127,6 +133,7 @@ struct PreparedMemberOwner {
     owner: crate::source_state::types::TypeReferenceHandle,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ProductDeclarations {
     pub(in crate::driver) fn new(typed: std::sync::Arc<TypedTrees>) -> Self {
         Self {
@@ -201,6 +208,7 @@ pub(in super::super) struct ProductScope<'path> {
 }
 
 impl<'path> ProductScope<'path> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub(in super::super) fn new(
         program: &TypedTrees,
         occurrence: SourceSpan,
@@ -221,6 +229,7 @@ impl<'path> ProductScope<'path> {
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(in super::super) fn contains(
         &self,
         program: &TypedTrees,
@@ -310,6 +319,7 @@ fn select_declaration(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ProductDeclarations {
     pub fn describe_schema(
         &self,

@@ -1,6 +1,8 @@
 //! Each registered satisfier receives its own checked ProgramEntry root.
 //! The application and every test start from the same captured source.
-use crate::compile_product::{CohortTestBinding, ProductRoots, ProductSourceInputs};
+use crate::compile_product::ProductSourceInputs;
+#[cfg(feature = "legacy-typed-trees")]
+use crate::compile_product::{CohortTestBinding, ProductRoots};
 use crate::driver::published_target;
 use crate::source_state::{
     TypedTrees, machine::resolve_satisfied_declaration, trait_definition::AppliedTraitScope,
@@ -61,6 +63,7 @@ impl TestRoot {
         Ok(registration)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(super) fn bind_cohort(
         roots: &[&Self],
         typed: &mut TypedTrees,
@@ -103,6 +106,7 @@ impl TestRoot {
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(super) fn bind(
         &self,
         typed: &mut TypedTrees,
@@ -396,6 +400,7 @@ impl TestSelection {
 }
 
 impl<'a> RegisteredTests<'a> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn discover(
         mut source: StageSource<'a>,
         target: &str,
@@ -572,6 +577,7 @@ impl<'a> RegisteredTests<'a> {
         crate::RetainedProductTyping(self.continuation.clone())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn compile(&self, root: &TestRoot) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
         let target = self.target;
         let checked = self.source.judge(
@@ -584,6 +590,7 @@ impl<'a> RegisteredTests<'a> {
         published_target(psi, &checked, target, self.source.subject)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn compile_cohort(
         &self,
         roots: &[&TestRoot],

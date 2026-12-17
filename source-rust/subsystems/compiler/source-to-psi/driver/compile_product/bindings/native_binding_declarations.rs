@@ -39,7 +39,9 @@ use super::super::policy::retained_application;
 pub use provider_choice_inputs::NativeBindingSelection;
 use retained_product_selections::CapturedNativeDeclaration;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub use provider_choice_inputs::require_canonical_requirement;
+#[cfg(feature = "legacy-typed-trees")]
 use provider_choice_inputs::requirement_owner;
 
 /// Side-table counterpart of [`NativeBindingSelection`] anchored to Stage 02
@@ -1035,7 +1037,7 @@ pub fn collect_captured(
     Ok(selections)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests;
 
 #[cfg(test)]

@@ -53,6 +53,7 @@ fn parse_fixture(
     (syntax, Arc::new(sources))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn check_legacy_pipeline(
     source_text: &str,
 ) -> Result<FrontendStageStats, Vec<diagnostics::Diagnostic>> {
@@ -134,6 +135,7 @@ fn check_additive_pipeline(
     check_syntax_via_side_tables(request)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn differential_arithmetic_constants_and_helper_call_match_verified_psi() {
     let source_text = "\
@@ -173,6 +175,7 @@ machine main() -> u64 {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn differential_records_and_field_projection_match_verified_psi() {
     let source_text = "\
@@ -207,6 +210,7 @@ machine main() -> u64 {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn differential_control_flow_and_locals_pass_stage_06_checking() {
     let source_text = "\
@@ -236,6 +240,7 @@ machine main() -> u64 {
     assert!(additive.stats.lowered_psi.operation_count > 0);
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn differential_refusals_fail_closed_on_both_pipelines() {
     let undeclared_source = "\
@@ -256,6 +261,7 @@ machine main() -> bool {
     assert!(check_additive_pipeline(type_mismatch_source).is_err());
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn publish_legacy_portable(
     source_text: &str,
     entry_name: &str,
@@ -333,6 +339,7 @@ fn publish_additive_portable(
     };
     let produced = publish_syntax_via_side_tables(request)?;
     assert!(produced.source_selections().is_none());
+    #[cfg(feature = "legacy-typed-trees")]
     assert!(produced.source_records().is_empty());
     assert!(produced.evidence().is_some());
     produced.into_portable_publication().map_err(|error| {
@@ -364,6 +371,7 @@ fn repo_root() -> PathBuf {
         .expect("resolve repository root")
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn publish_syntax_via_side_tables_seals_portable_psi_wire_bytes() {
     let cases = [
@@ -493,6 +501,7 @@ machine main() -> u64 {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn representative_samples_publish_parity_audit() {
     let root = repo_root();
@@ -2310,6 +2319,7 @@ fn publish_additive_sample_entry_for_parity(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn publish_legacy_from_resolution_request(
     request: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
 ) -> Result<(CanonicalTerminalArtifact, &'static str), Vec<diagnostics::Diagnostic>> {
@@ -2367,6 +2377,7 @@ fn publish_legacy_from_resolution_request(
     Ok((artifact, entry_name))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn publish_legacy_sample_entry(
     root: &std::path::Path,
     main_rel_path: &str,
@@ -2400,6 +2411,7 @@ fn publish_legacy_sample_entry(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn side_table_vs_legacy_psi_execution_parity() {
     let root = repo_root();
@@ -2564,6 +2576,7 @@ fn side_table_vs_legacy_psi_execution_parity() {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn side_table_vs_legacy_mutable_slice_and_checked_asm_execution_parity() {
     let root = repo_root();
@@ -2649,6 +2662,7 @@ asm machine mixed_targets() -> u32 {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn side_table_caller_chosen_lifetime_and_case_type_equation_parity_and_refusals() {
     let root = repo_root();
@@ -2690,6 +2704,7 @@ fn side_table_caller_chosen_lifetime_and_case_type_equation_parity_and_refusals(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
     if std::env::var_os("OMEGA_FULL_EXECUTION_PARITY_SWEEP").is_none() {
@@ -2819,6 +2834,7 @@ fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn side_table_vs_legacy_negative_verdict_parity() {
     if std::env::var_os("OMEGA_NEGATIVE_VERDICT_PARITY_SWEEP").is_none() {
@@ -4190,6 +4206,7 @@ machine main() -> u64 {
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn side_table_borrow_match_and_record_loan_soundness_twins() {
     let root = repo_root();

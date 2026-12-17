@@ -20,7 +20,8 @@ pub use activation::{
     BuildDependencySelection, BuildSourceResult, DependencyBacking, ReturnedBuild,
     TerminalBuildActivation, TerminalBuildHost, TerminalBuildStep,
 };
-use admission::AdmittedBuildProgram;
+#[cfg(feature = "legacy-typed-trees")]
+pub(crate) use admission::AdmittedBuildProgram;
 #[cfg(feature = "legacy-typed-trees")]
 use admission::admit_build_program;
 #[cfg(feature = "legacy-typed-trees")]
@@ -59,10 +60,12 @@ use package_compilation::build_execution::select_build_machine_from_interval;
 use package_compilation::{
     BuildExecutionInputs, PackageCompilationInputs, PackageSourceConsumptionCommitment,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::TypedBuildInterval;
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct BuildEvaluationRequest<'request> {
     pub preceding_entries: Vec<&'request source_admission::RetainedDeclaration>,
     pub execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose, // Measurement only; source custody and admission independently establish authority.
@@ -274,6 +277,7 @@ without borrowing the source map or compiler session, allowing the project Build
 to compile dependency packages while the activation is suspended and then rejoin
 its returned activation with the acquired source graph in `complete_with_sources`.
 */
+#[cfg(feature = "legacy-typed-trees")]
 pub fn prepare_build_evaluation(
     request: BuildEvaluationRequest<'_>,
     timings: &mut CompileTimings,

@@ -5,6 +5,7 @@
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
+#[cfg(feature = "legacy-typed-trees")]
 use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::borrow::Cow;
@@ -44,10 +45,12 @@ pub use policy::behavior_exclusions::{
     SideTableAuthoredBehaviorExclusion, SideTableBehaviorExclusionKind,
     admit_from_side_tables as admit_behavior_exclusions_from_side_tables,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use policy::declaration_lookup::ProductDeclarations;
 pub use policy::declaration_lookup::{
-    ProductDeclarations, SideTableAuthoredRootGrant, SideTableOpaqueRepresentationSelection,
-    SideTableRootGrantSubject, collect_opaque_representations_from_side_tables,
-    collect_product_root_grants_from_side_tables, collect_root_bindings_from_side_tables,
+    SideTableAuthoredRootGrant, SideTableOpaqueRepresentationSelection, SideTableRootGrantSubject,
+    collect_opaque_representations_from_side_tables, collect_product_root_grants_from_side_tables,
+    collect_root_bindings_from_side_tables,
 };
 pub use policy::declarations::{
     SideTableAdmittedProductDeclarations,
@@ -76,11 +79,14 @@ pub use providers::provider_settlement::{
     selected_supply_from_side_tables, settle_provider_work_from_side_tables,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) use entries::entry_roots::{CohortTestBinding, ProductRoots};
 use entries::{entry_contracts, entry_roots, entry_shapes};
+#[cfg(feature = "legacy-typed-trees")]
 use judge_product_roster::{prepare_roster, product_provider_defaults, program_roots};
 pub(crate) use policy::declaration_lookup;
 pub(crate) use policy::layout_scopes;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use policy::product_policy::capture_package_native_bindings;
 use policy::product_policy::{self, AdmittedProductPolicy};
 use policy::{declarations, retained_application};
@@ -100,6 +106,7 @@ pub struct ProductPolicyInputs<'a> {
 }
 
 impl ProductPolicyInputs<'_> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn admit(
         &self,
         typed: &mut typed_trees::TypedTrees,
@@ -1289,6 +1296,18 @@ impl CompletedProductSource {
 
     /// Keeps native supplies for `target` owned by `package` or matching a
     /// boundary requirement declared in this Product.
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    pub(crate) fn retain_package_review_bindings(
+        &mut self,
+        _package: semantic_vocabulary::PackageKeyIdentity,
+        _target: &str,
+    ) -> Result<(), Vec<Diagnostic>> {
+        Err(vec![Diagnostic::error(
+            "source-free side-table publication does not retain legacy TypedTrees publication state",
+        )])
+    }
+
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn retain_package_review_bindings(
         &mut self,
         package: semantic_vocabulary::PackageKeyIdentity,
@@ -1336,6 +1355,12 @@ impl CompletedProductSource {
     }
 
     /// Validates dependency reach policies across every selected deployment.
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
+        Ok(())
+    }
+
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
         if !self.requires_dependency_check {
             return Ok(());
@@ -1358,6 +1383,7 @@ impl CompletedProductSource {
     }
 
     /// Builds deployment provider facts for `target` from the checked Product.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_provider_demand(
         &self,
         target: &str,
@@ -1430,6 +1456,7 @@ pub(crate) fn admit_test_discovery(
     Ok((admitted.typed, admitted.admitted.declarations.test_groups))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct AdmittedProductSource {
     typed: typed_trees::TypedTrees,
     activation: Option<symbols::SymbolHandle>,
@@ -1437,6 +1464,7 @@ struct AdmittedProductSource {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn admit_product_source(
     continuation: crate::SourceTypingCheckpoint,
     inputs: &ProductSourceInputs<'_>,
@@ -1539,6 +1567,7 @@ fn admit_product_source(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) enum CheckProductOutcome {
     Checked {
         advisories: Vec<Diagnostic>,
@@ -1547,6 +1576,7 @@ pub(crate) enum CheckProductOutcome {
     Full(CompletedProductSource),
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn prepare_lower_and_check(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
@@ -1569,6 +1599,7 @@ pub(crate) fn prepare_lower_and_check(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn check_product_source(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
@@ -1585,6 +1616,7 @@ pub(crate) fn check_product_source(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn prepare_lower_and_check_with_mode(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
@@ -2247,6 +2279,7 @@ fn prepare_unpredicted(
     prepare_roster(pass, typed, layouts)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct ProductSourcePass<'a, 'f> {
     inputs: ProductSourceInputs<'a>,
     activation: Option<symbols::SymbolHandle>,
@@ -2271,6 +2304,7 @@ struct ProductSourcePass<'a, 'f> {
 }
 
 /// Prepared Product source and lowering roster for one set of default layouts.
+#[cfg(feature = "legacy-typed-trees")]
 struct PreparedProduct {
     source: prepared_source::PreparedTypedTrees,
     roster: lowered_source_publication::source_roster::SourceCompilationRoster,
@@ -2410,6 +2444,7 @@ fn lower_product_closure_demanded<'source>(
         .map_err(|rows| diagnostics::DiagnosticStage::Lowering.attribute(rows))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct JudgedSource {
     publication: Arc<judge_lowered_source::SourcePublication>,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,

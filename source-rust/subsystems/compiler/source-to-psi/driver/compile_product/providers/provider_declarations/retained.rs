@@ -6,10 +6,12 @@
 //! and where their names were declared. The receiver forms the application again
 //! and requires the same identity.
 
+#[cfg(feature = "legacy-typed-trees")]
+use super::form;
 use super::record::SideTableProviderSelection;
 use super::{
     ProviderPlanningContext, ProviderSelection, ProviderSelectionIdentity,
-    ProviderSelectionSubject, form, identity,
+    ProviderSelectionSubject, identity,
 };
 use crate::compile_product::retained_application;
 use crate::declaration_selection::ProductOperandRole;

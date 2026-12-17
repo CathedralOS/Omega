@@ -1,9 +1,9 @@
 //! Build acceptance records intent for one exact subject. Selected-plan and
 //! package trust settlement decide whether that subject can be admitted.
 
-use super::authored_requests::{
-    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use super::authored_requests::AuthoredRequests;
+use super::authored_requests::{SideTableAuthoredRequests, has_operation, refusal};
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
@@ -423,7 +423,7 @@ pub fn collect_product_root_grants(
     Ok(grants)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use crate::source_state::product_operand::collect_product_selection_occurrences;

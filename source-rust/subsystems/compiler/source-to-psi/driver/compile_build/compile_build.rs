@@ -2,6 +2,7 @@
 //! inspect the checked program to admit filesystem access before publishing it.
 use crate::compile_time_invocations::{InvocationSourceConsent, SourceCompletionAccounting};
 use crate::driver::judge_lowered_source;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::driver::prepare_typed_source::{
     InvocationProviders, SourceAdmission, SourcePreparationFailure, SourcePreparationRequest,
 };
@@ -11,9 +12,9 @@ use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 use crate::source_state::TypedTrees;
 use crate::{CompileTimings, ParsedStageSources, SourcePreparation};
 use checked_program_to_psi as production;
-use checked_program_to_psi::{
-    AcceptedTerminalSource, PreparedTerminalPublication, ProducedTerminalProgram,
-};
+use checked_program_to_psi::ProducedTerminalProgram;
+#[cfg(feature = "legacy-typed-trees")]
+use checked_program_to_psi::{AcceptedTerminalSource, PreparedTerminalPublication};
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::Compilation as TerminalSourceCompilation;
@@ -1033,6 +1034,7 @@ impl ProductDeclarationSource {
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare(
         self,
         preparation: &SourcePreparation,
@@ -1042,6 +1044,7 @@ impl ProductDeclarationSource {
         self.prepare_with_timings(preparation, host, authority, &mut CompileTimings::default())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_with_timings(
         self,
         preparation: &SourcePreparation,
@@ -1055,6 +1058,7 @@ impl ProductDeclarationSource {
     /// Resolve and type declarations for Product queries, completing machine
     /// bodies only in `entry_files` (such as Build files carrying executed
     /// provider selection occurrences for successor admission).
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_for_entry_files(
         self,
         preparation: &SourcePreparation,
@@ -1071,6 +1075,7 @@ impl ProductDeclarationSource {
         )
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_for_entry_files_with_timings(
         self,
         _preparation: &SourcePreparation,
@@ -1115,6 +1120,7 @@ impl BuildStageSource {
     /// Only free machines in the initial entry file declare profiles.
     pub const PROFILE_PREFIX: &'static str = "build_profile_";
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare(
         self,
         preparation: &SourcePreparation,
@@ -1131,6 +1137,7 @@ impl BuildStageSource {
         )
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_with_timings(
         self,
         preparation: &SourcePreparation,
@@ -1212,6 +1219,7 @@ impl BuildStageSource {
 
     /// Rejoin the selected Build entry in the assembled Product sources so the
     /// Build evaluator can check the constants demanded by that entry.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn rejoin_build_entry(
         self,
         frontends: &crate::SourceFrontends,
@@ -1247,6 +1255,7 @@ impl BuildStageSource {
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn typed_source_scoped(
         self,
         frontends: &crate::SourceFrontends,
@@ -1261,6 +1270,7 @@ impl BuildStageSource {
         Ok(checkpoint.shared_typed())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn request(
         self,
         frontends: &crate::SourceFrontends,
@@ -1331,6 +1341,7 @@ impl BuildStageSource {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct BuildInvocationJudgment {
     pub invocation: CheckedBuildInvocation,
     pub constants: Vec<ConstantRead>,
@@ -1339,11 +1350,13 @@ pub struct BuildInvocationJudgment {
 }
 
 /// Carries the source consent used to check this invocation through publication.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct CheckedBuildInvocation {
     accepted: AcceptedTerminalSource,
     invocation_sources: Option<Arc<dyn InvocationSourceConsent>>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl CheckedBuildInvocation {
     pub fn judge(
         typed: &TypedTrees,
@@ -1539,11 +1552,13 @@ impl CheckedBuildInvocation {
 }
 
 /// Keeps the host operations inspected during admission with the code that will run.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct PreparedBuildInvocation {
     accepted: AcceptedTerminalSource,
     publication: PreparedTerminalPublication,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PreparedBuildInvocation {
     pub fn uses_build_filesystem(&self) -> bool {
         self.publication.uses_build_filesystem()
@@ -1566,6 +1581,7 @@ impl PreparedBuildInvocation {
 
 impl crate::StageSource<'_> {
     /// Check the selected package and the declared implementation before installing its code in Build.
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn produce_build_provider(
         self,
         deployment: &str,

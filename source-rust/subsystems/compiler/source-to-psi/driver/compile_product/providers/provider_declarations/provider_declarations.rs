@@ -6,36 +6,47 @@ mod retained;
 pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 #[allow(unused_imports)]
 pub(crate) use record::{
-    collect_provider_request_constants_from_side_tables, evaluate_computed_provider_constants,
-    evaluate_provider_request_constants, resolve_provider_operand_in_scope,
+    collect_provider_request_constants_from_side_tables, resolve_provider_operand_in_scope,
+};
+#[cfg(feature = "legacy-typed-trees")]
+#[allow(unused_imports)]
+pub(crate) use record::{
+    evaluate_computed_provider_constants, evaluate_provider_request_constants,
 };
 pub use retained::rejoin_provider_defaults_from_side_tables;
+#[cfg(feature = "legacy-typed-trees")]
+#[allow(unused_imports)]
+pub(crate) use retained::{capture_provider_selection, rejoin_in_scope, rejoin_provider_defaults};
 #[allow(unused_imports)]
 pub(crate) use retained::{
-    capture_provider_selection, capture_provider_selection_from_side_tables, rejoin_in_scope,
-    rejoin_in_scope_from_side_tables, rejoin_provider_defaults,
+    capture_provider_selection_from_side_tables, rejoin_in_scope_from_side_tables,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests;
 
+#[cfg(feature = "legacy-typed-trees")]
+#[allow(unused_imports)]
+pub use crate::compile_product::provider_choices::retain_provider_defaults;
 #[allow(unused_imports)]
 pub use crate::compile_product::provider_choices::{
-    SideTableTargetProviderDefaults, retain_provider_defaults,
-    retain_provider_defaults_from_side_tables,
+    SideTableTargetProviderDefaults, retain_provider_defaults_from_side_tables,
 };
 use crate::declaration_selection::BuildSelectionOrigin;
 pub use crate::source_state::provider_declarations::ProviderPlanningContext;
 use diagnostics::{Diagnostic, DriverRefusalKind};
+#[cfg(feature = "legacy-typed-trees")]
 use provider_choice_inputs::application_id;
+#[cfg(feature = "legacy-typed-trees")]
+pub use provider_choice_inputs::source_application;
 pub use provider_choice_inputs::{
     ProviderApplicationId, ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
     ProviderSelection, ProviderSelectionIdentity, ProviderSelectionSubject, TargetProviderDefaults,
-    source_application,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use requests::collect_product_provider_selections;
+pub use requests::collect_product_provider_selections_from_side_tables;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use requests::collect_provider_records;
-pub use requests::{
-    collect_product_provider_selections, collect_product_provider_selections_from_side_tables,
-};
 pub use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::source_selections::ProductTarget;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
@@ -294,6 +305,7 @@ pub(crate) fn identity(
 /// Classifies the slot and checks the supported static declaration form.
 /// Defaults, explicit Build choices and retained dependency choices share
 /// this validation; a default's namespace grants no provider value.
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn form(
     context: ProviderPlanningContext<'_>,
     slot: ProviderSelectionIdentity,

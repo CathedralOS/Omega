@@ -12,7 +12,7 @@ use lowered_source_publication::source_roster;
 use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
 use symbol_resolved_trees::side_table::SymbolId;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests;
 
 /// Side-table counterpart of `Supply` pairing a boundary slot [`SymbolId`] with
@@ -308,6 +308,7 @@ pub(in super::super) enum LoweredWork {
 }
 
 /// Scan result plus fields used to confirm or reject a default prediction.
+#[cfg(feature = "legacy-typed-trees")]
 struct ProviderScan {
     work: ProviderWork,
     /// All checked defaults chosen by targets (prepared or not).
@@ -317,11 +318,13 @@ struct ProviderScan {
 }
 
 /// Shared view over a lowered or checked Product's requirements and declarations.
+#[cfg(feature = "legacy-typed-trees")]
 enum ProviderEvidence<'a> {
     Lowered(&'a terminal_check_tables::program::Elaboration),
     Checked(&'a production::AcceptedTerminalSource),
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'a> ProviderEvidence<'a> {
     fn elaboration(&self) -> &'a terminal_check_tables::program::Elaboration {
         match self {
@@ -331,12 +334,14 @@ impl<'a> ProviderEvidence<'a> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct ModuleDemand<'a> {
     evidence: ProviderEvidence<'a>,
     declared: Vec<ReachedBoundaryRequirement>,
     roots: Vec<semantic_vocabulary::MachineId>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'a> ModuleDemand<'a> {
     fn read(
         source: &crate::source_state::FrozenTypedTrees,
@@ -446,6 +451,7 @@ fn symbol_order_key(symbol: symbols::SymbolHandle) -> (u32, u32) {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "legacy-typed-trees")]
 fn scan_provider_work(
     demand: &ModuleDemand<'_>,
     source: &crate::source_state::FrozenTypedTrees,
@@ -586,6 +592,7 @@ fn order_layouts(
 /// Stops on lowering failures so Stage 06 reports them unchanged. Confirms a
 /// predicted source only when every target walk succeeds and chooses the exact
 /// predicted defaults.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn next_provider_work_from_lowered(
     source: LoweredSupplySource<'_>,
 ) -> Result<LoweredWork, Vec<Diagnostic>> {
@@ -624,6 +631,7 @@ pub(in super::super) fn next_provider_work_from_lowered(
 /// Scans target provider choices from an accepted Product. Chosen checked
 /// providers become roots; unprepared default layouts are prepared before
 /// checking those providers.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn next_provider_work(
     source: ProductSupplySource<'_>,
 ) -> Result<ProviderWork, Vec<Diagnostic>> {
@@ -656,6 +664,7 @@ pub(in super::super) fn next_provider_work(
 ///
 /// Only an optimization: resolution confirms the lowered walk picks the exact
 /// predicted set and otherwise returns [`LoweredWork::Mispredicted`].
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn predict_default_layouts(
     program: &crate::source_state::TypedTrees,
     roots: &[symbols::SymbolHandle],

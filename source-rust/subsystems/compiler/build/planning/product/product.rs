@@ -565,8 +565,18 @@ impl<'a> ProductStage<'a> {
         profile: TargetProfile,
         declaration_path: &str,
     ) -> Result<source_compiler::publication::ProducedBuildProvider, Vec<Diagnostic>> {
-        self.source()
-            .produce_build_provider(profile.target_name(), declaration_path)
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            self.source()
+                .produce_build_provider(profile.target_name(), declaration_path)
+        }
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        {
+            let _ = (profile, declaration_path);
+            Err(vec![Diagnostic::error(
+                "produce_build_provider requires legacy-typed-trees",
+            )])
+        }
     }
 
     pub fn deployment_targets(&self) -> &[&'static str] {

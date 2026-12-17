@@ -319,6 +319,7 @@ impl DeclarationUsageAdvisories {
     /// boundary machine whose `ensures` is an axiom claim until admitted
     /// (contracts.md, "Axioms and receiving policy"). An own-package claim
     /// works during development with a standing warning until granted.
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn observe_claims(
         &mut self,
         program: &TypedTrees,

@@ -127,11 +127,13 @@ pub fn select_program_entry_contract_from_side_tables(
 }
 
 #[derive(Debug, Clone)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct SelectedProgramEntryContractSource {
     owner: ProductSourceIdentity,
     application: TraitApplicationEnvironment,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl SelectedProgramEntryContractSource {
     pub fn require_owner(&self, source: &Arc<FrozenTypedTrees>) -> Result<(), Diagnostic> {
         if !self.owner.is_for(source) {

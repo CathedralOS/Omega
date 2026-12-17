@@ -5,8 +5,10 @@ use crate::build_execution::host::bindings::{BuildProductDescription, BuildProdu
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};
 use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use package_compilation::source_imports::ProductQueryInputs;
+#[cfg(feature = "legacy-typed-trees")]
+use source_compiler::ProductDeclarations;
 use source_compiler::publication::TerminalBuildQueryOperation;
-use source_compiler::{ProductDeclarations, representations::source_inputs::SourceMap};
+use source_compiler::representations::source_inputs::SourceMap;
 use std::sync::Arc;
 
 impl PlanningSource {
@@ -105,8 +107,16 @@ impl PlanningSource {
                 }
             }
         }
+        #[cfg(feature = "legacy-typed-trees")]
         let description =
             describe(self.product_declarations(&inputs)?, &authors, query).map_err(refusal)?;
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let description: BuildProductDescription = {
+            let _ = (&inputs, &authors, query);
+            return Err(refusal(
+                "legacy Product query description requires legacy-typed-trees".into(),
+            ));
+        };
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
@@ -115,6 +125,7 @@ impl PlanningSource {
 
     /// Queries selecting different source occurrences can admit the same
     /// declarations. Keep their prepared applied types in that one frontier.
+    #[cfg(feature = "legacy-typed-trees")]
     fn product_declarations(
         &mut self,
         inputs: &ProductQueryInputs,
@@ -161,6 +172,7 @@ impl PlanningSource {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn describe(
     source: &mut ProductDeclarations,
     author: &SourceMap,

@@ -1,9 +1,10 @@
 //! Retain the restrictions the Build actually selected. Each evaluated enum
 //! case or boundary-service operand is authenticated against its original Build
 //! call and author before entering the canonical exclusion set.
+#[cfg(feature = "legacy-typed-trees")]
+use super::declaration_lookup::authored_requests::AuthoredRequests;
 use super::declaration_lookup::authored_requests::{
-    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
-    resolve_build_author_in_syntax,
+    SideTableAuthoredRequests, has_operation, refusal, resolve_build_author_in_syntax,
 };
 use crate::declaration_selection::{
     BuildOperation, ExclusionVocabulary, ExecutedEnumExclusion, ExecutedProductSelection,

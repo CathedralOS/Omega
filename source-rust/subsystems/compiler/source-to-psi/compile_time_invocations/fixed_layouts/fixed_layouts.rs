@@ -2,42 +2,58 @@
 //! receives its complete schema and target; only a checked result becomes
 //! geometry for that application and target.
 
+#[cfg(feature = "legacy-typed-trees")]
 use checked_program_to_psi as production;
+#[cfg(feature = "legacy-typed-trees")]
 use std::sync::Arc;
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::layout_storage::LayoutStorageArguments;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::references::{
     ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences_in,
     collect_type_symbol_dependencies,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::{
     FixedStoragePlan, PlanLaidGeometry, PlanLaidLayout, PlanLaidRealizations,
     PlanLaidRetiredIdentity, PlanLaidSchemaArgument, PlanLaidSchemaCase, PlanLaidTargetLayout,
     TypedTrees,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::{Diagnostic, DriverRefusalKind};
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 use super::demanded_values::{DemandedValues, JudgedCall, RoundDemand, RoundProgram};
+#[cfg(feature = "legacy-typed-trees")]
 use super::{FixedLayoutTargetScope, PlannedCall, PreparedBuildMachineProgram};
+#[cfg(feature = "legacy-typed-trees")]
 use crate::compile_time_invocations::{
     BuildTimeValue, InvocationTarget, SourceCompletionAccounting,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 mod legacy_placements;
+#[cfg(feature = "legacy-typed-trees")]
 mod legacy_reflection;
 mod placements;
+#[cfg(feature = "legacy-typed-trees")]
 mod recasts;
 mod reflection;
 mod schema;
 pub(crate) mod side_table;
+#[cfg(feature = "legacy-typed-trees")]
 mod tagged;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+#[cfg(feature = "legacy-typed-trees")]
 mod tests;
 mod validation;
 
 /// One private slot observed while running this exact source layout policy.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg(feature = "legacy-typed-trees")]
 struct PrivateLayoutPlacementReceipt {
     operation_expression: crate::source_state::expression::ExpressionHandle,
     selected_slot: crate::source_state::expression::StaticMachineArgument,
@@ -46,11 +62,13 @@ struct PrivateLayoutPlacementReceipt {
 
 /// A source invocation's ordinary return value and any sealed layout calls it executed.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg(feature = "legacy-typed-trees")]
 struct EvaluatedLayout {
     value: BuildTimeValue,
     private_layout_placements: Vec<PrivateLayoutPlacementReceipt>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl super::PreparedBuildMachineEntry {
     fn invoke_layout_policy(
         &self,
@@ -82,6 +100,7 @@ impl super::PreparedBuildMachineEntry {
 }
 
 /// One storage application whose policy plans its layout for one target.
+#[cfg(feature = "legacy-typed-trees")]
 struct Demand {
     planned: Option<LayoutCall>,
     /// The deployment, as its position in the request's scopes.
@@ -100,11 +119,13 @@ struct Demand {
 
 /// The layout applications the request's deployments demand, one per
 /// application and target.
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) struct Layouts<'scope> {
     scopes: &'scope [FixedLayoutTargetScope],
     demands: Vec<Demand>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
     typed
         .closed_data_definition(storage.semantic_type)
@@ -112,6 +133,7 @@ fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> boo
         && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn has_access_policy_domain(
     typed: &TypedTrees,
     reference: crate::source_state::types::TypeReferenceHandle,
@@ -149,6 +171,7 @@ fn has_access_policy_domain(
 /// plan. Synthesize a closed representative operand (`0` for each unconstrained
 /// integer const parameter) so `Policy::plan` can be evaluated once for the
 /// generic storage application.
+#[cfg(feature = "legacy-typed-trees")]
 fn invariant_const_policy_operand(
     typed: &TypedTrees,
     storage: LayoutStorageArguments,
@@ -252,10 +275,12 @@ fn invariant_const_policy_operand(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn storage_can_be_planned(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
     storage_is_closed(typed, storage) || invariant_const_policy_operand(typed, storage).is_some()
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn has_missing_closed_storage(
     typed: &TypedTrees,
     scopes: &[FixedLayoutTargetScope],
@@ -289,6 +314,7 @@ pub(super) fn has_missing_closed_storage(
             })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'scope> Layouts<'scope> {
     /// `dependencies` must be built from `typed` as it is now; one inventory
     /// serves each scope's declaration closure.
@@ -760,6 +786,7 @@ impl<'scope> Layouts<'scope> {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl DemandedValues for Layouts<'_> {
     fn len(&self) -> usize {
         self.demands.len()
@@ -879,6 +906,7 @@ impl DemandedValues for Layouts<'_> {
 
 /// The policy call that plans one storage application's layout on one
 /// target, with the schema it is given.
+#[cfg(feature = "legacy-typed-trees")]
 struct LayoutCall {
     plan: PlannedCall,
     policy: crate::source_state::expression::StaticMachineArgument,
@@ -888,6 +916,7 @@ struct LayoutCall {
 /// Names the call of `storage`'s policy for `scope`'s target. The call
 /// carries that target's facts, so it is frozen only with calls for the
 /// same target.
+#[cfg(feature = "legacy-typed-trees")]
 fn layout_call(
     typed: &TypedTrees,
     program: &PreparedBuildMachineProgram,
@@ -927,6 +956,7 @@ fn layout_call(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn evaluate_application(
     typed: &mut TypedTrees,
     program: &PreparedBuildMachineProgram,

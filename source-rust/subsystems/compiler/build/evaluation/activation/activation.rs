@@ -292,6 +292,7 @@ impl ReturnedBuild {
 
 #[derive(Clone)]
 pub(crate) enum AcceptedBuildOwner {
+    #[cfg(feature = "legacy-typed-trees")]
     Legacy(Arc<source_compiler::publication::AcceptedTerminalSource>),
     Summary(Arc<source_compiler::publication::AcceptedTerminalSummary>),
 }
@@ -301,6 +302,7 @@ impl AcceptedBuildOwner {
         &self,
     ) -> Option<Arc<source_compiler::representations::source_inputs::SourceMap>> {
         match self {
+            #[cfg(feature = "legacy-typed-trees")]
             Self::Legacy(accepted) => accepted.source().symbols.source_map(),
             Self::Summary(summary) => summary.source_map().cloned(),
         }
@@ -312,6 +314,7 @@ impl AcceptedBuildOwner {
         site: terminal_psi::CallSite,
     ) -> Option<source_text::SourceSpan> {
         let sources = match self {
+            #[cfg(feature = "legacy-typed-trees")]
             Self::Legacy(accepted) => accepted.closure().elaboration().sources.get(machine)?,
             Self::Summary(summary) => summary.closure().elaboration().sources.get(machine)?,
         };
@@ -430,6 +433,7 @@ pub struct TerminalBuildHost {
 }
 
 impl TerminalBuildHost {
+    #[cfg(feature = "legacy-typed-trees")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
@@ -705,6 +709,7 @@ impl TerminalBuildHost {
             return Err(refuse("Build host has already started its activation".into()).into());
         }
         let ready_providers = match &self.accepted {
+            #[cfg(feature = "legacy-typed-trees")]
             AcceptedBuildOwner::Legacy(accepted) => {
                 provider_installation::check_backings(accepted, &self.produced, provide)?
             }

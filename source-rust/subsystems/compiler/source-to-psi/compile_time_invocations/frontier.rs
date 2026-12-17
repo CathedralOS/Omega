@@ -583,8 +583,16 @@ fn declared_jobs_since(
                         .is_valid()
                         && !is_callable_description_const_expression(
                             typed,
-                            callable_targets
-                                .get_or_insert_with(|| super::reflect_callable_targets(typed)),
+                            callable_targets.get_or_insert_with(|| {
+                                #[cfg(feature = "legacy-typed-trees")]
+                                {
+                                    super::reflect_callable_targets(typed)
+                                }
+                                #[cfg(not(feature = "legacy-typed-trees"))]
+                                {
+                                    Vec::new()
+                                }
+                            }),
                             *expression,
                         )
                         && !typed
@@ -648,13 +656,25 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
             expressions.push((expression, DeferredRequest::MaterializedExpression));
         }
     }
+    #[cfg(feature = "legacy-typed-trees")]
     let layout_candidates = super::LayoutStorageCandidates::of(typed);
-    let callable_targets = super::reflect_callable_targets(typed);
+    let callable_targets = {
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            super::reflect_callable_targets(typed)
+        }
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        {
+            Vec::new()
+        }
+    };
     let mut types = Vec::new();
     for (reference, node) in typed.type_reference_table.type_reference_rows() {
-        if layout_candidates.may_match(typed, reference, node)
-            && typed.layout_storage_arguments(reference).is_some()
-        {
+        #[cfg(feature = "legacy-typed-trees")]
+        let may_match_layout = layout_candidates.may_match(typed, reference, node);
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let may_match_layout = false;
+        if may_match_layout && typed.layout_storage_arguments(reference).is_some() {
             if typed.plan_laid_layout_for_type(reference).is_none() {
                 types.push((reference, DeferredRequest::LayoutPolicyStorage));
             }
