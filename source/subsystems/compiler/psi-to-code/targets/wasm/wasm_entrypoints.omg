@@ -1,0 +1,167 @@
+// Package facade wiring all 19 direct public-API modules of `backend_wasm`
+// (`binary/*` (4), `components/*` (5), `emit` (which transitively wires
+// `component_binary`, `component_interface`, `core_module`, and
+// `integer_arithmetic`), `lowering/*` (7), and `simd/*` (2)).
+
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use binary/leb128.omg as leb;
+use binary/memory_arena_and_validator.omg as mav;
+use binary/module_codec.omg as mc;
+use binary/validator_binary.omg as vb;
+use components/cabi_realloc.omg as cabi;
+use components/component_model.omg as cm;
+use components/component_validator.omg as cv;
+use components/wit_and_wasi_p2.omg as wit2;
+use components/wit_kebab_and_render.omg as witk;
+use emit.omg as wemit;
+use lowering/atomics_and_memory64.omg as am;
+use lowering/cfg/graph.omg as cfgg;
+use lowering/cfg/structure.omg as cfgs;
+use lowering/cfg_stackifier.omg as cfgst;
+use lowering/lower_activation.omg as lact;
+use lowering/lower_storage_and_scalar.omg as lss;
+use lowering/memory_layout.omg as mlay;
+use simd/simd_emit.omg as semit;
+use simd/simd_v128.omg as sv128;
+
+public machine wasm_encode_u32(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    value: u32
+) -> |leb|::EncodeResult {
+    |leb|::encode_u32(out_bytes, start_cursor, value)
+}
+
+public machine wasm_align_up_u64(
+    value: u64,
+    align: u64
+) -> u64
+    requires align >= 1u64 && align <= 65536u64
+    requires value <= 1073741824u64
+    ensures result >= value && result <= value + align
+{
+    |mav|::align_up_u64(value, align)
+}
+
+public machine wasm_uleb128_u32_len(
+    value: u32
+) -> u64
+    ensures result >= 1u64 && result <= 5u64
+{
+    |mc|::uleb128_u32_len(value)
+}
+
+public machine wasm_canonical_section_order_rank(
+    section_id: u8
+) -> u8 {
+    |vb|::canonical_section_order_rank(section_id)
+}
+
+public machine wasm_cabi_realloc_signature(
+) -> |cabi|::CabiReallocSignature {
+    |cabi|::cabi_realloc_signature()
+}
+
+public machine wasm_component_index_spaces_new(
+) -> |cm|::ComponentIndexSpaces {
+    |cm|::component_index_spaces_new()
+}
+
+public machine wasm_component_validator_spaces_new(
+) -> |cv|::ComponentValidatorSpaces {
+    |cv|::component_validator_spaces_new()
+}
+
+public machine wasm_expand_wasi_p2_closure(
+    direct_mask: u64
+) -> u64 {
+    |wit2|::expand_wasi_p2_closure(direct_mask)
+}
+
+public machine wasm_to_kebab_ident(
+    raw_bytes: @[u8],
+    fallback_bytes: @[u8],
+    out_bytes: @mutable [u8],
+    out_start: u64
+) -> |leb|::EncodeResult
+    requires out_start <= out_bytes.length
+{
+    |witk|::to_kebab_ident(raw_bytes, fallback_bytes, out_bytes, out_start)
+}
+
+public machine wasm_validate_core_binary(
+    wasm_bytes: @[u8],
+    byte_length: u64
+) -> |vb|::SectionScanResult {
+    |wemit|::validate_core_wasm_binary(wasm_bytes, byte_length)
+}
+
+public machine wasm_op_simple(
+    kind: u8
+) -> |am|::WasmOp {
+    |am|::wasm_op_simple(kind)
+}
+
+public machine wasm_cfg_order(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    out: @mutable |cfgg|::Order
+) -> bool {
+    |cfgg|::order(terms, first, entry, out)
+}
+
+public machine wasm_cfg_structure(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    plan: @mutable |cfgs|::Plan
+) -> bool {
+    |cfgs|::structure(terms, first, entry, plan)
+}
+
+public machine wasm_emit_parallel_edge_copies(
+    pairs: @[|cfgst|::CopyPair],
+    out: @mutable [|am|::WasmOp]
+) -> |cfgst|::ParallelCopyResult {
+    |cfgst|::emit_parallel_edge_copies(pairs, out)
+}
+
+public machine wasm_compute_worker_coroutine_layout(
+    scalar_arg_count: u64,
+    struct_arg_sizes: @[u64],
+    result_kind: u8,
+    sret_size: u64,
+    max_reply_bytes: u64,
+    extra_local_count: u64,
+    frame_size: u64
+) -> |lact|::WorkerCoroutineLayoutPlan {
+    |lact|::compute_worker_coroutine_layout(scalar_arg_count, struct_arg_sizes, result_kind, sret_size, max_reply_bytes, extra_local_count, frame_size)
+}
+
+public machine wasm_frame_total_size(
+    cursor: u64
+) -> u64 {
+    |lss|::frame_total_size(cursor)
+}
+
+public machine wasm_32_layout_config(
+) -> |mlay|::WasmTargetLayoutConfig
+    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64
+{
+    |mlay|::wasm32_layout_config()
+}
+
+public machine wasm_simd_scratch_init(
+    first_local_index: u32,
+    is_memory64: bool
+) -> |semit|::SimdScratchState
+    ensures result.allocated_local_count == 0u64
+{
+    |semit|::simd_scratch_init(first_local_index, is_memory64)
+}
+
+public machine wasm_prefixed_imm_none(
+) -> |sv128|::PrefixedImm {
+    |sv128|::prefixed_imm_none()
+}
