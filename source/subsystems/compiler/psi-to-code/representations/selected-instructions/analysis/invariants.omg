@@ -1,0 +1,1108 @@
+// Always-on O(N) structural invariant verifier for `SelectedFunction` and
+// `SelectedInstructionPlan`, reusing generation-stamped and sorted scratch
+// collections from `scratch.omg` with zero per-function heap allocation.
+//
+// 1:1 port of:
+//   - selected-instructions/src/analysis/invariants.rs
+
+use scratch.omg as sc;
+
+public const INV_OK: u8 = 0u8;
+public const INV_ERR_UNMAPPED_LOCAL_SLOT: u8 = 1u8;
+public const INV_ERR_UNMAPPED_OUTGOING_SLOT: u8 = 2u8;
+public const INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT: u8 = 3u8;
+public const INV_ERR_DANGLING_VREG_ORIGIN: u8 = 4u8;
+public const INV_ERR_DANGLING_BLOCK_PARAM_ORIGIN: u8 = 5u8;
+public const INV_ERR_UNDECLARED_VREG: u8 = 6u8;
+public const INV_ERR_UNDEFINED_VREG_USE: u8 = 7u8;
+public const INV_ERR_UNDECLARED_EDGE_VREG: u8 = 8u8;
+public const INV_ERR_UNDEFINED_EDGE_VREG_USE: u8 = 9u8;
+public const INV_ERR_INVALID_VALUE_RANGES: u8 = 10u8;
+
+// Slot reference kinds on instructions
+public const SLOT_REF_NONE: u8 = 0u8;
+public const SLOT_REF_FRAME_LOCAL: u8 = 1u8;
+public const SLOT_REF_FRAME_OUTGOING: u8 = 2u8;
+public const SLOT_REF_FRAME_INCOMING_OR_ACT: u8 = 3u8;
+public const SLOT_REF_DEDICATED_LOCAL: u8 = 4u8;
+
+// Register operand access tags
+public const OP_ACCESS_USE: u8 = 0u8;
+public const OP_ACCESS_DEF: u8 = 1u8;
+public const OP_ACCESS_USE_DEF: u8 = 2u8;
+
+// Structural binding transport kinds
+public const STRANS_UNUSED: u8 = 0u8;
+public const STRANS_ADDRESS_LOCAL: u8 = 1u8;
+public const STRANS_ADDRESS_REG: u8 = 2u8;
+public const STRANS_WHOLE_VALUE: u8 = 3u8;
+
+// Case dispatch source kinds
+public const CASE_SRC_NONE: u8 = 0u8;
+public const CASE_SRC_LOCAL: u8 = 1u8;
+public const CASE_SRC_BORROWED: u8 = 2u8;
+
+// Case payload transport kinds
+public const CPAYLOAD_UNUSED: u8 = 0u8;
+public const CPAYLOAD_REGISTERS: u8 = 1u8;
+public const CPAYLOAD_UNMATERIALIZED: u8 = 2u8;
+
+public const MAX_SLOTS: u64 = 16u64;
+public const MAX_VREGS: u64 = 32u64;
+public const MAX_BLOCKS: u64 = 16u64;
+public const MAX_INSTS: u64 = 32u64;
+public const MAX_OPERANDS: u64 = 8u64;
+public const MAX_SUCCS: u64 = 4u64;
+public const MAX_BINDINGS: u64 = 8u64;
+public const MAX_PAYLOADS: u64 = 8u64;
+public const MAX_RANGE_ENTRIES: u64 = 16u64;
+
+public data SelectedInvariantError [copy] {
+    kind: u8;
+    machine: u64;
+    inst_or_block: u32;
+    slot_or_reg: u64;
+}
+
+public data SelectedInvariantScratch {
+    local_slots: |sc|::SortedScratchSet;
+    outgoing_slots: |sc|::SortedScratchSet;
+    live_blocks: |sc|::StampSet;
+    live_insts: |sc|::StampSet;
+    declared_vregs: |sc|::StampSet;
+    defined_vregs: |sc|::StampSet;
+    referenced_vregs: |sc|::StampSet;
+}
+
+public machine invariant_scratch_init(
+    s: @mutable SelectedInvariantScratch
+) {
+    |sc|::sorted_scratch_init(@mutable s.local_slots);
+    |sc|::sorted_scratch_init(@mutable s.outgoing_slots);
+    |sc|::stamp_set_init(@mutable s.live_blocks);
+    |sc|::stamp_set_init(@mutable s.live_insts);
+    |sc|::stamp_set_init(@mutable s.declared_vregs);
+    |sc|::stamp_set_init(@mutable s.defined_vregs);
+    |sc|::stamp_set_init(@mutable s.referenced_vregs);
+}
+
+public machine invariant_scratch_reset(
+    s: @mutable SelectedInvariantScratch
+) {
+    |sc|::sorted_scratch_clear(@mutable s.local_slots);
+    |sc|::sorted_scratch_clear(@mutable s.outgoing_slots);
+    |sc|::stamp_set_clear(@mutable s.live_blocks);
+    |sc|::stamp_set_clear(@mutable s.live_insts);
+    |sc|::stamp_set_clear(@mutable s.declared_vregs);
+    |sc|::stamp_set_clear(@mutable s.defined_vregs);
+    |sc|::stamp_set_clear(@mutable s.referenced_vregs);
+}
+
+public data InvariantVreg [copy] {
+    id: u32;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+    has_origin_inst: bool;
+    origin_inst: u32;
+    has_origin_block: bool;
+    origin_block: u32;
+}
+
+public data InvariantOperand [copy] {
+    vreg: u32;
+    access: u8;
+}
+
+public data InvariantInstruction [copy] {
+    id: u32;
+    slot_ref_kind: u8;
+    slot_id: u64;
+    operand_count: u64;
+    operands: [InvariantOperand; 8];
+}
+
+public data InvariantValueBinding [copy] {
+    is_registers: bool;
+    argument: u32;
+    parameter: u32;
+}
+
+public data InvariantStructuralBinding [copy] {
+    transport_kind: u8;
+    destination_slot: u64;
+    base_slot: u64;
+    reg: u32;
+}
+
+public data InvariantCasePayload [copy] {
+    transport_kind: u8;
+    argument: u32;
+    parameter: u32;
+}
+
+public data InvariantSuccessor [copy] {
+    val_binding_count: u64;
+    val_bindings: [InvariantValueBinding; 8];
+    struct_binding_count: u64;
+    struct_bindings: [InvariantStructuralBinding; 8];
+    case_source_kind: u8;
+    case_source_slot: u64;
+    case_source_reg: u32;
+    case_payload_count: u64;
+    case_payloads: [InvariantCasePayload; 8];
+}
+
+public data InvariantBlock [copy] {
+    id: u32;
+    inst_start: u64;
+    inst_count: u64;
+    succ_count: u64;
+    succs: [InvariantSuccessor; 4];
+}
+
+public data InvariantFunctionSpec {
+    machine: u64;
+    ids_are_positions: bool;
+    local_slot_count: u64;
+    local_slots: [u64; 16];
+    outgoing_slot_count: u64;
+    outgoing_slots: [u64; 16];
+    vreg_count: u64;
+    vregs: [InvariantVreg; 32];
+    block_count: u64;
+    blocks: [InvariantBlock; 16];
+    inst_count: u64;
+    insts: [InvariantInstruction; 32];
+}
+
+machine ok_inv(
+) -> SelectedInvariantError {
+    SelectedInvariantError {
+        kind: INV_OK,
+        machine: 0u64,
+        inst_or_block: 0u32,
+        slot_or_reg: 0u64
+    }
+}
+
+machine op_reads(
+    access: u8
+) -> bool {
+    access == OP_ACCESS_USE || access == OP_ACCESS_USE_DEF
+}
+
+machine op_writes(
+    access: u8
+) -> bool {
+    access == OP_ACCESS_DEF || access == OP_ACCESS_USE_DEF
+}
+
+machine linear_contains_u64_loop(
+    buf: @[u64; 16],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= MAX_SLOTS
+    terminates by MAX_SLOTS - idx
+{
+    match idx >= count || idx >= MAX_SLOTS {
+        true -> false,
+        false ->
+            match buf[idx] == needle {
+                true -> true,
+                false -> linear_contains_u64_loop(buf, count, needle, idx + 1u64)
+            }
+    }
+}
+
+machine has_local_slot(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    use_scratch: bool,
+    slot: u64
+) -> bool {
+    match use_scratch {
+        true -> |sc|::sorted_scratch_contains(@scratch.local_slots, slot),
+        false -> linear_contains_u64_loop(@func.local_slots, func.local_slot_count, slot, 0u64)
+    }
+}
+
+machine has_outgoing_slot(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    use_scratch: bool,
+    slot: u64
+) -> bool {
+    match use_scratch {
+        true -> |sc|::sorted_scratch_contains(@scratch.outgoing_slots, slot),
+        false -> linear_contains_u64_loop(@func.outgoing_slots, func.outgoing_slot_count, slot, 0u64)
+    }
+}
+
+machine load_sorted_slots_loop(
+    buf: @[u64; 16],
+    count: u64,
+    target: @mutable |sc|::SortedScratchSet,
+    idx: u64
+) -> u8
+    requires idx <= MAX_SLOTS
+    terminates by MAX_SLOTS - idx
+{
+    match idx >= count || idx >= MAX_SLOTS {
+        true -> 0u8,
+        false -> {
+            _ = |sc|::sorted_scratch_push_raw(target, buf[idx]);
+            load_sorted_slots_loop(buf, count, target, idx + 1u64)
+        }
+    }
+}
+
+machine seed_live_blocks_loop(
+    func: @InvariantFunctionSpec,
+    live_blocks: @mutable |sc|::StampSet,
+    idx: u64
+) -> u8
+    requires idx <= MAX_BLOCKS
+    terminates by MAX_BLOCKS - idx
+{
+    match idx >= func.block_count || idx >= MAX_BLOCKS {
+        true -> 0u8,
+        false -> {
+            _ = |sc|::stamp_set_insert(live_blocks, func.blocks[idx].id);
+            seed_live_blocks_loop(func, live_blocks, idx + 1u64)
+        }
+    }
+}
+
+machine seed_vregs_loop(
+    func: @InvariantFunctionSpec,
+    dense: bool,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> u8
+    requires idx <= MAX_VREGS
+    terminates by MAX_VREGS - idx
+{
+    match idx >= func.vreg_count || idx >= MAX_VREGS {
+        true -> 0u8,
+        false -> {
+            let v: InvariantVreg = func.vregs[idx];
+            match !dense {
+                true -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.declared_vregs, v.id);
+                },
+                false -> {}
+            };
+            match v.is_entry_defined || v.has_entry_fixed_view {
+                true -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, v.id);
+                },
+                false -> {}
+            };
+            seed_vregs_loop(func, dense, scratch, idx + 1u64)
+        }
+    }
+}
+
+machine backfill_live_insts_loop(
+    live_insts: @mutable |sc|::StampSet,
+    limit: u64,
+    idx: u64
+) -> u8
+    requires idx <= MAX_INSTS
+    terminates by MAX_INSTS - idx
+{
+    match idx >= limit || idx >= MAX_INSTS {
+        true -> 0u8,
+        false -> {
+            _ = |sc|::stamp_set_insert(live_insts, idx as u32);
+            backfill_live_insts_loop(live_insts, limit, idx + 1u64)
+        }
+    }
+}
+
+data Pass1Acc [copy] {
+    inst_ids_contiguous: bool;
+    seen_insts: u64;
+}
+
+machine pass1_operands_loop(
+    inst: @InvariantInstruction,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> u8
+    requires idx <= MAX_OPERANDS
+    terminates by MAX_OPERANDS - idx
+{
+    match idx >= inst.operand_count || idx >= MAX_OPERANDS {
+        true -> 0u8,
+        false -> {
+            let op: InvariantOperand = inst.operands[idx];
+            _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, op.vreg);
+            match op_writes(op.access) {
+                true -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, op.vreg);
+                },
+                false -> {}
+            };
+            pass1_operands_loop(inst, scratch, idx + 1u64)
+        }
+    }
+}
+
+machine pass1_block_insts_loop(
+    func: @InvariantFunctionSpec,
+    use_local_scratch: bool,
+    use_out_scratch: bool,
+    scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
+    start: u64,
+    count: u64,
+    off: u64
+) -> SelectedInvariantError
+    requires off <= MAX_INSTS
+    terminates by MAX_INSTS - off
+{
+    match off >= count || off >= MAX_INSTS || start > MAX_INSTS || start + off >= func.inst_count || start + off >= MAX_INSTS {
+        true -> ok_inv(),
+        false -> {
+            let pos: u64 = start + off;
+            let inst_id: u32 = func.insts[pos].id;
+            let sref: u8 = func.insts[pos].slot_ref_kind;
+            let sid: u64 = func.insts[pos].slot_id;
+            match acc.inst_ids_contiguous {
+                true ->
+                    match (inst_id as u64) != acc.seen_insts {
+                        true -> {
+                            acc.inst_ids_contiguous = false;
+                            let prev_seen: u64 = acc.seen_insts;
+                            let prep_len: u64 = match prev_seen < MAX_INSTS {
+                                true -> prev_seen + 1u64,
+                                false -> MAX_INSTS
+                            };
+                            |sc|::stamp_set_prepare_len(@mutable scratch.live_insts, prep_len);
+                            _ = backfill_live_insts_loop(@mutable scratch.live_insts, prev_seen, 0u64);
+                            _ = |sc|::stamp_set_insert(@mutable scratch.live_insts, inst_id);
+                        },
+                        false -> {}
+                    },
+                false -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.live_insts, inst_id);
+                }
+            };
+            match acc.seen_insts < MAX_INSTS {
+                true -> {
+                    acc.seen_insts = acc.seen_insts + 1u64;
+                },
+                false -> {}
+            };
+            let slot_err: SelectedInvariantError = match sref == SLOT_REF_FRAME_LOCAL || sref == SLOT_REF_DEDICATED_LOCAL {
+                true ->
+                    match !has_local_slot(func, scratch, use_local_scratch, sid) {
+                        true -> SelectedInvariantError {
+                                kind: INV_ERR_UNMAPPED_LOCAL_SLOT,
+                                machine: func.machine,
+                                inst_or_block: inst_id,
+                                slot_or_reg: sid
+                            },
+                        false -> ok_inv()
+                    },
+                false ->
+                    match sref == SLOT_REF_FRAME_OUTGOING {
+                        true ->
+                            match !has_outgoing_slot(func, scratch, use_out_scratch, sid) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNMAPPED_OUTGOING_SLOT,
+                                        machine: func.machine,
+                                        inst_or_block: inst_id,
+                                        slot_or_reg: sid
+                                    },
+                                false -> ok_inv()
+                            },
+                        false -> ok_inv()
+                    }
+            };
+            match slot_err.kind != INV_OK {
+                true -> slot_err,
+                false -> {
+                    _ = pass1_operands_loop(@func.insts[pos], scratch, 0u64);
+                    pass1_block_insts_loop(func, use_local_scratch, use_out_scratch, scratch, acc, start, count, off + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine pass1_val_bindings_loop(
+    succ: @InvariantSuccessor,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> u8
+    requires idx <= MAX_BINDINGS
+    terminates by MAX_BINDINGS - idx
+{
+    match idx >= succ.val_binding_count || idx >= MAX_BINDINGS {
+        true -> 0u8,
+        false -> {
+            let b: InvariantValueBinding = succ.val_bindings[idx];
+            match b.is_registers {
+                true -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, b.argument);
+                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, b.parameter);
+                    _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, b.parameter);
+                },
+                false -> {}
+            };
+            pass1_val_bindings_loop(succ, scratch, idx + 1u64)
+        }
+    }
+}
+
+machine pass1_struct_bindings_loop(
+    func: @InvariantFunctionSpec,
+    block_id: u32,
+    use_local_scratch: bool,
+    succ: @InvariantSuccessor,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_BINDINGS
+    terminates by MAX_BINDINGS - idx
+{
+    match idx >= succ.struct_binding_count || idx >= MAX_BINDINGS {
+        true -> ok_inv(),
+        false -> {
+            let sb: InvariantStructuralBinding = succ.struct_bindings[idx];
+            let k: u8 = sb.transport_kind;
+            match k == STRANS_UNUSED {
+                true -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64),
+                false ->
+                    match !has_local_slot(func, scratch, use_local_scratch, sb.destination_slot) {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT,
+                                machine: func.machine,
+                                inst_or_block: block_id,
+                                slot_or_reg: sb.destination_slot
+                            },
+                        false ->
+                            match k == STRANS_ADDRESS_LOCAL {
+                                true ->
+                                    match !has_local_slot(func, scratch, use_local_scratch, sb.base_slot) {
+                                        true ->
+                                            SelectedInvariantError {
+                                                kind: INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT,
+                                                machine: func.machine,
+                                                inst_or_block: block_id,
+                                                slot_or_reg: sb.base_slot
+                                            },
+                                        false -> pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64)
+                                    },
+                                false -> {
+                                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, sb.reg);
+                                    pass1_struct_bindings_loop(func, block_id, use_local_scratch, succ, scratch, idx + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine pass1_case_payloads_loop(
+    succ: @InvariantSuccessor,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> u8
+    requires idx <= MAX_PAYLOADS
+    terminates by MAX_PAYLOADS - idx
+{
+    match idx >= succ.case_payload_count || idx >= MAX_PAYLOADS {
+        true -> 0u8,
+        false -> {
+            let p: InvariantCasePayload = succ.case_payloads[idx];
+            match p.transport_kind == CPAYLOAD_REGISTERS {
+                true -> {
+                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.argument);
+                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.parameter);
+                    _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, p.parameter);
+                },
+                false ->
+                    match p.transport_kind == CPAYLOAD_UNMATERIALIZED {
+                        true -> {
+                            _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, p.parameter);
+                            _ = |sc|::stamp_set_insert(@mutable scratch.defined_vregs, p.parameter);
+                        },
+                        false -> {}
+                    }
+            };
+            pass1_case_payloads_loop(succ, scratch, idx + 1u64)
+        }
+    }
+}
+
+machine pass1_succs_loop(
+    func: @InvariantFunctionSpec,
+    block: @InvariantBlock,
+    use_local_scratch: bool,
+    scratch: @mutable SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_SUCCS
+    terminates by MAX_SUCCS - idx
+{
+    match idx >= block.succ_count || idx >= MAX_SUCCS {
+        true -> ok_inv(),
+        false -> {
+            _ = pass1_val_bindings_loop(@block.succs[idx], scratch, 0u64);
+            let sb_err: SelectedInvariantError = pass1_struct_bindings_loop(func, block.id, use_local_scratch, @block.succs[idx], scratch, 0u64);
+            match sb_err.kind != INV_OK {
+                true -> sb_err,
+                false -> {
+                    let csk: u8 = block.succs[idx].case_source_kind;
+                    let cs_err: SelectedInvariantError = match csk == CASE_SRC_LOCAL {
+                        true ->
+                            match !has_local_slot(func, scratch, use_local_scratch, block.succs[idx].case_source_slot) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT,
+                                        machine: func.machine,
+                                        inst_or_block: block.id,
+                                        slot_or_reg: block.succs[idx].case_source_slot
+                                    },
+                                false -> ok_inv()
+                            },
+                        false -> {
+                            match csk == CASE_SRC_BORROWED {
+                                true -> {
+                                    _ = |sc|::stamp_set_insert(@mutable scratch.referenced_vregs, block.succs[idx].case_source_reg);
+                                },
+                                false -> {}
+                            };
+                            ok_inv()
+                        }
+                    };
+                    match cs_err.kind != INV_OK {
+                        true -> cs_err,
+                        false -> {
+                            _ = pass1_case_payloads_loop(@block.succs[idx], scratch, 0u64);
+                            pass1_succs_loop(func, block, use_local_scratch, scratch, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pass1_blocks_loop(
+    func: @InvariantFunctionSpec,
+    use_local_scratch: bool,
+    use_out_scratch: bool,
+    scratch: @mutable SelectedInvariantScratch,
+    acc: @mutable Pass1Acc,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_BLOCKS
+    terminates by MAX_BLOCKS - idx
+{
+    match idx >= func.block_count || idx >= MAX_BLOCKS {
+        true -> ok_inv(),
+        false -> {
+            let i_err: SelectedInvariantError = pass1_block_insts_loop(
+                func,
+                use_local_scratch,
+                use_out_scratch,
+                scratch,
+                acc,
+                func.blocks[idx].inst_start,
+                func.blocks[idx].inst_count,
+                0u64
+            );
+            match i_err.kind != INV_OK {
+                true -> i_err,
+                false -> {
+                    let s_err: SelectedInvariantError = pass1_succs_loop(func, @func.blocks[idx], use_local_scratch, scratch, 0u64);
+                    match s_err.kind != INV_OK {
+                        true -> s_err,
+                        false -> pass1_blocks_loop(func, use_local_scratch, use_out_scratch, scratch, acc, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pass 2: verify every referenced VirtualRegisterOrigin resolves to a live inst or block
+machine pass2_vreg_origins_loop(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    inst_ids_contiguous: bool,
+    seen_insts: u64,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_VREGS
+    terminates by MAX_VREGS - idx
+{
+    match idx >= func.vreg_count || idx >= MAX_VREGS {
+        true -> ok_inv(),
+        false -> {
+            let v: InvariantVreg = func.vregs[idx];
+            match !|sc|::stamp_set_contains(@scratch.referenced_vregs, v.id) {
+                true -> pass2_vreg_origins_loop(func, scratch, inst_ids_contiguous, seen_insts, idx + 1u64),
+                false -> {
+                    let inst_ok: bool = !v.has_origin_inst || match inst_ids_contiguous {
+                        true -> (v.origin_inst as u64) < seen_insts,
+                        false -> |sc|::stamp_set_contains(@scratch.live_insts, v.origin_inst)
+                    };
+                    match !inst_ok {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_DANGLING_VREG_ORIGIN,
+                                machine: func.machine,
+                                inst_or_block: v.origin_inst,
+                                slot_or_reg: v.id as u64
+                            },
+                        false -> {
+                            let blk_ok: bool = !v.has_origin_block || match func.ids_are_positions {
+                                true -> (v.origin_block as u64) < func.block_count,
+                                false -> |sc|::stamp_set_contains(@scratch.live_blocks, v.origin_block)
+                            };
+                            match !blk_ok {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_DANGLING_BLOCK_PARAM_ORIGIN,
+                                        machine: func.machine,
+                                        inst_or_block: v.origin_block,
+                                        slot_or_reg: v.id as u64
+                                    },
+                                false -> pass2_vreg_origins_loop(func, scratch, inst_ids_contiguous, seen_insts, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_vreg_declared(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    reg: u32
+) -> bool {
+    match func.ids_are_positions {
+        true -> (reg as u64) < func.vreg_count,
+        false -> |sc|::stamp_set_contains(@scratch.declared_vregs, reg)
+    }
+}
+
+machine is_vreg_defined(
+    scratch: @SelectedInvariantScratch,
+    reg: u32
+) -> bool {
+    |sc|::stamp_set_contains(@scratch.defined_vregs, reg)
+}
+
+// Pass 3: verify every instruction operand and edge register is declared & defined
+machine pass3_operands_loop(
+    func: @InvariantFunctionSpec,
+    inst: @InvariantInstruction,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_OPERANDS
+    terminates by MAX_OPERANDS - idx
+{
+    match idx >= inst.operand_count || idx >= MAX_OPERANDS {
+        true -> ok_inv(),
+        false -> {
+            let op: InvariantOperand = inst.operands[idx];
+            match !is_vreg_declared(func, scratch, op.vreg) {
+                true -> SelectedInvariantError {
+                        kind: INV_ERR_UNDECLARED_VREG,
+                        machine: func.machine,
+                        inst_or_block: inst.id,
+                        slot_or_reg: op.vreg as u64
+                    },
+                false ->
+                    match op_reads(op.access) && !is_vreg_defined(scratch, op.vreg) {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_UNDEFINED_VREG_USE,
+                                machine: func.machine,
+                                inst_or_block: inst.id,
+                                slot_or_reg: op.vreg as u64
+                            },
+                        false -> pass3_operands_loop(func, inst, scratch, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine pass3_block_insts_loop(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    start: u64,
+    count: u64,
+    off: u64
+) -> SelectedInvariantError
+    requires off <= MAX_INSTS
+    terminates by MAX_INSTS - off
+{
+    match off >= count || off >= MAX_INSTS || start > MAX_INSTS || start + off >= func.inst_count || start + off >= MAX_INSTS {
+        true -> ok_inv(),
+        false -> {
+            let e: SelectedInvariantError = pass3_operands_loop(func, @func.insts[start + off], scratch, 0u64);
+            match e.kind != INV_OK {
+                true -> e,
+                false -> pass3_block_insts_loop(func, scratch, start, count, off + 1u64)
+            }
+        }
+    }
+}
+
+machine pass3_val_bindings_loop(
+    func: @InvariantFunctionSpec,
+    block_id: u32,
+    succ: @InvariantSuccessor,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_BINDINGS
+    terminates by MAX_BINDINGS - idx
+{
+    match idx >= succ.val_binding_count || idx >= MAX_BINDINGS {
+        true -> ok_inv(),
+        false -> {
+            let b: InvariantValueBinding = succ.val_bindings[idx];
+            match !b.is_registers {
+                true -> pass3_val_bindings_loop(func, block_id, succ, scratch, idx + 1u64),
+                false ->
+                    match !is_vreg_declared(func, scratch, b.argument) {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                machine: func.machine,
+                                inst_or_block: block_id,
+                                slot_or_reg: b.argument as u64
+                            },
+                        false ->
+                            match !is_vreg_declared(func, scratch, b.parameter) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                        machine: func.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: b.parameter as u64
+                                    },
+                                false ->
+                                    match !is_vreg_defined(scratch, b.argument) {
+                                        true ->
+                                            SelectedInvariantError {
+                                                kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
+                                                machine: func.machine,
+                                                inst_or_block: block_id,
+                                                slot_or_reg: b.argument as u64
+                                            },
+                                        false -> pass3_val_bindings_loop(func, block_id, succ, scratch, idx + 1u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine pass3_struct_bindings_loop(
+    func: @InvariantFunctionSpec,
+    block_id: u32,
+    succ: @InvariantSuccessor,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_BINDINGS
+    terminates by MAX_BINDINGS - idx
+{
+    match idx >= succ.struct_binding_count || idx >= MAX_BINDINGS {
+        true -> ok_inv(),
+        false -> {
+            let sb: InvariantStructuralBinding = succ.struct_bindings[idx];
+            let uses_reg: bool = sb.transport_kind == STRANS_ADDRESS_REG || sb.transport_kind == STRANS_WHOLE_VALUE;
+            match !uses_reg {
+                true -> pass3_struct_bindings_loop(func, block_id, succ, scratch, idx + 1u64),
+                false ->
+                    match !is_vreg_declared(func, scratch, sb.reg) {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                machine: func.machine,
+                                inst_or_block: block_id,
+                                slot_or_reg: sb.reg as u64
+                            },
+                        false ->
+                            match !is_vreg_defined(scratch, sb.reg) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
+                                        machine: func.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: sb.reg as u64
+                                    },
+                                false -> pass3_struct_bindings_loop(func, block_id, succ, scratch, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine pass3_case_payloads_loop(
+    func: @InvariantFunctionSpec,
+    block_id: u32,
+    succ: @InvariantSuccessor,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_PAYLOADS
+    terminates by MAX_PAYLOADS - idx
+{
+    match idx >= succ.case_payload_count || idx >= MAX_PAYLOADS {
+        true -> ok_inv(),
+        false -> {
+            let p: InvariantCasePayload = succ.case_payloads[idx];
+            match p.transport_kind == CPAYLOAD_REGISTERS {
+                true ->
+                    match !is_vreg_declared(func, scratch, p.argument) {
+                        true ->
+                            SelectedInvariantError {
+                                kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                machine: func.machine,
+                                inst_or_block: block_id,
+                                slot_or_reg: p.argument as u64
+                            },
+                        false ->
+                            match !is_vreg_declared(func, scratch, p.parameter) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                        machine: func.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: p.parameter as u64
+                                    },
+                                false ->
+                                    match !is_vreg_defined(scratch, p.argument) {
+                                        true ->
+                                            SelectedInvariantError {
+                                                kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
+                                                machine: func.machine,
+                                                inst_or_block: block_id,
+                                                slot_or_reg: p.argument as u64
+                                            },
+                                        false -> pass3_case_payloads_loop(func, block_id, succ, scratch, idx + 1u64)
+                                    }
+                            }
+                    },
+                false ->
+                    match p.transport_kind == CPAYLOAD_UNMATERIALIZED {
+                        true ->
+                            match !is_vreg_declared(func, scratch, p.parameter) {
+                                true ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                        machine: func.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: p.parameter as u64
+                                    },
+                                false -> pass3_case_payloads_loop(func, block_id, succ, scratch, idx + 1u64)
+                            },
+                        false -> pass3_case_payloads_loop(func, block_id, succ, scratch, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine pass3_succs_loop(
+    func: @InvariantFunctionSpec,
+    block: @InvariantBlock,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_SUCCS
+    terminates by MAX_SUCCS - idx
+{
+    match idx >= block.succ_count || idx >= MAX_SUCCS {
+        true -> ok_inv(),
+        false -> {
+            let e1: SelectedInvariantError = pass3_val_bindings_loop(func, block.id, @block.succs[idx], scratch, 0u64);
+            match e1.kind != INV_OK {
+                true -> e1,
+                false -> {
+                    let e2: SelectedInvariantError = pass3_struct_bindings_loop(func, block.id, @block.succs[idx], scratch, 0u64);
+                    match e2.kind != INV_OK {
+                        true -> e2,
+                        false -> {
+                            let csk: u8 = block.succs[idx].case_source_kind;
+                            let ptr: u32 = block.succs[idx].case_source_reg;
+                            let e3: SelectedInvariantError = match csk == CASE_SRC_BORROWED {
+                                true ->
+                                    match !is_vreg_declared(func, scratch, ptr) {
+                                        true ->
+                                            SelectedInvariantError {
+                                                kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                                machine: func.machine,
+                                                inst_or_block: block.id,
+                                                slot_or_reg: ptr as u64
+                                            },
+                                        false ->
+                                            match !is_vreg_defined(scratch, ptr) {
+                                                true ->
+                                                    SelectedInvariantError {
+                                                        kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
+                                                        machine: func.machine,
+                                                        inst_or_block: block.id,
+                                                        slot_or_reg: ptr as u64
+                                                    },
+                                                false -> ok_inv()
+                                            }
+                                    },
+                                false -> ok_inv()
+                            };
+                            match e3.kind != INV_OK {
+                                true -> e3,
+                                false -> {
+                                    let e4: SelectedInvariantError = pass3_case_payloads_loop(func, block.id, @block.succs[idx], scratch, 0u64);
+                                    match e4.kind != INV_OK {
+                                        true -> e4,
+                                        false -> pass3_succs_loop(func, block, scratch, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pass3_blocks_loop(
+    func: @InvariantFunctionSpec,
+    scratch: @SelectedInvariantScratch,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_BLOCKS
+    terminates by MAX_BLOCKS - idx
+{
+    match idx >= func.block_count || idx >= MAX_BLOCKS {
+        true -> ok_inv(),
+        false -> {
+            let e1: SelectedInvariantError = pass3_block_insts_loop(func, scratch, func.blocks[idx].inst_start, func.blocks[idx].inst_count, 0u64);
+            match e1.kind != INV_OK {
+                true -> e1,
+                false -> {
+                    let e2: SelectedInvariantError = pass3_succs_loop(func, @func.blocks[idx], scratch, 0u64);
+                    match e2.kind != INV_OK {
+                        true -> e2,
+                        false -> pass3_blocks_loop(func, scratch, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_selected_function_invariants_with_scratch(
+    func: @InvariantFunctionSpec,
+    scratch: @mutable SelectedInvariantScratch
+) -> SelectedInvariantError {
+    invariant_scratch_reset(scratch);
+    let use_local_scratch: bool = func.local_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD;
+    match use_local_scratch {
+        true -> {
+            _ = load_sorted_slots_loop(@func.local_slots, func.local_slot_count, @mutable scratch.local_slots, 0u64);
+            |sc|::sorted_scratch_finalize(@mutable scratch.local_slots);
+        },
+        false -> {}
+    };
+    let use_out_scratch: bool = func.outgoing_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD;
+    match use_out_scratch {
+        true -> {
+            _ = load_sorted_slots_loop(@func.outgoing_slots, func.outgoing_slot_count, @mutable scratch.outgoing_slots, 0u64);
+            |sc|::sorted_scratch_finalize(@mutable scratch.outgoing_slots);
+        },
+        false -> {}
+    };
+    match !func.ids_are_positions {
+        true -> {
+            _ = seed_live_blocks_loop(func, @mutable scratch.live_blocks, 0u64);
+        },
+        false -> {}
+    };
+    |sc|::stamp_set_prepare_len(@mutable scratch.defined_vregs, func.vreg_count);
+    |sc|::stamp_set_prepare_len(@mutable scratch.referenced_vregs, func.vreg_count);
+    _ = seed_vregs_loop(func, func.ids_are_positions, scratch, 0u64);
+
+    mutable acc: Pass1Acc = Pass1Acc { inst_ids_contiguous: true, seen_insts: 0u64 };
+    let e1: SelectedInvariantError = pass1_blocks_loop(func, use_local_scratch, use_out_scratch, scratch, @mutable acc, 0u64);
+    match e1.kind != INV_OK {
+        true -> e1,
+        false -> {
+            let e2: SelectedInvariantError = pass2_vreg_origins_loop(func, scratch, acc.inst_ids_contiguous, acc.seen_insts, 0u64);
+            match e2.kind != INV_OK {
+                true -> e2,
+                false -> pass3_blocks_loop(func, scratch, 0u64)
+            }
+        }
+    }
+}
+
+public data PlanRangeEntry [copy] {
+    machine_id: u64;
+    invariants_valid: bool;
+}
+
+machine verify_plan_ranges_loop(
+    entries: @[PlanRangeEntry; 16],
+    count: u64,
+    idx: u64
+) -> SelectedInvariantError
+    requires idx <= MAX_RANGE_ENTRIES
+    terminates by MAX_RANGE_ENTRIES - idx
+{
+    match idx >= count || idx >= MAX_RANGE_ENTRIES {
+        true -> ok_inv(),
+        false -> {
+            let cur: PlanRangeEntry = entries[idx];
+            let order_bad: bool = idx > 0u64 && entries[idx - 1u64].machine_id >= cur.machine_id;
+            match order_bad || !cur.invariants_valid {
+                true -> SelectedInvariantError {
+                        kind: INV_ERR_INVALID_VALUE_RANGES,
+                        machine: cur.machine_id,
+                        inst_or_block: 0u32,
+                        slot_or_reg: 0u64
+                    },
+                false -> verify_plan_ranges_loop(entries, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_selected_plan_value_ranges(
+    entries: @[PlanRangeEntry; 16],
+    count: u64
+) -> SelectedInvariantError {
+    match count > MAX_RANGE_ENTRIES {
+        true -> SelectedInvariantError {
+                kind: INV_ERR_INVALID_VALUE_RANGES,
+                machine: 0u64,
+                inst_or_block: 0u32,
+                slot_or_reg: 0u64
+            },
+        false -> verify_plan_ranges_loop(entries, count, 0u64)
+    }
+}
