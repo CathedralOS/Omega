@@ -568,3 +568,774 @@ machine sorted_retain_common_loop(
         }
     }
 }
+
+// =========================================================================
+// Dense IncomingFlow CSR, reachability bitsets, and version flow (`#20047`)
+// Mirrors `payload/reachability.rs::{IncomingFlow, incoming_flow,
+// compute_entry_reachable, predecessor_edge_mask_with_incoming}` and
+// `payload/versions.rs::version_flow_from_dense`.
+// =========================================================================
+
+public const VERSION_START_ENTRY: u8 = 0u8;
+public const VERSION_START_COMPLETED: u8 = 1u8;
+public const VERSION_START_BEFORE: u8 = 2u8;
+
+public const VERSION_FLOW_ABSENT: u8 = 0u8;
+public const VERSION_FLOW_FALSE: u8 = 1u8;
+public const VERSION_FLOW_TRUE: u8 = 2u8;
+
+public const VERSION_FLOW_RESULT_INVALID: u8 = 0u8;
+public const VERSION_FLOW_RESULT_NOT_PRESERVED: u8 = 1u8;
+public const VERSION_FLOW_RESULT_PRESERVED: u8 = 2u8;
+
+public data IncomingEdgeRow [copy] {
+    src_index: u64;
+    ordinal: u64;
+    edge_id: u64;
+}
+
+public machine bitset_contains(
+    words: @[u64],
+    bit_index: u64
+) -> bool
+    reaches none
+{
+    let word_index: u64 = bit_index / 64u64;
+    let bit_offset: u64 = bit_index % 64u64;
+    match word_index < words.length {
+        false -> false,
+        true -> (words[word_index] & (1u64 << bit_offset)) != 0u64
+    }
+}
+
+// Sets `bit_index` in `words`. Returns true iff the bit transitioned 0 -> 1.
+public machine bitset_set(
+    words: @mutable [u64],
+    bit_index: u64
+) -> bool
+    reaches none
+{
+    let word_index: u64 = bit_index / 64u64;
+    let bit_offset: u64 = bit_index % 64u64;
+    match word_index < words.length {
+        false -> false,
+        true -> {
+            let mask: u64 = 1u64 << bit_offset;
+            let prior: u64 = words[word_index];
+            match (prior & mask) != 0u64 {
+                true -> false,
+                false -> {
+                    words[word_index] = prior | mask;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    reaches none
+    requires count <= buf.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            buf[index] = 0u64;
+            zero_u64_prefix(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine forward_csr_is_valid(
+    node_count: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64]
+) -> bool
+    reaches none
+{
+    match node_count < forward_offsets.length && forward_offsets[0u64] == 0u64 {
+        false -> false,
+        true -> {
+            let edge_count: u64 = forward_offsets[node_count];
+            match edge_count <= forward_targets.length {
+                false -> false,
+                true -> check_offsets(forward_offsets, node_count, 0u64) && check_targets(forward_targets, edge_count, node_count, 0u64)
+            }
+        }
+    }
+
+    machine check_offsets(
+        offsets: @[u64],
+        node_count: u64,
+        index: u64
+    ) -> bool
+        reaches none
+        requires node_count < offsets.length && index <= node_count
+        terminates by node_count - index
+    {
+        transition index < node_count {
+            false -> true,
+            true ->
+                match offsets[index] <= offsets[index + 1u64] {
+                    false -> false,
+                    true -> check_offsets(offsets, node_count, index + 1u64)
+                }
+        }
+    }
+
+    machine check_targets(
+        targets: @[u64],
+        edge_count: u64,
+        node_count: u64,
+        edge_id: u64
+    ) -> bool
+        reaches none
+        requires edge_count <= targets.length && edge_id <= edge_count
+        terminates by edge_count - edge_id
+    {
+        transition edge_id < edge_count {
+            false -> true,
+            true ->
+                match targets[edge_id] < node_count {
+                    false -> false,
+                    true -> check_targets(targets, edge_count, node_count, edge_id + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `incoming_flow` (`reachability.rs:246-314`, #20047): builds the
+// transpose CSR (`incoming_offsets`, `incoming_edges`) preserving exact forward
+// `edge_id`s and rejecting any out-of-range target fail-closed.
+public machine build_incoming_flow_csr(
+    node_count: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    incoming_offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    incoming_edges: @mutable [IncomingEdgeRow]
+) -> bool
+    reaches none
+{
+    match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count < incoming_offsets.length
+            && node_count <= cursors.length {
+        false -> false,
+        true -> {
+            let edge_count: u64 = forward_offsets[node_count];
+            match edge_count <= forward_targets.length && edge_count <= incoming_edges.length {
+                false -> false,
+                true -> {
+                    zero_u64_prefix(incoming_offsets, node_count + 1u64, 0u64);
+                    count_in_degrees(forward_targets, edge_count, node_count, incoming_offsets, 0u64);
+                    prefix_sum_offsets(incoming_offsets, cursors, node_count, 0u64, 0u64);
+                    scatter_nodes(forward_offsets, forward_targets, node_count, edge_count, cursors, incoming_edges, 0u64)
+                }
+            }
+        }
+    }
+
+    machine count_in_degrees(
+        targets: @[u64],
+        edge_count: u64,
+        node_count: u64,
+        offsets: @mutable [u64],
+        edge_id: u64
+    )
+        reaches none
+        requires edge_count <= targets.length && edge_id <= edge_count && node_count < offsets.length
+        terminates by edge_count - edge_id
+    {
+        transition edge_id < edge_count {
+            false -> {},
+            true -> {
+                let dst: u64 = targets[edge_id];
+                match dst < node_count {
+                    true -> {
+                        let slot: u64 = dst + 1u64;
+                        match slot < offsets.length {
+                            true -> {
+                                let prev: u64 = offsets[slot];
+                                match prev < edge_count {
+                                    true -> {
+                                        offsets[slot] = prev + 1u64;
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                count_in_degrees(targets, edge_count, node_count, offsets, edge_id + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        node_count: u64,
+        index: u64,
+        running: u64
+    )
+        reaches none
+        requires node_count < offsets.length && node_count <= cursors.length && index <= node_count
+        terminates by node_count - index
+    {
+        transition index < node_count {
+            false -> {
+                offsets[node_count] = running;
+            },
+            true -> {
+                let deg: u64 = offsets[index + 1u64];
+                offsets[index] = running;
+                cursors[index] = running;
+                let next_running: u64 = running +% deg;
+                prefix_sum_offsets(offsets, cursors, node_count, index + 1u64, next_running)
+            }
+        }
+    }
+
+    machine scatter_edges(
+        targets: @[u64],
+        src_index: u64,
+        edge_start: u64,
+        edge_end: u64,
+        edge_id: u64,
+        node_count: u64,
+        cursors: @mutable [u64],
+        incoming_edges: @mutable [IncomingEdgeRow]
+    ) -> bool
+        reaches none
+        requires edge_start <= edge_id && edge_id <= edge_end && edge_end <= targets.length && node_count <= cursors.length
+        terminates by edge_end - edge_id
+    {
+        transition edge_id < edge_end {
+            false -> true,
+            true -> {
+                let dst: u64 = targets[edge_id];
+                match dst < node_count {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = cursors[dst];
+                        match slot < incoming_edges.length {
+                            false -> false,
+                            true -> {
+                                incoming_edges[slot] = IncomingEdgeRow {
+                                    src_index: src_index,
+                                    ordinal: edge_id - edge_start,
+                                    edge_id: edge_id
+                                };
+                                cursors[dst] = slot + 1u64;
+                                scatter_edges(targets, src_index, edge_start, edge_end, edge_id + 1u64, node_count, cursors, incoming_edges)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_nodes(
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        node_count: u64,
+        edge_count: u64,
+        cursors: @mutable [u64],
+        incoming_edges: @mutable [IncomingEdgeRow],
+        src_index: u64
+    ) -> bool
+        reaches none
+        requires node_count < forward_offsets.length && edge_count <= forward_targets.length && node_count <= cursors.length && src_index <= node_count
+        terminates by node_count - src_index
+    {
+        transition src_index < node_count {
+            false -> true,
+            true -> {
+                let start: u64 = forward_offsets[src_index];
+                let end: u64 = forward_offsets[src_index + 1u64];
+                match start <= end && end <= forward_targets.length {
+                    false -> false,
+                    true ->
+                        match scatter_edges(forward_targets, src_index, start, end, start, node_count, cursors, incoming_edges) {
+                            false -> false,
+                            true -> scatter_nodes(forward_offsets, forward_targets, node_count, edge_count, cursors, incoming_edges, src_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IncomingFlow::compute_entry_reachable` (`reachability.rs:212-231`, #20047).
+public machine compute_entry_reachable_mask(
+    node_count: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    entry_index: u64,
+    reachable_mask: @mutable [u64],
+    queue: @mutable [u64]
+) -> bool
+    reaches none
+{
+    let needed_words: u64 = match node_count == 0u64 {
+        true -> 0u64,
+        false -> (node_count - 1u64) / 64u64 + 1u64
+    };
+    match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && entry_index < node_count
+            && needed_words <= reachable_mask.length && node_count <= queue.length {
+        false -> false,
+        true -> {
+            zero_u64_prefix(reachable_mask, needed_words, 0u64);
+            _ = bitset_set(reachable_mask, entry_index);
+            queue[0u64] = entry_index;
+            bfs(node_count, forward_offsets, forward_targets, reachable_mask, queue, 0u64, 1u64)
+        }
+    }
+
+    machine expand_edges(
+        node_count: u64,
+        targets: @[u64],
+        edge_id: u64,
+        edge_end: u64,
+        reachable_mask: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        reaches none
+        requires edge_id <= edge_end && edge_end <= targets.length && node_count <= queue.length && tail <= node_count
+        ensures result >= tail && result <= node_count
+        terminates by edge_end - edge_id
+    {
+        transition edge_id < edge_end {
+            false -> tail,
+            true -> {
+                let dst: u64 = targets[edge_id];
+                let next_tail: u64 = match dst < node_count && tail < node_count && bitset_set(reachable_mask, dst) {
+                    true -> {
+                        queue[tail] = dst;
+                        tail + 1u64
+                    },
+                    false -> tail
+                };
+                expand_edges(node_count, targets, edge_id + 1u64, edge_end, reachable_mask, queue, next_tail)
+            }
+        }
+    }
+
+    machine bfs(
+        node_count: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        reachable_mask: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        reaches none
+        requires node_count < forward_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
+        terminates by node_count - head
+    {
+        transition head < tail {
+            false -> true,
+            true -> {
+                let src: u64 = queue[head];
+                match src < node_count {
+                    false -> false,
+                    true -> {
+                        let start: u64 = forward_offsets[src];
+                        let end: u64 = forward_offsets[src + 1u64];
+                        match start <= end && end <= forward_targets.length {
+                            false -> false,
+                            true -> {
+                                let next_tail: u64 = expand_edges(node_count, forward_targets, start, end, reachable_mask, queue, tail);
+                                bfs(node_count, forward_offsets, forward_targets, reachable_mask, queue, head + 1u64, next_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `QueryFlow::predecessor_edge_mask_with_incoming` predicate-free fast path
+// (`reachability.rs:568-585`, #20047): collects all forward edge IDs reaching `query_index`
+// into a dense bitset without per-query edge sorting or binary search.
+public machine compute_predecessor_edge_mask(
+    node_count: u64,
+    edge_count: u64,
+    incoming_offsets: @[u64],
+    incoming_edges: @[IncomingEdgeRow],
+    query_index: u64,
+    visited_mask: @mutable [u64],
+    edge_mask: @mutable [u64],
+    queue: @mutable [u64]
+) -> bool
+    reaches none
+{
+    let node_words: u64 = match node_count == 0u64 {
+        true -> 0u64,
+        false -> (node_count - 1u64) / 64u64 + 1u64
+    };
+    let edge_words: u64 = match edge_count == 0u64 {
+        true -> 0u64,
+        false -> (edge_count - 1u64) / 64u64 + 1u64
+    };
+    match node_count < incoming_offsets.length && edge_count <= incoming_edges.length && query_index < node_count && node_words <= visited_mask.length
+            && edge_words <= edge_mask.length && node_count <= queue.length {
+        false -> false,
+        true -> {
+            zero_u64_prefix(visited_mask, node_words, 0u64);
+            zero_u64_prefix(edge_mask, edge_words, 0u64);
+            _ = bitset_set(visited_mask, query_index);
+            queue[0u64] = query_index;
+            rev_bfs(node_count, edge_count, incoming_offsets, incoming_edges, visited_mask, edge_mask, queue, 0u64, 1u64)
+        }
+    }
+
+    machine expand_incoming(
+        node_count: u64,
+        edge_count: u64,
+        incoming_edges: @[IncomingEdgeRow],
+        pos: u64,
+        end: u64,
+        visited_mask: @mutable [u64],
+        edge_mask: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64
+    ) -> u64
+        reaches none
+        requires pos <= end && end <= incoming_edges.length && node_count <= queue.length && tail <= node_count
+        ensures result >= tail && result <= node_count
+        terminates by end - pos
+    {
+        transition pos < end {
+            false -> tail,
+            true -> {
+                let row: IncomingEdgeRow = incoming_edges[pos];
+                match row.edge_id < edge_count {
+                    true -> {
+                        _ = bitset_set(edge_mask, row.edge_id);
+                    },
+                    false -> {}
+                };
+                let next_tail: u64 = match row.src_index < node_count && tail < node_count && bitset_set(visited_mask, row.src_index) {
+                    true -> {
+                        queue[tail] = row.src_index;
+                        tail + 1u64
+                    },
+                    false -> tail
+                };
+                expand_incoming(node_count, edge_count, incoming_edges, pos + 1u64, end, visited_mask, edge_mask, queue, next_tail)
+            }
+        }
+    }
+
+    machine rev_bfs(
+        node_count: u64,
+        edge_count: u64,
+        incoming_offsets: @[u64],
+        incoming_edges: @[IncomingEdgeRow],
+        visited_mask: @mutable [u64],
+        edge_mask: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        reaches none
+        requires node_count < incoming_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
+        terminates by node_count - head
+    {
+        transition head < tail {
+            false -> true,
+            true -> {
+                let dst: u64 = queue[head];
+                match dst < node_count {
+                    false -> false,
+                    true -> {
+                        let start: u64 = incoming_offsets[dst];
+                        let end: u64 = incoming_offsets[dst + 1u64];
+                        match start <= end && end <= incoming_edges.length {
+                            false -> false,
+                            true -> {
+                                let next_tail: u64 = expand_incoming(node_count, edge_count, incoming_edges, start, end, visited_mask, edge_mask, queue, tail);
+                                rev_bfs(node_count, edge_count, incoming_offsets, incoming_edges, visited_mask, edge_mask, queue, head + 1u64, next_tail)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `version_flow_from_dense` (`payload/versions.rs:581-702`, #20047):
+// monotone worklist propagation over dense forward edge IDs gated by `edge_mask`.
+public machine version_flow_from_dense(
+    node_count: u64,
+    forward_offsets: @[u64],
+    forward_targets: @[u64],
+    edge_mask: @[u64],
+    edge_replaces_on_arrival: @[bool],
+    node_modifies: @[bool],
+    entry_index: u64,
+    start_kind: u8,
+    start_index: u64,
+    observation_index: u64,
+    versions: @mutable [u8],
+    queued: @mutable [bool],
+    queue: @mutable [u64]
+) -> u8
+    reaches none
+{
+    let start_valid: bool = start_kind == VERSION_START_ENTRY || ((start_kind == VERSION_START_COMPLETED || start_kind == VERSION_START_BEFORE)
+        && start_index < node_count);
+    match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count > 0u64 && node_count <= 4611686018427387903u64
+            && entry_index < node_count && observation_index < node_count && start_valid && node_count <= node_modifies.length && node_count <= versions.length
+            && node_count <= queued.length && node_count <= queue.length {
+        false -> VERSION_FLOW_RESULT_INVALID,
+        true -> {
+            let edge_count: u64 = forward_offsets[node_count];
+            match edge_count <= edge_replaces_on_arrival.length {
+                false -> VERSION_FLOW_RESULT_INVALID,
+                true -> {
+                    init_state(versions, queued, node_count, 0u64);
+                    versions[entry_index] = match start_kind == VERSION_START_ENTRY {
+                        true -> VERSION_FLOW_TRUE,
+                        false -> VERSION_FLOW_FALSE
+                    };
+                    queued[entry_index] = true;
+                    queue[0u64] = entry_index;
+                    let budget: u64 = node_count * 2u64 + 1u64;
+                    let ok: bool = solve(
+                        node_count,
+                        forward_offsets,
+                        forward_targets,
+                        edge_mask,
+                        edge_replaces_on_arrival,
+                        node_modifies,
+                        start_kind,
+                        start_index,
+                        versions,
+                        queued,
+                        queue,
+                        0u64,
+                        1u64,
+                        budget
+                    );
+                    match ok {
+                        false -> VERSION_FLOW_RESULT_INVALID,
+                        true ->
+                            match versions[observation_index] == VERSION_FLOW_TRUE {
+                                true -> VERSION_FLOW_RESULT_PRESERVED,
+                                false -> VERSION_FLOW_RESULT_NOT_PRESERVED
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_state(
+        versions: @mutable [u8],
+        queued: @mutable [bool],
+        node_count: u64,
+        index: u64
+    )
+        reaches none
+        requires node_count <= versions.length && node_count <= queued.length && index <= node_count
+        terminates by node_count - index
+    {
+        transition index < node_count {
+            false -> {},
+            true -> {
+                versions[index] = VERSION_FLOW_ABSENT;
+                queued[index] = false;
+                init_state(versions, queued, node_count, index + 1u64)
+            }
+        }
+    }
+
+    machine propagate_edges(
+        node_count: u64,
+        forward_targets: @[u64],
+        edge_mask: @[u64],
+        edge_replaces_on_arrival: @[bool],
+        edge_id: u64,
+        edge_end: u64,
+        after: bool,
+        versions: @mutable [u8],
+        queued: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        q_count: u64
+    ) -> u64
+        reaches none
+        requires node_count > 0u64 && edge_id <= edge_end && edge_end <= forward_targets.length && edge_end <= edge_replaces_on_arrival.length
+        requires node_count <= versions.length && node_count <= queued.length && node_count <= queue.length
+        requires head < node_count && q_count <= node_count
+        ensures result <= node_count
+        terminates by edge_end - edge_id
+    {
+        transition edge_id < edge_end {
+            false -> q_count,
+            true -> {
+                let next_count: u64 = match bitset_contains(edge_mask, edge_id) {
+                    false -> q_count,
+                    true -> {
+                        let target: u64 = forward_targets[edge_id];
+                        match target < node_count {
+                            false -> q_count,
+                            true -> {
+                                let arrival: bool = after && !edge_replaces_on_arrival[edge_id];
+                                let prior: u8 = versions[target];
+                                let joined: u8 = match prior == VERSION_FLOW_ABSENT {
+                                    true ->
+                                        match arrival {
+                                            true -> VERSION_FLOW_TRUE,
+                                            false -> VERSION_FLOW_FALSE
+                                        },
+                                    false ->
+                                        match prior == VERSION_FLOW_TRUE && arrival {
+                                            true -> VERSION_FLOW_TRUE,
+                                            false -> VERSION_FLOW_FALSE
+                                        }
+                                };
+                                match prior != joined {
+                                    false -> q_count,
+                                    true -> {
+                                        versions[target] = joined;
+                                        match !queued[target] && q_count < node_count {
+                                            true -> {
+                                                let slot: u64 = match q_count < node_count - head {
+                                                    true -> head + q_count,
+                                                    false -> q_count - (node_count - head)
+                                                };
+                                                queue[slot] = target;
+                                                queued[target] = true;
+                                                q_count + 1u64
+                                            },
+                                            false -> q_count
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                propagate_edges(
+                    node_count,
+                    forward_targets,
+                    edge_mask,
+                    edge_replaces_on_arrival,
+                    edge_id + 1u64,
+                    edge_end,
+                    after,
+                    versions,
+                    queued,
+                    queue,
+                    head,
+                    next_count
+                )
+            }
+        }
+    }
+
+    machine solve(
+        node_count: u64,
+        forward_offsets: @[u64],
+        forward_targets: @[u64],
+        edge_mask: @[u64],
+        edge_replaces_on_arrival: @[bool],
+        node_modifies: @[bool],
+        start_kind: u8,
+        start_index: u64,
+        versions: @mutable [u8],
+        queued: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        q_count: u64,
+        budget: u64
+    ) -> bool
+        reaches none
+        requires node_count > 0u64 && node_count < forward_offsets.length && node_count <= node_modifies.length
+        requires node_count <= versions.length && node_count <= queued.length && node_count <= queue.length
+        requires head < node_count && q_count <= node_count
+        terminates by budget
+    {
+        transition q_count == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let current: u64 = queue[head];
+                        let next_head: u64 = match head + 1u64 == node_count {
+                            true -> 0u64,
+                            false -> head + 1u64
+                        };
+                        let popped_count: u64 = q_count - 1u64;
+                        match current < node_count && versions[current] != VERSION_FLOW_ABSENT {
+                            false -> false,
+                            true -> {
+                                queued[current] = false;
+                                let before: bool = versions[current] == VERSION_FLOW_TRUE;
+                                let after: bool = match start_kind == VERSION_START_COMPLETED && start_index == current {
+                                    true -> true,
+                                    false ->
+                                        match before || (start_kind == VERSION_START_BEFORE && start_index == current) {
+                                            true -> !node_modifies[current],
+                                            false -> false
+                                        }
+                                };
+                                let start: u64 = forward_offsets[current];
+                                let end: u64 = forward_offsets[current + 1u64];
+                                match start <= end && end <= forward_targets.length && end <= edge_replaces_on_arrival.length {
+                                    false -> false,
+                                    true -> {
+                                        let next_count: u64 = propagate_edges(
+                                            node_count,
+                                            forward_targets,
+                                            edge_mask,
+                                            edge_replaces_on_arrival,
+                                            start,
+                                            end,
+                                            after,
+                                            versions,
+                                            queued,
+                                            queue,
+                                            next_head,
+                                            popped_count
+                                        );
+                                        solve(
+                                            node_count,
+                                            forward_offsets,
+                                            forward_targets,
+                                            edge_mask,
+                                            edge_replaces_on_arrival,
+                                            node_modifies,
+                                            start_kind,
+                                            start_index,
+                                            versions,
+                                            queued,
+                                            queue,
+                                            next_head,
+                                            next_count,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
