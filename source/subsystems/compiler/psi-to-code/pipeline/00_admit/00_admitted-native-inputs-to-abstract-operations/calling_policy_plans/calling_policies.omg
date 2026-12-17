@@ -268,26 +268,70 @@ machine key_lt(
     a_hi < b_hi || (a_hi == b_hi && a_lo < b_lo)
 }
 
-machine find_insert_pos(
+machine policy_cache_strictly_sorted(
     rows: @[PolicyCacheRow],
-    len: u64,
-    key_hi: u64,
-    key_lo: u64,
-    idx: u64
-) -> u64
-    requires len <= rows.length && idx <= len
-    ensures result <= len
-    terminates by len - idx
+    len: u64
+) -> bool
+    requires len <= rows.length
 {
-    transition idx < len {
-        true -> {
-            let r: PolicyCacheRow = rows[idx];
-            match key_lt(r.key_hi, r.key_lo, key_hi, key_lo) {
-                true -> find_insert_pos(rows, len, key_hi, key_lo, idx + 1u64),
-                _ -> idx
+    match len <= 1u64 {
+        true -> true,
+        _ -> step(rows, len, 1u64)
+    }
+
+    machine step(
+        rows: @[PolicyCacheRow],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= rows.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> true,
+            true -> {
+                let prev: PolicyCacheRow = rows[idx - 1u64];
+                let cur: PolicyCacheRow = rows[idx];
+                match key_lt(prev.key_hi, prev.key_lo, cur.key_hi, cur.key_lo) {
+                    true -> step(rows, len, idx + 1u64),
+                    _ -> false
+                }
             }
-        },
-        _ -> len
+        }
+    }
+}
+
+machine binary_lower_bound(
+    rows: @[PolicyCacheRow],
+    low_index: u64,
+    high_index: u64,
+    key_hi: u64,
+    key_lo: u64
+) -> u64
+    requires low_index <= high_index && high_index <= rows.length
+    ensures result <= high_index
+    terminates by high_index - low_index
+{
+    transition low_index < high_index {
+        false -> low_index,
+        true -> {
+            let mid: u64 = low_index + (high_index - low_index) / 2u64;
+            let r: PolicyCacheRow = rows[mid];
+            match key_lt(r.key_hi, r.key_lo, key_hi, key_lo) {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    match next_low <= high_index && high_index - next_low < high_index - low_index {
+                        true -> binary_lower_bound(rows, next_low, high_index, key_hi, key_lo),
+                        _ -> high_index
+                    }
+                },
+                _ ->
+                    match mid - low_index < high_index - low_index {
+                        true -> binary_lower_bound(rows, low_index, mid, key_hi, key_lo),
+                        _ -> low_index
+                    }
+            }
+        }
     }
 }
 
@@ -299,16 +343,21 @@ public machine cache_lookup(
 ) -> u32
     requires len <= rows.length
 {
-    let pos: u64 = find_insert_pos(rows, len, key_hi, key_lo, 0u64);
-    match pos < len {
+    match policy_cache_strictly_sorted(rows, len) {
+        false -> CACHE_MISS,
         true -> {
-            let r: PolicyCacheRow = rows[pos];
-            match r.key_hi == key_hi && r.key_lo == key_lo {
-                true -> r.value_index,
+            let pos: u64 = binary_lower_bound(rows, 0u64, len, key_hi, key_lo);
+            match pos < len {
+                true -> {
+                    let r: PolicyCacheRow = rows[pos];
+                    match r.key_hi == key_hi && r.key_lo == key_lo {
+                        true -> r.value_index,
+                        _ -> CACHE_MISS
+                    }
+                },
                 _ -> CACHE_MISS
             }
-        },
-        _ -> CACHE_MISS
+        }
     }
 }
 
@@ -339,35 +388,328 @@ public machine cache_upsert(
     requires len <= rows.length
     ensures result <= rows.length
 {
-    let pos: u64 = find_insert_pos(@rows[..], len, key_hi, key_lo, 0u64);
-    match pos < len {
+    match policy_cache_strictly_sorted(@rows[..], len) {
+        false -> len,
         true -> {
-            let existing: PolicyCacheRow = rows[pos];
-            match existing.key_hi == key_hi && existing.key_lo == key_lo {
+            let append_fast: bool = match len > 0u64 {
                 true -> {
-                    rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
-                    len
+                    let last: PolicyCacheRow = rows[len - 1u64];
+                    key_lt(last.key_hi, last.key_lo, key_hi, key_lo)
                 },
-                _ -> {
+                _ -> true
+            };
+            match append_fast {
+                true ->
                     match len < rows.length {
                         true -> {
-                            shift_right_loop(rows, pos, len);
-                            rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                            rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
                             len + 1u64
                         },
                         _ -> len
+                    },
+                _ -> {
+                    let pos: u64 = binary_lower_bound(@rows[..], 0u64, len, key_hi, key_lo);
+                    match pos < len {
+                        true -> {
+                            let existing: PolicyCacheRow = rows[pos];
+                            match existing.key_hi == key_hi && existing.key_lo == key_lo {
+                                true -> {
+                                    rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                                    len
+                                },
+                                _ ->
+                                    match len < rows.length {
+                                        true -> {
+                                            shift_right_loop(rows, pos, len);
+                                            rows[pos] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                                            len + 1u64
+                                        },
+                                        _ -> len
+                                    }
+                            }
+                        },
+                        _ ->
+                            match len < rows.length {
+                                true -> {
+                                    rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
+                                    len + 1u64
+                                },
+                                _ -> len
+                            }
                     }
                 }
             }
-        },
-        _ -> {
-            match len < rows.length {
-                true -> {
-                    rows[len] = PolicyCacheRow { key_hi: key_hi, key_lo: key_lo, value_index: value_index };
-                    len + 1u64
-                },
-                _ -> len
+        }
+    }
+}
+
+// =========================================================================
+// policy_signature.rs — `validate_calling_policy_result` rules
+// =========================================================================
+
+public const PARAM_ORIGIN_SEMANTIC_FORMAL: u8 = 0u8;
+public const PARAM_ORIGIN_PRIVATE_CALLBACK: u8 = 1u8;
+
+public const PARAM_SHAPE_SEMANTIC: u8 = 0u8;
+public const PARAM_SHAPE_TARGET_FN_PTR: u8 = 1u8;
+
+public const POLICY_RESULT_ADMIT_ORDINARY: u32 = 0u32;
+public const POLICY_RESULT_ADMIT_WITH_CALLBACKS: u32 = 1u32;
+public const POLICY_RESULT_REFUSED_BY_POLICY: u32 = 2u32;
+public const POLICY_RESULT_REFUSE_INVALID_DISPATCH: u32 = 10u32;
+public const POLICY_RESULT_REFUSE_PARAM_COUNT_MISMATCH: u32 = 11u32;
+public const POLICY_RESULT_REFUSE_RESULT_PRESENCE_MISMATCH: u32 = 12u32;
+public const POLICY_RESULT_REFUSE_PARAM_SHAPE_MISMATCH: u32 = 13u32;
+public const POLICY_RESULT_REFUSE_RESULT_SHAPE_MISMATCH: u32 = 14u32;
+public const POLICY_RESULT_REFUSE_MISSING_CALLBACK_MATERIALIZATION: u32 = 15u32;
+
+public data NativeParameterDesc [copy] {
+    identity: u64;
+    origin: u8;
+    formal_ordinal: u32;
+    shape_kind: u8;
+    expected_byte_size: u32;
+    expected_alignment: u32;
+}
+
+public data PlannedParameterShape [copy] {
+    semantic_shape_valid: bool;
+    is_integer_shape: bool;
+    byte_size: u32;
+    alignment: u32;
+}
+
+public data PolicyResultSummary [copy] {
+    accepted: bool;
+    has_dispatch: bool;
+    dispatch_param_identity: u64;
+    sig_has_result: bool;
+    plan_has_result: bool;
+    result_shape_valid: bool;
+    callback_demand_count: u64;
+    callback_binder_count: u64;
+    callback_materializations_valid: bool;
+}
+
+public data PolicyValidationOutcome [copy] {
+    status: u32;
+    has_dispatch_only: bool;
+    dispatch_only_formal_ordinal: u32;
+}
+
+machine find_dispatch_formal(
+    native_params: @[NativeParameterDesc],
+    target_identity: u64,
+    idx: u64
+) -> PolicyValidationOutcome
+    requires idx <= native_params.length
+    terminates by native_params.length - idx
+{
+    transition idx < native_params.length {
+        false -> PolicyValidationOutcome {
+                status: POLICY_RESULT_REFUSE_INVALID_DISPATCH,
+                has_dispatch_only: false,
+                dispatch_only_formal_ordinal: 0u32
+            },
+        true -> {
+            let p: NativeParameterDesc = native_params[idx];
+            match p.identity == target_identity {
+                true ->
+                    match p.origin == PARAM_ORIGIN_SEMANTIC_FORMAL {
+                        true ->
+                            PolicyValidationOutcome {
+                                status: POLICY_RESULT_ADMIT_ORDINARY,
+                                has_dispatch_only: true,
+                                dispatch_only_formal_ordinal: p.formal_ordinal
+                            },
+                        _ ->
+                            PolicyValidationOutcome {
+                                status: POLICY_RESULT_REFUSE_INVALID_DISPATCH,
+                                has_dispatch_only: false,
+                                dispatch_only_formal_ordinal: 0u32
+                            }
+                    },
+                _ -> find_dispatch_formal(native_params, target_identity, idx + 1u64)
             }
         }
+    }
+}
+
+machine validate_projected_params_loop(
+    native_params: @[NativeParameterDesc],
+    planned_params: @[PlannedParameterShape],
+    has_dispatch_only: bool,
+    dispatch_identity: u64,
+    ni: u64,
+    pi: u64
+) -> u32
+    requires ni <= native_params.length && pi <= planned_params.length
+    terminates by native_params.length - ni
+{
+    transition ni < native_params.length {
+        false ->
+            match pi == planned_params.length {
+                true -> POLICY_RESULT_ADMIT_ORDINARY,
+                _ -> POLICY_RESULT_REFUSE_PARAM_COUNT_MISMATCH
+            },
+        true -> {
+            let np: NativeParameterDesc = native_params[ni];
+            let skipped: bool = has_dispatch_only && np.identity == dispatch_identity;
+            match skipped {
+                true -> validate_projected_params_loop(native_params, planned_params, has_dispatch_only, dispatch_identity, ni + 1u64, pi),
+                _ ->
+                    match pi < planned_params.length {
+                        false -> POLICY_RESULT_REFUSE_PARAM_COUNT_MISMATCH,
+                        true -> {
+                            let pp: PlannedParameterShape = planned_params[pi];
+                            let shape_ok: bool = match np.shape_kind == PARAM_SHAPE_SEMANTIC {
+                                true -> pp.semantic_shape_valid,
+                                _ ->
+                                    match np.shape_kind == PARAM_SHAPE_TARGET_FN_PTR {
+                                        true -> pp.is_integer_shape && pp.byte_size == np.expected_byte_size && pp.alignment == np.expected_alignment,
+                                        _ -> false
+                                    }
+                            };
+                            match shape_ok {
+                                true ->
+                                    validate_projected_params_loop(native_params, planned_params, has_dispatch_only, dispatch_identity, ni + 1u64, pi + 1u64),
+                                _ -> POLICY_RESULT_REFUSE_PARAM_SHAPE_MISMATCH
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_calling_policy_result` in `policy_signature.rs`:
+// verifies dispatch-only semantic formal resolution, projected native parameter
+// count & ABI shapes (including target function-pointer callbacks), result presence
+// and shape, and enforces callback materialization whenever either demands OR
+// nominal binders are non-empty.
+public machine validate_calling_policy_result_rules(
+    summary: PolicyResultSummary,
+    native_params: @[NativeParameterDesc],
+    planned_params: @[PlannedParameterShape]
+) -> PolicyValidationOutcome {
+    match summary.accepted {
+        false -> PolicyValidationOutcome {
+                status: POLICY_RESULT_REFUSED_BY_POLICY,
+                has_dispatch_only: false,
+                dispatch_only_formal_ordinal: 0u32
+            },
+        true -> {
+            let dispatch_res: PolicyValidationOutcome = match summary.has_dispatch {
+                true -> find_dispatch_formal(native_params, summary.dispatch_param_identity, 0u64),
+                _ -> PolicyValidationOutcome {
+                        status: POLICY_RESULT_ADMIT_ORDINARY,
+                        has_dispatch_only: false,
+                        dispatch_only_formal_ordinal: 0u32
+                    }
+            };
+            match dispatch_res.status != POLICY_RESULT_ADMIT_ORDINARY {
+                true -> dispatch_res,
+                _ -> {
+                    let param_status: u32 = validate_projected_params_loop(
+                        native_params,
+                        planned_params,
+                        dispatch_res.has_dispatch_only,
+                        summary.dispatch_param_identity,
+                        0u64,
+                        0u64
+                    );
+                    match param_status != POLICY_RESULT_ADMIT_ORDINARY {
+                        true -> PolicyValidationOutcome {
+                                status: param_status,
+                                has_dispatch_only: false,
+                                dispatch_only_formal_ordinal: 0u32
+                            },
+                        _ ->
+                            match summary.plan_has_result != summary.sig_has_result {
+                                true ->
+                                    PolicyValidationOutcome {
+                                        status: POLICY_RESULT_REFUSE_RESULT_PRESENCE_MISMATCH,
+                                        has_dispatch_only: false,
+                                        dispatch_only_formal_ordinal: 0u32
+                                    },
+                                _ ->
+                                    match summary.sig_has_result && !summary.result_shape_valid {
+                                        true ->
+                                            PolicyValidationOutcome {
+                                                status: POLICY_RESULT_REFUSE_RESULT_SHAPE_MISMATCH,
+                                                has_dispatch_only: false,
+                                                dispatch_only_formal_ordinal: 0u32
+                                            },
+                                        _ ->
+                                            match summary.callback_demand_count == 0u64 && summary.callback_binder_count == 0u64 {
+                                                true ->
+                                                    PolicyValidationOutcome {
+                                                        status: POLICY_RESULT_ADMIT_ORDINARY,
+                                                        has_dispatch_only: dispatch_res.has_dispatch_only,
+                                                        dispatch_only_formal_ordinal: dispatch_res.dispatch_only_formal_ordinal
+                                                    },
+                                                _ ->
+                                                    match summary.callback_materializations_valid {
+                                                        true ->
+                                                            PolicyValidationOutcome {
+                                                                status: POLICY_RESULT_ADMIT_WITH_CALLBACKS,
+                                                                has_dispatch_only: dispatch_res.has_dispatch_only,
+                                                                dispatch_only_formal_ordinal: dispatch_res.dispatch_only_formal_ordinal
+                                                            },
+                                                        _ ->
+                                                            PolicyValidationOutcome {
+                                                                status: POLICY_RESULT_REFUSE_MISSING_CALLBACK_MATERIALIZATION,
+                                                                has_dispatch_only: false,
+                                                                dispatch_only_formal_ordinal: 0u32
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// execution.rs — `prepare_terminal_calling_policy` & `execute` contract rules
+// =========================================================================
+
+public const CALLING_EXEC_OK: u32 = 0u32;
+public const CALLING_EXEC_REFUSE_MISSING_PROVIDER: u32 = 1u32;
+public const CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS: u32 = 2u32;
+public const CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM: u32 = 3u32;
+public const CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT: u32 = 4u32;
+public const CALLING_EXEC_REFUSE_TARGET_MISMATCH: u32 = 5u32;
+
+public machine validate_calling_policy_entry_contract(
+    missing_provider_count: u64,
+    scalar_param_count: u64,
+    structural_param_count: u64,
+    result_is_structural: bool,
+    signature_target_id: u64,
+    invocation_target_id: u64
+) -> u32 {
+    match missing_provider_count > 0u64 {
+        true -> CALLING_EXEC_REFUSE_MISSING_PROVIDER,
+        _ ->
+            match scalar_param_count > 0u64 {
+                true -> CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS,
+                _ ->
+                    match structural_param_count != 1u64 {
+                        true -> CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM,
+                        _ ->
+                            match !result_is_structural {
+                                true -> CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT,
+                                _ ->
+                                    match signature_target_id != invocation_target_id {
+                                        true -> CALLING_EXEC_REFUSE_TARGET_MISMATCH,
+                                        _ -> CALLING_EXEC_OK
+                                    }
+                            }
+                    }
+            }
     }
 }
