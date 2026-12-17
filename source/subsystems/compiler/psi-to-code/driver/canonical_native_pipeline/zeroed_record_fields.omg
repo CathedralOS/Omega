@@ -1117,6 +1117,31 @@ public machine lower(
             let field: LocalField = field_at(locals, op.left, op.constant);
             transition {
                 field.place == 0 -> rejected,
+                op.kind == |structural|::OP_STORAGE_ALIGNMENT -> {
+                    // The field layout aligns each slot, and addressed homes
+                    // start on an eight-byte frame boundary. Thus the leaf
+                    // alignment caps the observation even when the address
+                    // happens to be more aligned. Never load the stored bytes.
+                    let shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, field.place, field.position));
+                    let limit: u64 = shape.alignment as u64;
+                    transition {
+                        result_type != |ir|::SCALAR_TYPE_U64 || op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || dest >= out_input.operations.length ->
+                            rejected,
+                        limit == 0 || limit > 8 || field.byte_size != shape.byte_size || ((field.byte_offset as u64) & (limit -| 1)) != 0 -> rejected,
+                        _ -> {
+                            out_input.operations[dest] = |ir|::AdmittedOpInput {
+                                operation_kind: |ir|::ADMIT_OP_CONST_INT,
+                                result_value_id: op.result.id,
+                                result_scalar_type: result_type,
+                                register_class: |ir|::REG_CLASS_GPR64,
+                                has_immediate: true,
+                                immediate_magnitude: limit,
+                                ..
+                            };
+                            FieldStep { ok: true, next_dest: dest + 1 }
+                        }
+                    }
+                },
                 field.address != 0 && unit && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
                     access_field(@mutable out_input.operations[..], dest, field, op.right, 0, |ir|::SCALAR_TYPE_UNIT),
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->

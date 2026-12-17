@@ -1053,10 +1053,10 @@ public machine test_collection_lengths_retain_the_structural_argument()
     mutable source: |operands|::StructuralArgument;
     source.place = 7;
     source.access = |tags|::ACCESS_SHARED_BORROW;
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 14, 1, 4);
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 14, 1, 5);
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1, 201, result);
     let array_start: u64 = writer.offset;
-    require_ok(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @source));
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @source));
     require_delta_and_tag(@buf[..], array_start, writer.offset, 14, 147u8);
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
@@ -1065,7 +1065,7 @@ public machine test_collection_lengths_retain_the_structural_argument()
     source.path.segments[0].field_index = 4;
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 2, 202, result);
     let view_start: u64 = writer.offset;
-    require_ok(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @source));
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @source));
     require_delta_and_tag(@buf[..], view_start, writer.offset, 19, 112u8);
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
@@ -1074,12 +1074,18 @@ public machine test_collection_lengths_retain_the_structural_argument()
     source.path.segments[1].u64_a = 2;
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 3, 203, result);
     let bytes_start: u64 = writer.offset;
-    require_ok(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], |enc|::OP_BYTE_SEQUENCE_LENGTH, @source));
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_BYTE_SEQUENCE_LENGTH, @source));
     require_delta_and_tag(@buf[..], bytes_start, writer.offset, 28, 115u8);
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
 
-    result.width_bits = 8u16;
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 4, 204, result);
+    let alignment_start: u64 = writer.offset;
+    require_ok(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @source));
+    require_delta_and_tag(@buf[..], alignment_start, writer.offset, 28, 141u8);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
+    result.width_bits = 8u16;
+    write_op_prefix_scalar(@mutable writer, @mutable buf[..], 5, 205, result);
     let read_start: u64 = writer.offset;
     require_ok(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @source, 201, 203, 307));
     require_delta_and_tag(@buf[..], read_start, writer.offset, 52, 151u8);
@@ -1097,7 +1103,7 @@ public machine test_collection_lengths_retain_the_structural_argument()
     };
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
     let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 103);
-    verify_decoded_machine_body(@buf[..], end, 14, 1, 4);
+    verify_decoded_machine_body(@buf[..], end, 14, 1, 5);
 }
 
 // ============================================================================
@@ -1290,18 +1296,21 @@ public machine test_encoder_refusals_zero_partial_writes()
     require_true(|enc|::encode_element_view_write(@mutable writer, @mutable buf[..], @valid_arg, @disallowed_path, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..], true, @valid_arg, 1u64, 2u64, 3u64, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_subslice(@mutable writer, @mutable buf[..40], false, @valid_arg, 1u64, 2u64, 3u64, 4u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
-    require_true(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], 55u8, @valid_arg) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|enc|::encode_collection_length(@mutable writer, @mutable buf[..14], |enc|::OP_BYTE_SEQUENCE_LENGTH, @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], 55u8, @valid_arg) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..14], |enc|::OP_BYTE_SEQUENCE_LENGTH, @valid_arg) == |codec|::CODEC_ERR_UNEXPECTED_END);
     mutable unreadable: |operands|::StructuralArgument = valid_arg;
     unreadable.access = |tags|::ACCESS_WRITE_ONLY_BORROW;
-    require_true(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_ELEMENT_VIEW_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @unreadable, 1, 2, 3) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 0, 2, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 1, 0, 3) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..], @valid_arg, 1, 2, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_byte_sequence_read(@mutable writer, @mutable buf[..40], @valid_arg, 1, 2, 3) == |codec|::CODEC_ERR_UNEXPECTED_END);
     unreadable.access = |tags|::ACCESS_MUTABLE_BORROW;
-    require_true(|enc|::encode_collection_length(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_FIXED_ARRAY_LENGTH, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    unreadable.access = |tags|::ACCESS_OWNED;
+    require_true(|enc|::encode_structural_measure(@mutable writer, @mutable buf[..], |enc|::OP_STORAGE_ALIGNMENT, @unreadable) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 
     require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..3]) == |codec|::CODEC_ERR_UNEXPECTED_END);
     require_true(|enc|::encode_establish_zeroed_structural(@mutable writer, @mutable buf[..2]) == |codec|::CODEC_ERR_UNEXPECTED_END);

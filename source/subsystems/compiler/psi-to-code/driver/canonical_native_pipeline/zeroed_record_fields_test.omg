@@ -669,6 +669,53 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
     }
 }
 
+public machine test_observe_field_alignment_uses_the_checked_place(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, true);
+    require_ok(admit_published(bufs, true));
+    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg {
+        tag: |selectors|::SEG_FIELD,
+        field_index: bufs.publish_scratch.structural_field_id_idx[0],
+        ..
+    };
+    bufs.publish_input.path_seg_count = 1;
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg {
+        place_id: 1,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        seg_count: 1,
+        ..
+    };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STORAGE_ALIGNMENT,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        count_a: 1,
+        ..
+    };
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 8);
+
+    // The field stores 21 in three bytes at alignment four. The result
+    // remains u64, independently of the stored scalar.
+    bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+        width: 24
+    });
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::unsigned_type(24);
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[1].immediate_magnitude == 4);
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_OWNED;
+    require_ok(!admit_published(bufs, false));
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.struct_args[0].place_id = 2;
+    require_ok(!admit_published(bufs, false));
+}
+
 public machine test_narrow_record_fields_extend_the_stored_bits(
     bufs: @mutable RecordFieldTestBufs
 )
@@ -881,6 +928,40 @@ public machine test_array_snapshots_record_elements_before_a_later_store(
     require_ok(!admit(bufs));
     bufs.publish_input.struct_ops[4].count_a = 1;
     bufs.publish_input.struct_ids[0] = 3;
+    require_ok(!admit(bufs));
+}
+
+public machine test_alignment_of_a_field_in_the_second_record(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record_array(bufs);
+    require_ok(admit_published(bufs, true));
+    bufs.publish_input.path_segs[1] = |canonical_publish|::PublishedPathSeg {
+        tag: |selectors|::SEG_FIELD,
+        field_index: bufs.publish_scratch.structural_field_id_idx[0],
+        ..
+    };
+    bufs.publish_input.path_seg_count = 2;
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg {
+        place_id: 3,
+        access: |selectors|::ACCESS_SHARED_BORROW,
+        seg_count: 2,
+        ..
+    };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.struct_ops[4] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STORAGE_ALIGNMENT,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        count_a: 1,
+        ..
+    };
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].immediate_magnitude == 8);
+    bufs.publish_input.path_segs[0].u64_a = 2;
     require_ok(!admit(bufs));
 }
 

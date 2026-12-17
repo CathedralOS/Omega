@@ -884,6 +884,41 @@ public machine test_mutable_records_require_matching_access_region_and_exclusive
     require_true(|homes|::readable_record(@locals, 2));
 }
 
+public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 13];
+    source[0] = 8;
+    source[8] = |tags|::ACCESS_SHARED_BORROW;
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 7;
+    locals.count = 1;
+    locals.slots[0].count = 1;
+    locals.slots[0].primitive = true;
+    mutable layout: |body|::FieldLayout;
+    layout.fields[0] = |body|::signed_type(7);
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3,
+        result: |body|::ScalarValue { id: 9, scalar_type: |body|::unsigned_type(64) },
+        kind: |structural|::OP_STORAGE_ALIGNMENT,
+        ..
+    };
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    locals.slots[0].live = true;
+    source[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    source[8] = |tags|::ACCESS_SHARED_BORROW;
+    op.result.scalar_type = |body|::signed_type(64);
+    require_true(!|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    op.result.scalar_type = |body|::unsigned_type(64);
+    require_true(!|body|::read_scalar_projection(@source[..12], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(pos.offset == 0 && op.left == 0);
+    require_true(|body|::read_scalar_projection(@source[..], @mutable pos, @mutable op, @locals, @layout, true));
+    require_true(pos.offset == source.length && op.left == 1 && op.constant == 0 && op.result.id == 9 && op.kind == |structural|::OP_STORAGE_ALIGNMENT);
+}
+
 public machine test_length_requires_a_live_array_and_shared_access()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
