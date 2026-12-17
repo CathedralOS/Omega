@@ -2,6 +2,8 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -191,7 +193,11 @@ machine prepare_roots(
                         |rside|::body_deferred(resolved, sym) -> {},
                         declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
                         !take_body(resolved, sym, phase, prepared) -> {},
-                        _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
+                        _ -> {
+                            let first: u32 = prepared.open_count;
+                            |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared);
+                            check_callback_premises(roots, resolved, sym, declaration.clauses, first, prepared.open_count, prepared);
+                        }
                     }
                 },
                 |parser|::Root::Conformance { declaration } -> {
@@ -401,6 +407,260 @@ machine take_body(
             prepared.pending_bodies = prepared.pending_bodies - 1;
             prepared.prepared_bodies = prepared.prepared_bodies + 1;
             true
+        }
+    }
+}
+
+machine check_callback_premises(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    caller: u32,
+    clauses: |rel|::PageHandleSpan,
+    start: u32,
+    remaining: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition {
+        !|pside|::is_ok(prepared) || remaining <= start -> {},
+        remaining as u64 > prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
+        _ -> {
+            let row: |pside|::OpenCall = prepared.open_calls[(remaining - 1) as u64];
+            match row.target {
+                |pside|::OpenTarget::Machine { symbol,.. } -> {
+                    let binder: u64 = (symbol as u64) -| 1;
+                    match row.caller == caller && symbol != 0 && binder < resolved.symbol_kind.length && resolved.symbol_kind[binder] == |rside|::KIND_GENERIC_PARAM {
+                        true -> {
+                            let requirement: u32 = binder_requirement(roots, resolved, resolved.symbol_decl_index[binder] as u64);
+                            let id: u64 = requirement as u64;
+                            match id > 0 && id <= resolved.symbol_kind.length && resolved.symbol_kind[id - 1] == |rside|::KIND_STATE {
+                                true -> {
+                                    let slot: u64 = resolved.symbol_decl_index[id - 1] as u64;
+                                    let site: u64 = row.site as u64;
+                                    match {
+                                        slot >= roots.signatures.items.length || slot >= (roots.signatures.used as u64) || site >= roots.tables.expressions.nodes.length || site >= roots.tables.expressions.count ->
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, requirement),
+                                        _ -> {
+                                            let declaration: |machine_decl|::Machine = roots.signatures.items[slot];
+                                            let covered: bool = covers_call(
+                                                roots,
+                                                resolved,
+                                                requirement,
+                                                declaration,
+                                                clauses,
+                                                roots.tables.expressions.nodes[site]
+                                            );
+                                            match !covered {
+                                                true ->
+                                                    |pside|::record_refusal(
+                                                        prepared,
+                                                        |pside|::PREP_REFUSAL_BINDER_CONTRACT,
+                                                        roots.tables.expressions.spans[site].span.start,
+                                                        roots.tables.expressions.spans[site].span.end,
+                                                        requirement
+                                                    ),
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            check_callback_premises(roots, resolved, caller, clauses, start, remaining - 1, prepared)
+        }
+    }
+
+    machine covers_call(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        declaration: |machine_decl|::Machine,
+        clauses: |rel|::PageHandleSpan,
+        node: |exprs|::ExpressionNode
+    ) -> bool {
+        match node {
+            |exprs|::ExpressionNode::Call { value } ->
+                covers_memberships(roots, resolved, requirement, declaration, value.arguments, clauses, declaration.clauses.count),
+            _ -> false
+        }
+    }
+
+    machine binder_requirement(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        index: u64
+    ) -> u32 {
+        transition {
+            index >= roots.tables.generics.types.length || index >= (roots.tables.generics.type_count as u64) -> 0,
+            _ ->
+                match roots.tables.generics.types[index].kind {
+                    |decl|::TypeParameterKind::Const { type_reference } -> {
+                        let at: u64 = type_reference.arena_index as u64;
+                        match at > 0 && at <= resolved.type_syms.length && type_reference.generation == roots.tables.text.sources[0].generation {
+                            true -> resolved.type_syms[at - 1],
+                            false -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+        }
+    }
+}
+
+// A direct call through a static binder depends on the requirement's
+// membership premises even if the selected implementation has no clauses.
+// Keep the requirement and caller parameter positions distinct.
+machine covers_memberships(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    requirement: u32,
+    declaration: |machine_decl|::Machine,
+    arguments: |rel|::PageHandleSpan,
+    caller: |rel|::PageHandleSpan,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let generation: u32 = roots.tables.text.sources[0].generation;
+            let entry: |machine_decl|::Precondition = |machine_decl|::precondition_at(@roots.clauses, declaration.clauses, generation, remaining - 1);
+            let covered: bool = match entry {
+                |machine_decl|::Precondition::Invalid -> false,
+                |machine_decl|::Precondition::Requires { facts } ->
+                    check_facts(roots, resolved, requirement, declaration.parameters, arguments, caller, facts, facts.count),
+                _ -> true
+            };
+            transition covered {
+                true -> covers_memberships(roots, resolved, requirement, declaration, arguments, caller, remaining - 1),
+                false -> false
+            }
+        }
+    }
+
+    machine check_facts(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        requirement: u32,
+        parameters: |rel|::PageHandleSpan,
+        arguments: |rel|::PageHandleSpan,
+        caller: |rel|::PageHandleSpan,
+        facts: |rel|::PageHandleSpan,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let slot: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 -> true,
+            slot >= roots.clauses.facts.length || slot >= resolved.fact_syms.length -> false,
+            _ -> {
+                let covered: bool = match roots.clauses.facts[slot] {
+                    |machine_decl|::ProofFact::Expression { .. } -> true,
+                    |machine_decl|::ProofFact::Membership { test } -> {
+                        let subject: u32 = direct_name(roots, resolved, test.value);
+                        let index: u64 = (subject as u64) -| 1;
+                        let domain: u32 = resolved.fact_syms[slot];
+                        transition {
+                            test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || resolved.symbol_parent[index] != requirement || resolved.symbol_kind[index] != |rside|::KIND_PARAMETER ->
+                                false,
+                            _ -> {
+                                let formal: u64 = (resolved.symbol_decl_index[index] as u64) + 1;
+                                let first: u64 = parameters.start.arena_index as u64;
+                                let offset: u64 = formal -| first;
+                                let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
+                                transition {
+                                    first == 0 || formal < first || offset >= (parameters.count as u64) || offset >= (arguments.count as u64) || arguments.start.arena_index == 0 || arguments.start.generation != test.value.generation || actual >= roots.tables.expressions.expression_handles.length || actual >= (roots.tables.expressions.handle_count as u64) ->
+                                        false,
+                                    _ -> {
+                                        let symbol: u32 = direct_name(roots, resolved, roots.tables.expressions.expression_handles[actual]);
+                                        symbol != 0 && declares_membership(roots, resolved, caller, caller.count, domain, symbol)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                transition covered {
+                    true -> check_facts(roots, resolved, requirement, parameters, arguments, caller, facts, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine direct_name(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation == roots.tables.text.sources[0].generation && index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= resolved.expr_syms.length ->
+                match roots.tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+                    true -> resolved.expr_syms[index - 1],
+                    false -> 0
+                },
+            _ -> 0
+        }
+    }
+
+    machine declares_membership(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        span: |rel|::PageHandleSpan,
+        remaining: u32,
+        domain: u32,
+        symbol: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 || index >= roots.clauses.items.length -> false,
+            _ -> {
+                let entry: |machine_decl|::OperationalClause = roots.clauses.items[index];
+                let facts: |rel|::PageHandleSpan = entry.facts;
+                transition entry.kind in |machine_decl|::ClauseKind::Requires && matches_fact(roots, resolved, facts, facts.count, domain, symbol) {
+                    true -> true,
+                    false -> declares_membership(roots, resolved, span, remaining - 1, domain, symbol)
+                }
+            }
+        }
+    }
+
+    machine matches_fact(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        facts: |rel|::PageHandleSpan,
+        remaining: u32,
+        domain: u32,
+        symbol: u32
+    ) -> bool
+        terminates by remaining
+    {
+        let index: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
+        transition {
+            remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
+            _ -> {
+                let found: bool = match roots.clauses.facts[index] {
+                    |machine_decl|::ProofFact::Membership { test } ->
+                        resolved.fact_syms[index] == domain && test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
+                    _ -> false
+                };
+                transition found {
+                    true -> true,
+                    false -> matches_fact(roots, resolved, facts, remaining - 1, domain, symbol)
+                }
+            }
         }
     }
 }

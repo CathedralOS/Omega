@@ -207,6 +207,7 @@ public machine machine_spec(
 // Each generated copy can in turn select a different callee for that slot.
 public data OpenArgument [copy] {
     case Symbol(symbol: u32);
+    case Callback(template: u32, first: u32, count: u32);
     case Constant(value: u64);
     case Structure(type_id: u32);
     case Substitute(type_id: u32);
@@ -273,6 +274,8 @@ public data PreparedSyntaxSideTable {
     const_eval_state: [u8; MAX_PREPARED_SYMS];
     sym_param_count: [u32; MAX_PREPARED_SYMS];
     sym_generic_param_count: [u32; MAX_PREPARED_SYMS];
+    // The only possible waiting operation in this body is the binder call.
+    forwarded_callback: [u32; MAX_PREPARED_SYMS];
     sym_enclosing_generic_param_count: [u32; MAX_PREPARED_SYMS];
     sym_lifetime_param_count: [u32; MAX_PREPARED_SYMS];
     sym_flags: [u8; MAX_PREPARED_SYMS];
@@ -394,6 +397,7 @@ public machine init_prepared_side_table(
     prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.forwarded_callback = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_enclosing_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
     prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
