@@ -1,0 +1,28 @@
+// Unified package entrypoints for stage05 interrupts, quotients, and mathematical callees.
+use installed_interrupts.omg;
+use mathematical_callees.omg;
+use quotients.omg;
+
+public machine nominal_callback_owner(
+    receiving_trait: u64,
+    receiving_args: u64,
+    trait_definition: u64,
+    trait_args: u64
+) -> |installed_interrupts|::CallbackOwner {
+    |installed_interrupts|::nominal_callback_owner(receiving_trait, receiving_args, trait_definition, trait_args)
+}
+
+public machine mathematical_function(
+    call: |mathematical_callees|::MathFunctionCall
+) -> u64 {
+    |mathematical_callees|::mathematical_function(call)
+}
+
+public machine quotient_family_levels(
+    carrier_level: u64,
+    relation_pi_arity: u64,
+    relation_returns_sort: bool,
+    relation_level: u64
+) -> |quotients|::QuotientFamilyLevels {
+    |quotients|::quotient_family_levels(carrier_level, relation_pi_arity, relation_returns_sort, relation_level)
+}

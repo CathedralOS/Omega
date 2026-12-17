@@ -1,4 +1,5 @@
 use lexical_lookup.omg as lex;
+use lookup_and_source_queries_entrypoints.omg as entrypoints;
 use source_custody_queries.omg as scq;
 use symbol_table_mutation.omg as stm;
 
@@ -14,8 +15,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -412,4 +412,43 @@ public machine test_symbol_table_mutation_invariants()
     };
     require_true(|stm|::generated_symbol_entry_valid(good_entry));
     require_true(!|stm|::generated_symbol_entry_valid(dup_child_entry));
+}
+
+public machine test_wired_lookup_and_source_queries_entrypoints()
+    satisfies LookupAndSourceQueriesTests::run
+    crashes? Trap
+{
+    let bit: u32 = |lex|::symbol_kind_bit(1u8);
+    require_true(|entrypoints|::symbol_kind_in_mask(1u8, bit));
+    require_true(!|entrypoints|::symbol_kind_in_mask(2u8, bit));
+
+    let rows: [|scq|::ProvenanceSymbolRow; 2] = [
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: true,
+            source_id: 1u32,
+            origin: |scq|::ORIGIN_TOOLCHAIN,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: false
+        },
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: true,
+            source_id: 2u32,
+            origin: |scq|::ORIGIN_USER,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: false
+        }
+    ];
+    require_true(|entrypoints|::is_ambient_toolchain_symbol(@rows[..], 0u32));
+    require_true(!|entrypoints|::is_ambient_toolchain_symbol(@rows[..], 1u32));
+
+    require_true(|entrypoints|::clear_declaration_owner_needs_write(1u32));
+    require_true(!|entrypoints|::clear_declaration_owner_needs_write(|stm|::INVALID_HANDLE));
 }

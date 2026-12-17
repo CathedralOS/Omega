@@ -1,6 +1,7 @@
 use domain_declarations.omg as dom;
-use selected_declarations.omg as sel;
 use families.omg as fam;
+use selected_declarations.omg as sel;
+use subjects_and_families_entrypoints.omg as entrypoints;
 
 public trait Stage05SupplySubjectsAndFamiliesTests {
     machine run()
@@ -490,4 +491,24 @@ public machine test_family_record_binary_search_and_term_rewrites()
             crash Trap;
         }
     };
+}
+
+public machine test_wired_subjects_and_families_entrypoints()
+    satisfies Stage05SupplySubjectsAndFamiliesTests::run
+    crashes? Trap
+{
+    mutable world: |dom|::DomainWorld = |entrypoints|::empty_world();
+    assert_true(!|entrypoints|::is_admitted_index(@world, 0u64));
+    world.admitted_mask = 1u64;
+    assert_true(|entrypoints|::is_admitted_index(@world, 0u64));
+
+    mutable fam_rec: |fam|::FamilyRecord = |entrypoints|::empty_family_record(1u64, 2u64);
+    assert_true(|entrypoints|::family_arity(@fam_rec) == 0u64);
+    fam_rec.index_count = 2u64;
+    fam_rec.type_count = 1u64;
+    assert_true(|entrypoints|::family_arity(@fam_rec) == 3u64);
+
+    mutable sel_state: |sel|::SelectionState = |entrypoints|::empty_selection_state();
+    let empty_ids: [u64; 1] = [0u64];
+    assert_true(|entrypoints|::selected_declarations(@mutable sel_state, @empty_ids[..], 0u64) == 0u64);
 }

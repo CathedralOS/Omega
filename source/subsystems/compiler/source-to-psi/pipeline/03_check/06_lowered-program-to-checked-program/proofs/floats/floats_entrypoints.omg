@@ -1,0 +1,65 @@
+// Unified package entrypoints for stage06 float proofs.
+use float_integer.omg;
+use float_meaning.omg;
+use ieee_float_order.omg;
+
+public machine find_earliest_fact_by_key(
+    sorted_rows: @[|float_integer|::FloatIntKeyRow],
+    row_count: u64,
+    target_key: u64
+) -> u64
+    requires row_count <= sorted_rows.length
+{
+    |float_integer|::find_earliest_fact_by_key(sorted_rows, row_count, target_key)
+}
+
+public machine collect_connected_meaning_equations(
+    subject_count: u64,
+    eq_count: u64,
+    root_count: u64,
+    roots: @[u64],
+    is_literal_subject: @[bool],
+    subj_eq_offsets: @[u64],
+    subj_eqs: @[u64],
+    eq_subj_offsets: @[u64],
+    eq_subjects: @[u64],
+    visited_subjects: @mutable [bool],
+    selected_eqs: @mutable [bool],
+    queue: @mutable [u64],
+    out_eqs: @mutable [u64]
+) -> u64
+    requires root_count <= roots.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires subject_count < subj_eq_offsets.length
+    requires eq_count <= selected_eqs.length
+    requires eq_count < eq_subj_offsets.length
+{
+    |float_meaning|::collect_connected_meaning_equations(
+        subject_count,
+        eq_count,
+        root_count,
+        roots,
+        is_literal_subject,
+        subj_eq_offsets,
+        subj_eqs,
+        eq_subj_offsets,
+        eq_subjects,
+        visited_subjects,
+        selected_eqs,
+        queue,
+        out_eqs
+    )
+}
+
+public machine is_f64_nan(
+    bits: u64
+) -> bool {
+    |ieee_float_order|::is_f64_nan(bits)
+}
+
+public machine cmp_negated(
+    kind: u8
+) -> u8 {
+    |ieee_float_order|::cmp_negated(kind)
+}

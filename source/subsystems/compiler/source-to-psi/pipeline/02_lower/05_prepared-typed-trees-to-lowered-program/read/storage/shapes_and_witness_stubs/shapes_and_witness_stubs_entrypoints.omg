@@ -1,0 +1,27 @@
+// Unified package entrypoints for stage05 storage shapes, services, and witness stubs.
+use services.omg;
+use shapes.omg;
+use witness_stubs.omg;
+
+public machine finite_reach(
+    rows: @[|services|::ServiceReachRowSpec],
+    row_count: u64,
+    start_row: u64
+) -> |services|::FiniteReachResult {
+    |services|::finite_reach(rows, row_count, start_row)
+}
+
+public machine lifetime_binders_check(
+    binders: @[u64],
+    len: u64
+) -> u64 {
+    |shapes|::lifetime_binders_check(binders, len)
+}
+
+public machine record_has_borrowed_leaf(
+    records: @[|witness_stubs|::RecordShapeRow],
+    rec_count: u64,
+    rec_id: u64
+) -> bool {
+    |witness_stubs|::record_has_borrowed_leaf(records, rec_count, rec_id)
+}

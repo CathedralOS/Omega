@@ -1,0 +1,42 @@
+// Unified package entrypoints for stage05 supply subjects and families.
+use domain_declarations.omg;
+use families.omg;
+use selected_declarations.omg;
+
+public machine empty_world(
+) -> |domain_declarations|::DomainWorld {
+    |domain_declarations|::empty_world()
+}
+
+public machine is_admitted_index(
+    world: @|domain_declarations|::DomainWorld,
+    idx: u64
+) -> bool {
+    |domain_declarations|::is_admitted_index(world, idx)
+}
+
+public machine empty_family_record(
+    record: u64,
+    declaration: u64
+) -> |families|::FamilyRecord {
+    |families|::empty_family_record(record, declaration)
+}
+
+public machine family_arity(
+    rec: @|families|::FamilyRecord
+) -> u64 {
+    |families|::family_arity(rec)
+}
+
+public machine empty_selection_state(
+) -> |selected_declarations|::SelectionState {
+    |selected_declarations|::empty_selection_state()
+}
+
+public machine selected_declarations(
+    state: @mutable |selected_declarations|::SelectionState,
+    selected: @[u64],
+    selected_len: u64
+) -> u64 {
+    |selected_declarations|::selected_declarations(state, selected, selected_len)
+}

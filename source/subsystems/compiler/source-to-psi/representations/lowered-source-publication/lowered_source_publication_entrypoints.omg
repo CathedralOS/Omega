@@ -1,0 +1,48 @@
+// Unified package entrypoints for lowered source publication representations.
+use compilation.omg;
+use correspondence.omg;
+use lowered_source_publication.omg;
+use provider_selections.omg;
+use selection_questions.omg;
+use source_roster.omg;
+
+public machine compilation_purpose_is_build(
+    purpose: u8
+) -> bool {
+    purpose == |compilation|::PURPOSE_BUILD
+}
+
+public machine make_symbol_owner_key(
+    arena_index: u32,
+    generation: u32
+) -> |correspondence|::SymbolOwnerKey {
+    |correspondence|::SymbolOwnerKey { arena_index: arena_index, generation: generation }
+}
+
+public machine collect_mathematical_bodies(
+    functions: @[|lowered_source_publication|::MathSignatureFunctionRow],
+    laws: @[|lowered_source_publication|::MathSignatureLawRow],
+    out_owners: @mutable [|correspondence|::SymbolOwnerKey]
+) -> |lowered_source_publication|::MathBodiesOutcome {
+    |lowered_source_publication|::collect_mathematical_bodies(functions, laws, out_owners)
+}
+
+public machine provider_selections_has_choices(
+    selections: |provider_selections|::ProviderSelections
+) -> bool {
+    selections.choices_len > 0u64
+}
+
+public machine declaration_custody(
+    table: @[|selection_questions|::SymbolCustodyEntry],
+    symbol_valid: bool,
+    symbol_index: u32
+) -> |selection_questions|::CustodyOutcome {
+    |selection_questions|::declaration_custody(table, symbol_valid, symbol_index)
+}
+
+public machine normalization_is_empty(
+    norm: |source_roster|::SourceNormalizationInputs
+) -> bool {
+    |source_roster|::normalization_is_empty(norm)
+}

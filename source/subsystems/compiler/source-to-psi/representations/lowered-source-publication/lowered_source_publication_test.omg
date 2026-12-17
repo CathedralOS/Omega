@@ -1,9 +1,10 @@
 use compilation.omg as comp;
 use correspondence.omg as corr;
+use lowered_source_publication.omg as lsp;
+use lowered_source_publication_entrypoints.omg as entrypoints;
 use provider_selections.omg as ps;
 use selection_questions.omg as sq;
 use source_roster.omg as sr;
-use lowered_source_publication.omg as lsp;
 
 public data LspTestBufs {
     custody: [|sq|::SymbolCustodyEntry; 4];
@@ -188,4 +189,45 @@ public machine test_mathematical_bodies_exclude_assumptions_and_preserve_exact_o
     mutable tiny: [|corr|::SymbolOwnerKey; 2];
     let r_cap: |lsp|::MathBodiesOutcome = |lsp|::collect_mathematical_bodies(@fns[..], @mixed_laws[..], @mutable tiny[..]);
     require_true(r_cap.status == |lsp|::MATH_BODIES_ERR_CAPACITY && r_cap.count == 0u64)
+}
+
+public machine test_wired_lowered_source_publication_entrypoints(
+    bufs: @mutable LspTestBufs
+)
+    satisfies LoweredSourcePublicationTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::compilation_purpose_is_build(|comp|::PURPOSE_BUILD));
+    require_true(!|entrypoints|::compilation_purpose_is_build(|comp|::PURPOSE_PRODUCT));
+
+    let owner: |corr|::SymbolOwnerKey = |entrypoints|::make_symbol_owner_key(7u32, 2u32);
+    require_true(owner.arena_index == 7u32 && owner.generation == 2u32);
+
+    let fns: [|lsp|::MathSignatureFunctionRow; 0] = [];
+    let laws: [|lsp|::MathSignatureLawRow; 0] = [];
+    mutable out_owners: [|corr|::SymbolOwnerKey; 1];
+    let bodies: |lsp|::MathBodiesOutcome = |entrypoints|::collect_mathematical_bodies(@fns[..], @laws[..], @mutable out_owners[..]);
+    require_true(bodies.status == |lsp|::MATH_BODIES_OK && bodies.count == 0u64);
+
+    let has_p: bool = |entrypoints|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 2u64 });
+    let no_p: bool = |entrypoints|::provider_selections_has_choices(|ps|::ProviderSelections { source_identity: 1u64, choices_start: 0u64, choices_len: 0u64 });
+    require_true(has_p && !no_p);
+
+    let cust_miss: |sq|::CustodyOutcome = |entrypoints|::declaration_custody(@bufs.custody[..], false, 0u32);
+    require_true(cust_miss.status == |sq|::CUSTODY_ERR_MISSING_OR_STALE);
+
+    let empty_norm: |sr|::SourceNormalizationInputs = |sr|::SourceNormalizationInputs {
+        calling: |sr|::SourceCallingInputs {
+            applications_start: 0u64,
+            applications_len: 0u64,
+            entries_start: 0u64,
+            entries_len: 0u64
+        },
+        providers_start: 0u64,
+        providers_len: 0u64
+    };
+    mutable non_empty_norm: |sr|::SourceNormalizationInputs = empty_norm;
+    non_empty_norm.providers_len = 1u64;
+    require_true(|entrypoints|::normalization_is_empty(empty_norm));
+    require_true(!|entrypoints|::normalization_is_empty(non_empty_norm));
 }

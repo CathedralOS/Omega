@@ -2,8 +2,10 @@
 // failure/verdict partitioning, operand license collection, and multi-round
 // citation premise scheduling.
 
-use judgment.omg as judg;
 use citations.omg as cit;
+use judgment.omg as judg;
+use laws_entrypoints.omg as entrypoints;
+use proving_and_family.omg as pf;
 
 public trait LawsTests {
     machine run()
@@ -452,4 +454,33 @@ public machine test_citation_scheduler_order_independence_and_precedence()
         @mutable unproved_buf[0u64..0u64]
     );
     assert_true(!sat_verdict.ok && sat_verdict.unproved_count == 0u64);
+}
+
+public machine test_wired_laws_entrypoints()
+    satisfies LawsTests::run
+    crashes? Trap
+{
+    let empty_cits: [|cit|::CitationSpec; 0] = [];
+    let empty_prems: [|cit|::PremiseOracleRow; 0] = [];
+    mutable waiting: [u64; 2] = [0u64, 0u64];
+    mutable ev_out: [u64; 2] = [0u64, 0u64];
+    let sched: |cit|::CitationScheduleResult = |entrypoints|::schedule_citations(
+        @empty_cits[..],
+        @empty_prems[..],
+        0u64,
+        false,
+        @mutable waiting[..],
+        @mutable ev_out[..]
+    );
+    assert_true(sched.status == |cit|::SCHED_OK && sched.evidence_count == 0u64);
+
+    assert_true(|entrypoints|::cause_is_incomplete(|judg|::CAUSE_BUDGET_EXHAUSTED));
+    assert_true(!|entrypoints|::cause_is_incomplete(|judg|::CAUSE_NO_DERIVATION));
+    assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_BUDGET_EXHAUSTED) == |judg|::REFUSAL_INCOMPLETE_LAW_PROOF);
+    assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_NO_DERIVATION) == |judg|::REFUSAL_UNPROVED_LAW);
+
+    let v: |pf|::LawTermNode = |entrypoints|::make_variable_node(3u64);
+    let c: |pf|::LawTermNode = |entrypoints|::make_constant_node(9u64, 1u64);
+    assert_true(v.kind == |pf|::TERM_VAR && v.left == 3u64);
+    assert_true(c.kind == |pf|::TERM_CONST && c.left == 9u64 && c.right == 1u64);
 }

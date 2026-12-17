@@ -1,6 +1,7 @@
 use installed_interrupts.omg as intr;
-use quotients.omg as quot;
+use interrupts_quotients_and_math_callees_entrypoints.omg as entrypoints;
 use mathematical_callees.omg as mcal;
+use quotients.omg as quot;
 
 public trait Stage05InterruptsQuotientsAndMathCalleesTests {
     machine run()
@@ -264,4 +265,38 @@ public machine test_clause_receiver_and_executable_domain_tests()
 
     let err_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items[..], 4u64);
     assert_true(err_res.status == 2u64);
+}
+
+public machine test_wired_interrupts_quotients_and_math_callees_entrypoints()
+    satisfies Stage05InterruptsQuotientsAndMathCalleesTests::run
+    crashes? Trap
+{
+    let own_recv: |intr|::CallbackOwner = |entrypoints|::nominal_callback_owner(10u64, 2u64, 20u64, 3u64);
+    let own_def: |intr|::CallbackOwner = |entrypoints|::nominal_callback_owner(0u64, 0u64, 20u64, 3u64);
+    assert_true(own_recv.owner_symbol == 10u64 && own_recv.arg_count == 2u64);
+    assert_true(own_def.owner_symbol == 20u64 && own_def.arg_count == 3u64);
+
+    let math_ok: |mcal|::MathFunctionCall = |mcal|::MathFunctionCall {
+        has_receiver: false,
+        evidence_arg_count: 0u64,
+        symbol_valid: true,
+        symbol_kind: 1u64,
+        symbol_id: 55u64,
+        parent_symbol: 0u64,
+        machine_found: true,
+        machine_args_empty: true,
+        is_math_template: false,
+        is_open_type_template: false,
+        is_proof_machine: true,
+        entry_has_return_type: true
+    };
+    mutable math_bad: |mcal|::MathFunctionCall = math_ok;
+    math_bad.has_receiver = true;
+    assert_true(|entrypoints|::mathematical_function(math_ok) == 55u64);
+    assert_true(|entrypoints|::mathematical_function(math_bad) == 0u64);
+
+    let ql_ok: |quot|::QuotientFamilyLevels = |entrypoints|::quotient_family_levels(2u64, 2u64, true, 3u64);
+    let ql_bad: |quot|::QuotientFamilyLevels = |entrypoints|::quotient_family_levels(2u64, 1u64, true, 3u64);
+    assert_true(ql_ok.valid && ql_ok.max_level == 3u64);
+    assert_true(!ql_bad.valid);
 }

@@ -1,8 +1,9 @@
 // Tests for Stage 06 IEEE-754 float order/equality chains, refutations, and meaning BFS.
 
-use ieee_float_order.omg as io;
-use float_meaning.omg as fm;
 use float_integer.omg as fi;
+use float_meaning.omg as fm;
+use floats_entrypoints.omg as entrypoints;
+use ieee_float_order.omg as io;
 
 public trait Stage06FloatsTests {
     machine run()
@@ -893,4 +894,63 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
             expect(!bad_csr.proved);
         }
     }
+}
+
+public machine test_wired_floats_entrypoints()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    let rows: [|fi|::FloatIntKeyRow; 2] = [
+        |fi|::FloatIntKeyRow { key: 10u64, fact_index: 3u64 },
+        |fi|::FloatIntKeyRow { key: 20u64, fact_index: 7u64 }
+    ];
+    expect(|entrypoints|::find_earliest_fact_by_key(@rows[..], 2u64, 20u64) == 7u64);
+    expect(|entrypoints|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |fi|::NO_FACT_INDEX);
+
+    let roots: [u64; 1] = [0u64];
+    let is_lit: [bool; 2] = [false, false];
+    let subj_offs: [u64; 3] = [0u64, 1u64, 2u64];
+    let subj_eqs: [u64; 2] = [0u64, 0u64];
+    let eq_offs: [u64; 2] = [0u64, 2u64];
+    let eq_subjs: [u64; 2] = [0u64, 1u64];
+    mutable visited: [bool; 2] = [false, false];
+    mutable selected: [bool; 1] = [false];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+    mutable out_eqs: [u64; 1] = [0u64];
+    let found_eqs: u64 = |entrypoints|::collect_connected_meaning_equations(
+        2u64,
+        1u64,
+        1u64,
+        @roots[..],
+        @is_lit[..],
+        @subj_offs[..],
+        @subj_eqs[..],
+        @eq_offs[..],
+        @eq_subjs[..],
+        @mutable visited[..],
+        @mutable selected[..],
+        @mutable queue[..],
+        @mutable out_eqs[..]
+    );
+    let zero_eqs: u64 = |entrypoints|::collect_connected_meaning_equations(
+        2u64,
+        1u64,
+        0u64,
+        @roots[..],
+        @is_lit[..],
+        @subj_offs[..],
+        @subj_eqs[..],
+        @eq_offs[..],
+        @eq_subjs[..],
+        @mutable visited[..],
+        @mutable selected[..],
+        @mutable queue[..],
+        @mutable out_eqs[..]
+    );
+    expect(found_eqs == 1u64 && zero_eqs == 0u64);
+
+    expect(|entrypoints|::is_f64_nan(9221120237041090560u64));
+    expect(!|entrypoints|::is_f64_nan(0u64));
+    expect(|entrypoints|::cmp_negated(|io|::CMP_NE) == |io|::CMP_EQ);
+    expect(|entrypoints|::cmp_negated(|io|::CMP_EQ) == 0u8);
 }
