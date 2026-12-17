@@ -2325,6 +2325,7 @@ CLI_DEPENDENCIES = {
     'native_image_elf': ('backend_target', 'native_image', 'wire',),
     'omega_record_storage': ('omega_source_text', 'wire',),
     'package_manager_lockfile_primitives': (
+        'package_manager_subject_text_framing',
         'pm_lockfile_compilation_text', 'pm_lockfile_decisions', 'pm_publication_transaction',
         'pm_lockfile_target_and_acceptance', 'pm_lockfile_text_and_framing',
     ),
