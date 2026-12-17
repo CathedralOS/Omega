@@ -1,0 +1,12 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::SharedLibrary { name: "readings" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "meter" }));
+    Build::export_native::<|app|::initial>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_initial", section: "" });
+    Build::export_native::<|app|::latest>(builder, macos_arm64, |native|::ForeignExport::MachOSymbol { symbol: "_latest", section: "" });
+}

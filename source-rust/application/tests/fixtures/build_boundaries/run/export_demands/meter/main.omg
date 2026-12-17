@@ -1,0 +1,29 @@
+public boundary trait Meter {
+    machine low(
+    ) -> u64
+        reaches none;
+}
+
+public DefaultMeter satisfies Meter {
+    machine low(
+    ) -> u64
+        reaches none
+    {
+        17u64
+    }
+}
+
+public boundary trait OtherMeter {
+    machine high(
+    ) -> u64
+        reaches none;
+}
+
+public FallbackMeter satisfies OtherMeter {
+    machine high(
+    ) -> u64
+        reaches none
+    {
+        71u64
+    }
+}

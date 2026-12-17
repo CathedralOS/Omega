@@ -277,6 +277,11 @@ pub fn prepare_product_from_side_tables(
     })
 }
 
+struct LoweredExport {
+    target: semantic_vocabulary::source_selections::ProductTarget,
+    machine: semantic_vocabulary::MachineId,
+}
+
 /// End-to-end zero-`TypedTrees` Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
 /// checking, a source-free [`checked_program_to_psi::AcceptedTerminalSummary`],
@@ -284,6 +289,7 @@ pub fn prepare_product_from_side_tables(
 /// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
     pub prepared: SideTablePreparedProduct,
+    exports: Vec<LoweredExport>,
     lowered_requirements: Vec<LoweredRequirement>,
     pub provider_work: Vec<(String, SideTableProviderWork)>,
     pub runtime_declarations: crate::RuntimePermissionDeclarations,
@@ -1264,6 +1270,26 @@ fn compile_product(
         })?;
     stats.record_lowered_elaboration(&elaboration);
 
+    // A source symbol and a lowered machine have independent number spaces.
+    // Retain the exact plan while the source-to-machine mapping is available.
+    let mut exports = Vec::with_capacity(prepared_product.policy.native_export_machines.len());
+    for export in &prepared_product.policy.native_export_machines {
+        let Some(machine) = extra_root_machines.machine_for_symbol(export.symbol.raw()) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native export `{}` has no lowered machine",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(export.source_span),
+            ]);
+        };
+        exports.push(LoweredExport {
+            target: export.target,
+            machine,
+        });
+    }
+
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
         .iter()
         .map(|entry| {
@@ -1529,6 +1555,7 @@ fn compile_product(
 
     Ok(SideTableCompiledProduct {
         prepared: prepared_product,
+        exports,
         lowered_requirements,
         provider_work,
         runtime_declarations,
@@ -1565,7 +1592,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) review_package: bool,
     pub(crate) requires_dependency_check: bool,
     pub(crate) side_table_explicit_providers: Vec<SideTableProviderSelection>,
-    pub(crate) exported_machine_symbols: Vec<symbol_resolved_trees::side_table::SymbolId>,
+    exports: Vec<LoweredExport>,
     pub(crate) summary: Option<Arc<checked_program_to_psi::AcceptedTerminalSummary>>,
 }
 
@@ -1750,7 +1777,7 @@ impl CompletedProductSource {
             review_package: false,
             requires_dependency_check: false,
             side_table_explicit_providers: Vec::new(),
-            exported_machine_symbols: Vec::new(),
+            exports: Vec::new(),
             summary: None,
         }
     }
@@ -1866,13 +1893,6 @@ impl CompletedProductSource {
                 .iter()
                 .map(|target| target.numeric_support.clone())
                 .collect();
-        let exported_machine_symbols: Vec<symbol_resolved_trees::side_table::SymbolId> = compiled
-            .prepared
-            .policy
-            .native_export_machines
-            .iter()
-            .map(|export| export.symbol)
-            .collect();
         let requires_dependency_check = !inputs.reach_policy.edges.is_empty();
         Ok(Self {
             grants,
@@ -1892,7 +1912,7 @@ impl CompletedProductSource {
             review_package,
             requires_dependency_check,
             side_table_explicit_providers: compiled.prepared.providers,
-            exported_machine_symbols,
+            exports: compiled.exports,
             summary: Some(Arc::new(compiled.summary)),
         })
     }
@@ -2020,6 +2040,10 @@ impl CompletedProductSource {
                 ]
             })?;
             Some(contract.entry)
+        } else if !self.exports.is_empty() {
+            // A declaration product has no program entry. Its incidental first
+            // machine may even be exported only on a different target.
+            None
         } else {
             match module.entry {
                 Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
@@ -2027,14 +2051,9 @@ impl CompletedProductSource {
             }
         };
         let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
-        if let Some(summary) = self.summary.as_ref() {
-            for &symbol in &self.exported_machine_symbols {
-                let handle = symbols::SymbolHandle::from_parts(symbol.raw(), 1);
-                if let Some(machine) = summary.machine_of(handle)
-                    && !demand_roots.contains(&machine)
-                {
-                    demand_roots.push(machine);
-                }
+        for export in &self.exports {
+            if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
+                demand_roots.push(export.machine);
             }
         }
         let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, String)> = module

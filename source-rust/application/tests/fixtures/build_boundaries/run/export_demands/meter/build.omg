@@ -1,0 +1,9 @@
+use main.omg as api;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "export_meter" };
+    Build::select_provider::<|api|::Meter, |api|::DefaultMeter>(builder, macos_arm64);
+    Build::select_provider::<|api|::OtherMeter, |api|::FallbackMeter>(builder, macos_arm64);
+}
