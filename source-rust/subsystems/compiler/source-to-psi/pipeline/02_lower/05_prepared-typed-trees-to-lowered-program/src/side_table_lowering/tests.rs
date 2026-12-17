@@ -732,6 +732,18 @@ fn lowers_locals_records_and_field_projection() {
     );
     let imported_item = syntax.push_root_item(Item::Data(imported));
 
+    // Use the imported Point in the signature and the primary Point in
+    // the body so both layouts are required even with lazy imports.
+    let imported_ref = make_named_type(&mut syntax, "Point");
+    let other = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("other", 8),
+            type_reference: imported_ref,
+            ..Default::default()
+        });
+    let parameters = push_params(&mut syntax, &[other]);
+
     let point_ty_ref = make_named_type(&mut syntax, "Point");
     let ret_u64 = make_named_type(&mut syntax, "u64");
 
@@ -814,6 +826,7 @@ fn lowers_locals_records_and_field_projection() {
     let stmts = push_statements(&mut syntax, &[local_p, local_copy, assign_stmt, tail_stmt]);
     let state_handle = syntax.items.insert_state(&State {
         name: make_ident("make_point", 1),
+        parameters,
         return_type: ret_u64,
         statements: stmts,
         ..Default::default()
@@ -835,7 +848,8 @@ fn lowers_locals_records_and_field_projection() {
     let acc_local_sym = SymbolId::new(5).unwrap();
 
     resolved.bind_item_symbol(&dense_index, data_item, data_sym);
-    resolved.bind_item_symbol(&dense_index, imported_item, SymbolId::new(6).unwrap());
+    let imported_sym = SymbolId::new(6).unwrap();
+    resolved.bind_item_symbol(&dense_index, imported_item, imported_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
     resolved.bind_local_symbol(&dense_index, local_p, point_local_sym);
     resolved.bind_local_symbol(&dense_index, local_copy, acc_local_sym);
@@ -843,6 +857,11 @@ fn lowers_locals_records_and_field_projection() {
     resolved.bind_expression_symbol(&dense_index, acc_lhs, acc_local_sym);
     resolved.bind_expression_symbol(&dense_index, acc_tail, acc_local_sym);
 
+    let imported_type_id = typed.type_pool.intern_data(imported_sym.raw());
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(imported_ref).unwrap(),
+        imported_type_id,
+    );
     let point_type_id = typed.type_pool.intern_data(data_sym.raw());
     typed.bind_type_reference_type(
         dense_index.type_reference_slot(field_x_ty).unwrap(),

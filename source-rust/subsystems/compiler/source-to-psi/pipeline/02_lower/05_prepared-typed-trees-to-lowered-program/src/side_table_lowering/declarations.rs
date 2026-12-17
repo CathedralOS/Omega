@@ -19,7 +19,7 @@ use crate::body::{
 use crate::{Unserved, refuse};
 
 /// Indexes all top-level, nested, and conformance items by their Stage 02 `SymbolId`,
-/// lowers every monomorphic `Item::Data` declaration into `context.records`, and builds
+/// lowers the primary record graph and cleanup owners, and builds
 /// the multi-state machine specialization plan and `IdTable<MachineId, Signature>`.
 pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
@@ -82,9 +82,7 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    // Pass 2: Reserve StructuralTypeId slots for all monomorphic Data declarations so
-    // self-referential or forward-referenced record/sum fields resolve cleanly. Generic
-    // Data templates are instantiated on demand via `TypeKind::GenericInstance`.
+    // Pass 2: Identify proof-only data before selecting runtime roots.
     let mut skipped_data_symbols: Vec<u32> = Vec::new();
     for &(symbol_id, item_handle) in &data_items {
         let Item::Data(definition) = context.syntax.items.item(item_handle) else {
@@ -177,24 +175,21 @@ pub(crate) fn lower_declarations_and_signatures(
         sid.is_some() && sid != primary_source_id
     });
 
-    // Pass 2 & 3: Lower all monomorphic Data declarations in topological order so every
-    // field/element/array type receives a smaller `StructuralTypeId` than its owning record
-    // (Terminal Psi requires acyclic topological StructuralTypeId ordering).
+    // Pass 3: Declare primary layouts and their dependencies in field order.
+    // For an executable, cleanup owners must exist before pass 5. Other
+    // imports stay indexed until lower_type needs the record for a signature
+    // or body, so unused prelude declarations never acquire a runtime layout.
     let mut visiting_data: Vec<u32> = Vec::new();
     let mut lowered_monomorphic_data: Vec<(u32, ItemHandle)> = Vec::new();
     for &(symbol_id, item_handle) in &data_items {
         if skipped_data_symbols.contains(&symbol_id) {
             continue;
         }
-        let is_imported_data = has_multiple_sources
-            && matches!(
-                context.syntax.items.item(item_handle),
-                Item::Data(def) if Some(def.name.source_span().source_id) != primary_source_id
-            );
-        // The capture includes dependency declarations for other targets.
-        // Materialize imported records and their requires clauses through
-        // lower_type when reached from a selected signature or body.
-        if declaration_roots && is_imported_data {
+        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        let is_imported_data = Some(definition.name.source_span().source_id) != primary_source_id;
+        if is_imported_data && (declaration_roots || definition.cleanup_selection.is_none()) {
             continue;
         }
         if let Err(err) = lower_monomorphic_data_topological(
@@ -3948,6 +3943,82 @@ mod decl_tests {
         test_ident_in(name, SourceId(1))
     }
 
+    fn data_item(name: Identifier, members: HandleSpan<DataMember>) -> Item {
+        Item::Data(DataDefinition {
+            name,
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members,
+        })
+    }
+
+    #[test]
+    fn imported_layouts_follow_fields_and_first_use() {
+        use super::super::context::SideTableContext;
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let field_type = syntax.type_references.insert_named(test_ident("Payload"));
+        let field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: test_ident("payload"),
+                type_reference: field_type,
+                ..Default::default()
+            }));
+        let primary = syntax.push_root_item(data_item(
+            test_ident("Packet"),
+            HandleSpan::from_parts(field, 1),
+        ));
+        let payload = syntax.push_root_item(data_item(
+            test_ident_in("Payload", SourceId(2)),
+            Default::default(),
+        ));
+        let extra = syntax.push_root_item(data_item(
+            test_ident_in("Extra", SourceId(2)),
+            Default::default(),
+        ));
+        let dense = syntax.dense_index();
+        let primary_symbol = SymbolId::from_zero_based(1);
+        let payload_symbol = SymbolId::from_zero_based(2);
+        let extra_symbol = SymbolId::from_zero_based(3);
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        resolved.bind_item_symbol(&dense, primary, primary_symbol);
+        resolved.bind_item_symbol(&dense, payload, payload_symbol);
+        resolved.bind_item_symbol(&dense, extra, extra_symbol);
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 4,
+        });
+        let payload_type = typed.type_pool.intern_data(payload_symbol.raw());
+        let extra_type = typed.type_pool.intern_data(extra_symbol.raw());
+        typed
+            .bind_type_reference_type(dense.type_reference_slot(field_type).unwrap(), payload_type);
+        let prepared = PreparedSideTable::new();
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        lower_declarations_and_signatures(&mut context, None, &[], &[], true).unwrap();
+        let dependency = context.record_for_symbol(payload_symbol.raw()).unwrap();
+        let owner = context.record_for_symbol(primary_symbol.raw()).unwrap();
+        assert!(dependency < owner);
+        assert!(context.record_for_symbol(extra_symbol.raw()).is_none());
+
+        let machine = MachineId::new(1).unwrap();
+        let first = context.lower_type(machine, extra_type, &[]).unwrap();
+        let record = context.record_for_symbol(extra_symbol.raw()).unwrap();
+        assert_eq!(first, Some(crate::body::ValueType::record(record)));
+        assert_eq!(context.lower_type(machine, extra_type, &[]).unwrap(), first);
+        assert_eq!(context.records.len(), 3);
+    }
+
     #[test]
     fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cleanly() {
         assert_eq!(
@@ -3980,24 +4051,10 @@ mod decl_tests {
                 payload: HandleSpan::from_parts(prev_field, 1),
                 ..Default::default()
             }));
-        let make_data = |name: &str, members: HandleSpan<DataMember>| {
-            Item::Data(DataDefinition {
-                name: test_ident(name),
-                is_public: true,
-                supply_mode: Default::default(),
-                lifetime_parameters: Vec::new(),
-                type_parameters: Default::default(),
-                generic_instance: None,
-                conformance_bounds: Vec::new(),
-                properties: DataProperties::default(),
-                quotient: None,
-                cleanup_selection: None,
-                requires_facts: Default::default(),
-                members,
-            })
-        };
-        let nat_item =
-            syntax.push_root_item(make_data("Nat", HandleSpan::from_parts(zero_case, 2)));
+        let nat_item = syntax.push_root_item(data_item(
+            test_ident("Nat"),
+            HandleSpan::from_parts(zero_case, 2),
+        ));
 
         let atomic_ref = syntax
             .type_references
@@ -4009,8 +4066,10 @@ mod decl_tests {
                 type_reference: atomic_ref,
                 ..Default::default()
             }));
-        let cell_item =
-            syntax.push_root_item(make_data("Cell", HandleSpan::from_parts(cell_field, 1)));
+        let cell_item = syntax.push_root_item(data_item(
+            test_ident("Cell"),
+            HandleSpan::from_parts(cell_field, 1),
+        ));
 
         let nat_ret_ref = syntax.type_references.insert_named(test_ident("Nat"));
         let lemma_state = syntax.items.insert_state(&State {
