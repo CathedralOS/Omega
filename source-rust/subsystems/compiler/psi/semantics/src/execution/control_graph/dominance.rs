@@ -41,7 +41,12 @@ pub fn immediate_dominators(
     ordered: &[usize],
     roots: &[bool],
 ) -> Option<Vec<Option<usize>>> {
-    let ranked = ranked_immediate_dominators(predecessors, ordered, roots)?;
+    let ranked = ranked_immediate_dominators_with(
+        predecessors.len(),
+        |block| predecessors[block].as_slice(),
+        ordered,
+        roots,
+    )?;
     let mut parents = vec![None; ordered.len()];
     for (&block, &parent) in ordered.iter().zip(&ranked[1..]) {
         if parent != 0 {
@@ -54,12 +59,12 @@ pub fn immediate_dominators(
 /// Cooper, Harvey and Kennedy's iterative algorithm uses linear space.
 /// Parents are reverse-postorder ranks, with rank zero for the virtual entry.
 /// https://hipersoft.cs.rice.edu/grads/publications/dom14.pdf
-fn ranked_immediate_dominators(
-    predecessors: &[Vec<usize>],
+fn ranked_immediate_dominators_with<'a>(
+    count: usize,
+    predecessors_of: impl Fn(usize) -> &'a [usize],
     ordered: &[usize],
     roots: &[bool],
 ) -> Option<Vec<u32>> {
-    let count = predecessors.len();
     if ordered.len() != count || roots.len() != count || count >= (UNSET - 1) as usize {
         return None;
     }
@@ -71,8 +76,10 @@ fn ranked_immediate_dominators(
         }
         *slot = (position + 1) as u32;
     }
-    if predecessors.iter().flatten().any(|&block| block >= count) {
-        return None;
+    for block in 0..count {
+        if predecessors_of(block).iter().any(|&pred| pred >= count) {
+            return None;
+        }
     }
     // Position zero is the virtual entry. Actual nodes are ranked from one,
     // so all roots meet there without inventing a dominating executable block.
@@ -91,7 +98,7 @@ fn ranked_immediate_dominators(
             }
             let position = (offset + 1) as u32;
             let mut common = UNSET;
-            for &predecessor in &predecessors[block] {
+            for &predecessor in predecessors_of(block) {
                 let predecessor = positions[predecessor];
                 if immediate[predecessor as usize] == UNSET {
                     continue;
@@ -120,13 +127,7 @@ fn ranked_immediate_dominators(
     Some(immediate)
 }
 
-/// Compute traversal intervals for the same prepared graph as [`immediate_dominators`].
-pub fn dominance_forest(
-    predecessors: &[Vec<usize>],
-    ordered: &[usize],
-    roots: &[bool],
-) -> Option<Vec<DominanceInterval>> {
-    let immediate = ranked_immediate_dominators(predecessors, ordered, roots)?;
+fn dominance_forest_from_immediate(immediate: &[u32], ordered: &[usize]) -> Vec<DominanceInterval> {
     let count = ordered.len();
     // The tree is construction scratch, represented by links rather than one
     // small allocation per block. Only the interval rows survive publication.
@@ -171,7 +172,47 @@ pub fn dominance_forest(
         clock += 1;
         pending.push((position, first_child[position as usize]));
     }
-    Some(nodes)
+    nodes
+}
+
+/// Compute traversal intervals for the same prepared graph as [`immediate_dominators`].
+pub fn dominance_forest(
+    predecessors: &[Vec<usize>],
+    ordered: &[usize],
+    roots: &[bool],
+) -> Option<Vec<DominanceInterval>> {
+    let immediate = ranked_immediate_dominators_with(
+        predecessors.len(),
+        |block| predecessors[block].as_slice(),
+        ordered,
+        roots,
+    )?;
+    Some(dominance_forest_from_immediate(&immediate, ordered))
+}
+
+/// Compute traversal intervals from a flat CSR predecessor table without
+/// allocating one `Vec<usize>` per block.
+pub fn dominance_forest_csr(
+    predecessor_offsets: &[usize],
+    predecessors: &[usize],
+    ordered: &[usize],
+    roots: &[bool],
+) -> Option<Vec<DominanceInterval>> {
+    let count = ordered.len();
+    if predecessor_offsets.len() != count + 1
+        || predecessor_offsets.first().copied() != Some(0)
+        || predecessor_offsets.last().copied() != Some(predecessors.len())
+        || predecessor_offsets.windows(2).any(|pair| pair[0] > pair[1])
+    {
+        return None;
+    }
+    let immediate = ranked_immediate_dominators_with(
+        count,
+        |block| &predecessors[predecessor_offsets[block]..predecessor_offsets[block + 1]],
+        ordered,
+        roots,
+    )?;
+    Some(dominance_forest_from_immediate(&immediate, ordered))
 }
 
 fn intersect(mut first: u32, mut second: u32, immediate: &[u32]) -> u32 {
@@ -193,20 +234,46 @@ mod tests {
     fn diamond_and_multiple_entries_keep_exact_dominators() {
         assert_eq!(std::mem::size_of::<DominanceInterval>(), 16);
         let predecessors = vec![vec![], vec![0], vec![0], vec![1, 2]];
+        let offsets = [0usize, 0, 1, 2, 4];
+        let flat = [0usize, 0, 1, 2];
         let nodes =
             dominance_forest(&predecessors, &[0, 2, 1, 3], &[true, false, false, false]).unwrap();
+        let csr_nodes =
+            dominance_forest_csr(&offsets, &flat, &[0, 2, 1, 3], &[true, false, false, false])
+                .unwrap();
         assert!(nodes[0].dominates(&nodes[3]));
         assert!(!nodes[1].dominates(&nodes[3]));
         assert_eq!(nodes[3].depth(), 2);
+        for (a, b) in nodes.iter().zip(&csr_nodes) {
+            assert_eq!(a.immediate_dominator(), b.immediate_dominator());
+            assert_eq!(a.traversal_start(), b.traversal_start());
+            assert_eq!(a.depth(), b.depth());
+        }
         let nodes =
             dominance_forest(&predecessors, &[0, 2, 1, 3], &[true, false, true, false]).unwrap();
+        let csr_nodes =
+            dominance_forest_csr(&offsets, &flat, &[0, 2, 1, 3], &[true, false, true, false])
+                .unwrap();
         assert!(!nodes[0].dominates(&nodes[3]));
         assert_eq!(nodes[3].depth(), 1);
+        for (a, b) in nodes.iter().zip(&csr_nodes) {
+            assert_eq!(a.immediate_dominator(), b.immediate_dominator());
+            assert_eq!(a.traversal_start(), b.traversal_start());
+            assert_eq!(a.depth(), b.depth());
+        }
     }
 
     #[test]
     fn incomplete_or_foreign_topology_has_no_tree() {
         assert!(dominance_forest(&[], &[], &[]).unwrap().is_empty());
+        assert!(
+            dominance_forest_csr(&[0], &[], &[], &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(dominance_forest_csr(&[], &[], &[], &[]).is_none());
+        assert!(dominance_forest_csr(&[0, 2, 1], &[0, 0], &[0, 1], &[true, false]).is_none());
+        assert!(dominance_forest_csr(&[0, 1], &[], &[0], &[true]).is_none());
         assert!(dominance_forest(&[vec![]], &[], &[true]).is_none());
         assert!(dominance_forest(&[vec![]], &[1], &[true]).is_none());
         assert!(dominance_forest(&[vec![]], &[0], &[]).is_none());

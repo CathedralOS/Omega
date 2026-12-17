@@ -85,8 +85,8 @@ impl<'a> super::super::Storage<'a> {
                 push_position(at, events);
             }
         }
-        for &(block_idx, edge_pos, edge, ordinal, action_idx) in &cleanup_cohorts.by_loan[loan_idx]
-        {
+        for &site in cleanup_cohorts.sites_for_loan(loan_idx) {
+            let block_idx = site.block_idx as usize;
             let term_pos = crate::position(
                 self.lowered.blocks[block_idx].operations.len(),
                 self.machine,
@@ -95,10 +95,10 @@ impl<'a> super::super::Storage<'a> {
                 block_idx,
                 term_pos,
                 LoanCheckEvent::Cleanup {
-                    edge_pos,
-                    edge,
-                    ordinal,
-                    action_idx,
+                    edge_pos: site.edge_pos as usize,
+                    edge: site.edge,
+                    ordinal: site.ordinal,
+                    action_idx: site.action_idx as usize,
                 },
             ));
         }
@@ -461,7 +461,7 @@ impl<'a> super::super::Storage<'a> {
                 rosters.push((block_idx, edge_pos, edge, at, killed));
             }
         }
-        let mut by_loan = vec![Vec::new(); formed.len()];
+        let mut raw_by_loan: Vec<(u32, CleanupLoanSite)> = Vec::new();
         let mut raw_by_action: Vec<((EdgeId, u32), CleanupEntry)> = Vec::new();
         for (block_idx, edge_pos, edge, at, killed) in &rosters {
             let ended = header_ends
@@ -495,7 +495,16 @@ impl<'a> super::super::Storage<'a> {
                     }
                     let ordinal = crate::position(action_idx, self.machine)?;
                     if !surviving.is_empty() {
-                        by_loan[loan_idx].push((*block_idx, *edge_pos, *edge, ordinal, action_idx));
+                        raw_by_loan.push((
+                            loan_idx as u32,
+                            CleanupLoanSite {
+                                edge: *edge,
+                                block_idx: *block_idx as u32,
+                                edge_pos: *edge_pos as u32,
+                                ordinal,
+                                action_idx: action_idx as u32,
+                            },
+                        ));
                     }
                     let action_key = (*edge, ordinal);
                     let entry = CleanupEntry {
@@ -519,7 +528,11 @@ impl<'a> super::super::Storage<'a> {
                 }
             }
         }
-        Ok(CleanupCohorts::from_action_entries(by_loan, raw_by_action))
+        Ok(CleanupCohorts::from_action_entries(
+            formed.len(),
+            raw_by_loan,
+            raw_by_action,
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
