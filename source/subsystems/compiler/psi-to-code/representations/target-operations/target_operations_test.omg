@@ -1,8 +1,12 @@
+use {backend_native_body_plan}/body_plan.omg as bp;
 use {backend_target}/target_profile.omg as tp;
+use {legalized_operations}/structural_inputs.omg as si;
+use {target_vocabulary}/arithmetic.omg as arith;
 use {target_vocabulary}/operations.omg as tvops;
 use control_flow.omg as cf;
 use operations.omg as toops;
 use target_operations.omg as to;
+use target_operations_entrypoints.omg as toe;
 
 public trait TargetOperationsTests {
     machine run()
@@ -359,4 +363,43 @@ public machine test_operation_result_and_home_queries()
     operation.psi_operation = 0u64;
     require_true(|toops|::structural_result_home(@operation).operation == 0u64);
     require_true(|toops|::structural_result(@operation).result.place == 0u64);
+}
+
+machine test_wired_body_plan_and_legalized_operations_entrypoints()
+    satisfies TargetOperationsTests::run
+    crashes? Trap
+{
+    // Positive + fail-closed negative twin for body-plan issuer & audit token release.
+    mutable plan: |bp|::NativeBodyPlan = |toe|::issue_body_plan_from_lowering(77u64, 15u64, 9001u64, 3u32, true, 10u64, 2u64);
+    require_true(|bp|::native_body_plan_execution_plan(plan) == 77u64);
+    require_true(|bp|::native_body_plan_selections(plan) == 15u64);
+    require_true(|bp|::native_body_plan_semantic_facts(plan).retains_target_audit);
+    require_true(!|toe|::release_body_plan_audit_token(@mutable plan));
+    require_true(!|bp|::native_body_plan_semantic_facts(plan).retains_target_audit);
+
+    // Positive + fail-closed negative twin for legalized-operations alignment & exact cast carriers.
+    let aligned_ok: |si|::OptU32 = |toe|::align_structural_offset(13u32, 8u16);
+    require_true(aligned_ok.some && aligned_ok.value == 16u32);
+    let aligned_zero: |si|::OptU32 = |toe|::align_structural_offset(13u32, 0u16);
+    require_true(!aligned_zero.some);
+    let aligned_overflow: |si|::OptU32 = |toe|::align_structural_offset(4294967295u32, 8u16);
+    require_true(!aligned_overflow.some);
+
+    let i32_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_SIGNED,
+        bits: 32u16
+    };
+    let u64_desc: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 64u16
+    };
+    let wide_bad: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
+        carrier: |arith|::CARRIER_FIXED,
+        sign: |arith|::SIGN_UNSIGNED,
+        bits: 128u16
+    };
+    require_true(|toe|::exact_cast_carriers_supported(i32_desc, u64_desc));
+    require_true(!|toe|::exact_cast_carriers_supported(i32_desc, wide_bad));
 }

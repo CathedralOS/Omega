@@ -1,4 +1,7 @@
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
 use abstract_operation_program.omg as ir;
+use abstract_operations_entrypoints.omg as aoe;
 use atomic_coherence.omg as ac;
 use calls.omg;
 use control_flow.omg as cf;
@@ -1336,4 +1339,41 @@ machine test_integer_result_types(
             false -> check(bits - 1)
         }
     }
+}
+
+machine test_wired_semantics_and_verified_input_entrypoints(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    let _ws_ptr: @mutable |ac|::AtomicWorkspace = @mutable bufs.ws;
+    // Positive + fail-closed negative twin for optimization-unit-semantics slot kinds.
+    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_VIEWS));
+    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_REFERENCES));
+    require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_BORROWED_STORAGE));
+    require_ok(!|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_ACCESS_ORIGINS));
+    require_ok(!|aoe|::slot_kind_tracks_views_or_references(99u8));
+
+    mutable view_row: |ous|::StructuralTypeMetadataRow;
+    view_row.is_view_descriptor = true;
+    require_ok(|aoe|::slot_kind_accepts_type_row(|ous|::SLOT_KIND_VIEWS, view_row));
+    require_ok(!|aoe|::slot_kind_accepts_type_row(|ous|::SLOT_KIND_REFERENCES, view_row));
+
+    // Positive + fail-closed negative twin for verified-optimization-input lowering context and exclusion scope.
+    mutable state: |voi|::VerifiedOptInputState;
+    state.plan_psi_digest = 111u64;
+    state.plan_entry_id = 7u64;
+    state.has_target_context = true;
+    state.target_context_psi_digest = 111u64;
+    state.target_context_target_id = 42u64;
+    state.has_scope = true;
+    state.scope_provider_closure_digest = 999u64;
+    state.scope_target_id = 42u64;
+
+    require_ok(|aoe|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 42u64) == |voi|::VOI_OK);
+    require_ok(|aoe|::verified_input_lowering_context_status(state, 111u64, 7u64, 111u64, 43u64) == |voi|::VOI_ERR_TARGET_DRIFT);
+    require_ok(|aoe|::verified_input_lowering_context_status(state, 112u64, 7u64, 111u64, 42u64) == |voi|::VOI_ERR_LOWERING_CONTEXT_MISMATCH);
+    require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 999u64, 42u64) == |voi|::VOI_OK);
+    require_ok(|aoe|::verified_input_exclusions_scope_status(state, true, 998u64, 42u64) == |voi|::VOI_ERR_EXCLUSION_SCOPE_MISMATCH);
 }

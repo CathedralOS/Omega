@@ -1,3 +1,6 @@
+use {native_execution_reach}/reach.omg as er;
+use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
+use {target_bound_proposal}/native_proposal.omg as prop;
 use entry_call.omg as ec;
 use provider_bindings.omg as pb;
 use builtins.omg as blt;
@@ -5,6 +8,7 @@ use execution_preparation.omg as ep;
 use entry_settlement.omg as es;
 use bound_reach.omg as br;
 use scalar_demand.omg as sd;
+use target_bound_program_entrypoints.omg as tbpe;
 
 public data TbpTestBufs {
     adapter_inputs: [|pb|::AdapterPlanRowInput; 4];
@@ -30,6 +34,9 @@ public data TbpTestBufs {
     sd_reads: [|sd|::ScalarReadRow; 4];
     sd_catalog: [|sd|::CatalogConditionRow; 4];
     sd_out_apps: [u64; 8];
+    reach: |er|::ExecutionReach;
+    scope: |nes|::NativeExecutionScope;
+    perm_rows: [|prop|::AuthorityPermissionRow; 3];
 }
 
 public trait TargetBoundProgramTests {
@@ -700,4 +707,63 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
         @mutable bufs.sd_out_apps[0u64..3u64]
     );
     require_true(tight_err.status == |sd|::DEMAND_ERR_CAPACITY)
+}
+
+machine test_wired_reach_scope_and_proposal_entrypoints(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+{
+    // Positive + fail-closed negative twin for execution-reach.
+    |er|::reach_init(@mutable bufs.reach);
+    bufs.reach.machine_count = 2u64;
+    bufs.reach.machines[0] = 10u64;
+    bufs.reach.machines[1] = 20u64;
+    bufs.reach.boundary_count = 1u64;
+    bufs.reach.boundaries[0] = 500u64;
+    require_true(|tbpe|::execution_reach_contains_entry(@bufs.reach, 20u64, 500u64));
+    require_true(!|tbpe|::execution_reach_contains_entry(@bufs.reach, 99u64, 500u64));
+    require_true(!|tbpe|::execution_reach_contains_entry(@bufs.reach, 20u64, 501u64));
+
+    // Positive + fail-closed negative twin for native_execution_scope.
+    bufs.scope.status = |nes|::NES_OK;
+    bufs.scope.program_entry = true;
+    bufs.scope.direct_only_count = 2u64;
+    bufs.scope.direct_only[0] = 3u64;
+    bufs.scope.direct_only[1] = 7u64;
+    bufs.scope.worker_count = 1u64;
+    bufs.scope.workers[0].preparation_boundary = 40u64;
+    bufs.scope.workers[0].worker_id = 88u64;
+    require_true(|tbpe|::scope_permits_extended_args(@bufs.scope, 7u64));
+    require_true(!|tbpe|::scope_permits_extended_args(@bufs.scope, 5u64));
+    let hit: |nes|::LookupU64 = |tbpe|::scope_lookup_prepared_worker(@bufs.scope, 40u64);
+    require_true(hit.found && hit.value == 88u64);
+    let miss: |nes|::LookupU64 = |tbpe|::scope_lookup_prepared_worker(@bufs.scope, 41u64);
+    require_true(!miss.found);
+    // Fail-closed when scope status is error.
+    bufs.scope.status = |nes|::NES_ERR_ARTIFACT_MISMATCH;
+    require_true(!|tbpe|::scope_permits_extended_args(@bufs.scope, 7u64));
+    require_true(!|tbpe|::scope_lookup_prepared_worker(@bufs.scope, 40u64).found);
+
+    // Positive + ordering twin for proposal authority permission sorting.
+    bufs.perm_rows[0] = |prop|::AuthorityPermissionRow {
+        service_schema_key: 20u64,
+        requirement_key: 1u64,
+        permission_bits: 3u32
+    };
+    bufs.perm_rows[1] = |prop|::AuthorityPermissionRow {
+        service_schema_key: 10u64,
+        requirement_key: 5u64,
+        permission_bits: 1u32
+    };
+    bufs.perm_rows[2] = |prop|::AuthorityPermissionRow {
+        service_schema_key: 10u64,
+        requirement_key: 2u64,
+        permission_bits: 2u32
+    };
+    |tbpe|::sort_proposal_authority_permissions(@mutable bufs.perm_rows[..], 3u64);
+    require_true(bufs.perm_rows[0].service_schema_key == 10u64 && bufs.perm_rows[0].requirement_key == 2u64);
+    require_true(bufs.perm_rows[1].service_schema_key == 10u64 && bufs.perm_rows[1].requirement_key == 5u64);
+    require_true(bufs.perm_rows[2].service_schema_key == 20u64 && bufs.perm_rows[2].requirement_key == 1u64);
 }

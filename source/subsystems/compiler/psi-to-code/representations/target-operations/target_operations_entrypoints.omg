@@ -1,0 +1,54 @@
+// Parent facade wiring `body-plan` (`backend_native_body_plan`) and
+// `legalized-operations` (`legalized_operations`) into `target_operations`.
+
+use {backend_native_body_plan}/body_plan.omg as bp;
+use {legalized_operations}/native_geometry.omg as ng;
+use {legalized_operations}/structural_inputs.omg as si;
+use {target_vocabulary}/arithmetic.omg as arith;
+
+public machine issue_body_plan_from_lowering(
+    execution_plan_digest: u64,
+    selections_mask: u64,
+    program_psi: u64,
+    program_entry: u32,
+    retains_target_audit: bool,
+    private_references_start: u64,
+    private_references_len: u64
+) -> |bp|::NativeBodyPlan {
+    |bp|::native_body_plan_from_lowering(
+        |bp|::TARGET_LOWERING_ISSUER,
+        |bp|::PreparedInstructionSelection {
+            execution_plan_digest: execution_plan_digest,
+            selections_mask: selections_mask
+        },
+        |bp|::SemanticEmissionFacts {
+            program_psi: program_psi,
+            program_entry: program_entry,
+            retains_target_audit: retains_target_audit
+        },
+        private_references_start,
+        private_references_len
+    )
+}
+
+public machine release_body_plan_audit_token(
+    plan: @mutable |bp|::NativeBodyPlan
+) -> bool {
+    |bp|::native_body_plan_release_audit_token(plan);
+    let facts: |bp|::SemanticEmissionFacts = |bp|::native_body_plan_semantic_facts($plan);
+    facts.retains_target_audit
+}
+
+public machine align_structural_offset(
+    value: u32,
+    alignment: u16
+) -> |si|::OptU32 {
+    |si|::align_u32(value, alignment)
+}
+
+public machine exact_cast_carriers_supported(
+    source: |arith|::ClosedIntegerDesc,
+    target: |arith|::ClosedIntegerDesc
+) -> bool {
+    |ng|::exact_cast_has_native_carriers(source, target)
+}

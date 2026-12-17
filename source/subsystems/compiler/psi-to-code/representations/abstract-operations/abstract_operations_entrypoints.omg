@@ -1,0 +1,37 @@
+// Parent facade wiring `optimization-unit-semantics` and
+// `verified-optimization-input` into `native_abstract_operations`.
+
+use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
+use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
+
+public machine slot_kind_tracks_views_or_references(
+    slot_kind: u8
+) -> bool {
+    |ous|::slot_kind_tracks_views(slot_kind) || |ous|::slot_kind_tracks_references(slot_kind)
+}
+
+public machine slot_kind_accepts_type_row(
+    slot_kind: u8,
+    type_row: |ous|::StructuralTypeMetadataRow
+) -> bool {
+    |ous|::slot_kind_is_slot(slot_kind, type_row)
+}
+
+public machine verified_input_lowering_context_status(
+    state: |voi|::VerifiedOptInputState,
+    plan_psi_digest: u64,
+    plan_entry_id: u64,
+    artifact_psi_digest: u64,
+    target_id: u64
+) -> u8 {
+    |voi|::require_lowering_context(state, plan_psi_digest, plan_entry_id, artifact_psi_digest, target_id)
+}
+
+public machine verified_input_exclusions_scope_status(
+    state: |voi|::VerifiedOptInputState,
+    has_semantic_exclusions: bool,
+    providers_digest: u64,
+    profile_target_id: u64
+) -> u8 {
+    |voi|::validate_behavior_exclusions_scope(state, has_semantic_exclusions, providers_digest, profile_target_id)
+}
