@@ -11,6 +11,7 @@ mod vocabulary;
 
 pub use crate::normalized_build_settings::{EvaluatedBuildSettings, X86DeploymentClaim};
 pub use activation::{BuildActivationFieldSummary, BuildActivationSummary};
+pub use configuration::extract_build_settings;
 #[cfg(feature = "legacy-typed-trees")]
 pub(super) use vocabulary::is_exact_toolchain_build_prelude_data;
 

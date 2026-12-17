@@ -371,10 +371,12 @@ impl HostBuildMachine {
         ),
         String,
     > {
-        match self {
-            Self::Legacy(selected) => crate::build_settings::extract(instance, selected),
-            Self::Summary { .. } => Ok((Default::default(), Default::default())),
-        }
+        let parameter = self.receiver_for(instance.program().module())?;
+        let initial = match self {
+            Self::Legacy(selected) => Some(&selected.initial_build),
+            Self::Summary { .. } => None,
+        };
+        crate::build_settings::extract(instance, parameter, initial)
     }
 }
 

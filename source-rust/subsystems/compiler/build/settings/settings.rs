@@ -1,13 +1,10 @@
-//! Read the six plain settings from the returned BuildPlan. The selected
-//! Build machine identifies its receiver type, and the interpreter retains
-//! that argument's storage after return.
-//!
-//! The initial record supplies field names and nested type labels. Values,
-//! active sum cases and array elements come from the completed invocation.
+//! Read settings from the returned BuildPlan. The admitted receiver supplies
+//! the declaration. Both execution paths retain argument zero after return.
+//! A source-backed entry also supplies its expected fields and type labels.
 //! Product selection and host facets have separate admission rules.
 
 use build_model::values::BuildTimeValue;
-use package_compilation::build_execution::SelectedBuildMachine;
+use package_compilation::build_execution::build_value::extract_build_settings;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use package_compilation::optimization_requests::OptimizationReportRequest;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, IntegerValue, StructuralTypeId};
@@ -16,18 +13,16 @@ use terminal_interpreter::{
 };
 use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeShape};
 
-pub fn extract(
+pub(crate) fn extract(
     instance: &TerminalInstance<'_, '_>,
-    machine: &SelectedBuildMachine,
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    initial: Option<&BuildTimeValue>,
 ) -> Result<(EvaluatedBuildSettings, OptimizationReportRequest), String> {
-    let BuildTimeValue::Struct {
-        type_name,
-        fields: initial_fields,
-    } = &machine.initial_build
-    else {
-        return Err("Build input must be a record".to_owned());
+    let templates = match initial {
+        Some(BuildTimeValue::Struct { fields, .. }) => Some(fields.as_slice()),
+        Some(_) => return Err("Build input must be a record".to_owned()),
+        None => None,
     };
-    let parameter = machine.receiver_for(instance.program().module())?;
     let declaration = instance
         .program()
         .structural_type(parameter.structural_type)
@@ -35,41 +30,51 @@ pub fn extract(
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("Build entry backing is not a record".to_owned());
     };
-    let mut values = Vec::with_capacity(7);
+    let mut values = Vec::with_capacity(8);
     let mut path = Vec::with_capacity(4);
-    for (name, template) in initial_fields {
-        if !matches!(
-            name.as_str(),
-            "subsystem"
-                | "identifier"
-                | "optimizations"
-                | "x86_deployment_features"
-                | "cpu_features"
-                | "elf_interpreter"
-                | "tests"
-                | "proof"
-        ) {
+    for field in fields {
+        let name = label(instance, field.identity)?;
+        if !is_setting(name) {
             continue;
         }
-        let mut selected = None;
-        for field in fields {
-            if label(instance, field.identity)? != name {
-                continue;
-            }
-            if selected.replace(field).is_some() {
-                return Err(format!("Build backing has ambiguous `{name}` fields"));
-            }
+        if values.iter().any(|(key, _)| key == name) {
+            return Err(format!("Build backing has ambiguous `{name}` fields"));
         }
-        let field = selected.ok_or_else(|| format!("Build record has no `{name}` field"))?;
+        let template = templates.and_then(|rows| rows.iter().find(|(key, _)| key == name));
         path.clear();
         path.push(Path::Field(field.id));
-        let value = read_field(instance, &mut path, field, Some(template))?;
-        values.push((name.clone(), value));
+        let value = read_field(instance, &mut path, field, template.map(|(_, value)| value))?;
+        values.push((name.to_owned(), value));
     }
-    machine.value_admission.extract(&BuildTimeValue::Struct {
-        type_name: type_name.clone(),
+    if let Some(expected) = templates {
+        for (name, _) in expected {
+            if is_setting(name) && !values.iter().any(|(key, _)| key == name) {
+                return Err(format!("Build record has no `{name}` field"));
+            }
+        }
+    } else if values.is_empty() {
+        // Minimal invocation receivers can carry just the Product and
+        // directory facets. Never replace a partial settings record.
+        return Ok((Default::default(), Default::default()));
+    }
+    extract_build_settings(&BuildTimeValue::Struct {
+        type_name: package_compilation::build_declarations::BUILD_TYPE_NAME.to_owned(),
         fields: values,
     })
+}
+
+fn is_setting(name: &str) -> bool {
+    matches!(
+        name,
+        "subsystem"
+            | "identifier"
+            | "optimizations"
+            | "x86_deployment_features"
+            | "cpu_features"
+            | "elf_interpreter"
+            | "tests"
+            | "proof"
+    )
 }
 
 fn label<'instance>(
@@ -99,6 +104,23 @@ fn read_field(
     read_leaf(instance, path)
 }
 
+// declare_data_record qualifies the declaration name with its resolved
+// owner. Storage lookup still uses the full structural ID. BuildTimeValue
+// carries the source spelling, as in the source-backed initial value.
+// Only a closed record has a bare owner suffix. Preserve applications.
+fn record_name(identity: &str) -> &str {
+    match identity.rsplit_once('@') {
+        Some((name, owner))
+            if owner
+                .parse::<std::num::NonZeroU32>()
+                .is_ok_and(|id| id.to_string() == owner) =>
+        {
+            name
+        }
+        _ => identity,
+    }
+}
+
 fn read_structural(
     instance: &TerminalInstance<'_, '_>,
     path: &mut Vec<Path>,
@@ -115,7 +137,7 @@ fn read_structural(
                 Some(BuildTimeValue::Struct { type_name, fields }) => {
                     (type_name.as_str(), fields.as_slice())
                 }
-                _ => (label(instance, declaration.identity)?, &[][..]),
+                _ => (record_name(label(instance, declaration.identity)?), &[][..]),
             };
             Ok(BuildTimeValue::Struct {
                 type_name: type_name.to_owned(),

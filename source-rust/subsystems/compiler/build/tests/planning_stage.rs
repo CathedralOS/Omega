@@ -141,6 +141,72 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
 }
 
 #[test]
+fn successor_admission_reads_the_last_settings_written_by_the_build() {
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    configure_library();
+    for (writes, accepted) in [
+        ("builder.tests.disabled = true;", false),
+        ("builder.proof.index_expansion_terms = 63;", false),
+        (
+            "builder.tests.disabled = true; builder.tests.disabled = false;",
+            true,
+        ),
+    ] {
+        let temp = TemporaryDirectory::create("successor-settings", false).unwrap();
+        let entry = temp.path().join("build.omg");
+        std::fs::write(
+            &entry,
+            format!(
+                r#"machine build(builder: @mutable BuildPlan) {{
+            {writes}
+            builder.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
+        }}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            temp.path().join("next.omg"),
+            r#"machine build(b: @mutable BuildPlan) {
+            b.product = BuildProduct::Package { name: "terminal" };
+        }"#,
+        )
+        .unwrap();
+        let project =
+            begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true).unwrap();
+        let acquired = project.acquire_root().unwrap();
+        let prepared = prepare(
+            PlanningRequest {
+                root: &entry,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let result = interpret(prepared, &mut ())
+            .unwrap()
+            .finish_successor(Vec::new());
+        if accepted {
+            result.unwrap();
+        } else {
+            let errors = result
+                .err()
+                .expect("successor ignored a nondefault setting")
+                .into_diagnostics();
+            assert!(
+                errors.iter().any(|e| e
+                    .message
+                    .contains("unsupported executable selection or setting")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn successor_runs_the_entry_and_helper_in_the_view_supplied_by_its_invoker() {
     use platform_custody::temporary_directory::TemporaryDirectory;
 
