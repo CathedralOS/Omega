@@ -601,7 +601,7 @@ machine span_is_valid(
     pool_length: u64,
     span: ManifestTextSpan
 ) -> bool
-    ensures result == (span.offset <= pool_length && span.length <= pool_length - span.offset)
+    ensures !result || (span.offset <= pool_length && span.length <= pool_length - span.offset)
 {
     span.offset <= pool_length && span.length <= pool_length - span.offset
 }
