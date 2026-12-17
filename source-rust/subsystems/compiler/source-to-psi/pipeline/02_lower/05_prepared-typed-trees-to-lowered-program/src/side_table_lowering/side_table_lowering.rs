@@ -1360,46 +1360,6 @@ fn lower_from_side_tables_internal(
             Unserved::Typing("upstream Stage 03 TypedSideTable contains refusals"),
         ));
     }
-    let has_entry_main = input.entry_specialization.is_some()
-        || input.syntax.root_items().any(|candidate| {
-            matches!(
-                candidate,
-                syntax_trees::item::Item::Machine(machine)
-                    if matches!(machine.name.as_str(input.syntax), "main" | "entry_start")
-            )
-        });
-    // A whole Build invocation checks imported conformances without
-    // publishing them as provider candidates.
-    if publication != terminal_codec::TerminalPublication::Invocation && !has_entry_main {
-        for item in input.syntax.root_items() {
-            if let syntax_trees::item::Item::Conformance(conformance) = item
-                && conformance.is_public
-                && conformance.type_parameters.is_empty()
-            {
-                let target_leaf = conformance
-                    .trait_name
-                    .as_str(input.syntax)
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or_default();
-                let targets_boundary_trait = input.syntax.root_items().any(|candidate| {
-                    matches!(
-                        candidate,
-                        syntax_trees::item::Item::Trait(trait_def)
-                            if trait_def.is_boundary
-                                && trait_def.name.as_str(input.syntax) == target_leaf
-                    )
-                });
-                if targets_boundary_trait {
-                    return Err(refuse(
-                        entry_fallback,
-                        Construct::Machine,
-                        Unserved::Contract("public boundary trait provider candidate publication"),
-                    ));
-                }
-            }
-        }
-    }
     if !input.prepared.is_ok() {
         return Err(refuse(
             entry_fallback,

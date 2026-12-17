@@ -360,6 +360,16 @@ impl SourceScopedTopLevelBinding {
     pub const fn reference_source(&self) -> SourceId {
         self.reference_source
     }
+
+    /* Returns `(alias, target_source)` for file-alias and product-file-alias bindings. */
+    pub fn file_alias_target(&self) -> Option<(&str, SourceId)> {
+        match &self.target {
+            BindingTarget::FileAlias(alias) | BindingTarget::ProductFileAlias(alias) => {
+                Some((alias.as_ref(), self.declaration_source))
+            }
+            BindingTarget::Declaration(_) | BindingTarget::PreludeModule(_) => None,
+        }
+    }
 }
 
 /// A file-qualified declaration reference at a designated product operand.

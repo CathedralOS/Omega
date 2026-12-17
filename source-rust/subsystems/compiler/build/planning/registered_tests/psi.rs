@@ -14,6 +14,7 @@ use terminal_runtime::{
     TerminalFilesystemDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
 };
 
+#[allow(dead_code)]
 pub(super) enum PsiArtifactSource {
     Owned(Result<Option<SpilledPsiProgram>, EngineError>),
     OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>),
@@ -32,6 +33,13 @@ pub(super) struct PreparedPsiTest {
     layouts: Arc<
         Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
     >,
+}
+
+pub(super) fn prepare_direct_loaded(loaded: LoadedPsiProgram) -> PreparedPsiTest {
+    PreparedPsiTest {
+        source: PsiArtifactSource::OwnedLoaded(Ok(Some(loaded))),
+        layouts: Arc::new(Ok(None)),
+    }
 }
 
 impl PreparedPsiTest {
@@ -161,6 +169,7 @@ pub(super) fn load_psi_program(
         .map_err(EngineError::Failed)
 }
 
+#[allow(dead_code)]
 pub(super) fn prepare_cohort_entry(
     spilled: Arc<SpilledPsiProgram>,
     layouts: Arc<
@@ -174,6 +183,7 @@ pub(super) fn prepare_cohort_entry(
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn prepare_cohort_loaded_entry(
     loaded: Arc<Result<LoadedPsiProgram, String>>,
     layouts: Arc<

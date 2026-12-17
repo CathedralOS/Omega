@@ -565,12 +565,107 @@ impl<'a> ProductStage<'a> {
         profile: TargetProfile,
         declaration_path: &str,
     ) -> Result<source_compiler::publication::ProducedBuildProvider, Vec<Diagnostic>> {
-        {
-            let _ = (profile, declaration_path);
-            Err(vec![Diagnostic::error(
-                "produce_build_provider requires legacy-typed-trees",
-            )])
+        let target_name = profile.target_name();
+        let source = self.source();
+        if !source.product.calling_targets.contains(&target_name) {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "build provider deployment target `{target_name}` is not in the Product's calling targets"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
         }
+        let package = source.product.subject.ok_or_else(|| {
+            vec![
+                Diagnostic::error("build provider Product has no package identity")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        })?;
+        let mut timings = source_compiler::CompileTimings::default();
+        let compiled = source_compiler::SideTablePipelineRequest::compile_stage_product(
+            &source,
+            None,
+            None,
+            &mut timings,
+        )?;
+        let module = compiled.psi.semantic_module();
+        let requested_leaf = declaration_path
+            .rsplit("::")
+            .next()
+            .unwrap_or(declaration_path);
+        let export = module
+            .interfaces
+            .provider_exports
+            .iter()
+            .find(|entry| {
+                module
+                    .identities
+                    .text(entry.provider_identity)
+                    .is_some_and(|text| {
+                        text == declaration_path || text.rsplit("::").next() == Some(requested_leaf)
+                    })
+                    || module
+                        .identities
+                        .text(entry.provider_declaration)
+                        .is_some_and(|text| {
+                            text == declaration_path
+                                || text.rsplit("::").next() == Some(requested_leaf)
+                        })
+            })
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(format!(
+                        "build provider declaration `{declaration_path}` was not exported by its Product"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
+        let path = module
+            .identities
+            .text(export.provider_identity)
+            .filter(|text| !text.is_empty())
+            .unwrap_or(declaration_path)
+            .to_owned();
+        let declaration = module
+            .identities
+            .text(export.provider_declaration)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "exported build provider is missing its declaration identity",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?
+            .to_owned();
+        let requirement = module
+            .identities
+            .text(export.schema_declaration)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "exported build provider is missing its requirement identity",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?
+            .to_owned();
+        let application = module
+            .identities
+            .text(export.schema_application)
+            .unwrap_or("")
+            .to_owned();
+        let code = (!export.members.is_empty()).then(|| Arc::clone(&compiled.psi));
+        Ok(source_compiler::publication::ProducedBuildProvider::new(
+            code,
+            path,
+            package,
+            declaration,
+            requirement,
+            application,
+        ))
     }
 
     pub fn deployment_targets(&self) -> &[&'static str] {
