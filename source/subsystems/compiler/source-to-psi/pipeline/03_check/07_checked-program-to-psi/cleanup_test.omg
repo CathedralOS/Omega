@@ -11,6 +11,36 @@ public trait CleanupTests {
         crashes? Trap;
 }
 
+public machine test_only_consuming_arguments_change_the_parameter_set_at_a_join(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    let input: @mutable |codec|::CanonicalPublishInput = @mutable bufs.workspace.input;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED, .. };
+    input.structural_types[1] = |codec|::PublishedStructuralTypeSpec { id: 2, multiplicity: |tags|::MULTIPLICITY_AFFINE, .. };
+    input.structural_type_count = 2;
+    |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 1, |tags|::ACCESS_OWNED, false) == 1);
+    |fixtures|::require_ok(|codec|::push_parameter_place(input, 0, 2, |tags|::ACCESS_OWNED, false) == 2);
+
+    // Model a short circuit. One path skips the call, another passes
+    // the copyable argument, and both arrive at the same continuation.
+    let skipped: |cleanup|::BlockRoots = |cleanup|::enter(@mutable bufs.workspace.ownership, 0, 0, 0);
+    |fixtures|::require_ok(|cleanup|::carry(input, skipped, @mutable bufs.workspace.ownership, 4));
+    let copied: |cleanup|::BlockRoots = |cleanup|::enter(@mutable bufs.workspace.ownership, 1, 0, 0);
+    input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 1;
+    |fixtures|::require_ok(|cleanup|::carry(input, copied, @mutable bufs.workspace.ownership, 4));
+
+    // A third path that actually transfers the affine parameter cannot
+    // join those paths with the same live set.
+    let moved: |cleanup|::BlockRoots = |cleanup|::enter(@mutable bufs.workspace.ownership, 2, 0, 1);
+    input.struct_args[1] = |codec|::PublishedStructArg { place_id: 2, access: |tags|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 2;
+    |fixtures|::require_ok(!|cleanup|::carry(input, moved, @mutable bufs.workspace.ownership, 4));
+}
+
 public machine test_return_transfers_one_root_and_settles_remaining_call_results(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
 )

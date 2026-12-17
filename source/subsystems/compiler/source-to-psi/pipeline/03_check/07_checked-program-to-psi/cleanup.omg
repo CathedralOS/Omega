@@ -66,12 +66,19 @@ machine consumed_here(
     roots: BlockRoots,
     slot: u64
 ) -> bool {
-    (roots.consumed & bit(slot -| roots.first_param)) != 0 || (slot < input.structural_params.length && transferred(
-        input,
-        input.structural_params[slot].place_id,
-        roots.first_arg,
-        input.struct_arg_count
-    ))
+    // An owned argument copies an unrestricted parameter. It leaves the
+    // same resident available on paths that did and did not make the call.
+    transition {
+        slot >= input.structural_params.length -> false,
+        input.structural_params[slot].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+        _ ->
+            (roots.consumed & bit(slot -| roots.first_param)) != 0 || transferred(
+                input,
+                input.structural_params[slot].place_id,
+                roots.first_arg,
+                input.struct_arg_count
+            )
+    }
 }
 
 // A join (including a backedge) must agree with every predecessor.
