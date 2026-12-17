@@ -1210,6 +1210,29 @@ fn assert_main_returns_true(source: &str) {
 }
 
 #[test]
+fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
+    assert_main_returns_true(
+        "
+        data Pair [copy] { left: u64; right: u64; }
+        data Node [copy] { case Single(item: u64); case Double(item: Pair); }
+        machine choose(x: Node, y: Node) -> bool {
+            match x {
+                Node::Double { item as pair } ->
+                    match y {
+                        Node::Single { item as number } -> pair.left == number,
+                        _ -> false
+                    },
+                _ -> false
+            }
+        }
+        machine main() -> bool {
+            choose(Node::Double { item: Pair { left: 7, right: 10 } }, Node::Single { item: 7 })
+        }
+    ",
+    );
+}
+
+#[test]
 fn runtime_callable_keeps_its_binding_beside_a_same_named_machine() {
     let source = include_str!("../../tests/fixtures/runtime_callable/run/shared_name/main.omg");
     assert_main_returns_true(source);
