@@ -61,12 +61,7 @@ public machine wrapping_add_masked(
     transition (right <= space) {
         true -> {
             let rem: u64 = space - right;
-            transition (rem <= mask) {
-                true -> {
-                    mask - rem
-                },
-                false -> 0u64
-            }
+            mask - rem
         },
         false -> {
             let over: u64 = right - space;
@@ -94,18 +89,8 @@ public machine wrapping_sub_masked(
         },
         false -> {
             let diff: u64 = right - left;
-            transition (diff >= 1u64) {
-                true -> {
-                    let d1: u64 = diff - 1u64;
-                    transition (d1 <= mask) {
-                        true -> {
-                            mask - d1
-                        },
-                        false -> 0u64
-                    }
-                },
-                false -> 0u64
-            }
+            let d1: u64 = diff - 1u64;
+            mask - d1
         }
     }
 }

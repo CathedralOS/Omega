@@ -265,20 +265,10 @@ public machine rmw_step_word(
                 false -> {
                     transition (rmw_op == RMW_ADD) {
                         true -> {
-                            transition (p <= word && s <= word) {
-                                true -> {
-                                    (p + s) & word
-                                },
-                                false -> 0u64
-                            }
+                            (p + s) & word
                         },
                         false -> {
-                            transition (p <= word && s <= word) {
-                                true -> {
-                                    ((p + modulus) - s) & word
-                                },
-                                false -> 0u64
-                            }
+                            ((p + modulus) - s) & word
                         }
                     }
                 }
