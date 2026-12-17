@@ -32,6 +32,42 @@ fn stage(name: &str, main: &str) -> TemporaryDirectory {
     project::stage(name, &[("build.omg", BUILD), ("main.omg", main)])
 }
 
+#[test]
+fn fixed_array_extents_keep_the_selected_constant_and_generic_parameter_distinct() {
+    for (width, accepted) in [(2, true), (2048, false)] {
+        let main = format!(
+            r#"
+use unrelated.omg;
+use vector.omg;
+machine main() {{
+    let n: u64 = |unrelated|::N;
+    let pair: |vector|::Vector<u8, 2> = |vector|::pair();
+    let values: [u8; {width}] = pair.values;
+}}"#
+        );
+        let scratch = project::stage(
+            "array-extent-owner",
+            &[
+                ("main.omg", main.as_str()),
+                ("unrelated.omg", "public const N: u64 = 2048;"),
+                (
+                    "vector.omg",
+                    r#"
+public data Vector<T, const N: u64> { values: [T; N]; }
+public machine pair() -> Vector<u8, 2> {
+    Vector { values: [1u8, 2u8] }
+}"#,
+                ),
+            ],
+        );
+        let (output, report) = observations::run(&scratch, &["--check"], &["main.omg"]);
+        assert_eq!(output.status.success(), accepted, "{report}");
+        if !accepted {
+            assert!(report.contains("TypeMismatch"), "{report}");
+        }
+    }
+}
+
 /// Full-range shared and mutable views establish exact length `N` across calls,
 /// locals, assignments, struct fields, state transfers, returns, and fields of
 /// structs, and writes through `@mutable array[..]` update only the target

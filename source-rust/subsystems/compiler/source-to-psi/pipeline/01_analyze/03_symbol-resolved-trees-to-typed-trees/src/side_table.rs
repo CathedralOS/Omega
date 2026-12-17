@@ -4127,10 +4127,10 @@ impl<'input> SideTableTyper<'input> {
                     FixedArrayLength::Literal(count) => FixedArrayExtent::Literal(*count as u64),
                     FixedArrayLength::ConstParameter(ident)
                     | FixedArrayLength::ConstCall(ident) => {
-                        let ident_text = ident.as_str(self.ast);
-                        let resolved_sym = self.resolved.type_symbol(self.dense_index, handle);
+                        // Stage 02 binds the extent on the array handle, independently of
+                        // the element. A same-named binder need not own this occurrence.
+                        let symbol = self.resolved.type_symbol(self.dense_index, handle)?;
                         if matches!(length, FixedArrayLength::ConstCall(_))
-                            && let Some(symbol) = resolved_sym
                             && let Some(ret_ty) = self
                                 .symbol_type(symbol)
                                 .and_then(|machine| {
@@ -4170,60 +4170,31 @@ impl<'input> SideTableTyper<'input> {
                             );
                             return None;
                         }
-                        let matched_const = resolved_sym.and_then(|symbol| {
-                            self.const_values
-                                .iter()
-                                .find(|entry| entry.symbol_id == Some(symbol))
-                        });
-                        if let Some(entry) = matched_const {
-                            FixedArrayExtent::Literal(entry.value)
-                        } else if let Some(active_const) = self
-                            .active_generic_params
+                        if let Some(entry) = self
+                            .const_values
                             .iter()
-                            .rev()
-                            .find(|param| param.is_const && param.param_name == ident_text)
-                            .cloned()
+                            .find(|entry| entry.symbol_id == Some(symbol))
                         {
-                            if let Some(const_ty) = active_const.const_type
-                                && !self.is_unsigned_integer_type(const_ty)
+                            FixedArrayExtent::Literal(entry.value)
+                        } else {
+                            if let Some(ty) = self
+                                .generic_params
+                                .iter()
+                                .find(|entry| entry.is_const && entry.param_symbol == Some(symbol))
+                                .and_then(|entry| entry.const_type)
+                                && !self.is_unsigned_integer_type(ty)
                             {
                                 self.record_refusal(
                                     TypeRefusalKind::InvalidArrayExtent,
                                     ident.source_span(),
                                     None,
-                                    Some(const_ty),
+                                    Some(ty),
                                 );
                                 return None;
                             }
-                            let sym_slot = self
-                                .resolved
-                                .type_symbol(self.dense_index, handle)
-                                .map(SymbolId::raw)
-                                .unwrap_or_else(|| {
-                                    // Assign a deterministic synthetic slot keyed by (owner, param_index)
-                                    // when Stage 02 did not bind the FixedArray handle directly.
-                                    active_const
-                                        .owner_symbol
-                                        .wrapping_mul(1024)
-                                        .wrapping_add(active_const.param_index + 1)
-                                });
-                            for entry in &mut self.generic_params {
-                                if entry.owner_symbol == active_const.owner_symbol
-                                    && entry.param_index == active_const.param_index
-                                    && entry.param_symbol.is_none()
-                                {
-                                    entry.param_symbol = SymbolId::new(sym_slot);
-                                }
-                            }
                             FixedArrayExtent::ConstParameter {
-                                symbol_slot: sym_slot,
+                                symbol_slot: symbol.raw(),
                             }
-                        } else if let Some(sym) = resolved_sym {
-                            FixedArrayExtent::ConstParameter {
-                                symbol_slot: sym.raw(),
-                            }
-                        } else {
-                            FixedArrayExtent::Missing
                         }
                     }
                     FixedArrayLength::Expression(expression_ref) => {
