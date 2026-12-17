@@ -1098,3 +1098,60 @@ public machine test_mapped_realpath_confinement_and_errno_mapping()
     mutable tiny_buf: [u8; 4];
     require_true(|mhf|::resolve_mapped_realpath_guest_path(true, @mount_view[..], @p_view[..], |mhf|::PINNED_LEAF_DIRECTORY, @mutable tiny_buf[..]).errno == 36i64);
 }
+
+public machine test_macos_gui_and_windows_proc_info_adapters()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. macOS GUI C-string, CFDataCreate, CGImageCreate, key-state, handle-bounds validation.
+    let cstr_ok: [u8; 9] = "NSWindow\0";
+    let cstr_no_nul: [u8; 8] = "NSWindow";
+    let cstr_empty: [u8; 0] = [];
+    require_true(|hpa|::validate_macos_c_string_buffer(@cstr_ok[..]) == |hpa|::MACOS_GUI_OK);
+    require_true(|hpa|::validate_macos_c_string_buffer(@cstr_no_nul[..]) == |hpa|::MACOS_GUI_ERR_EMPTY_OR_UNTERMINATED_CSTR);
+    require_true(|hpa|::validate_macos_c_string_buffer(@cstr_empty[..]) == |hpa|::MACOS_GUI_ERR_EMPTY_OR_UNTERMINATED_CSTR);
+
+    let cf_ok: |hpa|::CfDataValidationResult = |hpa|::validate_cf_data_create_inputs(0u64, 64u64);
+    require_true(cf_ok.status == |hpa|::MACOS_GUI_OK && cf_ok.cf_index == 64i64 && !cf_ok.pass_null_data_ptr);
+    let cf_empty: |hpa|::CfDataValidationResult = |hpa|::validate_cf_data_create_inputs(0u64, 0u64);
+    require_true(cf_empty.status == |hpa|::MACOS_GUI_OK && cf_empty.cf_index == 0i64 && cf_empty.pass_null_data_ptr);
+    require_true(|hpa|::validate_cf_data_create_inputs(1u64, 64u64).status == |hpa|::MACOS_GUI_ERR_NON_NULL_ALLOCATOR);
+    require_true(|hpa|::validate_cf_data_create_inputs(0u64, |hpa|::CFINDEX_MAX_U64 + 1u64).status == |hpa|::MACOS_GUI_ERR_CFINDEX_OVERFLOW);
+
+    require_true(|hpa|::validate_cg_image_create_decode(0u64) == |hpa|::MACOS_GUI_OK);
+    require_true(|hpa|::validate_cg_image_create_decode(16u64) == |hpa|::MACOS_GUI_ERR_NON_NULL_DECODE);
+
+    let ks_ok: |hpa|::CgKeyStateValidationResult = |hpa|::validate_cg_event_source_key_state_inputs(1u64, 53u64);
+    require_true(ks_ok.status == |hpa|::MACOS_GUI_OK && ks_ok.state_id == 1i32 && ks_ok.keycode == 53u16);
+    require_true(|hpa|::validate_cg_event_source_key_state_inputs(2147483648u64, 0u64).status == |hpa|::MACOS_GUI_ERR_STATE_ID_OVERFLOW);
+    require_true(|hpa|::validate_cg_event_source_key_state_inputs(1u64, 65536u64).status == |hpa|::MACOS_GUI_ERR_KEYCODE_OVERFLOW);
+
+    require_true(|hpa|::validate_macos_gui_handle_bounds(5000000000u64, false) == |hpa|::MACOS_GUI_OK);
+    require_true(|hpa|::validate_macos_gui_handle_bounds(5000000000u64, true) == |hpa|::MACOS_GUI_ERR_HANDLE_OVERFLOW);
+
+    // 2. Cocoa CGRect 32-byte f64 LE pack/unpack roundtrip:
+    // IEEE 754 bits: 10.5 = 0x4025000000000000, 20.25 = 0x4034400000000000,
+    // 256.0 = 0x4070000000000000, 192.0 = 0x4068000000000000.
+    let expected_bits: [u64; 4] = [
+        4622100592565682176u64,
+        4626393086053548032u64,
+        4643211215818981376u64,
+        4640959416005296128u64
+    ];
+    mutable rect_buf: [u8; 32];
+    |hpa|::pack_cocoa_rect_bits(@expected_bits, @mutable rect_buf);
+    mutable unpacked_bits: [u64; 4];
+    |hpa|::unpack_cocoa_rect_bits(@rect_buf, @mutable unpacked_bits);
+    require_true(unpacked_bits[0u64] == expected_bits[0u64] && unpacked_bits[1u64] == expected_bits[1u64] && unpacked_bits[2u64] == expected_bits[2u64]
+        && unpacked_bits[3u64] == expected_bits[3u64]);
+
+    require_true(slice_eq(|hpa|::macos_gui_framework_path(|hpa|::MACOS_FRAMEWORK_APPKIT), "/System/Library/Frameworks/AppKit.framework/AppKit", 0u64));
+    require_true(slice_eq(|hpa|::macos_gui_framework_path(|hpa|::MACOS_FRAMEWORK_LIBOBJC), "/usr/lib/libobjc.A.dylib", 0u64));
+
+    // 3. Windows logical processor info return validation.
+    let lpi_ok: |hpa|::WindowsLogicalProcInfoResult = |hpa|::validate_windows_logical_processor_info_return(true, 1024u64, 1i32, 320u32);
+    require_true(lpi_ok.ok && lpi_ok.truncated_length == 320u64);
+    require_true(!|hpa|::validate_windows_logical_processor_info_return(false, 1024u64, 1i32, 320u32).ok);
+    require_true(!|hpa|::validate_windows_logical_processor_info_return(true, 1024u64, 0i32, 320u32).ok);
+    require_true(!|hpa|::validate_windows_logical_processor_info_return(true, 256u64, 1i32, 320u32).ok);
+}
