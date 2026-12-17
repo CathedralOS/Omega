@@ -131,10 +131,13 @@ fn requirements_satisfy<Node: RequirementNode>(
     if rows.is_empty() {
         return Vec::new();
     }
-    let mut index: Vec<_> = rows
+    if rows.len() >= u32::MAX as usize {
+        return vec![false; rows.len()];
+    }
+    let mut index: Vec<((Node::Carrier, DomainSemanticId), u32)> = rows
         .iter()
         .enumerate()
-        .map(|(position, row)| ((row.carrier(), row.semantic_domain()), position))
+        .map(|(position, row)| ((row.carrier(), row.semantic_domain()), position as u32))
         .collect();
     if index.len() > 1 && !index.is_sorted_by_key(|row| row.0) {
         index.sort_unstable_by_key(|row| row.0);
@@ -142,12 +145,13 @@ fn requirements_satisfy<Node: RequirementNode>(
     let mut answers: Vec<_> = rows.iter().map(&local).collect();
     for pair in index.windows(2) {
         if pair[0].0 == pair[1].0 {
-            answers[pair[0].1] = false;
-            answers[pair[1].1] = false;
+            answers[pair[0].1 as usize] = false;
+            answers[pair[1].1 as usize] = false;
         }
     }
-    let mut remaining = vec![0usize; rows.len()];
-    let mut dependents = vec![Vec::new(); rows.len()];
+    let mut remaining = vec![0u32; rows.len()];
+    let mut dep_head = vec![u32::MAX; rows.len()];
+    let mut dep_nodes: Vec<(u32, u32)> = Vec::new();
     let last_index = index.len() - 1;
     for (position, row) in rows.iter().enumerate() {
         let Some(required) = row
@@ -194,24 +198,34 @@ fn requirements_satisfy<Node: RequirementNode>(
                 answers[position] = false;
                 continue;
             }
-            let dependency = index[found].1;
+            let dependency = index[found].1 as usize;
+            let Ok(edge_node) = u32::try_from(dep_nodes.len()) else {
+                answers[position] = false;
+                continue;
+            };
             remaining[position] += 1;
-            dependents[dependency].push(position);
+            dep_nodes.push((position as u32, dep_head[dependency]));
+            dep_head[dependency] = edge_node;
         }
     }
-    let mut pending = Vec::with_capacity(rows.len());
+    let mut pending: Vec<u32> = Vec::with_capacity(rows.len());
     for (position, &count) in remaining.iter().enumerate() {
         if count == 0 {
-            pending.push(position);
+            pending.push(position as u32);
         }
     }
     while let Some(position) = pending.pop() {
-        for &dependent in &dependents[position] {
-            answers[dependent] &= answers[position];
-            remaining[dependent] -= 1;
-            if remaining[dependent] == 0 {
+        let pos_answer = answers[position as usize];
+        let mut edge = dep_head[position as usize];
+        while edge != u32::MAX {
+            let (dependent, next) = dep_nodes[edge as usize];
+            let dep_idx = dependent as usize;
+            answers[dep_idx] &= pos_answer;
+            remaining[dep_idx] -= 1;
+            if remaining[dep_idx] == 0 {
                 pending.push(dependent);
             }
+            edge = next;
         }
     }
     for (answer, remaining) in answers.iter_mut().zip(remaining) {
@@ -320,3 +334,111 @@ macro_rules! requirement_queries {
 
 requirement_queries!(StructuralDomainDeclaration, StructuralDomainId);
 requirement_queries!(ScalarDomainDeclaration, ScalarDomainId);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestNode {
+        carrier: u64,
+        domain: DomainSemanticId,
+        required: Option<Vec<DomainSemanticId>>,
+        ok: bool,
+    }
+
+    impl RequirementNode for TestNode {
+        type Carrier = u64;
+
+        fn semantic_domain(&self) -> DomainSemanticId {
+            self.domain
+        }
+
+        fn carrier(&self) -> Self::Carrier {
+            self.carrier
+        }
+
+        fn required(&self) -> Option<&[DomainSemanticId]> {
+            self.required.as_deref()
+        }
+    }
+
+    fn did(id: u64) -> DomainSemanticId {
+        DomainSemanticId::new(id).expect("nonzero domain semantic id")
+    }
+
+    #[test]
+    fn requirements_satisfy_chain_diamond_poison_cycle_and_duplicates() {
+        // 64-node chain on carrier 1: node 0 -> ... -> node 63, all locally ok.
+        let mut rows: Vec<TestNode> = (0..64u64)
+            .map(|i| TestNode {
+                carrier: 1,
+                domain: did(i + 1),
+                required: Some(if i == 0 { vec![] } else { vec![did(i)] }),
+                ok: true,
+            })
+            .collect();
+        // Poison node 64 (requires node 10, locally false) and dependent node 65 (requires 64, locally true).
+        rows.push(TestNode {
+            carrier: 1,
+            domain: did(65),
+            required: Some(vec![did(10)]),
+            ok: false,
+        });
+        rows.push(TestNode {
+            carrier: 1,
+            domain: did(66),
+            required: Some(vec![did(65)]),
+            ok: true,
+        });
+        // 2-node cycle on carrier 2: 100 <-> 101.
+        rows.push(TestNode {
+            carrier: 2,
+            domain: did(100),
+            required: Some(vec![did(101)]),
+            ok: true,
+        });
+        rows.push(TestNode {
+            carrier: 2,
+            domain: did(101),
+            required: Some(vec![did(100)]),
+            ok: true,
+        });
+        // Duplicate (carrier 3, domain 200) and a node requiring it.
+        rows.push(TestNode {
+            carrier: 3,
+            domain: did(200),
+            required: Some(vec![]),
+            ok: true,
+        });
+        rows.push(TestNode {
+            carrier: 3,
+            domain: did(200),
+            required: Some(vec![]),
+            ok: true,
+        });
+        rows.push(TestNode {
+            carrier: 3,
+            domain: did(201),
+            required: Some(vec![did(200)]),
+            ok: true,
+        });
+        // Unsorted required list on carrier 1.
+        rows.push(TestNode {
+            carrier: 1,
+            domain: did(300),
+            required: Some(vec![did(5), did(2)]),
+            ok: true,
+        });
+
+        let answers = requirements_satisfy(&rows, |node| node.ok);
+        assert!(answers[0..64].iter().all(|&a| a));
+        assert!(!answers[64]);
+        assert!(!answers[65]);
+        assert!(!answers[66]);
+        assert!(!answers[67]);
+        assert!(!answers[68]);
+        assert!(!answers[69]);
+        assert!(!answers[70]);
+        assert!(!answers[71]);
+    }
+}

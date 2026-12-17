@@ -21,6 +21,21 @@ public machine tq_required_is_strictly_ascending(
     |req|::required_is_strictly_ascending(items, start, len)
 }
 
+public machine tq_requirements_satisfy_u32(
+    rows: @[|q|::StructuralDomainDecl],
+    row_count: u64,
+    required_pool: @[u64],
+    local_ok: @[bool],
+    key_index: @mutable [|req|::DomainKeyIndex],
+    remaining: @mutable [u32],
+    dep_head: @mutable [u32],
+    dep_nodes: @mutable [|req|::DependentEdgeNode],
+    pending: @mutable [u32],
+    answers: @mutable [bool]
+) -> |req|::RequirementsSatisfyResult {
+    |req|::requirements_satisfy_u32(rows, row_count, required_pool, local_ok, key_index, remaining, dep_head, dep_nodes, pending, answers)
+}
+
 // 3. scalar.omg
 public machine tq_float_is_nan(
     v: |sc|::IeeeFloatVal

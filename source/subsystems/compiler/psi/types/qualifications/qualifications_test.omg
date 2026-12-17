@@ -290,3 +290,158 @@ public machine test_wired_qualifications_entrypoints()
     let fr_z: |sc|::ScalarFloatRange = zero_value::<|sc|::ScalarFloatRange>();
     require_true(|tqe|::tq_float_range_ordered(fr_z) || !|tqe|::tq_float_range_ordered(fr_z));
 }
+
+machine init_chain_domains(
+    rows: @mutable [|q|::StructuralDomainDecl],
+    req_pool: @mutable [u64],
+    local_ok: @mutable [bool],
+    idx: u64
+)
+    requires idx <= 64u64 && rows.length >= 64u64 && req_pool.length >= 64u64 && local_ok.length >= 64u64
+    terminates by 64u64 - idx
+{
+    transition idx < 64u64 {
+        false -> {},
+        true -> {
+            mutable row: |q|::StructuralDomainDecl = base_domain(idx + 1u64, idx + 1u64, 1u64);
+            match idx > 0u64 {
+                true -> {
+                    req_pool[idx - 1u64] = idx;
+                    row.required_start = idx - 1u64;
+                    row.required_len = 1u64;
+                },
+                false -> {}
+            };
+            rows[idx] = row;
+            local_ok[idx] = true;
+            init_chain_domains(rows, req_pool, local_ok, idx + 1u64)
+        }
+    }
+}
+
+machine verify_all_true(
+    ans: @[bool],
+    idx: u64,
+    limit: u64
+) -> bool
+    requires idx <= limit && limit <= ans.length
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> true,
+        true ->
+            match ans[idx] {
+                false -> false,
+                true -> verify_all_true(ans, idx + 1u64, limit)
+            }
+    }
+}
+
+public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed()
+    satisfies PsiTypesQualificationsTests::run
+    crashes? Trap
+{
+    // 72 domains: 64-node chain (exceeds legacy 32-node closure cap) + poison pair + 2-node cycle + dup pair + dependent + unsorted.
+    mutable rows: [|q|::StructuralDomainDecl; 72];
+    mutable req_pool: [u64; 80];
+    mutable local_ok: [bool; 72];
+    init_chain_domains(@mutable rows[..], @mutable req_pool[..], @mutable local_ok[..], 0u64);
+
+    // 64: poison (requires 10, locally false); 65: requires 65 (locally true, poisoned by 64).
+    req_pool[63u64] = 10u64;
+    rows[64u64] = base_domain(65u64, 65u64, 1u64);
+    rows[64u64].required_start = 63u64;
+    rows[64u64].required_len = 1u64;
+    local_ok[64u64] = false;
+
+    req_pool[64u64] = 65u64;
+    rows[65u64] = base_domain(66u64, 66u64, 1u64);
+    rows[65u64].required_start = 64u64;
+    rows[65u64].required_len = 1u64;
+    local_ok[65u64] = true;
+
+    // 66 <-> 67 cycle on carrier 2.
+    req_pool[65u64] = 101u64;
+    rows[66u64] = base_domain(67u64, 100u64, 2u64);
+    rows[66u64].required_start = 65u64;
+    rows[66u64].required_len = 1u64;
+    local_ok[66u64] = true;
+
+    req_pool[66u64] = 100u64;
+    rows[67u64] = base_domain(68u64, 101u64, 2u64);
+    rows[67u64].required_start = 66u64;
+    rows[67u64].required_len = 1u64;
+    local_ok[67u64] = true;
+
+    // 68 & 69 duplicate (carrier 3, semantic_domain 200); 70 requires 200 on carrier 3.
+    rows[68u64] = base_domain(69u64, 200u64, 3u64);
+    local_ok[68u64] = true;
+    rows[69u64] = base_domain(70u64, 200u64, 3u64);
+    local_ok[69u64] = true;
+    req_pool[67u64] = 200u64;
+    rows[70u64] = base_domain(71u64, 201u64, 3u64);
+    rows[70u64].required_start = 67u64;
+    rows[70u64].required_len = 1u64;
+    local_ok[70u64] = true;
+
+    // 71: unsorted required list [5, 2].
+    req_pool[68u64] = 5u64;
+    req_pool[69u64] = 2u64;
+    rows[71u64] = base_domain(72u64, 300u64, 1u64);
+    rows[71u64].required_start = 68u64;
+    rows[71u64].required_len = 2u64;
+    local_ok[71u64] = true;
+
+    mutable key_index: [|req|::DomainKeyIndex; 72];
+    mutable remaining: [u32; 72];
+    mutable dep_head: [u32; 72];
+    mutable dep_nodes: [|req|::DependentEdgeNode; 80];
+    mutable pending: [u32; 72];
+    mutable answers: [bool; 72];
+
+    let ok: |req|::RequirementsSatisfyResult = |tqe|::tq_requirements_satisfy_u32(
+        @rows[..],
+        72u64,
+        @req_pool[..],
+        @local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..]
+    );
+    require_true(ok.status == |req|::REQ_SOLVE_OK && ok.row_count == 72u64 && ok.edge_count == 67u64);
+    require_true(verify_all_true(@answers[..], 0u64, 64u64));
+    require_true(!answers[64u64] && !answers[65u64] && !answers[66u64] && !answers[67u64] && !answers[68u64] && !answers[69u64] && !answers[70u64]
+        && !answers[71u64]);
+
+    // Fail-closed negative twins: undersized dep_nodes and undersized pending.
+    let small_edges: |req|::RequirementsSatisfyResult = |tqe|::tq_requirements_satisfy_u32(
+        @rows[..],
+        72u64,
+        @req_pool[..],
+        @local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[0u64..10u64],
+        @mutable pending[..],
+        @mutable answers[..]
+    );
+    require_true(small_edges.status == |req|::REQ_SOLVE_ERR_CAPACITY);
+
+    let small_pend: |req|::RequirementsSatisfyResult = |tqe|::tq_requirements_satisfy_u32(
+        @rows[..],
+        72u64,
+        @req_pool[..],
+        @local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[0u64..10u64],
+        @mutable answers[..]
+    );
+    require_true(small_pend.status == |req|::REQ_SOLVE_ERR_CAPACITY);
+}
