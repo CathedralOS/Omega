@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Build diagnostics lose Product references before they reach export admission
+- Category: A verdict with nothing behind it.
+- Where: [Resolution](source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/side_table/bodies.rs#L2809), [Build planning](source-rust/subsystems/compiler/build/planning/source/source.rs#L628), [lowering](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/build_ops.rs#L233) and [Product policy](source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/product_policy.rs#L98).
+- Saw: At `4aa3191b`, Build preparation refuses all eight qualified `export_native` operands in Prism Netpbm as undeclared host names. Planning hides the spans behind a retired feature message. Lowering records a call site for the export but no executable request, and Product admission returns two empty export lists.
+- Cost: Valid shared libraries cannot publish their symbols. Carry each designated declaration through [Product selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and preserve refusals. Check the positive and unknown-export cases with `mbx test --release -p omega --test foreign_shared_library_end_to_end` and verify Mach-O exports.
+- Reported: 2026-12-16, Codex, while qualifying AArch64 half widening with Prism.
+
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
