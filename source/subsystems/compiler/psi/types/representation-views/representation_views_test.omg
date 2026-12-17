@@ -2,6 +2,7 @@
 
 use scalars.omg as sc;
 use representation_views.omg as rv;
+use representation_views_entrypoints.omg as ep;
 
 public data TestBufs {
     decls: [|rv|::ViewTypeDecl; 4];
@@ -286,4 +287,24 @@ public machine integer_view_endpoints(
         let original: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(signed, unsigned, viewed);
         require_true(original.present && original.u_bits == raw);
     }
+}
+
+public machine test_wired_representation_views_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies RepresentationViewsTests::run
+    crashes? Trap
+{
+    let u32_desc: |sc|::ScalarTypeDesc = mk_int(false, 32u16);
+    let i32_desc: |sc|::ScalarTypeDesc = mk_int(true, 32u16);
+    require_true(|ep|::representation_views_scalar_type_eq(u32_desc, u32_desc));
+    require_true(!|ep|::representation_views_scalar_type_eq(u32_desc, i32_desc));
+
+    bufs.decls[0u64] = |rv|::ViewTypeDecl {
+        id: 11u32,
+        shape_kind: |rv|::SHAPE_PRIMITIVE_SCALAR,
+        scalar: u32_desc
+    };
+    require_true(|ep|::representation_views_resolve_view_declaration(@bufs.decls[..], 1u64, 11u32, true, u32_desc) == 0u64);
+    require_true(|ep|::representation_views_resolve_view_declaration(@bufs.decls[..], 1u64, 99u32, true, u32_desc) == |rv|::VIEW_NOT_FOUND);
 }

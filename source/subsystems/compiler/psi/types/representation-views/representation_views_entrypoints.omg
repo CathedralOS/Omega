@@ -1,0 +1,21 @@
+use representation_views.omg as rv;
+use scalars.omg as sc;
+
+public machine representation_views_resolve_view_declaration(
+    declarations: @[|rv|::ViewTypeDecl],
+    declaration_count: u64,
+    view_id: u32,
+    has_stored: bool,
+    stored: |sc|::ScalarTypeDesc
+) -> u64
+    requires declaration_count <= declarations.length
+{
+    |rv|::resolve_view_declaration(declarations, declaration_count, view_id, has_stored, stored)
+}
+
+public machine representation_views_scalar_type_eq(
+    a: |sc|::ScalarTypeDesc,
+    b: |sc|::ScalarTypeDesc
+) -> bool {
+    |sc|::scalar_type_eq(a, b)
+}

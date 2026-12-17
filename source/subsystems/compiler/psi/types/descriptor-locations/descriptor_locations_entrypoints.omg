@@ -1,0 +1,14 @@
+use descriptor_locations.omg as dl;
+use structural_path_encoding.omg as pe;
+
+public machine descriptor_locations_seg_field(
+    field_id: u64
+) -> |dl|::DescriptorPathSegment {
+    |dl|::seg_field(field_id)
+}
+
+public machine descriptor_locations_segment_tag_is_valid(
+    byte: u8
+) -> bool {
+    |pe|::segment_tag_is_valid(byte)
+}

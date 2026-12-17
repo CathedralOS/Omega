@@ -1,5 +1,6 @@
 use proof_evidence.omg as evidence;
 use node_ops.omg as ops;
+use proof_evidence_entrypoints.omg as ep;
 
 public trait PsiProofEvidenceTests {
     machine run()
@@ -192,4 +193,20 @@ public machine multi_child_rules_equality_test()
     bad_nodes[2u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
     bad_nodes[3u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
     require_true(!|ops|::proof_nodes_equal(@bad_nodes[..], 4u64, @children[..], 2u64, 3u64));
+}
+
+public machine test_wired_proof_evidence_entrypoints()
+    satisfies PsiProofEvidenceTests::run
+    crashes? Trap
+{
+    require_true(|ep|::proof_evidence_system_marker_valid(|evidence|::PROOF_SYSTEM_MARKER_CURRENT));
+    require_true(!|ep|::proof_evidence_system_marker_valid(0u16));
+
+    let nodes: [|evidence|::ProofNode; 2] = [
+        |evidence|::make_leaf_node(10u64, |evidence|::RULE_ASSUMPTION, 1u64),
+        |evidence|::make_leaf_node(20u64, |evidence|::RULE_ASSUMPTION, 1u64)
+    ];
+    let children: [u64; 1] = [0u64];
+    require_true(|ep|::proof_evidence_nodes_equal(@nodes[..], 2u64, @children[0u64..0u64], 0u64, 0u64));
+    require_true(!|ep|::proof_evidence_nodes_equal(@nodes[..], 2u64, @children[0u64..0u64], 0u64, 1u64));
 }
