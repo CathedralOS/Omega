@@ -1552,8 +1552,24 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine match_left_kind(src: i32) {
         transition self.value_kinds[src] {
             OmegaCheckedValueKind::MatchExpr -> match_left_stable(src, self.parser.expressions[src])
+            _ -> small_bridge()
+        }
+    }
+    machine small_bridge() {
+        transition (self.derived_order_depth < 4) &&
+            (omega_unsigned_width(self.cell_types[98304 + left]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + right]) > 0) {
+            true -> small_bridge_check()
             _ -> return 0
         }
+    }
+    machine small_bridge_check() {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let hi: i32 = self.prove_small_upper_bound(source, state_index, before, left, guard, truth);
+        let ok: i32 = (hi >= 0) && (hi <= 2147483647 - strict) &&
+            (self.prove_bound(source, state_index, before, right, hi + strict, -1, guard, truth) == 1);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
     machine match_left_stable(src: i32, row: OmegaExpressionSyntax) {
         transition (row.payload2 < 0) &&
@@ -3794,6 +3810,15 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine bound_row(cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::Interval -> check_minimum(cursor, row)
+            OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> check_extent_minimum(cursor, row, term, relation)
+            _ -> next_bound(cursor + 1)
+        }
+    }
+    machine check_extent_minimum(cursor: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
+        let min_len: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (min_len >= strict) &&
+            (self.prove_bound(source, state_index, before, index, 0, min_len - strict, guard, truth) == 1) {
+            true -> return 1
             _ -> next_bound(cursor + 1)
         }
     }

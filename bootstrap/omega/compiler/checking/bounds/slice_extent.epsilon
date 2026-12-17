@@ -1180,3 +1180,36 @@ machine OmegaScalarCompiler::slice_term_split_conservation(
     }
 }
 
+// Compute a sound non-negative lower bound for an unsigned OmegaEquationTerm
+// (e.g. `block_count + 1` has minimum `1`), capped at 1073741823.
+machine OmegaScalarCompiler::equation_term_unsigned_min(@mutable self, term: i32, depth: i32) -> i32 {
+    transition (term >= 0) && (depth > 0) {
+        true -> node(self.equation_terms[term])
+        _ -> return 0
+    }
+    machine node(row: OmegaEquationTerm) {
+        transition row {
+            OmegaEquationTerm::Constant{value} -> const_min(value)
+            OmegaEquationTerm::Addition{a, b} -> add_min(
+                self.equation_term_unsigned_min(a, depth - 1),
+                self.equation_term_unsigned_min(b, depth - 1))
+            _ -> return 0
+        }
+    }
+    machine const_min(value: i32) {
+        transition value > 1073741823 {
+            true -> return 1073741823
+            _ -> nonneg(value)
+        }
+    }
+    machine nonneg(value: i32) {
+        transition value > 0 { true -> return value _ -> return 0 }
+    }
+    machine add_min(lo_a: i32, lo_b: i32) {
+        transition lo_a > 1073741823 - lo_b {
+            true -> return 1073741823
+            _ -> return lo_a + lo_b
+        }
+    }
+}
+
