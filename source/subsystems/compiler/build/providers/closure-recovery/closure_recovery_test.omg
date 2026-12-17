@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_recovered_candidate_custody_checks()
+public machine test_recovered_candidate_custody_checks()
     satisfies BuildProviderClosureRecoveryTests::run
     crashes? Trap
 {
@@ -59,7 +59,7 @@ machine test_recovered_candidate_custody_checks()
     assert_true(|closure_recovery|::validate_recovered_candidate(drifted_fingerprint) == |closure_recovery|::RECOVERY_SAVED_FIELD_MISMATCH);
 }
 
-machine test_external_requirement_application_validation()
+public machine test_external_requirement_application_validation()
     satisfies BuildProviderClosureRecoveryTests::run
     crashes? Trap
 {
@@ -160,7 +160,7 @@ machine test_external_requirement_application_validation()
     assert_true(|closure_recovery|::validate_external_requirement_applications(non_adjacent_dup, 3u64) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
 }
 
-machine test_checked_specialization_filter_and_sorted_reach_subset()
+public machine test_checked_specialization_filter_and_sorted_reach_subset()
     satisfies BuildProviderClosureRecoveryTests::run
     crashes? Trap
 {
@@ -191,7 +191,7 @@ machine test_checked_specialization_filter_and_sorted_reach_subset()
     assert_true(!|closure_recovery|::resolved_services_within_upper_bound(exceeding_resolved, 2u64, upper_bounds, 4u64));
 }
 
-machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
+public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
     satisfies BuildProviderClosureRecoveryTests::run
     crashes? Trap
 {

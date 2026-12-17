@@ -57,7 +57,7 @@ machine bytes_eq(
     }
 }
 
-machine test_streaming_toolchain_identity_matches_materialized()
+public machine test_streaming_toolchain_identity_matches_materialized()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
@@ -108,7 +108,7 @@ machine test_streaming_toolchain_identity_matches_materialized()
     require_true(|sp|::is_canonical_component("math.omg"));
 }
 
-machine test_source_consumption_commitment_and_conflicts()
+public machine test_source_consumption_commitment_and_conflicts()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
@@ -252,7 +252,7 @@ machine test_source_consumption_commitment_and_conflicts()
     require_true(!|sc|::same_source_coordinate(u_bad_pool, u_bad_pool, pool, @bad_segs[..]));
 }
 
-machine test_generated_join_and_sorted_source_lookup()
+public machine test_generated_join_and_sorted_source_lookup()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
@@ -276,7 +276,7 @@ machine test_generated_join_and_sorted_source_lookup()
     require_true(!m_hi.found && m_hi.index == 5u64);
 }
 
-machine test_package_entry_commitment_matches_v5()
+public machine test_package_entry_commitment_matches_v5()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {
@@ -446,7 +446,7 @@ machine test_package_entry_commitment_matches_v5()
     require_true(invalid.status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
 }
 
-machine test_source_free_custody_seal_binds_owner_and_fails_closed_across_modes()
+public machine test_source_free_custody_seal_binds_owner_and_fails_closed_across_modes()
     satisfies SourceConsumptionTests::run
     crashes? Trap
 {

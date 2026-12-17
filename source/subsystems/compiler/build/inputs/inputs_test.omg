@@ -1697,7 +1697,7 @@ public machine test_fail_closed_inputs_hardening()
     require_true(bytes32_eq(@baseline_digest, @after_fail_digest));
 }
 
-machine test_wired_input_trees_entrypoints()
+public machine test_wired_input_trees_entrypoints()
     satisfies BuildInputsTests::run
     crashes? Trap
 {

@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_choice_encoding_and_tags()
+public machine test_choice_encoding_and_tags()
     satisfies BuildProviderIdentityAndDefaultsTests::run
     crashes? Trap
 {
@@ -69,7 +69,7 @@ machine test_choice_encoding_and_tags()
     assert_true(const_tag == 6u8 && bad_kind_tag == |provider_identity_and_defaults|::DECLARATION_KIND_INVALID && wasm_tag == 6u8 && bad_locator_tag == |provider_identity_and_defaults|::LOCATOR_INVALID);
 }
 
-machine test_source_pool_interning()
+public machine test_source_pool_interning()
     satisfies BuildProviderIdentityAndDefaultsTests::run
     crashes? Trap
 {
@@ -160,7 +160,7 @@ machine test_source_pool_interning()
     assert_true(full_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_CAPACITY_EXCEEDED && full_outcome.next_pool_count == 2u64);
 }
 
-machine test_default_reach_and_custody()
+public machine test_default_reach_and_custody()
     satisfies BuildProviderIdentityAndDefaultsTests::run
     crashes? Trap
 {
@@ -229,7 +229,7 @@ machine test_default_reach_and_custody()
     assert_true(sliced_miss.defaults_status == |provider_identity_and_defaults|::DEFAULTS_READY && !sliced_miss.reached && sliced_miss.requires_subject_filter);
 }
 
-machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
+public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
     satisfies BuildProviderIdentityAndDefaultsTests::run
     crashes? Trap
 {

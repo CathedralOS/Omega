@@ -35,7 +35,7 @@ machine require_true(
     }
 }
 
-machine test_cpu_features_preserves_legacy_presets()
+public machine test_cpu_features_preserves_legacy_presets()
     satisfies BuildValueTests::run
     crashes? Trap
 {
@@ -84,7 +84,7 @@ machine test_cpu_features_preserves_legacy_presets()
     require_true(|cf|::initial_cpu_feature_profile_count() == 7u64);
 }
 
-machine test_cpu_features_refuses_mismatch_and_contradiction()
+public machine test_cpu_features_refuses_mismatch_and_contradiction()
     satisfies BuildValueTests::run
     crashes? Trap
 {
@@ -105,7 +105,7 @@ machine test_cpu_features_refuses_mismatch_and_contradiction()
     require_true(unk_target.status == |cf|::CPU_EXTRACT_ERR_UNKNOWN_TARGET);
 }
 
-machine test_optimization_counters_extract_and_reject()
+public machine test_optimization_counters_extract_and_reject()
     satisfies BuildValueTests::run
     crashes? Trap
 {
@@ -144,7 +144,7 @@ machine test_optimization_counters_extract_and_reject()
     require_true(bad_len.status == |opt|::OPT_EXTRACT_ERR_COUNTER_LEN);
 }
 
-machine test_configuration_decodes_claims_subsystems_and_facets()
+public machine test_configuration_decodes_claims_subsystems_and_facets()
     satisfies BuildValueTests::run
     crashes? Trap
 {
@@ -230,7 +230,7 @@ machine test_configuration_decodes_claims_subsystems_and_facets()
     require_true(contra.conflict_feature.tag == |xf|::X86_FEAT_AVX);
 }
 
-machine test_admit_build_value_from_summary_validates_plan_and_refuses_forgeries()
+public machine test_admit_build_value_from_summary_validates_plan_and_refuses_forgeries()
     satisfies BuildValueTests::run
     crashes? Trap
 {

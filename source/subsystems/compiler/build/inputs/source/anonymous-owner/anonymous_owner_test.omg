@@ -57,7 +57,7 @@ machine bytes_eq(
     }
 }
 
-machine test_revisions_are_an_ordered_set()
+public machine test_revisions_are_an_ordered_set()
     satisfies AnonymousOwnerTests::run
     crashes? Trap
 {
@@ -71,7 +71,7 @@ machine test_revisions_are_an_ordered_set()
     require_true(inputs.count == 2 && bytes_eq(@inputs.rows[0][..], @first[..]) && bytes_eq(@inputs.rows[1][..], @last[..]));
 }
 
-machine test_anonymous_owner_domains_and_edge_binding()
+public machine test_anonymous_owner_domains_and_edge_binding()
     satisfies AnonymousOwnerTests::run
     crashes? Trap
 {
@@ -143,7 +143,7 @@ machine test_anonymous_owner_domains_and_edge_binding()
     require_true(bad_kind.status == |ao|::ANON_OWNER_ERR_INVALID_ENTRY_KIND);
 }
 
-machine test_canonical_fs_and_build_source_selection()
+public machine test_canonical_fs_and_build_source_selection()
     satisfies AnonymousOwnerTests::run
     crashes? Trap
 {
@@ -177,7 +177,7 @@ machine test_canonical_fs_and_build_source_selection()
     require_true(rejoined.source_id == 99u64 && rejoined.span_start == 0u64 && rejoined.span_end == 15u64 && |cfs|::build_source_is_default(rejoined));
 }
 
-machine test_selected_files_share_parents_and_keep_source_modes()
+public machine test_selected_files_share_parents_and_keep_source_modes()
     satisfies AnonymousOwnerTests::run
     crashes? Trap
 {
