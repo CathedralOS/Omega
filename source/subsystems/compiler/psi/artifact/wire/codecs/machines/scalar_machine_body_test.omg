@@ -403,6 +403,48 @@ public machine test_cleanup_and_arrivals_keep_distinct_place_words()
     require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false).ok);
 }
 
+public machine test_block_parameter_uses_its_declared_position_and_record_layout()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.wire_base = 7;
+    locals.established = 1;
+    locals.ordered = true;
+    locals.closed = true;
+    locals.slots[0] = |homes|::Place {
+        storage: 3,
+        first: 5,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = |homes|::Place { block: 11, position: 1, .. };
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 9,
+        storage: 3,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    require_true(!|homes|::block_parameter(@mutable locals, 10, 1, @mutable formal));
+    require_true(!|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    formal.storage = 4;
+    require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    formal.storage = 3;
+    formal.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    formal.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    require_true(|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    require_true(formal.place == 2 && formal.count == 2 && locals.slots[1].first == 5);
+    require_true(locals.established == 2 && |homes|::readable_record(@locals, 2));
+    formal.place = 9;
+    require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+}
+
 public machine test_record_availability_at_sibling_returns_and_joins()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

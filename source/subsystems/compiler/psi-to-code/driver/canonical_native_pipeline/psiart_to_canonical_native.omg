@@ -437,7 +437,7 @@ machine lower_one_scalar_op(
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
-                op.record_result.place != 0 && !|record_fields|::bind_call_result(locals, op.record_result.place, op.result.id, op.record_result.count) ->
+                op.record_result.place != 0 && !|record_fields|::bind_record(locals, op.record_result.place, op.result.id, op.record_result.count) ->
                     failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
@@ -600,6 +600,10 @@ machine append_bindings(
     count: u64,
     arguments: @[u64],
     successor: |scalar_body|::ScalarSuccessor,
+    records: |inputs|::Span,
+    locals: @mutable |record_fields|::LocalFields,
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> bool
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
@@ -614,7 +618,16 @@ machine append_bindings(
             let p: u64 = target.first_param;
             transition target.param_count == n && p <= table.params.length && n <= table.params.length - p {
                 false -> false,
-                true -> append(@table.params[p..p + n], @arguments[start..start + n], bindings, 0)
+                true ->
+                    append(@table.params[p..p + n], @arguments[start..start + n], bindings, 0) && |record_fields|::edge_bindings(
+                        locals,
+                        @table.records,
+                        records,
+                        table.transfers[slot].parameters,
+                        operations,
+                        cursor,
+                        bindings
+                    )
             }
         }
     }
@@ -670,6 +683,7 @@ machine lower_block_exit(
     count: u64,
     arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
+    transfers: |inputs|::BlockInputs,
     locals: @mutable |record_fields|::LocalFields,
     bindings: @mutable |abstract_ir|::ScalarBindings,
     operands: @mutable |abstract_ir|::CallArguments,
@@ -686,25 +700,25 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::Jump { successor } ->
-            match append_bindings(table, first, count, arguments, successor, bindings) {
+            match append_bindings(table, first, count, arguments, successor, transfers.taken, locals, operations, cursor, bindings) {
                 false -> refused,
                 true ->
                     |abstract_ir|::AdmittedBlockInput {
                         terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
                         true_target_block: successor.target,
                         scalar_edges: |abstract_ir|::ScalarSuccessors {
-                            taken: |abstract_ir|::ScalarEdge { start: start, count: successor.argument_count },
+                            taken: |abstract_ir|::ScalarEdge { start: start, count: bindings.count -| start },
                             ..
                         },
                         ..
                     }
             },
         |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } ->
-            match append_bindings(table, first, count, arguments, when_true, bindings) {
+            match append_bindings(table, first, count, arguments, when_true, transfers.taken, locals, operations, cursor, bindings) {
                 false -> refused,
                 true -> {
                     let other: u64 = bindings.count;
-                    match append_bindings(table, first, count, arguments, when_false, bindings) {
+                    match append_bindings(table, first, count, arguments, when_false, transfers.other, locals, operations, cursor, bindings) {
                         false -> refused,
                         true ->
                             |abstract_ir|::AdmittedBlockInput {
@@ -713,8 +727,8 @@ machine lower_block_exit(
                                 true_target_block: when_true.target,
                                 false_target_block: when_false.target,
                                 scalar_edges: |abstract_ir|::ScalarSuccessors {
-                                    taken: |abstract_ir|::ScalarEdge { start: start, count: when_true.argument_count },
-                                    other: |abstract_ir|::ScalarEdge { start: other, count: when_false.argument_count }
+                                    taken: |abstract_ir|::ScalarEdge { start: start, count: other -| start },
+                                    other: |abstract_ir|::ScalarEdge { start: other, count: bindings.count -| other }
                                 },
                                 ..
                             }
@@ -756,6 +770,7 @@ machine translate_blocks(
             },
         true -> {
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
+            let transfers: |inputs|::BlockInputs = blocks_table.transfers[first_block + block_offset];
             let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
             transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || local_op_start > ops.length || op_count > ops.length - local_op_start
@@ -801,6 +816,7 @@ machine translate_blocks(
                                 block_count,
                                 arguments,
                                 blk.exit,
+                                transfers,
                                 locals,
                                 @mutable out_input.bindings,
                                 @mutable out_input.arguments,
@@ -818,7 +834,7 @@ machine translate_blocks(
                                     },
                                 false -> {
                                     block.block_id = blk.id;
-                                    block.scalar_param_count = blk.param_count;
+                                    block.scalar_param_count = blk.param_count +| (transfers.parameters.fields as u64);
                                     block.operations_start = op_cursor;
                                     block.operations_len = post_op_cursor - op_cursor;
                                     out_input.blocks[dest_block_cursor] = block;
@@ -971,8 +987,11 @@ machine translate_machines(
                     mutable locals: |record_fields|::LocalFields;
                     locals.layout = machine_summary.body.layout;
                     locals.next_register = next_register;
-                    transition next_register == 0 || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
-                            || !|value_types|::index(
+                    transition next_register == 0 || !|record_fields|::bind_parameters(
+                            @mutable locals,
+                            @summary.blocks.records,
+                            @summary.blocks.transfers[first_block..first_block + block_count]
+                        ) || fields > locals.layout.fields.length || !|value_types|::index(
                             @mutable types,
                             @locals.layout.fields[..],
                             fields,

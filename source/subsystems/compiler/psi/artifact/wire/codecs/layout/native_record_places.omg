@@ -239,6 +239,8 @@ public data Place [copy] {
     case_count: u64;
     order: u64;
     producer: u64;
+    block: u64;
+    position: u32;
     storage: u64;
     first: u64;
     count: u64;
@@ -505,6 +507,10 @@ machine read_places(
                 kind.tag == |places|::PLACE_RESULT && locals.result_place == 0 -> {
                     locals.result_place = index + 1;
                     locals.slots[index] = Place { .. };
+                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                },
+                kind.tag == |places|::PLACE_BLOCK_PARAMETER && kind.id_a != 0 -> {
+                    locals.slots[index] = Place { block: kind.id_a, position: kind.ordinal_or_pos, .. };
                     read_places(bytes, pos, records, locals, index + 1, remaining - 1)
                 },
                 kind.tag != |places|::PLACE_OPERATION_RESULT -> false,
@@ -1011,36 +1017,76 @@ public machine establish(
         _ -> {
             let row: Place = locals.slots[id - 1];
             transition {
-                result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
+                row.block != 0 || result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
                     invalid,
                 _ -> {
-                    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE {
-                        true -> {
-                            locals.roots = |sets|::set(locals.roots, id, true);
-                            match row.count != 0 && row.extent == 0 && row.case_count == 0 {
-                                true -> {
-                                    locals.plain = |sets|::set(locals.plain, id, true);
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {
-                            match row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.count != 0 && row.extent == 0 && row.case_count == 0 {
-                                true -> {
-                                    locals.copies = |sets|::set(locals.copies, id, true);
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                    locals.slots[id - 1].order = locals.established + 1;
-                    locals.slots[id - 1].live = true;
-                    locals.established = locals.established + 1;
+                    activate(locals, id, row);
                     locals.slots[id - 1]
                 }
             }
         }
     }
+}
+
+// A block place names its block and position. Its type is declared by
+// the formal. An incoming whole record must already supply that layout.
+public machine block_parameter(
+    locals: @mutable Locals,
+    block: u64,
+    position: u64,
+    parameter: @mutable |inputs|::Input
+) -> bool {
+    let id: u64 = local_id(locals, parameter.place);
+    transition {
+        block == 0 || id == 0 || id > locals.slots.length || locals.established >= locals.slots.length -> false,
+        parameter.access != |tags|::ACCESS_OWNED || parameter.storage == 0 -> false,
+        _ -> {
+            let declaration: Place = locals.slots[id - 1];
+            let row: Place = record_layout(locals, parameter.storage, locals.count);
+            transition {
+                declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
+                row.count == 0 || row.multiplicity != parameter.multiplicity -> false,
+                _ -> {
+                    parameter.place = id;
+                    parameter.count = row.count;
+                    locals.slots[id - 1] = row;
+                    activate(locals, id, row);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine activate(
+    locals: @mutable Locals,
+    id: u64,
+    row: Place
+)
+    requires id > 0 && id <= locals.slots.length && locals.established < locals.slots.length
+{
+    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE {
+        true -> {
+            locals.roots = |sets|::set(locals.roots, id, true);
+            match row.count != 0 && row.extent == 0 && row.case_count == 0 {
+                true -> {
+                    locals.plain = |sets|::set(locals.plain, id, true);
+                },
+                false -> {}
+            };
+        },
+        false -> {
+            match row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.count != 0 && row.extent == 0 && row.case_count == 0 {
+                true -> {
+                    locals.copies = |sets|::set(locals.copies, id, true);
+                },
+                false -> {}
+            };
+        }
+    };
+    locals.slots[id - 1].order = locals.established + 1;
+    locals.slots[id - 1].live = true;
+    locals.established = locals.established + 1;
 }
 
 // Scalar and boolean field reads encode u64 field IDs. Stores and

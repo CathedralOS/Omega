@@ -9,6 +9,7 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
 use zeroed_record_fields.omg as places;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 
 public data RecordFieldTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -170,6 +171,117 @@ machine prepare_record(
         ..
     };
     bufs.publish_input.machine_count = 1;
+}
+
+public machine test_record_jump_and_destination_agree_on_scalar_arity(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record(bufs, true);
+    require_ok(|canonical_publish|::push_block_place(@mutable bufs.publish_input, 2) == 2);
+    bufs.publish_input.machines[0].structural_place_count = 2;
+    bufs.publish_input.machines[0].block_count = 2;
+    bufs.publish_input.blocks.count = 2;
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 2 },
+        ..
+    };
+    bufs.publish_input.blocks.rows[0].op_count = 2;
+    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. }
+    };
+    bufs.publish_input.struct_ops[1].id_a = 2;
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.structural_params[0] = |canonical_publish|::PublishedStructuralParam {
+        place_id: 2,
+        structural_type: 1,
+        access: |selectors|::ACCESS_OWNED,
+        multiplicity: |selectors|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    bufs.publish_input.structural_param_count = 1;
+    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+        block_slot: 0,
+        has_cleanup_override: true,
+        struct_arg_count: 1,
+        ..
+    };
+    bufs.publish_input.block_exts[1] = |canonical_publish|::PublishedBlockExt { block_slot: 1, struct_param_count: 1, .. };
+    bufs.publish_input.block_ext_count = 2;
+    bufs.publish_input.machines[0].block_ext_count = 2;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.bindings.count == 1);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].scalar_param_count == 1);
+    bufs.publish_input.block_exts[0].struct_arg_count = 0;
+    require_ok(!admit_published(bufs, true));
+}
+
+public machine test_record_edges_assign_the_same_parameter_registers_from_different_sources(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
+    locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
+    locals.next_register = 9;
+    mutable first: |inputs|::Span;
+    mutable second: |inputs|::Span;
+    mutable join: [|inputs|::BlockInputs; 1];
+    mutable row: |inputs|::Input = |inputs|::Input { storage: 1, place: 1, count: 2, .. };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable first, row));
+    row.place = 2;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable second, row));
+    row.place = 3;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable join[0].parameters, row));
+    require_ok(|places|::bind_record(@mutable locals, 1, 3, 2));
+    require_ok(|places|::bind_record(@mutable locals, 2, 7, 2));
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @join[..]));
+    require_ok(locals.next_register == 11);
+    mutable operations: [|abstract_ir|::AdmittedOpInput; 1];
+    mutable cursor: u64 = 0;
+    mutable bindings: |abstract_ir|::ScalarBindings;
+    require_ok(|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        first,
+        join[0].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        second,
+        join[0].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(cursor == 0 && bindings.count == 4);
+    require_ok(bindings.rows[0].argument == 3 && bindings.rows[2].argument == 7 && bindings.rows[0].parameter == 9 && bindings.rows[2].parameter == 9);
+    require_ok(bindings.rows[1].argument == 4 && bindings.rows[3].argument == 8 && bindings.rows[1].parameter == 10 && bindings.rows[3].parameter == 10);
+    require_ok(bindings.rows[0].scalar_type == |abstract_ir|::SCALAR_TYPE_U32 && bindings.rows[1].scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.publish_input.blocks.records.rows[1].storage = 2;
+    require_ok(!|places|::edge_bindings(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        second,
+        join[0].parameters,
+        @mutable operations[..],
+        @mutable cursor,
+        @mutable bindings
+    ));
+    require_ok(bindings.count == 4);
 }
 
 public machine test_explicit_record_validates_field_and_reaching_scalar(
