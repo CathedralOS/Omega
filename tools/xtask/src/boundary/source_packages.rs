@@ -310,10 +310,18 @@ impl Packages<'_> {
                             | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
                     )
             }
-            // A semantics package assembles its directly registered children.
+            // Assemble directly registered children within one subsystem.
             // Resolve the parent through Build roots, not a path prefix. A
             // more specific subsystem contract still governs restricted leaves.
-            Some(root) if under(root, &["source/subsystems/compiler/psi/semantics"]) => {
+            Some(root)
+                if under(
+                    root,
+                    &[
+                        "source/subsystems/compiler/psi/semantics",
+                        "source/subsystems/package-manager",
+                    ],
+                ) =>
+            {
                 self.index(dependency).is_some()
                     && self
                         .owner(dependency)
@@ -322,7 +330,13 @@ impl Packages<'_> {
                         super::SOURCE_SUBSYSTEM_RULES
                             .iter()
                             .find(|(scope, _, _)| under(path, &[*scope]))
-                            .is_some_and(|(scope, _, _)| *scope == "source/subsystems/compiler/psi")
+                            .is_some_and(|(scope, _, _)| {
+                                matches!(
+                                    *scope,
+                                    "source/subsystems/compiler/psi"
+                                        | "source/subsystems/package-manager"
+                                )
+                            })
                     })
             }
             // The interpreter facade composes canonical interpreter subpackages without pulling
@@ -435,4 +449,23 @@ fn semantics_composes_immediate_children_without_granting_sibling_access() {
     assert!(!packages.permits_dependency(&entry, &detail, None));
     assert!(packages.permits_dependency(&format!("{solver}/build.omg"), &detail, None));
     assert!(!packages.permits_dependency(&format!("{ram}/build.omg"), &internal, None));
+}
+
+#[test]
+fn transaction_assembles_its_children_without_importing_review_or_compiler_packages() {
+    let root = "source/subsystems/package-manager/transaction";
+    let proposal = format!("{root}/planning-and-proposal");
+    let compare = "source/subsystems/package-manager/review/compare";
+    let compiler = "source/subsystems/compiler/psi/semantics";
+    let manifests = [root, &proposal, compare, compiler].map(|directory| Module {
+        file: format!("{directory}/build.omg"),
+        imports: vec![],
+        product: None,
+        paths: vec![],
+    });
+    let packages = Packages::collect(&manifests);
+    let file = format!("{root}/build.omg");
+    assert!(packages.permits_dependency(&file, &proposal, None));
+    assert!(!packages.permits_dependency(&file, compare, None));
+    assert!(!packages.permits_dependency(&file, compiler, None));
 }
