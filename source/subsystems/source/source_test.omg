@@ -374,9 +374,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
     );
     require_true(encoded.status == |an_wire|::WIRE_OK && encoded.bytes_written > 16u64);
     match encoded.bytes_written <= workspace.wire_buffer.length {
-        false -> {
-            crash Trap;
-        },
         true -> {
             let decoded: |an_wire_decode|::DecodeOutcome = |src|::decode_analysis_wire_report(
                 @workspace.wire_buffer[..],
@@ -421,6 +418,9 @@ public machine test_canonical_analysis_wire_and_rules_twins(
                 @mutable workspace.decoded_sparse_fields[..]
             );
             require_true(corrupt_magic.status == |an_wire|::WIRE_ERR_WRONG_MAGIC);
+        },
+        false -> {
+            crash Trap;
         }
     };
 
