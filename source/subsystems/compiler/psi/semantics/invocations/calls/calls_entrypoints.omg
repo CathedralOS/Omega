@@ -1,4 +1,5 @@
-// Parent facade wiring all 6 `psi/semantics/invocations/calls` child subpackages
+// Parent facade wiring direct module `calls` and all 6
+// `psi/semantics/invocations/calls` child subpackages
 // (`call-composition-and-layout-target`, `call-composition-views`,
 // `callable-reachable`, `callable-refinement`, `callable-solver`,
 // `caller-matching`) into `calls`.
@@ -9,6 +10,7 @@ use {callable_reachable}/callable_reachable.omg as creach;
 use {callable_refinement}/callable_refinement.omg as cref;
 use {callable_solver}/callable_solver.omg as csolve;
 use {caller_matching}/caller_matching.omg as cmatch;
+use calls.omg as c;
 
 public machine calls_allows_stored_view_field_presentation(
     arg_access: u64,
@@ -102,4 +104,13 @@ public machine calls_caller_nominal_matches(
         },
         revision_digest
     )
+}
+
+// Wires direct module `calls`.
+public machine calls_element_view_access_admits(
+    actual_access: u32,
+    expected_access: u32,
+    formal_access: u32
+) -> bool {
+    |c|::element_view_access_admits(actual_access, expected_access, formal_access)
 }

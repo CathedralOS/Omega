@@ -235,4 +235,42 @@ public machine test_wired_supply_packages_subpackages()
     // 8. witnesses (`package_witnesses`)
     require_true(|pe|::pkg_require_single_copy_evidence(true, true));
     require_true(!|pe|::pkg_require_single_copy_evidence(true, false));
+
+    // 9. direct module `packages`
+    let empty_schemas: [|pkg|::PackageSchemaRow; 0] = [];
+    let empty_openings: [|pkg|::PackageOpeningRow; 0] = [];
+    let empty_sites: [|pkg|::PackageSiteRow; 0] = [];
+    let empty_wits: [u64; 0] = [];
+    let sample_types: [|pkg|::TypeMeta; 3] = [
+        |pkg|::TypeMeta {
+            id: 1u64,
+            shape_kind: |pkg|::SHAPE_RECORD,
+            has_cleanup: false,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 3u64,
+            shape_kind: |pkg|::SHAPE_OPAQUE,
+            has_cleanup: false,
+            has_requires: false
+        },
+        |pkg|::TypeMeta {
+            id: 5u64,
+            shape_kind: |pkg|::SHAPE_RECORD,
+            has_cleanup: false,
+            has_requires: false
+        }
+    ];
+    require_true(|pe|::pkg_validate_package_catalog(@sample_types[..], @empty_schemas[..], @empty_openings[..], @empty_sites[..], @empty_wits[..]) == |pkg|::CAT_OK);
+    let opened_w: [u64; 1] = [3u64];
+    let pairs_ok: [|pkg|::TypePair; 2] = [
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 },
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 }
+    ];
+    let pairs_bad: [|pkg|::TypePair; 2] = [
+        |pkg|::TypePair { formal: 3u64, actual: 5u64 },
+        |pkg|::TypePair { formal: 3u64, actual: 1u64 }
+    ];
+    require_true(|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_ok[..]));
+    require_true(!|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_bad[..]));
 }

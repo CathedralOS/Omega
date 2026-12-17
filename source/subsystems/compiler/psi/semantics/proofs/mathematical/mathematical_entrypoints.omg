@@ -13,12 +13,14 @@ use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws
 use {psi_mathematical_quotient_and_levels}/universe_levels_and_arity.omg as univ_lv;
 use dag_subst_cache.omg as dsc;
 use proof_evidence/signature_tables.omg as sig_tbl;
+use remap_memo.omg as rm;
 use term/batch_and_abstraction.omg as batch_abs;
 use term/levels.omg as lv;
 use term/structural_equality.omg as seq_eq;
 use term/terms_and_whnf.omg as tw;
 use term_syntax_table.omg as tst;
 use typing/inductive.omg as ind;
+use typing/inferred_types.omg as it;
 use typing/plain_and_indexed_data.omg as plain_idx;
 use typing/strict_and_conversion.omg as sc;
 
@@ -169,4 +171,24 @@ public machine math_child_binder_delta(
     idx: u64
 ) -> u32 {
     |sc|::child_binder_delta(tag, idx)
+}
+
+// Wires direct module `remap_memo`.
+public machine math_remap_memo_roundtrip_ok(
+    term: |it|::GenHandle,
+    store_scope: u32,
+    query_scope: u32,
+    mapped: |it|::GenHandle
+) -> bool {
+    mutable memo: |rm|::RemapMemo;
+    |rm|::rm_init(@mutable memo);
+    |rm|::rm_begin(@mutable memo);
+    let put_status: u8 = |rm|::rm_put(@mutable memo, term, store_scope, mapped, 64u64);
+    match put_status == |rm|::RM_OK {
+        false -> false,
+        true -> {
+            let hit: |rm|::RemapLookup = |rm|::rm_get(@memo, term, query_scope);
+            hit.found && hit.result.index == mapped.index && hit.result.generation == mapped.generation
+        }
+    }
 }

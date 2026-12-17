@@ -285,4 +285,8 @@ public machine test_wired_invocations_calls_subpackages()
     // 6. caller-matching
     require_true(|ce|::calls_caller_nominal_matches(2u64, true, 777u64, 5u64, 1u64, false, 0u64, 5u64, 777u64));
     require_true(!|ce|::calls_caller_nominal_matches(2u64, true, 777u64, 5u64, 1u64, false, 0u64, 5u64, 888u64));
+
+    // 7. direct module `calls`: element view access admission positive + fail-closed.
+    require_true(|ce|::calls_element_view_access_admits(|c|::ACCESS_MUTABLE, |c|::ACCESS_NONE, |c|::ACCESS_MUTABLE));
+    require_true(!|ce|::calls_element_view_access_admits(|c|::ACCESS_SHARED, |c|::ACCESS_MUTABLE, |c|::ACCESS_MUTABLE));
 }
