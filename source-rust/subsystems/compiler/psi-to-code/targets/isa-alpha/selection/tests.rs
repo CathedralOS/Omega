@@ -3470,16 +3470,54 @@ fn alpha_owned_passing_and_packed_byte_loads_execute_on_alpha_vm() {
     assert_eq!(
         owned_argument(&plan.parameters[1]).unwrap(),
         OwnedArgPassing::DirectWord {
-            register: Fixed(16),
+            home: ArgHome::Register(Fixed(16)),
             byte_size: 5,
         }
     );
     assert_eq!(
         owned_argument(&plan.parameters[2]).unwrap(),
         OwnedArgPassing::IndirectCopy {
-            register: Fixed(17),
+            home: ArgHome::Register(Fixed(17)),
             byte_size: 24,
         }
+    );
+    let wide_plan = evaluate_call_plan(
+        CallingPolicy::Alpha,
+        &CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(8, 8),
+                ValueShape::integer(5, 1),
+                ValueShape::integer(24, 8),
+                ValueShape::borrowed_reference(16, 8),
+            ],
+            result: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        owned_argument(&wide_plan.parameters[8]).unwrap(),
+        OwnedArgPassing::DirectWord {
+            home: ArgHome::Stack(0),
+            byte_size: 5,
+        }
+    );
+    assert_eq!(
+        owned_argument(&wide_plan.parameters[9]).unwrap(),
+        OwnedArgPassing::IndirectCopy {
+            home: ArgHome::Stack(8),
+            byte_size: 24,
+        }
+    );
+    assert_eq!(
+        borrowed_argument(&wide_plan.parameters[10]).unwrap(),
+        ArgHome::Stack(16)
     );
     assert_eq!(
         alpha_result_passing(plan.result.as_ref()).unwrap(),

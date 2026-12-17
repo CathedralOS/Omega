@@ -219,6 +219,16 @@ impl Binding<'_> {
                 check_offset(self.frame, offset)?;
                 self.address(SCRATCH, offset);
             }
+            IncomingStackAddress(stack_byte_offset) => {
+                let displacement = 0u64
+                    .wrapping_sub(self.frame.size_bytes)
+                    .wrapping_sub(WORD_BYTES)
+                    .wrapping_sub(stack_byte_offset);
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, displacement),
+                    Instruction::Add(SCRATCH, FRAME),
+                ]);
+            }
             Imm(destination, bits) => self.write(destination, |target| Imm(target, bits))?,
             Mov(destination, source) => self.copy(destination, source)?,
             Add(destination, source) => self.arithmetic(destination, source, Add)?,

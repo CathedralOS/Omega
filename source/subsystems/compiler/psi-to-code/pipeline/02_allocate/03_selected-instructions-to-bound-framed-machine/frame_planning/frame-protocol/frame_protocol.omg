@@ -226,7 +226,7 @@ public machine direct_inputs(
     mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
     mutable params: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
     mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
-    mutable clobbers: [|arch|::MachineRegister; 64];
+    mutable clobbers: [|arch|::MachineRegister; 256];
     mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = bits.length;

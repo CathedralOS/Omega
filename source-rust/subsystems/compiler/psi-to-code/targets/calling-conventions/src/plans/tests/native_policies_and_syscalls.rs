@@ -436,7 +436,63 @@ fn alpha_uses_a_bounded_bank_of_word_arguments_and_one_result() {
         plan.result.unwrap().locations,
         [ValueLocation::register(MachineRegister::Alpha(0), 0, 8)]
     );
-    assert!(evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(9)).is_err());
+    let nine = evaluate_call_plan(CallingPolicy::Alpha, &integer_signature(9)).unwrap();
+    assert_eq!(
+        nine.parameters[8].locations,
+        [ValueLocation::stack(0, 0, 8, 8)]
+    );
+    let mut bad_ninth_reg = nine;
+    bad_ninth_reg.parameters[8].locations[0] =
+        ValueLocation::register(MachineRegister::Alpha(24), 0, 8);
+    assert!(validate_call_plan(&bad_ninth_reg, &integer_signature(9)).is_err());
+
+    let overflow_mixed = call_signature(
+        vec![
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(8, 8),
+            ValueShape::integer(4, 4),
+            ValueShape::borrowed_reference(24, 8),
+            ValueShape::integer(24, 16),
+        ],
+        Some(ValueShape::integer(8, 8)),
+    );
+    let overflow_plan = evaluate_call_plan(CallingPolicy::Alpha, &overflow_mixed).unwrap();
+    assert_eq!(
+        overflow_plan.parameters[8].locations,
+        [ValueLocation::stack(0, 0, 4, 8)]
+    );
+    assert_eq!(
+        overflow_plan.parameters[9].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Stack {
+                stack_byte_offset: 8,
+                alignment: 8,
+            },
+            copy_stack_byte_offset: None,
+            byte_size: 24,
+            alignment: 8,
+        }]
+    );
+    assert_eq!(
+        overflow_plan.parameters[10].locations,
+        [ValueLocation::Indirect {
+            pointer: IndirectPointerLocation::Stack {
+                stack_byte_offset: 16,
+                alignment: 8,
+            },
+            copy_stack_byte_offset: Some(32),
+            byte_size: 24,
+            alignment: 16,
+        }]
+    );
+    validate_call_plan(&overflow_plan, &overflow_mixed).unwrap();
+
     let float_sig = call_signature(vec![ValueShape::float(8)], None);
     assert!(evaluate_call_plan(CallingPolicy::Alpha, &float_sig).is_err());
 

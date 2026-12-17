@@ -963,6 +963,7 @@ public machine validate_call_plan_structure(
     // consume no register. A register argument must use its assigned home.
     machine alpha_locations_match(
         locs: @[|voc|::ValueLocation],
+        has_expected: bool,
         expected: u8,
         allow_stack: bool,
         index: u64
@@ -972,11 +973,12 @@ public machine validate_call_plan_structure(
     {
         transition {
             index >= locs.length -> true,
-            locs[index].kind == |voc|::LOC_REGISTER && !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) -> false,
-            locs[index].kind == |voc|::LOC_INDIRECT && (locs[index].pointer_kind != |voc|::INDIR_PTR_REGISTER || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) || (!allow_stack && locs[index].has_copy_stack_offset)) ->
+            locs[index].kind == |voc|::LOC_REGISTER && (!has_expected || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected))) -> false,
+            locs[index].kind == |voc|::LOC_INDIRECT && locs[index].pointer_kind == |voc|::INDIR_PTR_REGISTER && (!has_expected || !|voc|::reg_eq(locs[index].register, |na|::reg_alpha(expected)) || (!allow_stack && locs[index].has_copy_stack_offset)) ->
                 false,
+            locs[index].kind == |voc|::LOC_INDIRECT && locs[index].pointer_kind != |voc|::INDIR_PTR_REGISTER && (has_expected || !allow_stack) -> false,
             locs[index].kind != |voc|::LOC_REGISTER && locs[index].kind != |voc|::LOC_INDIRECT && !allow_stack -> false,
-            _ -> alpha_locations_match(locs, expected, allow_stack, index + 1)
+            _ -> alpha_locations_match(locs, has_expected, expected, allow_stack, index + 1)
         }
     }
 
@@ -1012,15 +1014,13 @@ public machine validate_call_plan_structure(
                                 let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
                                 let verr: u8 = validate_value_placement(p.shape, locs, arch, scratch_ranges);
                                 let has_slot: bool = arch == |tp|::ARCH_ALPHA && locs.length != 0;
+                                let expected_reg: u8 = match alpha_slot < |alpha|::ARGUMENT_COUNT {
+                                    true -> |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8),
+                                    false -> 0u8
+                                };
                                 transition {
                                     verr != PLAN_OK -> ValLoopState { error: verr, regs: st.regs, stack_count: st.stack_count },
-                                    has_slot && alpha_slot >= |alpha|::ARGUMENT_COUNT ->
-                                        ValLoopState {
-                                            error: PLAN_ERR_ALPHA_ARGUMENT_COUNT,
-                                            regs: st.regs,
-                                            stack_count: st.stack_count
-                                        },
-                                    has_slot && alpha_slot < |alpha|::ARGUMENT_COUNT && !alpha_locations_match(locs, |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8), true, 0) ->
+                                    has_slot && !alpha_locations_match(locs, alpha_slot < |alpha|::ARGUMENT_COUNT, expected_reg, true, 0) ->
                                         ValLoopState {
                                             error: PLAN_ERR_ALPHA_REGISTER,
                                             regs: st.regs,
@@ -1137,7 +1137,7 @@ public machine validate_call_plan_structure(
                 transition start_index <= end_index && end_index <= loc_pool.length {
                     true -> {
                         let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
-                        transition arch == |tp|::ARCH_ALPHA && !alpha_locations_match(locs, |alpha|::RESULT, false, 0) {
+                        transition arch == |tp|::ARCH_ALPHA && !alpha_locations_match(locs, true, |alpha|::RESULT, false, 0) {
                             true -> PLAN_ERR_ALPHA_REGISTER,
                             false -> validate_value_placement(plan_result.shape, locs, arch, scratch_ranges)
                         }
@@ -3044,7 +3044,8 @@ machine eval_wasm(
     }
 }
 
-// One integer word per argument. The tape ABI has no stack-argument path.
+// First eight arguments occupy R16..R23; overflow arguments occupy 8-byte stack
+// slots starting at offset 0, followed by any indirect caller-owned copies.
 machine eval_alpha(
     params: @[|voc|::ValueShape],
     has_result: bool,
@@ -3057,13 +3058,18 @@ machine eval_alpha(
 {
     let policy: u8 = |voc|::POLICY_ALPHA;
     let n: u64 = params.length;
+    let stack_slots: u64 = match n > |alpha|::ARGUMENT_COUNT {
+        true -> n - |alpha|::ARGUMENT_COUNT,
+        false -> 0u64
+    };
     transition {
-        n > |alpha|::ARGUMENT_COUNT -> fail_summary(PLAN_ERR_ALPHA_ARGUMENT_COUNT, policy),
+        stack_slots > 536870911u64 -> fail_summary(PLAN_ERR_STACK_EXTENT_OVERFLOW, policy),
         n > locations.length || (has_result && n == locations.length) || clobbers.length < |alpha|::CALLER_SAVED_COUNT ->
             fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
         (has_result && !is_value(result_shape)) || !put_arguments(params, placements, locations, 0) -> fail_summary(PLAN_ERR_ALPHA_WORD, policy),
         _ -> {
-            let cerr: u8 = reserve_indirect_copies(placements, n, locations, 0u32, false, |alpha|::STACK_ALIGNMENT);
+            let initial_stack: u32 = (stack_slots * 8u64) as u32;
+            let cerr: u8 = reserve_indirect_copies(placements, n, locations, initial_stack, false, |alpha|::STACK_ALIGNMENT);
             transition cerr != PLAN_OK {
                 true -> fail_summary(cerr, policy),
                 _ -> {
@@ -3122,18 +3128,31 @@ machine eval_alpha(
         locs: @mutable [|voc|::ValueLocation],
         index: u64
     ) -> bool
-        requires index <= shapes.length && shapes.length <= |alpha|::ARGUMENT_COUNT
+        requires index <= shapes.length
         requires shapes.length <= refs.length && shapes.length <= locs.length
+        requires shapes.length <= |alpha|::ARGUMENT_COUNT + 536870911u64
         terminates by shapes.length - index
     {
         transition {
             index >= shapes.length -> true,
             !is_argument(shapes[index]) -> false,
             _ -> {
-                let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
-                locs[index] = match borrowed_class(shapes[index].class_kind) || shapes[index].byte_size > 8u32 {
-                    true -> |voc|::loc_indirect_register(reg, false, 0u32, shapes[index].byte_size, shapes[index].alignment),
-                    false -> |voc|::loc_register(reg, 0, shapes[index].byte_size)
+                let is_indirect: bool = borrowed_class(shapes[index].class_kind) || shapes[index].byte_size > 8u32;
+                locs[index] = match index < |alpha|::ARGUMENT_COUNT {
+                    true -> {
+                        let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
+                        match is_indirect {
+                            true -> |voc|::loc_indirect_register(reg, false, 0u32, shapes[index].byte_size, shapes[index].alignment),
+                            false -> |voc|::loc_register(reg, 0, shapes[index].byte_size)
+                        }
+                    },
+                    false -> {
+                        let slot_offset: u32 = ((index - |alpha|::ARGUMENT_COUNT) * 8u64) as u32;
+                        match is_indirect {
+                            true -> |voc|::loc_indirect_stack(slot_offset, 8u16, false, 0u32, shapes[index].byte_size, shapes[index].alignment),
+                            false -> |voc|::loc_stack(slot_offset, 0u32, shapes[index].byte_size, 8u16)
+                        }
+                    }
                 };
                 refs[index] = |pi|::PlacementRef {
                     shape: shapes[index],

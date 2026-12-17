@@ -1826,7 +1826,33 @@ machine test_alpha_call_registers_and_preservation(
     assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_CLOBBER);
     bufs.clobbers[1] = |na|::reg_alpha(31);
     assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_CLOBBER);
-    assert_true(evaluate(bufs, @args[..], word, 246).error == |cpe|::PLAN_ERR_ALPHA_ARGUMENT_COUNT);
+    let nine: |cpe|::CallPlanSummary = evaluate(bufs, @args[..], word, 246);
+    assert_true(nine.error == |cpe|::PLAN_OK && nine.param_count == 9 && nine.loc_count == 10);
+    assert_true(bufs.locs_out[8].kind == |voc|::LOC_STACK && bufs.locs_out[8].stack_byte_offset == 0 && bufs.locs_out[8].byte_size == 8 && bufs.locs_out[8].alignment == 8);
+    assert_true(validate_slice(bufs, nine, @args[..], 9, 10) == |cpe|::PLAN_OK);
+    bufs.locs_out[8] = |voc|::loc_register(|na|::reg_alpha(24), 0, 8);
+    assert_true(validate_slice(bufs, nine, @args[..], 9, 10) == |cpe|::PLAN_ERR_ALPHA_REGISTER);
+    let overflow_mixed: [|voc|::ValueShape; 11] = [
+        word,
+        word,
+        word,
+        word,
+        word,
+        word,
+        word,
+        word,
+        |voc|::shape_integer(4, 4),
+        |voc|::shape_borrowed_reference(24, 8),
+        |voc|::shape_integer(24, 16)
+    ];
+    let ov_ok: |cpe|::CallPlanSummary = evaluate(bufs, @overflow_mixed[..], word, 246);
+    assert_true(ov_ok.error == |cpe|::PLAN_OK && ov_ok.param_count == 11 && ov_ok.loc_count == 12);
+    assert_true(bufs.locs_out[8].kind == |voc|::LOC_STACK && bufs.locs_out[8].stack_byte_offset == 0 && bufs.locs_out[8].byte_size == 4);
+    assert_true(bufs.locs_out[9].kind == |voc|::LOC_INDIRECT && bufs.locs_out[9].pointer_kind == |voc|::INDIR_PTR_STACK && bufs.locs_out[9].stack_byte_offset == 8
+        && !bufs.locs_out[9].has_copy_stack_offset && bufs.locs_out[9].byte_size == 24);
+    assert_true(bufs.locs_out[10].kind == |voc|::LOC_INDIRECT && bufs.locs_out[10].pointer_kind == |voc|::INDIR_PTR_STACK && bufs.locs_out[10].stack_byte_offset == 16
+        && bufs.locs_out[10].has_copy_stack_offset && bufs.locs_out[10].copy_stack_byte_offset == 32 && bufs.locs_out[10].byte_size == 24);
+    assert_true(validate_slice(bufs, ov_ok, @overflow_mixed[..], 11, 12) == |cpe|::PLAN_OK);
     assert_true(evaluate(bufs, @args[..8], word, 245).error == |cpe|::PLAN_ERR_BUFFER_OVERFLOW);
     assert_true(evaluate(bufs, @args[..1], |voc|::shape_float(8), 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
     let floats: [|voc|::ValueShape; 1] = [|voc|::shape_float(8)];

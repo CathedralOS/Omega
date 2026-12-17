@@ -66,6 +66,7 @@ pub(super) fn block(
             | Instruction::EnterFrame
             | Instruction::LeaveFrame
             | Instruction::LocalAddress(_)
+            | Instruction::IncomingStackAddress(_)
             | Instruction::Return
             | Instruction::Trap => None,
         };

@@ -67,6 +67,7 @@ pub(crate) enum Instruction {
     EnterFrame,
     LeaveFrame,
     LocalAddress(usize),
+    IncomingStackAddress(u64),
 }
 
 impl Tape {

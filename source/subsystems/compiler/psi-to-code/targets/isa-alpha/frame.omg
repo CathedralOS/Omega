@@ -109,7 +109,7 @@ public machine enter(
 {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
-        func.parameter_count > |alpha|::ARGUMENT_COUNT || func.parameter_move_mask > 255 || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
+        func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
             false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,
         _ -> {
@@ -124,7 +124,9 @@ public machine enter(
         }
     }
 
-    // Only arguments crossing a call move, into preserved registers or spill slots.
+    // Arguments crossing a call or arriving on the stack move into preserved
+    // registers or spill slots. Incoming stack argument at offset `off` sits
+    // immediately below the callee frame at `R1 - frame_size - 8 - off`.
     machine move_parameters(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
@@ -133,43 +135,174 @@ public machine enter(
         fn_index: u64,
         arg: u64
     ) -> bool
-        requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |alpha|::ARGUMENT_COUNT
-        terminates by |alpha|::ARGUMENT_COUNT - arg
+        requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |bound|::MAX_PARAMETERS
+        terminates by |bound|::MAX_PARAMETERS - arg
     {
         transition {
-            arg >= |alpha|::ARGUMENT_COUNT -> true,
+            arg >= |bound|::MAX_PARAMETERS -> true,
             (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
             _ -> {
                 let item: |bound|::ParameterMove = source.parameter_moves[fn_index * |bound|::MAX_PARAMETERS + arg];
-                transition arg < row.parameter_count && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
-                        && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
-                    true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
-                    false -> false
+                transition arg >= row.parameter_count {
+                    true -> false,
+                    false -> {
+                        transition item.source == |bound|::PHYS_REG_NONE {
+                            true -> {
+                                transition arg >= |alpha|::ARGUMENT_COUNT && item.stack_bytes > 0 && item.stack_bytes <= 8 && (item.stack_offset & 7u16) == 0
+                                        && item.destination >= |alpha|::ARGUMENT_FIRST {
+                                    false -> false,
+                                    true -> {
+                                        let disp: u64 = row.frame_size_bytes +% 8u64 +% (item.stack_offset as u64);
+                                        |tape|::immediate(cursor, bytes, 3, disp);
+                                        |tape|::pair(cursor, bytes, |tape|::MOV, 4, 1);
+                                        |tape|::pair(cursor, bytes, |tape|::SUB, 4, 3);
+                                        |tape|::pair(cursor, bytes, |tape|::LOAD, 5, 4);
+                                        transition write_home(cursor, bytes, row, item.destination, item.spill_slot, 5) {
+                                            true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                transition arg < |alpha|::ARGUMENT_COUNT && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
+                                        && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
+                                    true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// All sources must be captured before any argument register is overwritten.
+// Store outgoing stack arguments above R1 (in reverse offset order so
+// `offset = 0` sits at `R1_after - 8`), then capture all register arguments
+// before permuting into R16..R23.
 public machine marshal(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     arguments: @[|bound|::CallArgument],
-    index: u64
-) -> bool
-    requires index <= 8
-    terminates by 8 - index
-{
+    outgoing_bytes: u16
+) -> bool {
     transition {
-        arguments.length > |alpha|::ARGUMENT_COUNT -> false,
-        index >= arguments.length -> copy_arguments(t, out, arguments.length),
-        _ -> {
-            let source: |bound|::CallArgument = arguments[index];
-            transition read_home(t, out, func, source.preg, source.spill_slot, 128u8 +% (index as u8)) {
-                true -> marshal(t, out, func, arguments, index + 1),
-                false -> false
+        arguments.length > |bound|::MAX_PARAMETERS || (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
+        !stage_stack(t, out, func, arguments, outgoing_bytes, 0) -> false,
+        _ -> stage_registers(t, out, func, arguments, 0, 0)
+    }
+
+    machine valid_targets(
+        args: @[|bound|::CallArgument],
+        out_bytes: u16,
+        index: u64,
+        reg_count: u64
+    ) -> bool
+        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
+        terminates by args.length - index
+    {
+        transition index >= args.length {
+            true -> true,
+            false -> {
+                let source: |bound|::CallArgument = args[index];
+                transition source.target.register == |bound|::PHYS_REG_NONE {
+                    true -> {
+                        let offset: u64 = source.target.offset as u64;
+                        let total: u64 = out_bytes as u64;
+                        transition (offset & 7u64) != 0 || total < 8u64 || offset > total - 8u64 {
+                            true -> false,
+                            false -> valid_targets(args, out_bytes, index + 1, reg_count)
+                        }
+                    },
+                    false -> {
+                        transition reg_count >= |alpha|::ARGUMENT_COUNT {
+                            true -> false,
+                            false -> valid_targets(args, out_bytes, index + 1, reg_count + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stage_stack(
+        cursor: @mutable |tape|::Tape,
+        bytes: @mutable [u8],
+        row: @|bound|::BoundFunctionEntry,
+        args: @[|bound|::CallArgument],
+        out_bytes: u16,
+        index: u64
+    ) -> bool
+        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS
+        terminates by args.length - index
+    {
+        transition index >= args.length {
+            true -> true,
+            false -> {
+                let source: |bound|::CallArgument = args[index];
+                transition source.target.register == |bound|::PHYS_REG_NONE {
+                    false -> stage_stack(cursor, bytes, row, args, out_bytes, index + 1),
+                    true -> {
+                        let offset: u64 = source.target.offset as u64;
+                        let total: u64 = out_bytes as u64;
+                        transition (offset & 7u64) != 0 || total < 8u64 || offset > total - 8u64 || !read_home(
+                                cursor,
+                                bytes,
+                                row,
+                                source.preg,
+                                source.spill_slot,
+                                5
+                            ) {
+                            true -> false,
+                            false -> {
+                                let disp: u64 = total - 8u64 - offset;
+                                |tape|::immediate(cursor, bytes, 3, disp);
+                                |tape|::pair(cursor, bytes, |tape|::MOV, 4, 1);
+                                |tape|::pair(cursor, bytes, |tape|::ADD, 4, 3);
+                                |tape|::pair(cursor, bytes, |tape|::STORE, 4, 5);
+                                stage_stack(cursor, bytes, row, args, out_bytes, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stage_registers(
+        cursor: @mutable |tape|::Tape,
+        bytes: @mutable [u8],
+        row: @|bound|::BoundFunctionEntry,
+        args: @[|bound|::CallArgument],
+        index: u64,
+        reg_count: u64
+    ) -> bool
+        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS && reg_count <= |alpha|::ARGUMENT_COUNT
+        terminates by args.length - index
+    {
+        transition index >= args.length {
+            true -> copy_arguments(cursor, bytes, reg_count),
+            false -> {
+                let source: |bound|::CallArgument = args[index];
+                transition source.target.register == |bound|::PHYS_REG_NONE {
+                    true -> stage_registers(cursor, bytes, row, args, index + 1, reg_count),
+                    false -> {
+                        transition reg_count >= |alpha|::ARGUMENT_COUNT || !read_home(
+                                cursor,
+                                bytes,
+                                row,
+                                source.preg,
+                                source.spill_slot,
+                                128u8 +% (reg_count as u8)
+                            ) {
+                            true -> false,
+                            false -> stage_registers(cursor, bytes, row, args, index + 1, reg_count + 1)
+                        }
+                    }
+                }
             }
         }
     }
