@@ -1,8 +1,11 @@
 // Resume completes a recorded publication. Discard also completes any
 // recorded publication before it can clear an uncommitted review.
+use commands/packages/build_edit.omg;
+use {omega_package_manager}/driver/build_edit.omg as edit;
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {omega_package_manager}/driver/review_admission.omg as admission;
 use {omega_package_manager}/driver/command_plan.omg as planning;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
 use arguments/build_inputs.omg as capture;
 use {platform_custody}/host_capability.omg as custody;
 use {platform_custody}/capability_and_custody.omg as cap;
@@ -35,6 +38,7 @@ domain Workspace::Pages;
 
 public data Outcome [copy] {
     case Planned(result: |planning|::Plan);
+    case BuildEdit(result: |build_edit|::BuildEditResult);
     case Review(state: |admission|::ReviewState);
     case PendingPublication;
     case Recovered;
@@ -633,6 +637,72 @@ machine discard_proposal(
     }
 }
 
+machine plan_build_edit_step(
+    planned: |planning|::Plan,
+    selection: @|planning|::Selection,
+    arguments: @|capture|::BuildArguments,
+    build_source: @[u8],
+    lock_bytes: @[u8],
+    manual_proposal_out: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition planned {
+        |planning|::Plan::LocalRequest { location } -> {
+            let req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                source_kind: |rendering|::SRC_PATH,
+                has_alias: selection.alias.length > 0u64,
+                alias: selection.alias,
+                primary: location,
+                revision: |views|::FieldSpan { offset: 0u64, length: 0u64 },
+                selection_kind: |rendering|::SEL_ROOT,
+                selection_package: |views|::FieldSpan { offset: 0u64, length: 0u64 }
+            };
+            Outcome::BuildEdit {
+                result: |build_edit|::plan_install_build_edit(build_source, @arguments.bytes[..], @req, manual_proposal_out)
+            }
+        },
+        |planning|::Plan::GitRequest -> {
+            let req: |edit|::DependencyRequest = |edit|::DependencyRequest {
+                source_kind: |rendering|::SRC_GIT,
+                has_alias: selection.alias.length > 0u64,
+                alias: selection.alias,
+                primary: arguments.spans[0],
+                revision: selection.revision,
+                selection_kind: match selection.member.length > 0u64 {
+                    true -> |rendering|::SEL_NAMED,
+                    false -> |rendering|::SEL_ROOT
+                },
+                selection_package: selection.member
+            };
+            Outcome::BuildEdit {
+                result: |build_edit|::plan_install_build_edit(build_source, @arguments.bytes[..], @req, manual_proposal_out)
+            }
+        },
+        |planning|::Plan::SelectUpdates -> {
+            let rev_offset: u64 = selection.revision.offset;
+            let rev_length: u64 = selection.revision.length;
+            transition rev_length > 0u64 && rev_offset <= arguments.bytes.length && rev_length <= arguments.bytes.length - rev_offset {
+                false -> Outcome::Planned { result: planned },
+                true ->
+                    Outcome::BuildEdit {
+                        result: |build_edit|::plan_update_revision_build_edit(
+                            build_source,
+                            lock_bytes,
+                            arguments.spans[0],
+                            @arguments.bytes[..],
+                            @arguments.bytes[rev_offset..rev_offset + rev_length],
+                            manual_proposal_out
+                        )
+                    }
+            }
+        },
+        _ -> Outcome::Planned { result: planned }
+    }
+}
+
 // Read all inputs under the same transaction lock. An absent proposal
 // differs from an empty file, as does an absent lock. None of these
 // observations issues an action to replace an accepted file.
@@ -640,11 +710,14 @@ machine inspect_review(
     lease: @Lease,
     selection: @|planning|::Selection,
     arguments: @|capture|::BuildArguments,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    manual_proposal_out: @mutable [u8]
 ) -> Outcome
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
     let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable work.declaration[..]);
@@ -667,11 +740,17 @@ machine inspect_review(
                 proposal.present,
                 @work.proposal[..proposal.length]
             );
-            match state {
-                |admission|::ReviewState::NeedsPlanning ->
-                    Outcome::Planned {
-                        result: |planning|::plan(selection, @arguments.spans[..], @arguments.bytes[..], lock.present, @work.lock[..lock.length])
-                    },
+            transition state {
+                |admission|::ReviewState::NeedsPlanning -> {
+                    let planned: |planning|::Plan = |planning|::plan(
+                        selection,
+                        @arguments.spans[..],
+                        @arguments.bytes[..],
+                        lock.present,
+                        @work.lock[..lock.length]
+                    );
+                    plan_build_edit_step(planned, selection, arguments, @work.declaration[..build.length], @work.lock[..lock.length], manual_proposal_out)
+                },
                 _ -> Outcome::Review { state: state }
             }
         }
@@ -683,11 +762,14 @@ machine under_lock(
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     arguments: @|capture|::BuildArguments,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    manual_proposal_out: @mutable [u8]
 ) -> Outcome
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let mode: AccessMode = match request {
         |recovery|::Request::Discard -> AccessMode::Discard,
@@ -704,7 +786,7 @@ machine under_lock(
             let result: Outcome = match {
                 !valid || !frozen.ok -> Outcome::Unavailable,
                 !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
-                !frozen.present -> blocks? inspect_review(@lease, selection, arguments, workspace),
+                !frozen.present -> blocks? inspect_review(@lease, selection, arguments, workspace, manual_proposal_out),
                 frozen.info.nlink != 1 -> Outcome::Unavailable,
                 request in |recovery|::Request::Begin -> Outcome::PendingPublication,
                 lease.created_owner && !(request in |recovery|::Request::Discard) -> Outcome::Unavailable,
@@ -732,15 +814,18 @@ machine in_slots(
     request: |recovery|::Request,
     selection: @|planning|::Selection,
     arguments: @|capture|::BuildArguments,
-    slots: @mutable [Workspace]
+    slots: @mutable [Workspace],
+    manual_proposal_out: @mutable [u8]
 ) -> Outcome
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     transition slots.length > 0 {
         false -> Outcome::Unavailable,
-        true -> blocks? under_lock(root, request, selection, arguments, @mutable slots[0])
+        true -> blocks? under_lock(root, request, selection, arguments, @mutable slots[0], manual_proposal_out)
     }
 }
 
@@ -748,7 +833,8 @@ public machine complete(
     path: @[u8],
     request: |recovery|::Request,
     selection: @|planning|::Selection,
-    arguments: @|capture|::BuildArguments
+    arguments: @|capture|::BuildArguments,
+    manual_proposal_out: @mutable [u8]
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -771,7 +857,8 @@ public machine complete(
                         request,
                         selection,
                         arguments,
-                        |run|::Run::as_mut_slice::<Workspace in Workspace::Pages, Workspace>(@mutable storage)
+                        |run|::Run::as_mut_slice::<Workspace in Workspace::Pages, Workspace>(@mutable storage),
+                        manual_proposal_out
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<Workspace in Workspace::Pages, Workspace>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
