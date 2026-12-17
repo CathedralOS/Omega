@@ -4,6 +4,7 @@ use native_geometry_and_bindings.omg as geometry_bindings;
 use legalization_and_projection.omg as legalization_projection;
 use invariant_block_params.omg as invariant_parameters;
 use source_publication.omg;
+use preparation_entrypoints.omg as pep;
 
 public data PreparationTestBuffers {
     legalized_indices: [|geometry_bindings|::LegalizedIndexRow; 8];
@@ -4121,4 +4122,47 @@ public machine test_unbounded_u32_kahn_aggregates_and_read_only_alias_csr(
             }
         }
     }
+}
+
+public machine test_wired_all_preparation_entrypoints(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap
+{
+    let _m: @mutable [u64; 16] = @mutable test_buffers.dominator_masks;
+
+    // 1. invariant_block_params.omg (meet of identical zeroed entries stays equal)
+    mutable le: |invariant_parameters|::LatticeEntry;
+    let m_out: |invariant_parameters|::LatticeEntry = |pep|::prep_lattice_meet(le, le);
+    require_true(m_out.state == le.state);
+
+    // 2. legalization_and_projection.omg (positive 64-bit vs fail-closed 0-bit)
+    let c64: u8 = |pep|::prep_physical_trapping_carrier(0u8, 64u16);
+    let c0: u8 = |pep|::prep_physical_trapping_carrier(0u8, 0u16);
+    require_true(c64 != c0);
+
+    // 3. native_geometry_and_bindings.omg (positive matching headers vs fail-closed mismatch)
+    let h1: |geometry_bindings|::PlanHeaderIdentity = |geometry_bindings|::PlanHeaderIdentity {
+        psi_hash: 77u64,
+        unit_hash: 0u64,
+        schedule_hash: 0u64,
+        entry_machine: 1u32,
+        function_count: 3u64
+    };
+    let h2: |geometry_bindings|::PlanHeaderIdentity = |geometry_bindings|::PlanHeaderIdentity {
+        psi_hash: 88u64,
+        unit_hash: 0u64,
+        schedule_hash: 0u64,
+        entry_machine: 1u32,
+        function_count: 3u64
+    };
+    require_true(|pep|::prep_validate_source_custody_headers(h1, h1, h1));
+    require_true(!|pep|::prep_validate_source_custody_headers(h1, h2, h1));
+
+    // 4. source_publication.omg (positive align up vs fail-closed non-power-of-two/zero alignment)
+    let a_ok: |source_publication|::AlignResult = |pep|::prep_checked_align_up_u32(13u32, 8u32);
+    let a_bad: |source_publication|::AlignResult = |pep|::prep_checked_align_up_u32(13u32, 0u32);
+    require_true(a_ok.ok && a_ok.aligned_offset == 16u32);
+    require_true(!a_bad.ok);
 }

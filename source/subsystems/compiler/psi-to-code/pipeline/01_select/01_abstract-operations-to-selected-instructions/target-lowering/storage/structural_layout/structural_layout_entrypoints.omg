@@ -1,0 +1,40 @@
+// Unified entrypoints for all 4 `backend_target_lowering_structural_layout`
+// modules: `layout_types_and_alignment`, `reference_and_primitive_projections`,
+// `runtime_storage_projection`, and `scalar_and_atomic_fields`.
+
+use layout_types_and_alignment.omg as layout_base;
+use reference_and_primitive_projections.omg as ref_proj;
+use runtime_storage_projection.omg as storage_proj;
+use scalar_and_atomic_fields.omg as scalar_fields;
+
+// 1. layout_types_and_alignment.omg
+public machine sl_valid_value_shape(
+    byte_size: u32,
+    alignment: u16
+) -> |layout_base|::ValueShape {
+    |layout_base|::valid_value_shape(byte_size, alignment)
+}
+
+// 2. reference_and_primitive_projections.omg
+public machine sl_is_valid_endpoint_kind(
+    endpoint_kind: u8
+) -> bool {
+    |ref_proj|::is_valid_endpoint_kind(endpoint_kind)
+}
+
+// 3. runtime_storage_projection.omg
+public machine sl_is_valid_leaf_mode(
+    leaf_mode: u8
+) -> bool {
+    |storage_proj|::is_valid_leaf_mode(leaf_mode)
+}
+
+// 4. scalar_and_atomic_fields.omg
+public machine sl_find_live_field_by_identifier(
+    field_rows: @[|layout_base|::StructuralFieldRow],
+    field_start: u64,
+    field_count: u64,
+    field_identifier: u32
+) -> |storage_proj|::LiveFieldLookupResult {
+    |scalar_fields|::find_live_field_by_identifier(field_rows, field_start, field_count, field_identifier)
+}

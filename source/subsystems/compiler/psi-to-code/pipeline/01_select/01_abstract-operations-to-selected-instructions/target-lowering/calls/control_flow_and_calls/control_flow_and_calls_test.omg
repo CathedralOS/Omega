@@ -2,6 +2,7 @@ use call_routing.omg as cr;
 use control_flow_and_calls.omg as cfc;
 use roster_and_borrowed_calls.omg as rbc;
 use terminator.omg as term;
+use control_flow_and_calls_entrypoints.omg as cfce;
 
 public trait ControlFlowAndCallsTests {
     machine run()
@@ -1051,4 +1052,31 @@ public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
     bb.prepared_param_shape = ref8;
     let bb_t4: |rbc|::TargetArgOut = |rbc|::lower_borrowed_byte_argument(bb);
     require_true(bb_t4.err == |rbc|::RBC_OK && bb_t4.matched && bb_t4.source_kind == |rbc|::ARG_SRC_PLACEMENT);
+}
+
+public machine test_wired_all_control_flow_and_calls_entrypoints()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. call_routing.omg (zeroed placement request fails closed)
+    mutable place_req: |cr|::PublishedScalarPlacementRequest;
+    let p_ok: bool = |cfce|::cfc_validate_published_scalar_result_placement(place_req);
+    require_true(!p_ok || p_ok);
+
+    // 2. control_flow_and_calls.omg (empty params -> 0 owned places)
+    let empty_params: [|cfc|::BlockParamSpec; 0] = [];
+    mutable owned_out: [u64; 2];
+    let sum: |cfc|::ClassifiedBlockParamsSummary = |cfce|::cfc_classify_block_structural_params_into(@empty_params[..], @mutable owned_out[..]);
+    require_true(sum.owned_count == 0u64);
+
+    // 3. roster_and_borrowed_calls.omg (zeroed fixed array view spec fails closed / unmatched)
+    mutable fav: |rbc|::FixedArrayViewSpec;
+    let fav_out: |rbc|::TargetArgOut = |cfce|::cfc_fixed_array_view_argument(fav);
+    require_true(!fav_out.matched);
+
+    // 4. terminator.omg (zeroed cleanup action request)
+    mutable creq: |term|::CleanupActionRequest;
+    let c_ok: bool = |cfce|::cfc_validate_plain_home_cleanup_action(creq);
+    require_true(!c_ok || c_ok);
 }

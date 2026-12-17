@@ -1,0 +1,46 @@
+// Unified entrypoints for all 4 `target_lowering_control_flow_and_calls` modules:
+// `call_routing`, `control_flow_and_calls`, `roster_and_borrowed_calls`, and
+// `terminator`.
+
+use call_routing.omg as cr;
+use control_flow_and_calls.omg as cfc;
+use roster_and_borrowed_calls.omg as rbc;
+use terminator.omg as term;
+
+// 1. call_routing.omg
+public machine cfc_validate_published_scalar_result_placement(
+    request: |cr|::PublishedScalarPlacementRequest
+) -> bool
+    reaches none
+{
+    |cr|::validate_published_scalar_result_placement(request)
+}
+
+// 2. control_flow_and_calls.omg
+public machine cfc_classify_block_structural_params_into(
+    params: @[|cfc|::BlockParamSpec],
+    owned_places: @mutable [u64]
+) -> |cfc|::ClassifiedBlockParamsSummary
+    ensures result.owned_count <= owned_places.length
+    reaches none
+{
+    |cfc|::classify_block_structural_params_into(params, owned_places)
+}
+
+// 3. roster_and_borrowed_calls.omg
+public machine cfc_fixed_array_view_argument(
+    spec: |rbc|::FixedArrayViewSpec
+) -> |rbc|::TargetArgOut
+    reaches none
+{
+    |rbc|::fixed_array_view_argument(spec)
+}
+
+// 4. terminator.omg
+public machine cfc_validate_plain_home_cleanup_action(
+    request: |term|::CleanupActionRequest
+) -> bool
+    reaches none
+{
+    |term|::validate_plain_home_cleanup_action(request)
+}

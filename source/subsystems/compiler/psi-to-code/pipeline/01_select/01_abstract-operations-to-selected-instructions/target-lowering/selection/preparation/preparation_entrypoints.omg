@@ -1,0 +1,41 @@
+// Unified entrypoints for all 4 `backend_target_lowering_preparation` modules:
+// `invariant_block_params`, `legalization_and_projection`,
+// `native_geometry_and_bindings`, and `source_publication`.
+
+use invariant_block_params.omg as inv;
+use legalization_and_projection.omg as leg;
+use native_geometry_and_bindings.omg as geom;
+use source_publication.omg as sp;
+
+// 1. invariant_block_params.omg
+public machine prep_lattice_meet(
+    left_entry: |inv|::LatticeEntry,
+    right_entry: |inv|::LatticeEntry
+) -> |inv|::LatticeEntry {
+    |inv|::lattice_meet(left_entry, right_entry)
+}
+
+// 2. legalization_and_projection.omg
+public machine prep_physical_trapping_carrier(
+    scalar_sign: u8,
+    scalar_bits: u16
+) -> u8 {
+    |leg|::physical_trapping_carrier(scalar_sign, scalar_bits)
+}
+
+// 3. native_geometry_and_bindings.omg
+public machine prep_validate_source_custody_headers(
+    target_header: |geom|::PlanHeaderIdentity,
+    abstract_header: |geom|::PlanHeaderIdentity,
+    unit_header: |geom|::PlanHeaderIdentity
+) -> bool {
+    |geom|::validate_source_custody_headers(target_header, abstract_header, unit_header)
+}
+
+// 4. source_publication.omg
+public machine prep_checked_align_up_u32(
+    offset: u32,
+    alignment: u32
+) -> |sp|::AlignResult {
+    |sp|::checked_align_up_u32(offset, alignment)
+}
