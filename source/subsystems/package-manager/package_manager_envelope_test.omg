@@ -1,4 +1,6 @@
 use package_manager_envelope.omg as env;
+use {shapes_and_policy_validation}/boundary_shape_graph.omg as bsg;
+use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg as dbv;
 
 public trait PackageManagerEnvelopeTests {
     machine run()
@@ -28,4 +30,63 @@ public machine test_validate_package_manager_envelope()
     let disabled: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(false);
     require_ok(disabled.status == 1u64);
     require_ok(disabled.checked_subpackages == 0u64);
+
+    // pm_sub_39 (planning_selection): https:// is network source; file:// and local path are not.
+    let https_url: [u8; 10] = [
+        104u8,
+        116u8,
+        116u8,
+        112u8,
+        115u8,
+        58u8,
+        47u8,
+        47u8,
+        120u8,
+        47u8
+    ];
+    let local_path: [u8; 5] = [47u8, 112u8, 107u8, 103u8, 47u8];
+    require_ok(|env|::package_manager_is_network_source(@https_url[..]));
+    require_ok(!|env|::package_manager_is_network_source(@local_path[..]));
+
+    // pm_sub_87 (shapes_and_policy_validation): empty graph with no roots is valid (0); out-of-range root fails closed (2).
+    let empty_shapes: [|bsg|::BoundaryShape; 0] = [];
+    let empty_fields: [|bsg|::BoundaryField; 0] = [];
+    let no_roots: [u64; 0] = [];
+    let bad_roots: [u64; 1] = [0u64];
+    mutable colors: [u8; 0] = [];
+    mutable frames: [|bsg|::ShapeFrame; 0] = [];
+    mutable occupied: [|bsg|::ByteRange; 0] = [];
+    require_ok(|env|::package_manager_validate_boundary_shape_graph(
+        @empty_shapes[..],
+        @empty_fields[..],
+        @no_roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 0u8);
+    require_ok(|env|::package_manager_validate_boundary_shape_graph(
+        @empty_shapes[..],
+        @empty_fields[..],
+        @bad_roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 2u8);
+
+    // pm_sub_88 (signature_and_declaration_validation): matching plan+row accepts (0); empty plans fail closed (1).
+    let plans: [|dbv|::ProviderPlanHeader; 1] = [|dbv|::ProviderPlanHeader { schema_decl_id: 10u32, first_row: 0u64, row_count: 1u64 }];
+    let empty_plans: [|dbv|::ProviderPlanHeader; 0] = [];
+    let rows: [|dbv|::ProviderRowKey; 1] = [|dbv|::ProviderRowKey { owner_id: 2u32, path_id: 3u32, binding_kind: 1u8, realization_decl_id: 77u32, intrinsic_exec_id: 0u32 }];
+    let entry: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+        operator_decl_id: 10u32,
+        operator_owner_id: 2u32,
+        requirement_path_id: 3u32,
+        selected_plan_index: 0u32,
+        app_kind: 0u8,
+        real_kind: 0u8,
+        decl_id: 77u32,
+        intrinsic_exec_id: 0u32
+    };
+    require_ok(|env|::package_manager_validate_boundary_realization(@plans[..], @rows[..], entry) == 0u8);
+    require_ok(|env|::package_manager_validate_boundary_realization(@empty_plans[..], @rows[..], entry) == 1u8);
 }
