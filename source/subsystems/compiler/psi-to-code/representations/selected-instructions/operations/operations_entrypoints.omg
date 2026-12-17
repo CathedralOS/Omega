@@ -1,12 +1,15 @@
 // Canonical entrypoint facade for `selected_instructions_operations`, wiring
-// all 6 direct modules (`aarch64_logical_immediate`, `atomic`, `call_slots`,
-// `ieee_float_arithmetic`, `instruction_forms`, and `values`).
+// all 8 direct modules (`aarch64_logical_immediate`, `atomic`, `call_helpers`,
+// `call_slots`, `ieee_float_arithmetic`, `instruction_forms`,
+// `instruction_introspection`, and `values`).
 
 use aarch64_logical_immediate.omg as op_a64;
 use atomic.omg as op_at;
+use call_helpers.omg as op_ch;
 use call_slots.omg as op_cs;
 use ieee_float_arithmetic.omg as op_fp;
 use instruction_forms.omg as op_forms;
+use instruction_introspection.omg as op_ii;
 use values.omg as op_vals;
 
 public machine ops_aarch64_logical_immediate_encoding(
@@ -43,4 +46,16 @@ public machine ops_origin_instruction(
     origin: |op_vals|::VirtualRegisterOrigin
 ) -> |op_vals|::OptionalU32 {
     |op_vals|::origin_instruction(origin)
+}
+
+public machine ops_inline_path_is_empty(
+    path: |op_ch|::InlineCallPath
+) -> bool {
+    |op_ch|::inline_path_is_empty(path)
+}
+
+public machine ops_is_control_flow_terminator(
+    desc: |op_ii|::SelectedInstructionKindDesc
+) -> bool {
+    |op_ii|::is_control_flow_terminator(desc)
 }

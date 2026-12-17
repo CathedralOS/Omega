@@ -1,9 +1,11 @@
 // Unit & parity tests for `atomic.omg`, `instruction_forms.omg`, and `values.omg`.
 
 use atomic.omg as at;
+use call_helpers.omg as ch;
 use call_slots.omg as cs;
 use ieee_float_arithmetic.omg as fp;
 use instruction_forms.omg as forms;
+use instruction_introspection.omg as ii;
 use values.omg as vals;
 use operations_entrypoints.omg as ops_ep;
 
@@ -268,4 +270,34 @@ public machine test_wired_all_selected_operations_entrypoints(
     };
     let hit: |vals|::OptionalU32 = |ops_ep|::ops_origin_instruction(res);
     require_true(hit.present && hit.value == 42u32);
+
+    // 7. call_helpers
+    require_true(|ops_ep|::ops_inline_path_is_empty(|ch|::inline_path_empty()));
+    require_true(!|ops_ep|::ops_inline_path_is_empty(|ch|::InlineCallPath { has_root: true, root: 0u32 }));
+
+    // 8. instruction_introspection
+    let jmp: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_JUMP,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    let cpy: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_COPY_I64,
+        slot: |ii|::FrameStorageSlotId {
+            kind: |ii|::FRAME_SLOT_NONE,
+            local_kind: 0u8,
+            slot_index: 0u32
+        },
+        byte_offset: 0u32,
+        byte_size: 0u8,
+        image_ref_kind: |ii|::IMAGE_REF_OTHER
+    };
+    require_true(|ops_ep|::ops_is_control_flow_terminator(jmp));
+    require_true(!|ops_ep|::ops_is_control_flow_terminator(cpy));
 }

@@ -1,6 +1,8 @@
 // Pinned byte-level parity tests for `encoded_effects.omg` matching Rust `effects/catalog/identity/tests.rs`.
 
 use encoded_effects.omg as eff;
+use catalog_validation.omg as cv;
+use effects_entrypoints.omg as eff_ep;
 
 public data EncodedEffectsTestBufs {
     effects: |eff|::EncodedEffects;
@@ -324,4 +326,31 @@ public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
     bufs.out.len = |eff|::EFFECTS_MAX_BYTES;
     |eff|::encode_control_effect(@mutable bufs.out, |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 });
     require_true(bufs.out.failed && bufs.out.len == 0u64);
+}
+
+public machine test_wired_effects_entrypoints(
+    bufs: @mutable EncodedEffectsTestBufs
+)
+    satisfies EncodedEffectsTests::run
+    crashes? Trap
+{
+    bufs.out.len = 0u64;
+    bufs.out.failed = false;
+    |eff_ep|::eff_encode_stack_effect(@mutable bufs.out, |eff|::EncodedStackEffect { tag: |eff|::STACK_UNCHANGED, stack_pointer: 0u16, byte_count: 0u16 });
+    require_true(!bufs.out.failed && bufs.out.len == 1u64);
+
+    let ok_sz: |cv|::MachineSizeKnowledge = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 4u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    let bad_sz: |cv|::MachineSizeKnowledge = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_EXACT_BYTES,
+        min_bytes: 0u32,
+        has_max_bytes: false,
+        max_bytes: 0u32
+    };
+    require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, ok_sz) == |cv|::CAT_OK);
+    require_true(|eff_ep|::eff_validate_size_knowledge(|cv|::SEM_ORDINARY_PURE, bad_sz) == |cv|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
 }

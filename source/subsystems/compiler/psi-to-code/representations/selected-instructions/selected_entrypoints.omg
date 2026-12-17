@@ -1,11 +1,17 @@
-// Parent facade wiring all 8 `selected-instructions` crate submodules
-// (`analyses`, `analysis`, `effects`, `foreign-calls`, `operations`,
-// `physical-recipes`, `program`, `published`) into `native_selected_instructions`.
+// Parent facade wiring all 3 root modules (`compaction_and_catalog`,
+// `selected_instruction_program`, `shifted_alu`) and all 8 `selected-instructions`
+// crate submodules (`analyses`, `analysis`, `effects`, `foreign-calls`,
+// `operations`, `physical-recipes`, `program`, `published`) into
+// `native_selected_instructions`.
 
+use compaction_and_catalog.omg as si_cat;
+use selected_instruction_program.omg as si_sip;
+use shifted_alu.omg as si_sh;
 use {selected_analyses_dataflow}/analysis_entrypoints.omg as si_analyses;
 use {selected_instruction_compaction}/compaction.omg as si_comp;
 use {selected_instruction_effects}/encoded_effects.omg as si_eff;
-use {normalized_foreign_call_plan}/admit_foreign_call.omg as si_fc;
+use {selected_instruction_effects}/effects_entrypoints.omg as si_eff_ep;
+use {normalized_foreign_call_plan}/foreign_calls_entrypoints.omg as si_fc_ep;
 use {selected_instruction_operations}/atomic.omg as si_ops;
 use {physical_recipes}/fixed_activation.omg as si_recipes;
 use {selected_instruction_program}/program_contracts.omg as si_prog;
@@ -34,7 +40,7 @@ public machine si_encode_stack_effect_summary(
     mutable out: |si_eff|::EncodedEffectBytes;
     out.len = 0u64;
     out.failed = false;
-    |si_eff|::encode_stack_effect(@mutable out, |si_eff|::EncodedStackEffect { tag: tag, stack_pointer: stack_pointer, byte_count: byte_count });
+    |si_eff_ep|::eff_encode_stack_effect(@mutable out, |si_eff|::EncodedStackEffect { tag: tag, stack_pointer: stack_pointer, byte_count: byte_count });
     EffectEncodeSummary { failed: out.failed, len: out.len }
 }
 
@@ -42,7 +48,7 @@ public machine si_foreign_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> bool {
-    |si_fc|::digest32_eq(a, b)
+    |si_fc_ep|::fc_digest32_eq(a, b)
 }
 
 public machine si_atomic_width_bytes(
@@ -88,4 +94,39 @@ public machine si_published_body_instruction_count(
     };
     let body: |si_pub|::SelectedBody = |si_pub|::selected_body_new(|si_pub|::SELECTED_OPTIMIZATION_ISSUER, body_facts_digest, summary);
     |si_pub|::selected_body_instruction_count(body)
+}
+
+public machine si_validate_effect_catalog_roster(
+    target_arch: u32,
+    constraints_arch: u32,
+    root_matches: bool,
+    invoke_matches_ordinary: bool,
+    selected_keys: @[u32],
+    declarations: @[|si_cat|::CatalogDeclPair],
+    expected_declarations: @[|si_cat|::CatalogDeclPair]
+) -> u32 {
+    |si_cat|::validate_effect_catalog_roster(
+        target_arch,
+        constraints_arch,
+        root_matches,
+        invoke_matches_ordinary,
+        selected_keys,
+        declarations,
+        expected_declarations
+    )
+}
+
+public machine si_is_extension_opcode(
+    opcode: u8
+) -> bool {
+    |si_sip|::is_extension(opcode)
+}
+
+public machine si_arithmetic_shr_u64(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    |si_sh|::arithmetic_shr_u64(value, shift)
 }

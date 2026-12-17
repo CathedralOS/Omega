@@ -4,6 +4,7 @@ use program_contracts.omg as pc;
 use provenance.omg as prov;
 use selected_functions.omg as sf;
 use structural_case.omg as sc;
+use value_ranges.omg as vr;
 use program_entrypoints.omg as prog_ep;
 
 public data ProgramContractsTestBufs {
@@ -318,4 +319,10 @@ public machine test_wired_all_selected_program_entrypoints(
     // 5. structural_case
     let ds: |sc|::SelectedCaseDispatchSource = |prog_ep|::prog_dispatch_source_local(3u32, true, 99u64);
     require_true(ds.has_local_place && ds.place_id == 99u64);
+
+    // 6. value_ranges
+    mutable vr_ok: |vr|::SelectedValueRanges;
+    require_true(|prog_ep|::prog_value_ranges_verify_invariants(@vr_ok) == |vr|::SVR_OK);
+    vr_ok.block_entry_count = 1u64;
+    require_true(|prog_ep|::prog_value_ranges_verify_invariants(@vr_ok) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
 }
