@@ -2518,3 +2518,372 @@ public machine emit_store_encoded_scalar(
         }
     }
 }
+
+// =========================================================================
+// Alpha byte-sequence literal/read/write/store, mixed-width scalar record
+// fields, and Tagged / ZeroSentinel sum discriminants (`#19883`, `#19897`,
+// `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_SUM_TAGGED: u8 = 0u8;
+public const ALPHA_SUM_ZERO_SENTINEL: u8 = 1u8;
+
+machine pack_le_u64_loop(
+    bytes: @[u8],
+    offset: u64,
+    lane: u64,
+    acc: u64
+) -> u64
+    requires lane <= 8u64
+    terminates by 8u64 - lane
+{
+    transition lane == 8u64 {
+        true -> acc,
+        false -> {
+            let byte_slot: u64 = offset +| lane;
+            let next_acc: u64 = match byte_slot < bytes.length {
+                true -> acc | ((bytes[byte_slot] as u64) << (lane *% 8u64)),
+                false -> acc
+            };
+            pack_le_u64_loop(bytes, offset, lane + 1u64, next_acc)
+        }
+    }
+}
+
+machine pack_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64 {
+    pack_le_u64_loop(bytes, offset, 0u64, 0u64)
+}
+
+machine emit_store_literal_chunks_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    ptr_reg: u8,
+    stride8_reg: u8,
+    one_reg: u8,
+    literal_bytes: @[u8],
+    cursor: u64
+)
+    requires cursor <= literal_bytes.length
+    terminates by literal_bytes.length - cursor
+{
+    transition cursor == literal_bytes.length {
+        true -> {},
+        false -> {
+            transition literal_bytes.length - cursor >= 8u64 {
+                true -> {
+                    let word_bits: u64 = pack_le_u64(literal_bytes, cursor);
+                    |tape|::immediate(t, out, 3u8, word_bits);
+                    |tape|::pair(t, out, |tape|::STORE, ptr_reg, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, ptr_reg, stride8_reg);
+                    emit_store_literal_chunks_loop(t, out, ptr_reg, stride8_reg, one_reg, literal_bytes, cursor + 8u64)
+                },
+                false -> {
+                    |tape|::immediate(t, out, 3u8, literal_bytes[cursor] as u64);
+                    |tape|::pair(t, out, |tape|::STOREB, ptr_reg, 3u8);
+                    match literal_bytes.length - cursor > 1u64 {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::ADD, ptr_reg, one_reg);
+                        },
+                        false -> {}
+                    };
+                    emit_store_literal_chunks_loop(t, out, ptr_reg, stride8_reg, one_reg, literal_bytes, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19883` `EstablishByteSequenceLiteral`: writes `literal_bytes` to
+// `dst_ptr_reg` via packed 8-byte LE `STORE` instructions plus trailing `STOREB`.
+// Clobbers `R3`, `R4`, `R6`, `R11`.
+public machine emit_store_byte_literal(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    literal_bytes: @[u8]
+) -> bool {
+    transition dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition literal_bytes.length == 0u64 {
+                true -> true,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    |tape|::immediate(t, out, 6u8, 1u64);
+                    emit_store_literal_chunks_loop(t, out, 11u8, 4u8, 6u8, literal_bytes, 0u64);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine byte_seq_width_valid(
+    width_bytes: u8
+) -> bool {
+    width_bytes == 1u8 || width_bytes == 4u8 || width_bytes == 8u8
+}
+
+// Mirrors `#19883` `ByteSequenceRead`: reads 1/4/8-byte unsigned little-endian
+// value at `base_ptr_reg + offset_reg` into `dst_reg`.
+// Clobbers `R3..R8`, `R11`, `R12`.
+public machine emit_byte_sequence_read(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    offset_reg: u8,
+    width_bytes: u8,
+    dst_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || offset_reg >= 32u8 || dst_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, offset_reg);
+            match load_le_into_r11(t, out, 12u8, width_bytes, false) {
+                false -> false,
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19883` `ByteSequenceWrite`: writes 1/4/8-byte little-endian value
+// at `base_ptr_reg + offset_reg`, failing closed on immutable byte literals.
+// Clobbers `R3..R6`, `R12`, `R13`.
+public machine emit_byte_sequence_write(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    offset_reg: u8,
+    value_reg: u8,
+    width_bytes: u8,
+    is_immutable: bool
+) -> bool {
+    transition is_immutable || base_ptr_reg >= 32u8 || offset_reg >= 32u8 || value_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 13u8, value_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, offset_reg);
+            store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+        }
+    }
+}
+
+// Mirrors `#19883` `ByteSequenceStore`: writes length word at offset 0 of the
+// bounded owned local buffer `dst_buf_ptr_reg`, then copies `src_len_reg` bytes
+// from `src_ptr_reg` into payload storage at `dst_buf_ptr_reg + 8`.
+// Clobbers `R3..R5`, `R11..R13`.
+public machine emit_byte_sequence_store(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_buf_ptr_reg: u8,
+    src_ptr_reg: u8,
+    src_len_reg: u8
+) -> bool {
+    transition dst_buf_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || src_len_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_buf_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, src_len_reg);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            emit_byte_copy_regs(t, out, 11u8, 12u8, 13u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19883` `StructuralScalarFieldRead`: reads a 1/2/4/8-byte signed or
+// unsigned LE scalar field at `base_ptr_reg + field_offset` into `dst_reg`.
+// Clobbers `R3..R8`, `R11`, `R12`.
+public machine emit_structural_scalar_field_read(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    field_offset: u64,
+    width_bytes: u8,
+    signed: bool,
+    dst_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            match field_offset != 0u64 {
+                true -> {
+                    |tape|::immediate(t, out, 3u8, field_offset);
+                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                },
+                false -> {}
+            };
+            match load_le_into_r11(t, out, 12u8, width_bytes, signed) {
+                false -> false,
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19883` `StructuralScalarFieldStore`: writes a 1/2/4/8-byte LE scalar
+// field from `value_reg` to `base_ptr_reg + field_offset`.
+// Clobbers `R3..R6`, `R12`, `R13`.
+public machine emit_structural_scalar_field_store(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    field_offset: u64,
+    value_reg: u8,
+    width_bytes: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || value_reg >= 32u8 || atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 13u8, value_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, base_ptr_reg);
+            match field_offset != 0u64 {
+                true -> {
+                    |tape|::immediate(t, out, 3u8, field_offset);
+                    |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+                },
+                false -> {}
+            };
+            store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+        }
+    }
+}
+
+// Mirrors `#19897` `establish_case` prefix: zeroes `total_byte_size` bytes at
+// `base_ptr_reg` via `emit_zero_words`, writes the LE selector tag for
+// `ALPHA_SUM_TAGGED`, or validates `case_ordinal <= 1` for
+// `ALPHA_SUM_ZERO_SENTINEL`. Fails closed on invalid discriminant encoding,
+// tag width, out-of-bounds tag offset, or sentinel ordinal > 1.
+public machine emit_sum_establish_tag(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    total_byte_size: u64,
+    discriminant_kind: u8,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    case_ordinal: u64,
+    case_selector: u64
+) -> bool {
+    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL {
+        true -> false,
+        false -> {
+            let tag_width_u64: u64 = tag_byte_size as u64;
+            let tag_end: u64 = tag_byte_offset +| tag_width_u64;
+            let tag_bounds_ok: bool = atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size && tag_end - tag_byte_offset == tag_width_u64;
+            transition discriminant_kind == ALPHA_SUM_TAGGED {
+                true -> {
+                    transition !tag_bounds_ok {
+                        true -> false,
+                        false -> {
+                            match emit_zero_words(t, out, base_ptr_reg, total_byte_size) {
+                                false -> false,
+                                true -> {
+                                    |tape|::immediate(t, out, 13u8, case_selector);
+                                    emit_structural_scalar_field_store(t, out, base_ptr_reg, tag_byte_offset, 13u8, tag_byte_size)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    // ALPHA_SUM_ZERO_SENTINEL: only ordinals 0 (zero sentinel) and 1 (non-zero payload) are valid.
+                    transition case_ordinal > 1u64 || !tag_bounds_ok {
+                        true -> false,
+                        false -> emit_zero_words(t, out, base_ptr_reg, total_byte_size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19897` `case_membership`: evaluates whether the sum at `base_ptr_reg`
+// matches `case_tag` under `ALPHA_SUM_TAGGED` (equality against tag bytes) or
+// `ALPHA_SUM_ZERO_SENTINEL` (`case_tag == 0` -> zero, `case_tag == 1` -> non-zero),
+// writing `1` or `0` into `dst_reg`.
+public machine emit_sum_case_membership(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    discriminant_kind: u8,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    case_tag: u64,
+    dst_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
+        true -> false,
+        false -> {
+            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
+                true -> false,
+                false -> {
+                    match emit_structural_scalar_field_read(t, out, base_ptr_reg, tag_byte_offset, tag_byte_size, false, 13u8) {
+                        false -> false,
+                        true -> {
+                            transition discriminant_kind == ALPHA_SUM_TAGGED {
+                                true -> {
+                                    |tape|::immediate(t, out, dst_reg, 0u64);
+                                    |tape|::immediate(t, out, 3u8, case_tag);
+                                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 3u8);
+                                    let matched_patch: u64 = |tape|::forward(t, out);
+                                    |tape|::byte(t, out, |tape|::JMP);
+                                    let done_patch: u64 = |tape|::forward(t, out);
+                                    |tape|::resolve(t, out, matched_patch);
+                                    |tape|::immediate(t, out, dst_reg, 1u64);
+                                    |tape|::resolve(t, out, done_patch);
+                                    true
+                                },
+                                false -> {
+                                    transition case_tag == 0u64 {
+                                        true -> {
+                                            |tape|::immediate(t, out, dst_reg, 0u64);
+                                            |tape|::byte(t, out, |tape|::JZ);
+                                            |tape|::byte(t, out, 13u8);
+                                            let matched_patch: u64 = |tape|::forward(t, out);
+                                            |tape|::byte(t, out, |tape|::JMP);
+                                            let done_patch: u64 = |tape|::forward(t, out);
+                                            |tape|::resolve(t, out, matched_patch);
+                                            |tape|::immediate(t, out, dst_reg, 1u64);
+                                            |tape|::resolve(t, out, done_patch);
+                                            true
+                                        },
+                                        false -> {
+                                            |tape|::immediate(t, out, dst_reg, 1u64);
+                                            |tape|::byte(t, out, |tape|::JZ);
+                                            |tape|::byte(t, out, 13u8);
+                                            let zero_patch: u64 = |tape|::forward(t, out);
+                                            |tape|::byte(t, out, |tape|::JMP);
+                                            let done_patch: u64 = |tape|::forward(t, out);
+                                            |tape|::resolve(t, out, zero_patch);
+                                            |tape|::immediate(t, out, dst_reg, 0u64);
+                                            |tape|::resolve(t, out, done_patch);
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
