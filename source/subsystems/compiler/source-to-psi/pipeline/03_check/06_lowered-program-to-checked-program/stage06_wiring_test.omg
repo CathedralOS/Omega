@@ -11,6 +11,12 @@ use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
 use stage06_entrypoints.omg as s6_entrypoints;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use bitmask_set.omg as s6_bitmask;
+use deadlock_graph.omg as s6_deadlock;
+use waiting_guarantees.omg as s6_waiting;
 
 public data Trap {}
 
@@ -244,4 +250,38 @@ public machine test_wired_stage06_calls_and_effects_check()
         @mutable fx_wl[..]
     );
     require_ok(gs_bad.error_code == |s6_eff_gs|::GS_ERR_USER_AT_RETURN);
+}
+
+public machine test_wired_all_stage06_root_sibling_entrypoints()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+{
+    let bm: |s6_bitmask|::InlineBitmaskSet = |s6_entrypoints|::stage06_bitmask_empty();
+    let no_spill: [u64; 0] = [];
+    require_ok(|s6_entrypoints|::stage06_bitmask_is_empty(@bm, @no_spill[..]));
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    verdict.admitted = true;
+
+    require_ok(!|s6_entrypoints|::stage06_call_progress_permits_requirement(@program, @typed, 0u32, 0u32));
+    require_ok(|s6_entrypoints|::stage06_check_lowered_is_admitted(@verdict));
+    require_ok(|s6_entrypoints|::stage06_crash_conditions_forwarded_callback(@program, 0u64) == 0u32);
+
+    mutable dg: |s6_deadlock|::DeadlockGraph;
+    dg.has_sync_ops = false;
+    |s6_entrypoints|::stage06_deadlock_reset_graph(@mutable dg);
+    require_ok(!dg.has_sync_ops);
+
+    require_ok(!|s6_entrypoints|::stage06_entry_guards_payload_equal(@program, @typed, @verdict, 0u32, 0u32));
+    require_ok(|s6_entrypoints|::stage06_field_restoration_unsigned_carrier(@typed.pool, |tside|::TYPE_U64));
+
+    mutable empty_inst: |lpir|::LoweredInst;
+    require_ok(|s6_entrypoints|::stage06_result_fields_embedded_argument(@program, 0u64, empty_inst, 0u64) == 0u32);
+
+    mutable waits: |s6_waiting|::Waiting;
+    require_ok(!|s6_entrypoints|::stage06_waiting_guarantees_seed(@program, @typed, 0u64, 0u64, @mutable waits, false));
 }

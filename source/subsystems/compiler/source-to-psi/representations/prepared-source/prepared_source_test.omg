@@ -3,6 +3,7 @@ use values.omg as val;
 use prepared_source.omg as ps;
 use constant_reads.omg as cr;
 use prepared_syntax_side_table.omg as pst;
+use prepared_source_entrypoints.omg as entry;
 
 public data PreparedTestBufs {
     prepared: |ps|::PreparedTypedTrees;
@@ -506,4 +507,36 @@ public machine test_wired_finite_family_roster_membership_and_refusals(
     roster.count = 32u64;
     require_ok(!|ps|::prepared_finite_family_is_valid(@roster));
     require_ok(!|ps|::prepared_finite_family_contains(@roster, 8u64));
+}
+
+public machine test_wired_all_prepared_source_entrypoints(
+    _bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    let meta: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
+        origin: |cr|::ORIGIN_TOOLCHAIN,
+        has_package_identity: false,
+        dependency_scope: |cr|::SCOPE_BUILD,
+        resolution_stratum: |cr|::STRATUM_BASE,
+        toolchain_path_kind: |cr|::PATH_BUILD_PRELUDE
+    };
+    require_ok(|entry|::prepared_source_is_immutable_toolchain_build_file(meta));
+
+    mutable roster: |ff|::FiniteFamilyRoster;
+    roster.count = 2u64;
+    roster.values[0u64] = 8u64;
+    roster.values[1u64] = 16u64;
+    require_ok(|entry|::prepared_source_finite_family_is_valid(@roster));
+    require_ok(|entry|::prepared_source_finite_family_contains_raw(@roster, 16u64));
+
+    let cv_none: |pst|::ConstValue = |entry|::prepared_source_const_none();
+    require_ok(cv_none.kind == |pst|::CONST_NONE);
+    let cv_u: |pst|::ConstValue = |entry|::prepared_source_const_uint(42u64);
+    require_ok(cv_u.kind == |pst|::CONST_UINT && cv_u.u64_val == 42u64);
+
+    let sym: |val|::SymbolKey = |val|::SymbolKey { arena_index: 3u32, generation: 1u32 };
+    require_ok(|entry|::prepared_source_symbol_key_valid(sym));
+    require_ok(|entry|::prepared_source_symbol_key_eq(sym, sym));
 }
