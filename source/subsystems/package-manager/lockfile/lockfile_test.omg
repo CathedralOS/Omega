@@ -1,4 +1,5 @@
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
+use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
 use {pm_lockfile_decisions}/historical_decisions.omg as hd;
 use {pm_lockfile_decisions}/text_codec.omg as dtc;
@@ -983,4 +984,91 @@ public machine test_canonical_policy_decisions_text_wire_roundtrip()
         @mutable decoded_rows[..]
     );
     require_true(bad_source.status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH);
+}
+
+public machine test_canonical_compilation_section_wire_roundtrip()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
+    compiler_id[0u64] = 0x09u8;
+    mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
+    pkg_id[0u64] = 0x07u8;
+    mutable schema_id: [u8; 32] = zero_value::<[u8; 32]>();
+    schema_id[0u64] = 0x03u8;
+    mutable plan_id: [u8; 32] = zero_value::<[u8; 32]>();
+    plan_id[0u64] = 0x05u8;
+
+    let pool: @[u8] = "std::Consolewrite_byte(byte: I32)";
+    mutable perms: [|cw|::CanonicalPermissionRecord; 1] = zero_value::<[|cw|::CanonicalPermissionRecord; 1]>();
+    perms[0u64] = |cw|::CanonicalPermissionRecord {
+        schema: schema_id,
+        requirement_offset: 12u64,
+        requirement_length: 21u64,
+        class_mask: 64u16
+    };
+    mutable bindings: [|cw|::CanonicalBindingRecord; 1] = zero_value::<[|cw|::CanonicalBindingRecord; 1]>();
+    bindings[0u64] = |cw|::CanonicalBindingRecord {
+        role_tag: |cw|::ROLE_CONSOLE_IO,
+        owner: pkg_id,
+        declaration_offset: 0u64,
+        declaration_length: 12u64,
+        schema: schema_id,
+        has_plan: true,
+        plan: plan_id,
+        perm_offset: 0u64,
+        perm_count: 1u64
+    };
+
+    mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let native_in: [u8; 2] = [0xdeu8, 0xadu8];
+    let enc: |cw|::CompilationEncodeResult = |lf|::lockfile_encode_compilation_section(
+        @compiler_id,
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @bindings[..],
+        1u64,
+        @perms[..],
+        pool,
+        @native_in[..],
+        |cw|::MAXIMUM_POLICY_TEXT_BYTES,
+        @mutable wire_buf[..]
+    );
+    require_true(enc.status == |ct|::COMP_OK && enc.written > 0u64);
+
+    mutable budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    mutable out_bindings: [|cw|::CanonicalBindingRecord; 2] = zero_value::<[|cw|::CanonicalBindingRecord; 2]>();
+    mutable out_perms: [|cw|::CanonicalPermissionRecord; 2] = zero_value::<[|cw|::CanonicalPermissionRecord; 2]>();
+    mutable out_native: [u8; 16] = zero_value::<[u8; 16]>();
+    let rec: |cw|::CompilationRecoveryResult = |lf|::lockfile_recover_compilation_section(
+        @wire_buf[0u64..enc.written],
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:linux_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    );
+    require_true(rec.status == |ct|::COMP_OK && rec.binding_count == 1u64 && rec.permission_count == 1u64 && rec.native_byte_count == 2u64);
+    require_true(|cw|::digests_equal(@rec.compiler_identity, @compiler_id));
+    require_true(out_native[0u64] == 0xdeu8 && out_native[1u64] == 0xadu8);
+
+    // Negative twin: mismatched target refuses with ERR_OCCURRENCE_COVERAGE.
+    budget = |ct|::CompBudget { remaining_owned_bytes: 8192u64, remaining_elements: 64u64 };
+    let bad_tgt: |cw|::CompilationRecoveryResult = |lf|::lockfile_recover_compilation_section(
+        @wire_buf[0u64..enc.written],
+        @pkg_id,
+        "product",
+        "omega.target-profile.v1:windows_x86_64",
+        "none",
+        @mutable budget,
+        @mutable out_bindings[..],
+        @mutable out_perms[..],
+        @mutable out_native[..]
+    );
+    require_true(bad_tgt.status == |ct|::ERR_OCCURRENCE_COVERAGE);
 }
