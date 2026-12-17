@@ -171,7 +171,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     register: VirtualRegisterId,
     victim: &VirtualRegister,
     definitions: &[StorageDefinition],
-    definition_anchors: &[Option<usize>],
+    definition_anchors: &[u32],
     dedicated_tie_uses: &super::SparseBlockLists<(usize, u16)>,
     dominance: &BlockDominance,
     use_positions: &mut [slot::BlockUsePositions],
@@ -183,7 +183,10 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     }
     let def = &definitions[0];
     let def_block = def.block_index;
-    let (def_start_idx, def_is_fixed) = match (def.position, definition_anchors[0]) {
+    let (def_start_idx, def_is_fixed) = match (
+        def.position,
+        super::decode_definition_anchor(definition_anchors[0]),
+    ) {
         (StoragePosition::AfterInstruction(_), Some(idx)) => {
             let def_inst = &function.blocks[def_block].instructions[idx];
             let fixed = def_inst.operands.iter().any(|op| {
