@@ -334,3 +334,117 @@ public machine test_dependency_worklist_selective_wakeup()
     );
     require_true(counts2.site_queue_len == 2u64 && counts2.input_queue_len == 1u64);
 }
+
+public machine test_intrusive_dependent_registration_and_machine_inputs()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    // 1. Deduplicated dependent registration feeding notify_input_dependents_intrusive.
+    mutable site_head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable site_nodes: [|cr|::IncomingEdgeNode; 3];
+    mutable input_head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable input_nodes: [|cr|::IncomingEdgeNode; 2];
+
+    let s1: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 1u32, 0u64, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(s1.ok && s1.inserted && s1.node_count == 1u64);
+    // Duplicate dependent site 1 on input 0 must not allocate a second node.
+    let s1_dup: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 1u32, s1.node_count, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(s1_dup.ok && !s1_dup.inserted && s1_dup.node_count == 1u64);
+    let s2: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 3u32, s1_dup.node_count, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(s2.ok && s2.inserted && s2.node_count == 2u64);
+    let s3: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(1u64, 2u32, s2.node_count, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(s3.ok && s3.inserted && s3.node_count == 3u64);
+    // Pool exhausted (3 == site_nodes.length): new dependent fails closed without mutating count.
+    let s_full: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 4u32, s3.node_count, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(!s_full.ok && !s_full.inserted && s_full.node_count == 3u64);
+
+    let i1: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 2u32, 0u64, @mutable input_head[..], @mutable input_nodes[..]);
+    require_true(i1.ok && i1.inserted && i1.node_count == 1u64);
+
+    mutable site_queue: [u32; 4];
+    mutable site_in_queue: [bool; 4];
+    mutable input_queue: [u32; 4];
+    mutable input_in_queue: [bool; 4];
+    let counts: |cr|::DirtyQueueCounts = |cr|::notify_input_dependents_intrusive(
+        0u64,
+        4u64,
+        @site_head[..],
+        @site_nodes[..],
+        @input_head[..],
+        @input_nodes[..],
+        @mutable site_queue[..],
+        @mutable site_in_queue[..],
+        0u64,
+        @mutable input_queue[..],
+        @mutable input_in_queue[..],
+        0u64
+    );
+    require_true(counts.site_queue_len == 2u64 && site_in_queue[1u64] && site_in_queue[3u64] && !site_in_queue[2u64]);
+    require_true(counts.input_queue_len == 1u64 && input_in_queue[2u64]);
+
+    // 2. Per-callee machine-input intrusive list + dirty enqueue wakeup.
+    mutable mach_head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable mach_nodes: [|cr|::IncomingEdgeNode; 3];
+    let m1: |cr|::IntrusivePushResult = |cr|::push_machine_input_intrusive(1u64, 0u32, 0u64, @mutable mach_head[..], @mutable mach_nodes[..]);
+    let m2: |cr|::IntrusivePushResult = |cr|::push_machine_input_intrusive(2u64, 1u32, m1.node_count, @mutable mach_head[..], @mutable mach_nodes[..]);
+    let m3: |cr|::IntrusivePushResult = |cr|::push_machine_input_intrusive(1u64, 3u32, m2.node_count, @mutable mach_head[..], @mutable mach_nodes[..]);
+    require_true(m1.ok && m2.ok && m3.ok && m3.node_count == 3u64);
+
+    mutable m_queue: [u32; 4];
+    mutable m_in_queue: [bool; 4];
+    let q_len1: u64 = |cr|::enqueue_machine_inputs_intrusive(
+        1u64,
+        m3.node_count,
+        @mach_head[..],
+        @mach_nodes[..],
+        @mutable m_queue[..],
+        @mutable m_in_queue[..],
+        0u64
+    );
+    require_true(q_len1 == 2u64 && m_in_queue[0u64] && m_in_queue[3u64] && !m_in_queue[1u64]);
+    // Re-enqueuing same callee deduplicates via m_in_queue.
+    let q_len2: u64 = |cr|::enqueue_machine_inputs_intrusive(
+        1u64,
+        m3.node_count,
+        @mach_head[..],
+        @mach_nodes[..],
+        @mutable m_queue[..],
+        @mutable m_in_queue[..],
+        q_len1
+    );
+    require_true(q_len2 == 2u64);
+
+    // 3. Fail-closed negative twins: OOB entry/callee and corrupt cyclic chain.
+    let bad_entry: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(3u64, 0u32, 0u64, @mutable site_head[..], @mutable site_nodes[..]);
+    require_true(!bad_entry.ok);
+    let bad_callee: |cr|::IntrusivePushResult = |cr|::push_machine_input_intrusive(3u64, 0u32, 0u64, @mutable mach_head[..], @mutable mach_nodes[..]);
+    require_true(!bad_callee.ok);
+    mutable corrupt_head: [u32; 1] = [0u32];
+    mutable corrupt_nodes: [|cr|::IncomingEdgeNode; 2] = [
+        |cr|::IncomingEdgeNode { invocation_index: 1u32, next_edge: 0u32 },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE }
+    ];
+    let corrupt_res: |cr|::IntrusivePushResult = |cr|::register_dependent_intrusive(0u64, 9u32, 1u64, @mutable corrupt_head[..], @mutable corrupt_nodes[..]);
+    require_true(!corrupt_res.ok && corrupt_res.node_count == 1u64);
+    mutable corrupt_mach_head: [u32; 1] = [2u32];
+    let corrupt_mach: |cr|::IntrusivePushResult = |cr|::push_machine_input_intrusive(
+        0u64,
+        5u32,
+        1u64,
+        @mutable corrupt_mach_head[..],
+        @mutable corrupt_nodes[..]
+    );
+    require_true(!corrupt_mach.ok && corrupt_mach.node_count == 1u64);
+}

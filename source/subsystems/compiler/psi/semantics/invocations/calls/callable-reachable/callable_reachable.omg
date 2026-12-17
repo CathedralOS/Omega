@@ -1087,3 +1087,165 @@ public machine notify_input_dependents_intrusive(
         }
     }
 }
+
+public data IntrusivePushResult [copy] {
+    ok: bool;
+    node_count: u64;
+    inserted: bool;
+}
+
+// 1:1 port of `ReachedSolver::push_unique_dependent` (`register_site_dependencies` /
+// `register_input_dependencies`): deduplicates `dependent_id` along `dep_head[entry_index]`
+// and prepends `(dependent_id, old_head)` into `dep_nodes` without per-entry Vec allocations.
+// Fails closed on out-of-bounds entry, corrupt/cyclic links, or pool exhaustion.
+public machine register_dependent_intrusive(
+    entry_index: u64,
+    dependent_id: u32,
+    node_count: u64,
+    dep_head: @mutable [u32],
+    dep_nodes: @mutable [IncomingEdgeNode]
+) -> IntrusivePushResult
+    requires node_count <= dep_nodes.length && dep_nodes.length <= 1048576u64
+    ensures result.node_count <= dep_nodes.length
+{
+    transition entry_index < dep_head.length {
+        false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
+        true -> {
+            let head: u32 = dep_head[entry_index];
+            let found: u8 = find_dependent(head, dependent_id, node_count, node_count, dep_nodes);
+            transition found == 2u8 {
+                true -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
+                false -> {
+                    transition found == 1u8 {
+                        true -> IntrusivePushResult { ok: true, node_count: node_count, inserted: false },
+                        false -> {
+                            transition node_count < dep_nodes.length {
+                                false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
+                                true -> {
+                                    dep_nodes[node_count] = IncomingEdgeNode { invocation_index: dependent_id, next_edge: head };
+                                    dep_head[entry_index] = node_count as u32;
+                                    IntrusivePushResult { ok: true, node_count: node_count + 1u64, inserted: true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_dependent(
+        edge_cursor: u32,
+        target_id: u32,
+        active_node_count: u64,
+        remaining_steps: u64,
+        nodes: @[IncomingEdgeNode]
+    ) -> u8
+        requires active_node_count <= nodes.length && remaining_steps <= 1048576u64
+        terminates by remaining_steps
+    {
+        // Returns: 0 = absent, 1 = duplicate found, 2 = corrupt/cyclic chain.
+        transition edge_cursor == NO_INCOMING_EDGE {
+            true -> 0u8,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> 2u8,
+                    false -> {
+                        let node_index: u64 = edge_cursor as u64;
+                        transition node_index < active_node_count {
+                            false -> 2u8,
+                            true -> {
+                                let node: IncomingEdgeNode = nodes[node_index];
+                                transition node.invocation_index == target_id {
+                                    true -> 1u8,
+                                    false -> find_dependent(node.next_edge, target_id, active_node_count, remaining_steps - 1u64, nodes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `ReachedSolver::ensure_input`'s `machine_input_head`/`machine_input_nodes`
+// prepend: links a newly created `formal_input_id` onto its owning `callee_index`'s
+// intrusive list, failing closed on OOB callee, corrupt existing head, or pool exhaustion.
+public machine push_machine_input_intrusive(
+    callee_index: u64,
+    formal_input_id: u32,
+    node_count: u64,
+    input_head: @mutable [u32],
+    input_nodes: @mutable [IncomingEdgeNode]
+) -> IntrusivePushResult
+    requires node_count <= input_nodes.length && input_nodes.length <= 1048576u64
+    ensures result.node_count <= input_nodes.length
+{
+    transition callee_index < input_head.length && node_count < input_nodes.length {
+        false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
+        true -> {
+            let prev_head: u32 = input_head[callee_index];
+            let head_valid: bool = prev_head == NO_INCOMING_EDGE || (prev_head as u64) < node_count;
+            transition head_valid {
+                false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
+                true -> {
+                    input_nodes[node_count] = IncomingEdgeNode { invocation_index: formal_input_id, next_edge: prev_head };
+                    input_head[callee_index] = node_count as u32;
+                    IntrusivePushResult { ok: true, node_count: node_count + 1u64, inserted: true }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `ReachedSolver::enqueue_machine_inputs`: walks `input_head[callee_index]`
+// and enqueues every unqueued formal input owned by `callee_index` into `input_queue`.
+public machine enqueue_machine_inputs_intrusive(
+    callee_index: u64,
+    node_count: u64,
+    input_head: @[u32],
+    input_nodes: @[IncomingEdgeNode],
+    input_queue: @mutable [u32],
+    input_in_queue: @mutable [bool],
+    input_queue_len: u64
+) -> u64
+    requires node_count <= input_nodes.length && input_nodes.length <= 1048576u64
+    requires input_queue_len <= input_queue.length && input_queue.length <= 1048576u64
+    ensures result <= input_queue.length
+{
+    transition callee_index < input_head.length {
+        false -> input_queue_len,
+        true -> walk_inputs(input_head[callee_index], node_count, node_count, input_nodes, input_queue, input_in_queue, input_queue_len)
+    }
+
+    machine walk_inputs(
+        edge_cursor: u32,
+        active_node_count: u64,
+        remaining_steps: u64,
+        nodes: @[IncomingEdgeNode],
+        queue_out: @mutable [u32],
+        in_queue: @mutable [bool],
+        queue_len: u64
+    ) -> u64
+        requires active_node_count <= nodes.length && remaining_steps <= 1048576u64
+        requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
+        ensures result <= queue_out.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
+            false -> queue_len,
+            true -> {
+                let node_index: u64 = edge_cursor as u64;
+                transition node_index < active_node_count {
+                    false -> queue_len,
+                    true -> {
+                        let node: IncomingEdgeNode = nodes[node_index];
+                        let updated_len: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
+                        walk_inputs(node.next_edge, active_node_count, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_len)
+                    }
+                }
+            }
+        }
+    }
+}
