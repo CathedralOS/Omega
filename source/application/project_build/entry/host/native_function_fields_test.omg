@@ -309,6 +309,36 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     }
 }
 
+public machine test_function_field_commit_at_the_activation_byte_limit(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies NativeFunctionFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable f: Fixture;
+    stage(@mutable f, buffers);
+    |imports|::check(commit(@f, buffers));
+    prepare(@mutable buffers.session.host.roots);
+    buffers.vm.tmp_scalars[0] = |values|::u64_val(1);
+
+    // Model earlier locators filling the prefix. The next twelve spans
+    // need twelve bytes. Refusal must preserve the prefix and the ticket.
+    let limit: u64 = |storage|::MAX_BYTE_ARENA;
+    buffers.session.host.native_bindings.pool.used = limit - 11;
+    |imports|::check(!commit(@f, buffers));
+    |imports|::check(buffers.session.host.native_bindings.pool.used == limit - 11);
+    |imports|::check(buffers.session.host.roots.native_count == 1);
+    |imports|::check(buffers.session.host.native_bindings.pool.bytes[0] == 65);
+
+    buffers.session.host.native_bindings.pool.used = limit - 12;
+    |imports|::check(commit(@f, buffers));
+    |imports|::check(buffers.session.host.roots.native_count == 2);
+    |imports|::check(buffers.session.host.native_bindings.pool.used == limit);
+    |imports|::check(buffers.session.host.native_bindings.pool.bytes[limit - 12] == 65);
+    |imports|::check(buffers.session.host.native_bindings.pool.bytes[limit - 1] == 90);
+}
+
 public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticket_kind(
     buffers: @mutable |fixtures|::Buffers
 )
