@@ -297,3 +297,212 @@ fn byte_carrier_copy_requires_room_for_the_records_trailing_padding() {
         }
     ));
 }
+
+#[test]
+fn shared_byte_view_reborrow_from_structural_mutable_descriptor_succeeds() {
+    use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
+
+    const VIEW: u64 = 4;
+
+    let mut program = empty_program();
+    let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+    module.types.structural_types = vec![
+        declaration(
+            BYTE,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte_type())),
+        ),
+        declaration(
+            ARRAY,
+            StructuralTypeShape::FixedArray {
+                element: ty(BYTE),
+                length: ArrayExtent::Literal(4),
+            },
+        ),
+        declaration(
+            VIEW,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
+        ),
+    ];
+    let mut execution = TerminalExecution::start_with_program(
+        program,
+        &[],
+        crate::TerminalStructuralInputs::default(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let backing_id = execution.local_structural_identities.allocate().unwrap();
+    let backing_val = TerminalStructuralValue::minted(backing_id, ty(VIEW), Vec::new());
+    let backing_place = StructuralRuntimePlace::from(&backing_val);
+    execution
+        .structural_byte_storage
+        .insert(
+            backing_place.clone(),
+            StructuralByteArrayStorage::new(
+                ty(ARRAY),
+                ByteSequenceView::new(ByteSequenceStorage::copy(&[1, 2, 3, 4], None).unwrap()),
+                None,
+            ),
+        )
+        .unwrap();
+
+    let source_id = execution.local_structural_identities.allocate().unwrap();
+    let source_val = TerminalStructuralValue::minted(source_id, ty(VIEW), Vec::new());
+    let source_place = PlaceId::new(8).unwrap();
+    execution
+        .structural_values
+        .insert(source_place, source_val.clone())
+        .unwrap();
+    execution
+        .live_affine_frontier
+        .insert(terminal_psi::StructuralAffineDiscard {
+            place: source_place,
+            structural_type: ty(VIEW),
+            path: Vec::new(),
+        });
+    execution
+        .structural_byte_descriptors
+        .insert(
+            StructuralRuntimePlace::from(&source_val),
+            ByteSequenceBinding::MutableArray {
+                array: ArrayStorage::from(backing_place),
+                array_type: ty(ARRAY),
+                offset: 0,
+                length: 4,
+                referent: backing_val,
+                descriptor_home: Some(source_val),
+            },
+        )
+        .unwrap();
+
+    let dest_place = PlaceId::new(9).unwrap();
+    let result = StructuralOperationResult {
+        place: dest_place,
+        structural_type: ty(VIEW),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    };
+    let operation = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Structural(Box::new(result)),
+        OperationKind::StructuralLeafCopy {
+            source: source_place,
+            path: Vec::new(),
+        },
+    );
+    execution.execute_structural_leaf_copy(&operation).unwrap();
+    let copied = execution.byte_sequence_values.require(&dest_place).unwrap();
+    assert_eq!(copied.immutable().unwrap().bytes(), &[1, 2, 3, 4]);
+}
+
+#[test]
+fn record_leaf_copy_still_refuses_nested_mutable_byte_descriptor() {
+    use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
+
+    const MUT_VIEW: u64 = 4;
+    const HOLDER: u64 = 5;
+
+    let mut program = empty_program();
+    let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+    module.types.structural_types = vec![
+        declaration(
+            BYTE,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte_type())),
+        ),
+        declaration(
+            ARRAY,
+            StructuralTypeShape::FixedArray {
+                element: ty(BYTE),
+                length: ArrayExtent::Literal(4),
+            },
+        ),
+        declaration(
+            MUT_VIEW,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        ),
+        declaration(
+            HOLDER,
+            StructuralTypeShape::Record {
+                fields: vec![field(1, StructuralFieldType::Structural(ty(MUT_VIEW)))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+    let mut execution = TerminalExecution::start_with_program(
+        program,
+        &[],
+        crate::TerminalStructuralInputs::default(),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let backing_id = execution.local_structural_identities.allocate().unwrap();
+    let backing_val = TerminalStructuralValue::minted(backing_id, ty(ARRAY), Vec::new());
+    let backing_place = StructuralRuntimePlace::from(&backing_val);
+    execution
+        .structural_byte_storage
+        .insert(
+            backing_place.clone(),
+            StructuralByteArrayStorage::new(
+                ty(ARRAY),
+                ByteSequenceView::new(ByteSequenceStorage::copy(&[1, 2, 3, 4], None).unwrap()),
+                None,
+            ),
+        )
+        .unwrap();
+
+    let holder_id = execution.local_structural_identities.allocate().unwrap();
+    let holder_val = TerminalStructuralValue::minted(holder_id, ty(HOLDER), Vec::new());
+    let holder_place = PlaceId::new(8).unwrap();
+    execution
+        .structural_values
+        .insert(holder_place, holder_val.clone())
+        .unwrap();
+    let mut field_home = holder_val;
+    field_home.path.push(StructuralPathSegment::Field(
+        terminal_psi::TerminalIdentityIndex(1),
+    ));
+    execution
+        .structural_byte_descriptors
+        .insert(
+            StructuralRuntimePlace::from(&field_home),
+            ByteSequenceBinding::MutableArray {
+                array: ArrayStorage::from(backing_place),
+                array_type: ty(ARRAY),
+                offset: 0,
+                length: 4,
+                referent: backing_val,
+                descriptor_home: Some(field_home),
+            },
+        )
+        .unwrap();
+
+    let dest_place = PlaceId::new(9).unwrap();
+    let result = StructuralOperationResult {
+        place: dest_place,
+        structural_type: ty(HOLDER),
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    };
+    let operation = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Structural(Box::new(result)),
+        OperationKind::StructuralLeafCopy {
+            source: holder_place,
+            path: Vec::new(),
+        },
+    );
+    assert!(execution.execute_structural_leaf_copy(&operation).is_err());
+}
