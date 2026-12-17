@@ -1,5 +1,6 @@
 use git_pin_policy.omg as gpp;
 use subject_validation.omg as sv;
+use subject_validation_and_pins_entrypoints.omg as entry;
 use subject_walk.omg as sw;
 
 public trait SubjectValidationAndPinsTests {
@@ -1042,4 +1043,47 @@ public machine test_pins_selection_catalog_and_walk_fail_closed()
     let bad_ranges: [|sw|::PackageEdgeRange; 1] = [|sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 }];
     let empty_targets: [u64; 1] = [0u64];
     assert_true(|sw|::validate_subject_csr_walk(1u64, 0u64, @bad_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_ERR_INVALID_GRAPH);
+}
+
+public machine test_unified_subject_validation_and_pins_entrypoints()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+{
+    // git_pin_policy: unique updates return length; duplicate update returns offending index.
+    let uniq: [u64; 3] = [10u64, 20u64, 30u64];
+    let dups: [u64; 3] = [10u64, 20u64, 10u64];
+    mutable scratch: [u64; 3];
+    assert_true(|entry|::first_duplicate_update_slice(@uniq[..], @mutable scratch[..]) == 3u64);
+    assert_true(|entry|::first_duplicate_update_slice(@dups[..], @mutable scratch[..]) == 2u64);
+
+    // subject_validation: empty catalog succeeds within limits; exceeded package limit fails closed.
+    let zero_row: |sv|::CatalogDependencyRow = |sv|::CatalogDependencyRow {
+        observer_id: 0u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        successor_id: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        provider_packages: 0u64,
+        provider_requests: 0u64
+    };
+    let rows: [|sv|::CatalogDependencyRow; 8] = [
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row,
+        zero_row
+    ];
+    assert_true(|entry|::validate_catalog_order_and_preparation(@rows, 0u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
+    assert_true(|entry|::validate_catalog_order_and_preparation(@rows, 1u64, 20u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
+
+    // subject_walk: valid single-root graph succeeds; corrupt root edge range fails closed.
+    let ok_ranges: [|sw|::PackageEdgeRange; 1] = [|sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];
+    let bad_ranges: [|sw|::PackageEdgeRange; 1] = [|sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 }];
+    let empty_targets: [u64; 1] = [0u64];
+    assert_true(|entry|::validate_subject_csr_walk(1u64, 0u64, @ok_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_OK);
+    assert_true(|entry|::validate_subject_csr_walk(1u64, 0u64, @bad_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_ERR_INVALID_GRAPH);
 }

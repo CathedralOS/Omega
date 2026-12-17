@@ -1,0 +1,52 @@
+// Unified package entrypoint for `package-manager/dependencies/subject-text-framing`:
+// wires source/request record codecs, canonical source-closure wire helpers,
+// and bounded text framing behind one surface.
+
+use source_and_requests.omg as sr;
+use source_closure_wire.omg as scw;
+use text_framing.omg as fr;
+
+public machine write_resolution(
+    w: @mutable |fr|::WriterState,
+    res: |sr|::ResolutionRecord
+) {
+    |sr|::write_resolution(w, res);
+}
+
+public machine read_resolution(
+    r: @mutable |fr|::ReaderState
+) -> |sr|::ReadResolutionResult {
+    |sr|::read_resolution(r)
+}
+
+public machine empty_span(
+) -> |scw|::WireSpan
+    ensures result.offset == 0u64
+    ensures result.length == 0u64
+{
+    |scw|::empty_span()
+}
+
+public machine target_profile_identity(
+    target_id: u64
+) -> @[u8] {
+    |scw|::target_profile_identity(target_id)
+}
+
+public machine parse_target_profile_identity(
+    identity: @[u8]
+) -> u64 {
+    |scw|::parse_target_profile_identity(identity)
+}
+
+public machine empty_bytes32(
+) -> |fr|::Bytes32 {
+    |fr|::empty_bytes32()
+}
+
+public machine writer_new(
+    maximum: u64,
+    budget_limit: u64
+) -> |fr|::WriterState {
+    |fr|::writer_new(maximum, budget_limit)
+}

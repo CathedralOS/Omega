@@ -1,6 +1,7 @@
 use text_framing.omg as fr;
 use source_and_requests.omg as sr;
 use source_closure_wire.omg as scw;
+use subject_text_framing_entrypoints.omg as entry;
 
 public trait SubjectTextFramingTests {
     machine run()
@@ -1409,4 +1410,32 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
         @mutable rec_pool[..]
     );
     assert_true(rec_nested.status == |scw|::SCW_ERR_COUNT_LIMIT);
+}
+
+public machine test_unified_subject_text_framing_entrypoints()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap
+{
+    // text_framing + source_and_requests: write/read bundled resolution round-trip + fail-closed tiny writer limit.
+    mutable w: |fr|::WriterState = |entry|::writer_new(160u64, 1024u64);
+    let res_in: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+        kind: |sr|::RES_BUNDLED,
+        commit: [0u8, 0u8, 0u8, 0u8],
+        tree: [0u8, 0u8, 0u8, 0u8],
+        content: [0u8, 0u8, 0u8, 0u8]
+    };
+    |entry|::write_resolution(@mutable w, res_in);
+    assert_true(w.err == |fr|::ERR_OK && w.position > 0u64);
+    mutable tiny_w: |fr|::WriterState = |entry|::writer_new(1u64, 1u64);
+    |entry|::write_resolution(@mutable tiny_w, res_in);
+    assert_true(tiny_w.err != |fr|::ERR_OK);
+    let eb: |fr|::Bytes32 = |entry|::empty_bytes32();
+    assert_true(eb.len == 0u64);
+
+    // source_closure_wire: target profile identity round-trip + fail-closed unknown identity.
+    let id_bytes: @[u8] = |entry|::target_profile_identity(|scw|::TARGET_LINUX_X86_64);
+    assert_true(|entry|::parse_target_profile_identity(id_bytes) == |scw|::TARGET_LINUX_X86_64);
+    assert_true(|entry|::parse_target_profile_identity("unknown.target") == |scw|::TARGET_NONE);
+    let sp: |scw|::WireSpan = |entry|::empty_span();
+    assert_true(sp.offset == 0u64 && sp.length == 0u64);
 }

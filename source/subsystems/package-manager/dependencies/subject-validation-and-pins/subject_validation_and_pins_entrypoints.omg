@@ -1,0 +1,54 @@
+// Unified package entrypoint for `package-manager/dependencies/subject-validation-and-pins`:
+// wires git pin update policy, dependency subject validation, and CSR subject graph
+// walk verification behind one surface.
+
+use git_pin_policy.omg as gpp;
+use subject_validation.omg as sv;
+use subject_walk.omg as sw;
+
+public machine validate_git_pin_updates(
+    accepted_pkgs: @[u64; 16],
+    accepted_len: u64,
+    updates: @[u64; 16],
+    update_len: u64
+) -> u64 {
+    |gpp|::validate_git_pin_updates(accepted_pkgs, accepted_len, updates, update_len)
+}
+
+public machine first_duplicate_update_slice(
+    updates: @[u64],
+    seen_scratch: @mutable [u64]
+) -> u64
+    requires seen_scratch.length >= updates.length
+    ensures result <= updates.length
+{
+    |gpp|::first_duplicate_update_slice(updates, seen_scratch)
+}
+
+public machine validate_dependency_selection_kind(
+    spec: |sv|::SelectionKindSpec
+) -> u64 {
+    |sv|::validate_dependency_selection_kind(spec)
+}
+
+public machine validate_catalog_order_and_preparation(
+    rows: @[|sv|::CatalogDependencyRow; 8],
+    row_count: u64,
+    subject_packages: u64,
+    subject_requests: u64,
+    maximum_packages: u64,
+    maximum_requests: u64
+) -> u64 {
+    |sv|::validate_catalog_order_and_preparation(rows, row_count, subject_packages, subject_requests, maximum_packages, maximum_requests)
+}
+
+public machine validate_subject_csr_walk(
+    package_count: u64,
+    root_index: u64,
+    edge_ranges: @[|sw|::PackageEdgeRange],
+    edge_targets: @[u64]
+) -> u8
+    reaches none
+{
+    |sw|::validate_subject_csr_walk(package_count, root_index, edge_ranges, edge_targets)
+}

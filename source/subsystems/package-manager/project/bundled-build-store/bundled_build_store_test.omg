@@ -1,6 +1,7 @@
 // Functional tests for `pm_bundled_build_store`.
 
 use {wire}/hashes/sha256.omg as sha;
+use bundled_build_store_entrypoints.omg as entry;
 use bundled_store_and_prep.omg as bs;
 use catalog.omg;
 use member.omg;
@@ -745,4 +746,60 @@ machine captured_entry(
             crash Trap;
         }
     }
+}
+
+public machine test_unified_bundled_build_store_entrypoints(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    // bundled_store_and_prep: eligible bundled child isolation positive + fail-closed non-empty backing.
+    let empty_backing: |bs|::BackingSummary = |bs|::BackingSummary {
+        has_frozen: false,
+        programs_empty: true,
+        directories_empty: true,
+        has_delegated_fs: false,
+        has_network: false
+    };
+    let net_backing: |bs|::BackingSummary = |bs|::BackingSummary {
+        has_frozen: false,
+        programs_empty: true,
+        directories_empty: true,
+        has_delegated_fs: false,
+        has_network: true
+    };
+    let ok_child: |bs|::BundledChildInfo = |bs|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: false,
+        backing: empty_backing
+    };
+    let net_child: |bs|::BundledChildInfo = |bs|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: false,
+        backing: net_backing
+    };
+    require_true(|entry|::backing_is_empty(empty_backing));
+    require_true(!|entry|::backing_is_empty(net_backing));
+    require_true(|entry|::is_eligible_bundled_child(ok_child));
+    require_true(!|entry|::is_eligible_bundled_child(net_child));
+    require_true(|entry|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_PRODUCT, false, ok_child));
+    require_true(!|entry|::should_isolate_bundled_product_catalogue(true, |bs|::PURPOSE_PRODUCT, true, ok_child));
+
+    // catalog: empty catalog yields zero entries and missing directory span.
+    let empty_cat: [u8; 0] = [];
+    mutable cat_entries: [|catalog|::Entry; 2];
+    let n: u64 = |entry|::index_catalog(@empty_cat[..], @mutable cat_entries[..]);
+    require_true(n == 0u64);
+    let miss_dir: |views|::FieldSpan = |entry|::directory_for(@empty_cat[..], @cat_entries[0u64..0u64], "core");
+    require_true(miss_dir.length == 0u64);
+
+    // member: missing path and out-of-range directory fail closed.
+    let empty_mem: [|member|::Entry; 0] = [];
+    require_true(|entry|::file(@empty_cat[..], @empty_mem[..], "build.omg") in |member|::FileLookup::Missing);
+    require_true(|entry|::entry_in(@empty_cat[..], @empty_mem[..], 0u64) in |member|::EntryPath::Missing);
 }

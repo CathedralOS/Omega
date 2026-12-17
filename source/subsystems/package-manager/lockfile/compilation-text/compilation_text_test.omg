@@ -1,4 +1,5 @@
 use compilation_text.omg as ct;
+use compilation_text_entrypoints.omg as entry;
 use compilation_wire.omg as cw;
 use lockfile_reader.omg as lr;
 
@@ -1194,4 +1195,30 @@ public machine test_canonical_compilation_wire_encode_recover_and_refusals()
         @mutable out_perms[..],
         @mutable out_native[..]
     ).status == |ct|::ERR_INVALID_FRAMING);
+}
+
+public machine test_unified_compilation_text_entrypoints()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+{
+    // compilation_text: non-zero compiler identity accepted; all-zero identity fails closed.
+    assert_true(|entry|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
+    assert_true(|entry|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
+
+    // compilation_wire: role tag & digest helpers positive + fail-closed zero/invalid.
+    assert_true(|entry|::is_valid_role_tag(|cw|::ROLE_PROCESS_EXIT_I32));
+    assert_true(!|entry|::is_valid_role_tag(0u64));
+    mutable zero_d: [u8; 32];
+    mutable one_d: [u8; 32];
+    one_d[0u64] = 1u8;
+    assert_true(!|entry|::digest_is_nonzero(@zero_d));
+    assert_true(|entry|::digest_is_nonzero(@one_d));
+    assert_true(|entry|::digests_equal(@one_d, @one_d));
+    assert_true(!|entry|::digests_equal(@one_d, @zero_d));
+
+    // lockfile_reader: canonical u64 index positive + fail-closed leading zero.
+    let ok_idx: |lr|::ParsedCanonicalIndex = |entry|::parse_canonical_u64_index("42");
+    let bad_idx: |lr|::ParsedCanonicalIndex = |entry|::parse_canonical_u64_index("042");
+    assert_true(ok_idx.valid && ok_idx.value == 42u64);
+    assert_true(!bad_idx.valid);
 }

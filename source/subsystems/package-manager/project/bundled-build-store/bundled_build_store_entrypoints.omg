@@ -1,0 +1,60 @@
+// Unified package entrypoint for `package-manager/project/bundled-build-store`:
+// wires bundled store eligibility/preparation policy, catalog indexing, and
+// frozen member file/entry lookup behind one surface.
+
+use bundled_store_and_prep.omg as bs;
+use catalog.omg as cat;
+use member.omg as mem;
+use {wire}/record_views.omg as views;
+
+public machine backing_is_empty(
+    b: |bs|::BackingSummary
+) -> bool {
+    |bs|::backing_is_empty(b)
+}
+
+public machine is_eligible_bundled_child(
+    info: |bs|::BundledChildInfo
+) -> bool {
+    |bs|::is_eligible_bundled_child(info)
+}
+
+public machine should_isolate_bundled_product_catalogue(
+    has_dependency: bool,
+    purpose: u8,
+    keep_live_bundled_builds: bool,
+    child: |bs|::BundledChildInfo
+) -> bool {
+    |bs|::should_isolate_bundled_product_catalogue(has_dependency, purpose, keep_live_bundled_builds, child)
+}
+
+public machine index_catalog(
+    bytes: @[u8],
+    entries: @mutable [|cat|::Entry]
+) -> u64 {
+    |cat|::index_catalog(bytes, entries)
+}
+
+public machine directory_for(
+    bytes: @[u8],
+    entries: @[|cat|::Entry],
+    name: @[u8]
+) -> |views|::FieldSpan {
+    |cat|::directory_for(bytes, entries, name)
+}
+
+public machine file(
+    bytes: @[u8],
+    entries: @[|mem|::Entry],
+    path: @[u8]
+) -> |mem|::FileLookup {
+    |mem|::file(bytes, entries, path)
+}
+
+public machine entry_in(
+    bytes: @[u8],
+    entries: @[|mem|::Entry],
+    directory: u64
+) -> |mem|::EntryPath {
+    |mem|::entry_in(bytes, entries, directory)
+}

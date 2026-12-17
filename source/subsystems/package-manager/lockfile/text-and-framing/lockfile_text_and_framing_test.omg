@@ -1,4 +1,5 @@
 use acceptance_wire.omg as aw;
+use text_and_framing_entrypoints.omg as entry;
 use text_framing.omg as tf;
 use lock_acceptance_and_budget.omg as lab;
 
@@ -972,4 +973,31 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
 
     // Negative twin 6: Trailing bytes after end_acceptance\n refuse with ERR_INVALID_FRAMING.
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 80\nrows 0\nend_acceptance\nextra\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
+}
+
+public machine test_unified_text_and_framing_entrypoints()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    // acceptance_wire: row kind name round-trip + fail-closed unknown row kind name.
+    let name: @[u8] = |entry|::row_kind_name(|aw|::ROW_KIND_CALLABLE);
+    assert_true(|entry|::parse_row_kind_name(name) == |aw|::ROW_KIND_CALLABLE);
+    assert_true(|entry|::parse_row_kind_name("not_a_row_kind") > |lab|::MAX_VALID_ROW_KIND);
+
+    // lock_acceptance_and_budget: budget_owned positive + fail-closed over-budget.
+    mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
+        remaining_owned_bytes: 64u64,
+        remaining_packages: 8u64,
+        remaining_dependency_requests: 8u64,
+        remaining_policy_elements: 8u64,
+        remaining_decisions: 8u64
+    };
+    assert_true(|entry|::budget_owned(@mutable b, 32u64) == |lab|::TEXT_OK);
+    assert_true(|entry|::budget_owned(@mutable b, 64u64) == |lab|::ERR_ALLOC_LIMIT);
+
+    // text_framing: writer_append_byte within limit + fail-closed byte-limit overflow.
+    mutable fw: |tf|::FramedWriter = |entry|::writer_new(2u64, false);
+    assert_true(|entry|::writer_append_byte(@mutable fw, 65u8) == |tf|::FRM_OK);
+    assert_true(|entry|::writer_append_byte(@mutable fw, 66u8) == |tf|::FRM_OK);
+    assert_true(|entry|::writer_append_byte(@mutable fw, 67u8) == |tf|::ERR_BYTE_LIMIT);
 }
