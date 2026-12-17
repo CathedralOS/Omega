@@ -54,6 +54,14 @@ pub struct ExplicitProviderBinding {
     pub kind: ProviderBindingKind,
 }
 
+/// Explicit callable-adapter specialization demand (`adapter::<target>()`) where
+/// `target_symbol_id` names a monomorphic machine already seeded in Pass 3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallableAdapterRequest {
+    pub adapter_symbol_id: u32,
+    pub target_symbol_id: u32,
+}
+
 /// Options controlling additive Stage 04 preparation (`specialization_requests`
 /// and Build/Product `explicit_provider_bindings`).
 #[derive(Debug, Clone, Default)]
@@ -109,10 +117,28 @@ pub fn prepare_syntax_side_table_with_options(
     typed: &TypedSideTable,
     options: PreparationOptions<'_>,
 ) -> PreparedSideTable {
+    prepare_syntax_side_table_with_adapters(syntax, dense_index, resolved, typed, options, &[])
+}
+
+/// Prepares an additive zero-copy [`PreparedSideTable`] with explicit
+/// specialization demands, Build/Product provider bindings, and callable-adapter
+/// specializations (`adapter::<target>()`).
+pub fn prepare_syntax_side_table_with_adapters(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    options: PreparationOptions<'_>,
+    callable_adapters: &[CallableAdapterRequest],
+) -> PreparedSideTable {
     let requests = options.specialization_requests;
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
     let mut prepared = PreparedSideTable::with_capacity(
-        index.machines.len().saturating_add(requests.len()),
+        index
+            .machines
+            .len()
+            .saturating_add(requests.len())
+            .saturating_add(callable_adapters.len()),
         index.machines.len().saturating_mul(2),
         dense_index.table_counts().expression_count,
     );
@@ -367,6 +393,59 @@ pub fn prepare_syntax_side_table_with_options(
         }
     }
 
+    for adapter_request in callable_adapters {
+        let Some(adapter_record) = index.machine_by_symbol(adapter_request.adapter_symbol_id)
+        else {
+            prepared.record_refusal(PrepareRefusal {
+                kind: PrepareRefusalKind::UnresolvedCallTarget,
+                span_start: 0,
+                span_end: 0,
+                related_symbol_id: adapter_request.adapter_symbol_id,
+                specialization: None,
+            });
+            continue;
+        };
+        if adapter_record.generic_param_count != 1 {
+            prepared.record_refusal(PrepareRefusal {
+                kind: PrepareRefusalKind::StaticArityMismatch,
+                span_start: 0,
+                span_end: 0,
+                related_symbol_id: adapter_request.adapter_symbol_id,
+                specialization: None,
+            });
+            continue;
+        }
+        let Some(target_spec) = prepared.specs.iter().enumerate().find_map(|(slot, spec)| {
+            (!spec.is_nested
+                && spec.declaration_symbol_id == adapter_request.target_symbol_id
+                && spec.type_args.is_empty())
+            .then(|| SpecId::from_zero_based(slot))
+        }) else {
+            prepared.record_refusal(PrepareRefusal {
+                kind: PrepareRefusalKind::UnresolvedCallTarget,
+                span_start: 0,
+                span_end: 0,
+                related_symbol_id: adapter_request.target_symbol_id,
+                specialization: None,
+            });
+            continue;
+        };
+        let encoded = [prepared_source::side_table::encode_spec_callable(
+            target_spec,
+        )];
+        let existing_count = prepared.specialization_count();
+        if let Some(spec_id) = prepared.register_specialization(
+            adapter_record.symbol_id,
+            adapter_record.declaration_index,
+            adapter_record.is_nested,
+            &encoded,
+            0,
+            0,
+        ) && prepared.specialization_count() > existing_count
+        {
+            worklist.push(spec_id);
+        }
+    }
     close_specializations(
         syntax,
         dense_index,
@@ -4472,6 +4551,29 @@ fn close_specializations(
                             .map(|symbol| symbol.raw())
                     })
                     .unwrap_or(NONE_SENTINEL);
+
+                if !call.receiver.is_valid()
+                    && call.callee.is_valid()
+                    && let ExpressionNode::Name { members, .. } =
+                        syntax.expressions.expression(call.callee)
+                    && let [ident] = syntax.expressions.identifier_path_members(*members)
+                    && let Some(param_idx) = effective_caller_type_params
+                        .iter()
+                        .position(|tp| tp.name.as_str(syntax) == ident.as_str(syntax))
+                    && let Some(target_spec) = active_spec_args
+                        .get(param_idx)
+                        .copied()
+                        .and_then(prepared_source::side_table::decode_spec_callable)
+                {
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Machine {
+                            spec_id: target_spec,
+                        },
+                    );
+                    continue;
+                }
 
                 if callee_symbol_id == NONE_SENTINEL {
                     if call.callee.is_valid()

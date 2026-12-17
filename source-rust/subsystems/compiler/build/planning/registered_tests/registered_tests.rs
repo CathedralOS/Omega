@@ -346,10 +346,101 @@ impl RegisteredTestPlan {
     }
 }
 
+struct SyntaxTestGroupRegistration {
+    requirement_path: String,
+    trait_args: Vec<String>,
+    source_span: source_text::SourceSpan,
+    adapter: Option<plan::PlannedTestAdapter>,
+}
+
+fn format_syntax_type_ref_leaf(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    if !handle.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(handle) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let raw = ident.as_str(syntax);
+            Some(raw.rsplit("::").next().unwrap_or(raw).to_owned())
+        }
+        syntax_trees::types::TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
+            let raw = base_name.as_str(syntax);
+            let leaf = raw.rsplit("::").next().unwrap_or(raw);
+            let args: Vec<String> = syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .filter_map(|&arg| format_syntax_type_ref_leaf(syntax, arg))
+                .collect();
+            if args.is_empty() {
+                Some(leaf.to_owned())
+            } else {
+                Some(format!("{leaf}<{}>", args.join(", ")))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn format_static_arg_trait_args(
+    syntax: &syntax_trees::SyntaxTrees,
+    arg: &syntax_trees::expression::StaticMachineArgument,
+) -> Vec<String> {
+    let Some(app) = arg.application.as_ref() else {
+        return Vec::new();
+    };
+    app.arguments
+        .iter()
+        .filter_map(|sub| {
+            if let Some(formatted) = format_syntax_type_ref_leaf(syntax, sub.type_reference) {
+                return Some(formatted);
+            }
+            sub.path.last().map(|ident| {
+                let raw = ident.as_str(syntax);
+                raw.rsplit("::").next().unwrap_or(raw).to_owned()
+            })
+        })
+        .collect()
+}
+
+fn format_operand_graph_trait_args(
+    graph: &source_declarations::declaration_selection::product_operands::ProductStaticOperandGraph,
+) -> Vec<String> {
+    if !graph.root.is_valid() {
+        return Vec::new();
+    }
+    let root = graph.operands.get(graph.root);
+    if !root.application.is_valid() {
+        return Vec::new();
+    }
+    let app = graph.applications.get(root.application);
+    let mut args = Vec::new();
+    for &arg_handle in graph.static_arguments.span_or_empty(app.arguments) {
+        let sub = graph.operands.get(arg_handle);
+        if let Some(last_name) = graph.names.span_or_empty(sub.path).last() {
+            let raw = last_name.text.as_str();
+            args.push(raw.rsplit("::").next().unwrap_or(raw).to_owned());
+        } else if sub.structural_type.is_valid()
+            && let source_declarations::declaration_selection::product_operands::ProductOperandType::Named(name_handle) =
+                graph.types.get(sub.structural_type)
+        {
+            let raw = graph.names.get(*name_handle).text.as_str();
+            args.push(raw.rsplit("::").next().unwrap_or(raw).to_owned());
+        }
+    }
+    args
+}
+
 fn collect_syntax_test_group_registrations(
     syntax: &syntax_trees::SyntaxTrees,
     files: &source_compiler::representations::source_inputs::SourceMap,
-) -> Vec<(String, source_text::SourceSpan)> {
+) -> Vec<SyntaxTestGroupRegistration> {
     use syntax_trees::expression::ExpressionNode;
     use syntax_trees::statement::StatementNode;
 
@@ -373,6 +464,8 @@ fn collect_syntax_test_group_registrations(
                 let expr_handle = match syntax.statements.statement(stmt_handle) {
                     StatementNode::Call(call_stmt) => call_stmt.expression,
                     StatementNode::Expression(expr) => *expr,
+                    StatementNode::Assignment(assign) => assign.value,
+                    StatementNode::LocalData(local) => local.initial_value,
                     _ => continue,
                 };
                 if !expr_handle.is_valid() {
@@ -395,15 +488,39 @@ fn collect_syntax_test_group_registrations(
                     continue;
                 }
                 let joined = members.join("::");
+                let trait_args = format_static_arg_trait_args(syntax, arg);
                 let call_span = syntax.expressions.source_span(expr_handle);
-                out.push((joined, call_span));
+                let adapter = call.machine_arguments.get(1).and_then(|adapter_arg| {
+                    let adapter_members: Vec<&str> = adapter_arg
+                        .selected_members(syntax)
+                        .map(|ident| ident.as_str(syntax))
+                        .collect();
+                    if adapter_members.is_empty() {
+                        return None;
+                    }
+                    let adapter_span = adapter_arg
+                        .path
+                        .first()
+                        .map(|ident| ident.source_span())
+                        .unwrap_or(call_span);
+                    Some(plan::PlannedTestAdapter {
+                        path: adapter_members.join("::"),
+                        source_span: adapter_span,
+                    })
+                });
+                out.push(SyntaxTestGroupRegistration {
+                    requirement_path: joined,
+                    trait_args,
+                    source_span: call_span,
+                    adapter,
+                });
             }
         }
     }
     out
 }
 
-fn split_test_group_path(raw: &str) -> Option<(Option<&str>, &str, &str)> {
+fn split_test_group_path(raw: &str) -> Option<(Option<&str>, &str, Vec<String>, &str)> {
     let (qualifier, rest) = if let Some(stripped) = raw.strip_prefix('|')
         && let Some((alias, tail)) = stripped.split_once("|::")
     {
@@ -412,10 +529,24 @@ fn split_test_group_path(raw: &str) -> Option<(Option<&str>, &str, &str)> {
         (None, raw)
     };
     let (trait_part, method_name) = rest.rsplit_once("::")?;
-    let trait_name = trait_part.rsplit("::").next().unwrap_or(trait_part);
+    let (trait_head, inline_args) = if let Some((head, tail)) = trait_part.split_once('<')
+        && let Some(inner) = tail.strip_suffix('>')
+    {
+        let args = inner
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(|part| part.rsplit("::").next().unwrap_or(part).to_owned())
+            .collect();
+        (head, args)
+    } else {
+        (trait_part, Vec::new())
+    };
+    let trait_name = trait_head.rsplit("::").next().unwrap_or(trait_head);
     (!trait_name.is_empty() && !method_name.is_empty()).then_some((
         qualifier,
         trait_name,
+        inline_args,
         method_name,
     ))
 }
@@ -529,8 +660,14 @@ fn discover_registered_test_roots(
         providers: Vec::new(),
     };
 
-    let mut raw_groups: Vec<(String, source_text::SourceSpan, &TestGroupConfiguration)> =
-        Vec::new();
+    struct RawTestGroup<'a> {
+        requirement_path: String,
+        trait_args: Vec<String>,
+        source_span: source_text::SourceSpan,
+        adapter: Option<plan::PlannedTestAdapter>,
+        config: &'a TestGroupConfiguration,
+    }
+    let mut raw_groups: Vec<RawTestGroup<'_>> = Vec::new();
     if !runtime_registrations.is_empty() {
         for event in runtime_registrations {
             let Some(operand) = event.request.operands.first() else {
@@ -542,15 +679,37 @@ fn discover_registered_test_roots(
                     .with_source_span(event.request.source_span),
                 ]);
             };
-            raw_groups.push((
-                operand.path.clone(),
-                operand.source_span,
-                event.test_group.as_ref().unwrap_or(&default_config),
-            ));
+            let trait_args = operand
+                .application
+                .as_deref()
+                .map(format_operand_graph_trait_args)
+                .unwrap_or_default();
+            let adapter =
+                event
+                    .request
+                    .operands
+                    .get(1)
+                    .map(|adapter_op| plan::PlannedTestAdapter {
+                        path: adapter_op.path.clone(),
+                        source_span: adapter_op.source_span,
+                    });
+            raw_groups.push(RawTestGroup {
+                requirement_path: operand.path.clone(),
+                trait_args,
+                source_span: operand.source_span,
+                adapter,
+                config: event.test_group.as_ref().unwrap_or(&default_config),
+            });
         }
     } else {
-        for (path, span) in collect_syntax_test_group_registrations(syntax, files) {
-            raw_groups.push((path, span, &default_config));
+        for reg in collect_syntax_test_group_registrations(syntax, files) {
+            raw_groups.push(RawTestGroup {
+                requirement_path: reg.requirement_path,
+                trait_args: reg.trait_args,
+                source_span: reg.source_span,
+                adapter: reg.adapter,
+                config: &default_config,
+            });
         }
     }
     if raw_groups.is_empty() {
@@ -566,30 +725,54 @@ fn discover_registered_test_roots(
         )));
     }
 
+    struct ParsedTestGroup<'a> {
+        operand_span: source_text::SourceSpan,
+        qualifier: Option<String>,
+        trait_name: String,
+        trait_args: Vec<String>,
+        method_name: String,
+        group_name: String,
+        adapter: Option<plan::PlannedTestAdapter>,
+        config: &'a TestGroupConfiguration,
+    }
     let mut parsed_groups = Vec::with_capacity(raw_groups.len());
     let mut group_names = Vec::with_capacity(raw_groups.len());
     let mut group_configs = Vec::with_capacity(raw_groups.len());
-    for (raw_path, operand_span, config) in &raw_groups {
-        let Some((qualifier, trait_name, method_name)) = split_test_group_path(raw_path) else {
+    for raw in &raw_groups {
+        let Some((qualifier, trait_name, inline_args, method_name)) =
+            split_test_group_path(&raw.requirement_path)
+        else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "registered test group `{raw_path}` must name a trait machine requirement `Trait::method`"
+                    "registered test group `{}` must name a trait machine requirement `Trait::method`",
+                    raw.requirement_path
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
-                .with_source_span(*operand_span),
+                .with_source_span(raw.source_span),
             ]);
         };
-        let group_name = format!("{trait_name}::{method_name}");
+        let trait_args = if !raw.trait_args.is_empty() {
+            raw.trait_args.clone()
+        } else {
+            inline_args
+        };
+        let group_name = if trait_args.is_empty() {
+            format!("{trait_name}::{method_name}")
+        } else {
+            format!("{trait_name}<{}>::{method_name}", trait_args.join(", "))
+        };
         group_names.push(group_name.clone());
-        group_configs.push(*config);
-        parsed_groups.push((
-            *operand_span,
-            qualifier.map(str::to_owned),
-            trait_name.to_owned(),
-            method_name.to_owned(),
+        group_configs.push(raw.config);
+        parsed_groups.push(ParsedTestGroup {
+            operand_span: raw.source_span,
+            qualifier: qualifier.map(str::to_owned),
+            trait_name: trait_name.to_owned(),
+            trait_args,
+            method_name: method_name.to_owned(),
             group_name,
-            *config,
-        ));
+            adapter: raw.adapter.clone(),
+            config: raw.config,
+        });
     }
 
     validate_test_selection(selection, &group_names, &group_configs)?;
@@ -597,19 +780,22 @@ fn discover_registered_test_roots(
     let mut roots = Vec::new();
     let mut notes = Vec::new();
     let subject = stage_source.product.subject;
-    for (operand_span, qualifier, trait_name, method_name, group_name, config) in parsed_groups {
-        if config.disabled {
-            notes.push(format!("test group `{group_name}` disabled by Build"));
+    for parsed in parsed_groups {
+        if parsed.config.disabled {
+            notes.push(format!(
+                "test group `{}` disabled by Build",
+                parsed.group_name
+            ));
             continue;
         }
-        if !selection_includes_group(selection, &group_name, &config.tags) {
+        if !selection_includes_group(selection, &parsed.group_name, &parsed.config.tags) {
             continue;
         }
-        let target_source = qualifier.as_deref().and_then(|alias| {
+        let target_source = parsed.qualifier.as_deref().and_then(|alias| {
             let owner_source = files
-                .get(operand_span.source_id)
+                .get(parsed.operand_span.source_id)
                 .and_then(|file| files.rejoined_source_id(file))
-                .unwrap_or(operand_span.source_id);
+                .unwrap_or(parsed.operand_span.source_id);
             bindings
                 .iter()
                 .find_map(|binding| {
@@ -661,9 +847,18 @@ fn discover_registered_test_roots(
                     let clause_trait_leaf =
                         clause_trait.rsplit("::").next().unwrap_or(clause_trait);
                     let clause_req = clause.requirement.as_ref().map(|req| req.as_str(syntax));
-                    if clause_trait_leaf != trait_name.as_str()
-                        || clause_req != Some(method_name.as_str())
+                    if clause_trait_leaf != parsed.trait_name.as_str()
+                        || clause_req != Some(parsed.method_name.as_str())
                     {
+                        return false;
+                    }
+                    let clause_args: Vec<String> = syntax
+                        .type_references
+                        .type_reference_handles(clause.arguments)
+                        .iter()
+                        .filter_map(|&arg| format_syntax_type_ref_leaf(syntax, arg))
+                        .collect();
+                    if clause_args != parsed.trait_args {
                         return false;
                     }
                     let Some(required_source) = target_source else {
@@ -688,13 +883,14 @@ fn discover_registered_test_roots(
             }
             let machine_name = machine.name.as_str(syntax).to_owned();
             group_roots.push(plan::PlannedTestRoot {
-                group: group_name.clone(),
+                group: parsed.group_name.clone(),
                 name: machine_name,
                 source_span: machine_span,
-                inputs: config.inputs.clone(),
-                expected: config.expected.clone(),
-                engines: engines_for_profile(&config.engines, profile),
-                providers: config.providers.clone(),
+                adapter: parsed.adapter.clone(),
+                inputs: parsed.config.inputs.clone(),
+                expected: parsed.config.expected.clone(),
+                engines: engines_for_profile(&parsed.config.engines, profile),
+                providers: parsed.config.providers.clone(),
             });
         }
         group_roots.sort_by(|left, right| {
@@ -710,7 +906,10 @@ fn discover_registered_test_roots(
                 ))
         });
         if group_roots.is_empty() {
-            notes.push(format!("test group `{group_name}` matched 0 tests"));
+            notes.push(format!(
+                "test group `{}` matched 0 tests",
+                parsed.group_name
+            ));
         }
         roots.extend(group_roots);
     }
@@ -1080,5 +1279,22 @@ machine test_multifile_and_library() reaches none {
                 .is_empty()
         );
         assert!(!plan::side_table_test_product_ready(&compiled, profile));
+    }
+
+    #[test]
+    fn split_test_group_path_parses_qualified_and_parameterized_requirements() {
+        assert_eq!(
+            super::split_test_group_path("|app|::Checks::modify"),
+            Some((Some("app"), "Checks", Vec::new(), "modify"))
+        );
+        assert_eq!(
+            super::split_test_group_path("|app|::Checks<Primary>::modify"),
+            Some((Some("app"), "Checks", vec!["Primary".to_owned()], "modify"))
+        );
+        assert_eq!(
+            super::split_test_group_path("Suite::run"),
+            Some((None, "Suite", Vec::new(), "run"))
+        );
+        assert_eq!(super::split_test_group_path("no_method"), None);
     }
 }
