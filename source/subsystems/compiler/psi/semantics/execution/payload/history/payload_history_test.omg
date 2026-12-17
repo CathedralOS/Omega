@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine history_publish_and_materialize_test()
+public machine history_publish_and_materialize_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
 {
@@ -51,7 +51,7 @@ machine history_publish_and_materialize_test()
     assert_true(mat.present && mat.req_mask == 31u64);
 }
 
-machine history_state_meet_test()
+public machine history_state_meet_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
 {
@@ -87,7 +87,7 @@ machine history_state_meet_test()
     assert_true(dst_mix[0u64].req_mask == 2u64 && dst_mix[0u64].qual_mask == 3u64 && dst_mix[0u64].obs_mask == 4u64);
 }
 
-machine contract_at_cut_dispatch_and_retire_test()
+public machine contract_at_cut_dispatch_and_retire_test()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
 {
@@ -133,7 +133,7 @@ machine contract_at_cut_dispatch_and_retire_test()
     assert_true(after0.error == |cut|::HISTORY_OK && after0.qual_mask == 3u64 && after0.req_mask == 10u64);
 }
 
-machine test_call_restorations_flat_table()
+public machine test_call_restorations_flat_table()
     satisfies PsiSemanticsPayloadHistoryTests::run
     crashes? Trap
 {

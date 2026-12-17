@@ -677,7 +677,7 @@ public machine test_packed_candidate_spans_and_capacity()
     assert_true(corrupt_releases[0u64] == 10u64 && corrupt_releases[5u64] == 15u64);
 }
 
-machine test_scc_caller_dag_csr_dedup()
+public machine test_scc_caller_dag_csr_dedup()
     satisfies ReferenceEndsTests::run
     crashes? Trap
 {
@@ -711,7 +711,7 @@ machine test_scc_caller_dag_csr_dedup()
     assert_true(caller_ids[0u64] == 1u32 && caller_ids[1u64] == 2u32 && caller_ids[2u64] == 2u32);
 }
 
-machine test_resolved_segment_table_promotes_past_inline_limit()
+public machine test_resolved_segment_table_promotes_past_inline_limit()
     satisfies ReferenceEndsTests::run
     crashes? Trap
 {

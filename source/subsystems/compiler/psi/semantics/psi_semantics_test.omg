@@ -60,7 +60,7 @@ machine check_int_geom(
 }
 
 // 1:1 port of `default_integer_layouts.rs::tests::only_closed_host_widths_have_default_storage`
-machine test_default_integer_layouts_closed_host_widths()
+public machine test_default_integer_layouts_closed_host_widths()
     satisfies PsiSemanticsTests::run
     crashes? Trap
 {
@@ -217,7 +217,7 @@ machine valid_dataflow_cells_spin_request(
     }
 }
 
-machine test_wired_dataflow_cells_and_spin_verifier()
+public machine test_wired_dataflow_cells_and_spin_verifier()
     satisfies PsiSemanticsTests::run
     crashes? Trap
 {
@@ -246,7 +246,7 @@ machine test_wired_dataflow_cells_and_spin_verifier()
     require_true(!spin_refused.admitted && spin_refused.failing_stage == |dcv|::VERIFIER_STAGE_SPIN_TERMINATION && spin_refused.refusal_code == |stv|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
 }
 
-machine test_wired_control_graph_module_analyses_and_sync_model()
+public machine test_wired_control_graph_module_analyses_and_sync_model()
     satisfies PsiSemanticsTests::run
     crashes? Trap
 {
@@ -273,7 +273,7 @@ machine test_wired_control_graph_module_analyses_and_sync_model()
     require_true(!|env2|::semantics_sync_write_effect_implies(eff, pred_bad));
 }
 
-machine test_wired_psi_semantics_part1_envelope()
+public machine test_wired_psi_semantics_part1_envelope()
     satisfies PsiSemanticsTests::run
     crashes? Trap
 {

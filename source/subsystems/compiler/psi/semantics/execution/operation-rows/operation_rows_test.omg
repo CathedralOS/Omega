@@ -20,7 +20,7 @@ machine expect(
     }
 }
 
-machine operation_semantic_row_o1_and_uniqueness_test()
+public machine operation_semantic_row_o1_and_uniqueness_test()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
 {
@@ -64,7 +64,7 @@ machine operation_semantic_row_o1_and_uniqueness_test()
     expect(|ops|::exact_operation_semantic_row_in(|ops|::TAG_CALL, @table[..], 4u64).status == |ops|::OP_ROW_DUPLICATE);
 }
 
-machine all_byte_predicate_pairs()
+public machine all_byte_predicate_pairs()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
 {
@@ -95,7 +95,7 @@ machine all_byte_predicate_pairs()
     }
 }
 
-machine byte_predicate_implication_and_carrier_test()
+public machine byte_predicate_implication_and_carrier_test()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
 {

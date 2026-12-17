@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine owned_receipt_write_effect_test()
+public machine owned_receipt_write_effect_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
 {
@@ -61,7 +61,7 @@ machine owned_receipt_write_effect_test()
     }
 }
 
-machine boundary_write_effect_classification_test()
+public machine boundary_write_effect_classification_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
 {
@@ -181,7 +181,7 @@ machine boundary_write_effect_classification_test()
     ) == |bnd|::EFFECT_OPAQUE);
 }
 
-machine boundary_completion_and_provider_consensus_test()
+public machine boundary_completion_and_provider_consensus_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
 {
@@ -225,7 +225,7 @@ machine boundary_completion_and_provider_consensus_test()
     assert_true(!|bnd|::select_unique_provider_choice(@split_choices[..]).ok);
 }
 
-machine prepared_owner_transfer_and_park_test()
+public machine prepared_owner_transfer_and_park_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
 {
@@ -252,7 +252,7 @@ machine prepared_owner_transfer_and_park_test()
     assert_true(|po|::checked_park_args_valid(false, true, 2u64, 2u64, true, 0u64, 0u32, false));
 }
 
-machine boundary_invocations_fail_closed_tags_and_flags_test()
+public machine boundary_invocations_fail_closed_tags_and_flags_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
 {

@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine domain_issuance_routes_test()
+public machine domain_issuance_routes_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
 {
@@ -87,7 +87,7 @@ machine domain_issuance_routes_test()
     assert_true(!|iss|::excludes_machine(no_decl, @r_other[..], @app_ids[..], @conf_rows[..], @real_callables[..], @candidates[..]));
 }
 
-machine access_policy_schema_and_regions_test()
+public machine access_policy_schema_and_regions_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
 {
@@ -187,7 +187,7 @@ machine access_policy_schema_and_regions_test()
     assert_true(|ap|::validate_caller_route_entry(exact_caller));
 }
 
-machine scalar_access_policy_and_equality_test()
+public machine scalar_access_policy_and_equality_test()
     satisfies PsiSemanticsAccessPoliciesTests::run
     crashes? Trap
 {

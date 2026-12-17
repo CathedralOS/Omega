@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine scalar_observation_intersect_and_closure_test()
+public machine scalar_observation_intersect_and_closure_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
 {
@@ -96,7 +96,7 @@ machine scalar_observation_intersect_and_closure_test()
     assert_true(|preds|::classify_introduction_predicate(false, @missing_ok[..]) == |preds|::INTRO_NONE);
 }
 
-machine scalar_expression_expansion_limits_test()
+public machine scalar_expression_expansion_limits_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
 {
@@ -161,7 +161,7 @@ machine scalar_expression_expansion_limits_test()
     assert_true(!|preds|::expand_scalar_expression_limits(@bad_kind[..], 0u64, 8u64, 16u64));
 }
 
-machine scalar_contracts_postconditions_and_types_test()
+public machine scalar_contracts_postconditions_and_types_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
 {

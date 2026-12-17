@@ -19,7 +19,7 @@ machine expect(
     }
 }
 
-machine byte_view_reborrows_respect_all_ceilings()
+public machine byte_view_reborrows_respect_all_ceilings()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
 {
@@ -44,7 +44,7 @@ machine byte_view_reborrows_respect_all_ceilings()
     expect(!|rv|::descriptor_reborrow_shapes_match(plain, absent, absent, plain, absent));
 }
 
-machine reference_view_reborrow_and_mutability_upgrade_test()
+public machine reference_view_reborrow_and_mutability_upgrade_test()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
 {
@@ -90,7 +90,7 @@ machine reference_view_reborrow_and_mutability_upgrade_test()
     expect(|rv|::mutability_upgrade_shapes_match(view_shared, |rv|::RV_ACCESS_NONE, view_mut));
 }
 
-machine entry_values_selection_qualifications_and_accessor_boundary_test()
+public machine entry_values_selection_qualifications_and_accessor_boundary_test()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
 {

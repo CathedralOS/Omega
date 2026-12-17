@@ -154,7 +154,7 @@ machine prop_node(
 }
 
 // 1:1 port of `closed_predicates.rs::tests` (wide 257-bit literals + mismatched float formats + 3-valued Kleene walk + budget traversal)
-machine test_wide_literals_and_kleene_guard(
+public machine test_wide_literals_and_kleene_guard(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
@@ -349,7 +349,7 @@ machine test_wide_literals_and_kleene_guard(
 }
 
 // 1:1 port of all 3 `ieee.rs::tests`: FMA vs multiply_then_add, signed zero & NaN erasure, raw bit identity.
-machine test_ieee_fma_meaning_and_raw_identity(
+public machine test_ieee_fma_meaning_and_raw_identity(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
@@ -559,7 +559,7 @@ machine test_ieee_fma_meaning_and_raw_identity(
 }
 
 // 1:1 port of `integer.rs::tests`: constructors, open values, wrapping embed, giant shifts, budgets.
-machine test_closed_integer_evaluator(
+public machine test_closed_integer_evaluator(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
@@ -742,7 +742,7 @@ machine test_closed_integer_evaluator(
 }
 
 // 1:1 port of `depth_is_checked_iteratively_before_evaluation` and `node_budget_is_shared_between_operands`.
-machine test_depth_and_shared_node_budget(
+public machine test_depth_and_shared_node_budget(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run

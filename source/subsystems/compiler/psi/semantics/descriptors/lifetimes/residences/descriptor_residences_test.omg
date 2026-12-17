@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine arrivals_step_matching_and_bindings_test()
+public machine arrivals_step_matching_and_bindings_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
 {
@@ -61,7 +61,7 @@ machine arrivals_step_matching_and_bindings_test()
     ));
 }
 
-machine residence_storage_capture_and_liveness_test()
+public machine residence_storage_capture_and_liveness_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
 {
@@ -126,7 +126,7 @@ machine residence_storage_capture_and_liveness_test()
     assert_true(|residences|::compute_residence_live_mask(@steps[..], @derivs[..], @edges[..], 0u64, 3u64, true) == 0u64);
 }
 
-machine residence_edge_transport_kill_and_escape_test()
+public machine residence_edge_transport_kill_and_escape_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
 {
@@ -202,7 +202,7 @@ machine residence_edge_transport_kill_and_escape_test()
     assert_true(|residences|::compute_residence_live_mask(@steps[..], @derivs[..], @owned_edges[..], 0u64, 0u64, true) == 0u64);
 }
 
-machine flow_predecessors_csr_test()
+public machine flow_predecessors_csr_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
 {
@@ -231,7 +231,7 @@ machine flow_predecessors_csr_test()
     assert_true(pred_offsets[4u64] == 4u64 && pred_sources[2u64] == 1u64 && pred_sources[3u64] == 2u64);
 }
 
-machine compact_reachable_flow_subgraph_test()
+public machine compact_reachable_flow_subgraph_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
     crashes? Trap
 {

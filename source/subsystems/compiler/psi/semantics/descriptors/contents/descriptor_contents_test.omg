@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine contents_query_and_symbolic_selection_test()
+public machine contents_query_and_symbolic_selection_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
 {
@@ -63,7 +63,7 @@ machine contents_query_and_symbolic_selection_test()
     assert_true(|ct|::can_identify_packet_storage(@stripped[..]));
 }
 
-machine nested_packet_storage_and_slot_selection_test()
+public machine nested_packet_storage_and_slot_selection_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
 {
@@ -126,7 +126,7 @@ machine nested_packet_storage_and_slot_selection_test()
     assert_true(!|ct|::can_identify_packet_storage(@steps[..]));
 }
 
-machine contents_unknown_transfer_plan_test()
+public machine contents_unknown_transfer_plan_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
 {
@@ -161,7 +161,7 @@ machine contents_unknown_transfer_plan_test()
     assert_true(!move_bad.valid);
 }
 
-machine incoming_memberships_select_test()
+public machine incoming_memberships_select_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
 {
@@ -199,7 +199,7 @@ machine incoming_memberships_select_test()
     assert_true(!too_big.valid);
 }
 
-machine sparse_fixed_array_and_sorted_intersection_test()
+public machine sparse_fixed_array_and_sorted_intersection_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
 {

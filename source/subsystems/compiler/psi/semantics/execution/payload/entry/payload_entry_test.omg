@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine order_derivation_and_endpoint_test()
+public machine order_derivation_and_endpoint_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
 {
@@ -93,7 +93,7 @@ machine order_derivation_and_endpoint_test()
     assert_true(!ep_swap.unchanged && ep_swap.eq_left == 4u64 && ep_swap.eq_right == 9u64);
 }
 
-machine entry_closure_walk_and_fast_path_test()
+public machine entry_closure_walk_and_fast_path_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
 {
@@ -198,7 +198,7 @@ machine entry_closure_walk_and_fast_path_test()
     assert_true(root_quals[0u64] == 50u64 && proj_quals[0u64] == 30u64);
 }
 
-machine entry_propositional_prover_test()
+public machine entry_propositional_prover_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
 {

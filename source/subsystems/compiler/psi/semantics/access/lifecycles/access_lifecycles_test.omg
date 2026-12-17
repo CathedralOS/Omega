@@ -21,7 +21,7 @@ machine assert_true(
     }
 }
 
-machine lifecycle_ordering_signatures_and_target_storage_test()
+public machine lifecycle_ordering_signatures_and_target_storage_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
 {
@@ -142,7 +142,7 @@ machine lifecycle_ordering_signatures_and_target_storage_test()
     assert_true(|access_lifecycles|::resolve_target_realization(@diff_size[..], false, 0u32, 0u64, 0u64, 0u64, 0u64, false) == 2u64);
 }
 
-machine view_content_dfs_and_storage_roles_test()
+public machine view_content_dfs_and_storage_roles_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
 {
@@ -321,7 +321,7 @@ machine view_content_dfs_and_storage_roles_test()
     assert_true(!|access_lifecycles|::validate_storage_roles(4u8, false, false, 0u32, 10u32, true, 11u32, true, 12u32, 100u32, 200u32, @domains[..]));
 }
 
-machine result_contract_and_view_slot_test()
+public machine result_contract_and_view_slot_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
 {
