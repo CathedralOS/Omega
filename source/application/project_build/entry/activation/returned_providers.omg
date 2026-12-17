@@ -16,6 +16,7 @@ public data Selection [copy] {
     // Original zero-based indices. A single site may execute many times.
     site: u64;
     execution: u64;
+    scope: |tickets|::ProviderScope;
     request: |types|::ProductOperands;
     target: u8;
     mode: u8;
@@ -87,6 +88,7 @@ machine collect(
                     let selected: Selection = Selection {
                         site: index,
                         execution: cursor,
+                        scope: row.scope,
                         request: binding.request,
                         target: row.target,
                         mode: row.mode
@@ -130,6 +132,10 @@ machine valid_event(
         request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start -> false,
         request.subject.written.start >= request.subject.written.end || request.subject.written.end >= request.provider.written.start -> false,
         request.provider.written.start >= request.provider.written.end -> false,
+        binding.group_referent != 0 ->
+            binding.targeted && !binding.option.target && binding.option.storage == 0 && event.target < |catalog|::TARGET_COUNT && event.mode == |catalog|::COMP_MODE_FUSED
+                && (event.scope in |tickets|::ProviderScope::Group),
+        !(event.scope in |tickets|::ProviderScope::Product) -> false,
         targeted && (binding.option.storage == 0 || event.target >= |catalog|::TARGET_COUNT) -> false,
         !targeted && event.target != |catalog|::TARGET_NONE -> false,
         binding.targeted && binding.option.target -> false,
@@ -203,6 +209,20 @@ machine same_operand(
         && |paths|::path(original, issued.name).length == path.length && |symbols|::name_equals(original, issued.name, path)
 }
 
+machine same_scope(
+    actual: |tickets|::ProviderScope,
+    saved: |tickets|::ProviderScope
+) -> bool {
+    transition actual {
+        |tickets|::ProviderScope::Product -> saved in |tickets|::ProviderScope::Product,
+        |tickets|::ProviderScope::Group { registration } ->
+            match saved {
+                |tickets|::ProviderScope::Group { registration as other } -> registration == other,
+                _ -> false
+            }
+    }
+}
+
 machine matches(
     publication: @|providers|::Bindings,
     events: @[|tickets|::Provider],
@@ -221,7 +241,8 @@ machine matches(
             let saved: Selection = retained.rows[cursor];
             transition {
                 index >= publication.count || index >= publication.rows.length || index != saved.site || cursor != saved.execution -> false,
-                event.target != saved.target || event.mode != saved.mode || !valid_event(@publication.rows[index], event) -> false,
+                event.target != saved.target || event.mode != saved.mode || !same_scope(event.scope, saved.scope) || !valid_event(@publication.rows[index], event) ->
+                    false,
                 _ -> {
                     let issued: |types|::ProductOperands = publication.rows[index].request;
                     transition {
@@ -251,7 +272,9 @@ machine project(
         _ -> {
             let row: Selection = input.rows[cursor];
             transition {
-                (row.target == |catalog|::TARGET_NONE || row.target == target) && !append(@input.names, row, output) -> false,
+                // A test-only provider cannot enter the Product roster.
+                (row.scope in |tickets|::ProviderScope::Product) && (row.target == |catalog|::TARGET_NONE || row.target == target) && !append(@input.names, row, output) ->
+                    false,
                 _ -> project(input, target, output, cursor + 1)
             }
         }

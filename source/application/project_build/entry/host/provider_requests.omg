@@ -27,10 +27,12 @@ public machine install(
     row: @|providers|::Binding
 ) -> bool {
     transition {
-        row.targeted && (row.option.target || row.option.storage == 0) -> false,
+        row.group_referent != 0 && (!row.targeted || row.option.target || row.option.storage != 0) -> false,
+        row.targeted && (row.option.target || (row.option.storage == 0 && row.group_referent == 0)) -> false,
         row.option.target && row.option.storage == 0 -> false,
         _ -> {
             let form: |tickets|::ProviderForm = match {
+                row.group_referent != 0 -> |tickets|::ProviderForm::TargetedGroup,
                 row.targeted -> |tickets|::ProviderForm::TargetedMode,
                 row.option.storage == 0 -> |tickets|::ProviderForm::Plain,
                 row.option.target -> |tickets|::ProviderForm::Target,
@@ -41,8 +43,8 @@ public machine install(
     }
 }
 
-// The option has its own owned home. It cannot be a loan, a subobject of
-// another value or the active case of the Build receiver.
+// A settings argument borrows an issued whole record. An option instead
+// owns the home holding its active case. Neither may be the receiver.
 public machine arguments(
     row: @|providers|::Binding,
     vm: @|storage|::InterpreterState
@@ -55,6 +57,21 @@ public machine arguments(
         call.site.boundary_id != row.select.boundary_id || call.site.machine_id != row.select.machine_id || call.site.operation_id != row.select.operation_id ->
             invalid,
         call.receiver_root == 0 || call.receiver_root > vm.next_root_id || call.scalar_count == 0 || !|binding|::unsigned(value) -> invalid,
+        row.group_referent != 0 -> {
+            let loan: |storage|::PlaceBinding = vm.tmp_places[0];
+            transition {
+                !row.targeted || row.option.target || row.option.storage != 0 || call.scalar_count != 2 || call.structural_count != 1 -> invalid,
+                call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 -> invalid,
+                !|binding|::unsigned(vm.tmp_scalars[1]) || loan.type_id != row.group_referent -> invalid,
+                loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> invalid,
+                loan.root_id == 0 || loan.root_id == call.receiver_root || loan.root_id > vm.next_root_id -> invalid,
+                _ -> |tickets|::Arguments::TargetedGroup {
+                        ticket: value.lo,
+                        code: vm.tmp_scalars[1].lo,
+                        settings_root: loan.root_id
+                    }
+            }
+        },
         row.option.storage == 0 ->
             match !row.targeted && !row.option.target && call.scalar_count == 1 && call.structural_count == 0 {
                 true -> |tickets|::Arguments::Unsigned { ticket: value.lo },

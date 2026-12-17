@@ -21,6 +21,9 @@ public data Binding [copy] {
     request: |types|::ProductOperands;
     targeted: bool;
     option: |options|::Shape;
+    // For a targeted settings loan, this is the declared referent instead
+    // of an owned option. The issuing registration is known only at runtime.
+    group_referent: u64;
 }
 
 public data Bindings {

@@ -168,7 +168,16 @@ machine execute(
     let owner: |tickets|::Owner = session.host.roots.owner;
     let pair: |tickets|::Pair = session.host.roots.pairs[site];
     check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.prepare, |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.commit, |tickets|::Arguments::RegisterGroup { ticket: ticket, settings_reference: 5 }) in |tickets|::Result::Group);
+    check(|tickets|::dispatch(
+        @mutable session.host.roots,
+        owner,
+        pair.commit,
+        |tickets|::Arguments::RegisterGroup {
+            ticket: ticket,
+            settings_reference: 5,
+            settings_root: 10 +| ticket
+        }
+    ) in |tickets|::Result::Group);
 }
 
 machine run(

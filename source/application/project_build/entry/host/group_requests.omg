@@ -304,7 +304,12 @@ public machine arguments(
             let value: |values|::ScalarVal = vm.tmp_scalars[0];
             transition {
                 value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 64 || value.hi != 0 -> invalid,
-                _ -> |tickets|::Arguments::RegisterGroup { ticket: value.lo, settings_reference: call.result_type }
+                _ ->
+                    |tickets|::Arguments::RegisterGroup {
+                        ticket: value.lo,
+                        settings_reference: call.result_type,
+                        settings_root: |storage|::scoped_result_root(vm)
+                    }
             }
         },
         _ -> invalid
@@ -330,8 +335,7 @@ public machine dispatch(
     |tickets|::dispatch(host, owner, site, evaluated)
 }
 
-// Keep the indexed registration in the activation. Only a validated call
-// with the immediately released carrier may resume with a fresh loan.
+// A validated registration owns the backing root of its scoped reply.
 public machine respond(
     host: @mutable |tickets|::Activation,
     invocation: u64,
