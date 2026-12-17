@@ -2887,3 +2887,505 @@ public machine emit_sum_case_membership(
         }
     }
 }
+
+// =========================================================================
+// Alpha packed 0..=8-byte structural word load/store (`#19964`), multi-arm
+// StructuralCase dispatch (`#19897`), projected path resolution, and element
+// view establish/length/subslice emitters (`#19906`, `#19935`, `#19992`).
+// =========================================================================
+
+machine emit_load_packed_bytes_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    lane: u8,
+    byte_size: u8
+)
+    requires lane <= byte_size && byte_size <= 8u8
+    terminates by byte_size - lane
+{
+    transition lane == byte_size {
+        true -> {},
+        false -> {
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 11u8);
+            |tape|::immediate(t, out, 5u8, 1u64 << ((lane as u64) * 8u64));
+            |tape|::pair(t, out, |tape|::MUL, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 3u8);
+            emit_load_packed_bytes_step(t, out, lane + 1u8, byte_size)
+        }
+    }
+}
+
+// Mirrors `#19964` `load_packed_bytes_to`: loads `byte_size` (0..=8) little-endian
+// bytes from `src_ptr_reg` into `dst_reg`, zero-extending upper bits without
+// reading past `src_ptr_reg + byte_size`. Aliasing-safe when `dst_reg == src_ptr_reg`.
+// Clobbers `R3`, `R4`, `R5`, `R11`, `R12`.
+public machine emit_load_packed_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_ptr_reg: u8,
+    byte_size: u8,
+    dst_reg: u8
+) -> bool {
+    transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 || byte_size > 8u8 {
+        true -> false,
+        false -> {
+            transition {
+                byte_size == 0u8 -> {
+                    |tape|::immediate(t, out, dst_reg, 0u64);
+                    true
+                },
+                byte_size == 1u8 -> {
+                    |tape|::pair(t, out, |tape|::LOADB, dst_reg, src_ptr_reg);
+                    true
+                },
+                byte_size == 8u8 -> {
+                    |tape|::pair(t, out, |tape|::LOAD, dst_reg, src_ptr_reg);
+                    true
+                },
+                _ -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, src_ptr_reg);
+                    |tape|::pair(t, out, |tape|::LOADB, 12u8, 11u8);
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    emit_load_packed_bytes_step(t, out, 1u8, byte_size);
+                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 12u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Emits an unsigned logical right-shift by 8 on `value_reg` using Alpha's signed
+// `DIV` instruction (`R5 == 256`, `R6 == 0`, `R7 == 2^63`, `R8 == 2^55`).
+machine emit_unsigned_shr8_reg(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    value_reg: u8
+) {
+    |tape|::pair(t, out, |tape|::JLT, value_reg, 6u8);
+    let negative_patch: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::DIV, value_reg, 5u8);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_patch: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, negative_patch);
+    |tape|::pair(t, out, |tape|::SUB, value_reg, 7u8);
+    |tape|::pair(t, out, |tape|::DIV, value_reg, 5u8);
+    |tape|::pair(t, out, |tape|::ADD, value_reg, 8u8);
+    |tape|::resolve(t, out, done_patch);
+}
+
+machine emit_store_packed_bytes_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    lane: u8,
+    byte_size: u8
+)
+    requires lane <= byte_size && byte_size <= 8u8
+    terminates by byte_size - lane
+{
+    transition lane == byte_size {
+        true -> {},
+        false -> {
+            |tape|::pair(t, out, |tape|::STOREB, 11u8, 12u8);
+            match lane + 1u8 < byte_size {
+                true -> {
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                    emit_unsigned_shr8_reg(t, out, 12u8);
+                },
+                false -> {}
+            };
+            emit_store_packed_bytes_step(t, out, lane + 1u8, byte_size)
+        }
+    }
+}
+
+// Companion to `emit_load_packed_bytes`: writes `byte_size` (0..=8) little-endian
+// bytes from `value_reg` to `dst_ptr_reg` without touching bytes past
+// `dst_ptr_reg + byte_size`. Handles full 64-bit unsigned bit patterns.
+// Clobbers `R4..R8`, `R11`, `R12`.
+public machine emit_store_packed_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_ptr_reg: u8,
+    value_reg: u8,
+    byte_size: u8
+) -> bool {
+    transition dst_ptr_reg >= 32u8 || value_reg >= 32u8 || byte_size > 8u8 {
+        true -> false,
+        false -> {
+            transition {
+                byte_size == 0u8 -> true,
+                byte_size == 1u8 -> {
+                    |tape|::pair(t, out, |tape|::STOREB, dst_ptr_reg, value_reg);
+                    true
+                },
+                byte_size == 8u8 -> {
+                    |tape|::pair(t, out, |tape|::STORE, dst_ptr_reg, value_reg);
+                    true
+                },
+                _ -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, dst_ptr_reg);
+                    |tape|::pair(t, out, |tape|::MOV, 12u8, value_reg);
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    |tape|::immediate(t, out, 5u8, 256u64);
+                    |tape|::immediate(t, out, 6u8, 0u64);
+                    |tape|::immediate(t, out, 7u8, 9223372036854775808u64);
+                    |tape|::immediate(t, out, 8u8, 36028797018963968u64);
+                    emit_store_packed_bytes_step(t, out, 0u8, byte_size);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public data AlphaCaseArm [copy] {
+    case_tag: u64;
+    target_offset: u64;
+}
+
+machine validate_sum_case_arms_loop(
+    discriminant_kind: u8,
+    arms: @[AlphaCaseArm],
+    cursor: u64
+) -> bool
+    requires cursor <= arms.length
+    terminates by arms.length - cursor
+{
+    transition cursor == arms.length {
+        true -> true,
+        false -> {
+            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && arms[cursor].case_tag > 1u64 {
+                true -> false,
+                false -> validate_sum_case_arms_loop(discriminant_kind, arms, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine emit_sum_case_arms_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    discriminant_kind: u8,
+    arms: @[AlphaCaseArm],
+    cursor: u64
+)
+    requires cursor <= arms.length
+    terminates by arms.length - cursor
+{
+    transition cursor == arms.length {
+        true -> {},
+        false -> {
+            let arm: AlphaCaseArm = arms[cursor];
+            match discriminant_kind == ALPHA_SUM_TAGGED {
+                true -> {
+                    |tape|::immediate(t, out, 3u8, arm.case_tag);
+                    |tape|::pair(t, out, |tape|::JEQ, 13u8, 3u8);
+                    |tape|::word(t, out, arm.target_offset);
+                },
+                false -> {
+                    match arm.case_tag == 0u64 {
+                        true -> {
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, 13u8);
+                            |tape|::word(t, out, arm.target_offset);
+                        },
+                        false -> {
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, 13u8);
+                            let skip_patch: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            |tape|::word(t, out, arm.target_offset);
+                            |tape|::resolve(t, out, skip_patch);
+                        }
+                    };
+                }
+            };
+            emit_sum_case_arms_loop(t, out, discriminant_kind, arms, cursor + 1u64)
+        }
+    }
+}
+
+// Mirrors `#19897` `emit_case_dispatch` branch table: loads the unsigned LE sum
+// tag at `base_ptr_reg + tag_byte_offset`, compares against every arm under
+// `ALPHA_SUM_TAGGED` or `ALPHA_SUM_ZERO_SENTINEL`, branches to the matching
+// arm's `target_offset`, and emits fail-closed `TRAP` if no arm matches.
+// Clobbers `R3..R8`, `R11..R13`.
+public machine emit_sum_case_dispatch(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    discriminant_kind: u8,
+    tag_byte_offset: u64,
+    tag_byte_size: u8,
+    arms: @[AlphaCaseArm]
+) -> bool {
+    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
+        true -> false,
+        false -> {
+            transition !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
+                true -> false,
+                false -> {
+                    match emit_structural_scalar_field_read(t, out, base_ptr_reg, tag_byte_offset, tag_byte_size, false, 13u8) {
+                        false -> false,
+                        true -> {
+                            emit_sum_case_arms_loop(t, out, discriminant_kind, arms, 0u64);
+                            |tape|::byte(t, out, |tape|::TRAP);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public const ALPHA_PATH_STATIC_OFFSET: u8 = 0u8;
+public const ALPHA_PATH_DEREF_PTR: u8 = 1u8;
+public const ALPHA_PATH_RUNTIME_INDEX: u8 = 2u8;
+
+public data AlphaPathStep [copy] {
+    step_kind: u8;
+    static_offset: u64;
+    index_reg: u8;
+    element_stride: u64;
+}
+
+machine validate_path_steps_loop(
+    steps: @[AlphaPathStep],
+    cursor: u64,
+    pending_static: u64
+) -> bool
+    requires cursor <= steps.length
+    terminates by steps.length - cursor
+{
+    transition cursor == steps.length {
+        true -> true,
+        false -> {
+            let step: AlphaPathStep = steps[cursor];
+            transition {
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> {
+                    transition step.static_offset > 18446744073709551615u64 - pending_static {
+                        true -> false,
+                        false -> validate_path_steps_loop(steps, cursor + 1u64, pending_static + step.static_offset)
+                    }
+                },
+                step.step_kind == ALPHA_PATH_DEREF_PTR -> validate_path_steps_loop(steps, cursor + 1u64, 0u64),
+                step.step_kind == ALPHA_PATH_RUNTIME_INDEX -> {
+                    transition step.index_reg >= 32u8 {
+                        true -> false,
+                        false -> validate_path_steps_loop(steps, cursor + 1u64, 0u64)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine emit_flush_static_offset(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    ptr_reg: u8,
+    pending_static: u64
+) {
+    match pending_static != 0u64 {
+        true -> {
+            |tape|::immediate(t, out, 3u8, pending_static);
+            |tape|::pair(t, out, |tape|::ADD, ptr_reg, 3u8);
+        },
+        false -> {}
+    };
+}
+
+machine emit_projected_path_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    steps: @[AlphaPathStep],
+    cursor: u64,
+    pending_static: u64
+)
+    requires cursor <= steps.length
+    terminates by steps.length - cursor
+{
+    transition cursor == steps.length {
+        true -> {
+            emit_flush_static_offset(t, out, 11u8, pending_static);
+        },
+        false -> {
+            let step: AlphaPathStep = steps[cursor];
+            transition {
+                step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(t, out, steps, cursor + 1u64, pending_static +% step.static_offset),
+                step.step_kind == ALPHA_PATH_DEREF_PTR -> {
+                    emit_flush_static_offset(t, out, 11u8, pending_static);
+                    |tape|::pair(t, out, |tape|::LOAD, 11u8, 11u8);
+                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                },
+                _ -> {
+                    emit_flush_static_offset(t, out, 11u8, pending_static);
+                    match step.element_stride != 0u64 {
+                        true -> {
+                            |tape|::pair(t, out, |tape|::MOV, 4u8, step.index_reg);
+                            match step.element_stride != 1u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 5u8, step.element_stride);
+                                    |tape|::pair(t, out, |tape|::MUL, 4u8, 5u8);
+                                },
+                                false -> {}
+                            };
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                    emit_projected_path_loop(t, out, steps, cursor + 1u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19935` / `#19992` `resolve_path_from_address`: folds
+// consecutive static field/fixed-index offsets, dereferences reference or
+// element-view pointers, and adds strided runtime indices (`index_reg * stride`)
+// starting from `base_ptr_reg`, storing the projected address in `dst_ptr_reg`.
+// Fails closed on invalid step kinds, out-of-range registers, or static offset
+// overflow. Clobbers `R3..R5`, `R11`.
+public machine emit_projected_path(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    steps: @[AlphaPathStep],
+    dst_ptr_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition !validate_path_steps_loop(steps, 0u64, 0u64) {
+                true -> false,
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, base_ptr_reg);
+                    emit_projected_path_loop(t, out, steps, 0u64, 0u64);
+                    |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19992` element-view establishment: writes a 16-byte
+// `{ data_ptr @ +0, length @ +8 }` descriptor at `dst_view_ptr_reg`.
+// Aliasing-safe across any combination of input registers.
+// Clobbers `R4`, `R11..R13`.
+public machine emit_element_view_establish(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    data_ptr_reg: u8,
+    length_reg: u8
+) -> bool {
+    transition dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, data_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, length_reg);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19906` element-view length query: loads the length word at
+// `view_ptr_reg + 8` into `dst_len_reg`.
+// Clobbers `R4`, `R11`.
+public machine emit_element_view_length(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    dst_len_reg: u8
+) -> bool {
+    transition view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, view_ptr_reg);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, dst_len_reg, 11u8);
+            true
+        }
+    }
+}
+
+// Mirrors `#19906` / `#19935` / `#19992` `SliceView` subslice: reads
+// `{ src_ptr, src_len }` from `src_view_ptr_reg`, traps unless unsigned
+// `start <= end && end <= src_len`, then writes
+// `{ src_ptr + start * element_stride, end - start }` to `dst_view_ptr_reg`.
+// Aliasing-safe when `dst_view_ptr_reg == src_view_ptr_reg`.
+// Clobbers `R3..R14`.
+public machine emit_element_view_subslice(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    src_view_ptr_reg: u8,
+    start_reg: u8,
+    end_reg: u8,
+    element_stride: u64
+) -> bool {
+    transition dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, src_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, start_reg);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, end_reg);
+            // Load src_ptr into R5 and src_len into R6.
+            |tape|::pair(t, out, |tape|::LOAD, 5u8, 12u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(t, out, |tape|::LOAD, 6u8, 12u8);
+            // Unsigned bounds check: trap if end <u start or src_len <u end.
+            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::MOV, 7u8, 13u8);
+            |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+            |tape|::pair(t, out, |tape|::MOV, 8u8, 14u8);
+            |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
+            |tape|::pair(t, out, |tape|::MOV, 9u8, 6u8);
+            |tape|::pair(t, out, |tape|::ADD, 9u8, 3u8);
+            |tape|::pair(t, out, |tape|::JLT, 8u8, 7u8);
+            let trap_start_gt_end: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 9u8, 8u8);
+            let trap_end_gt_len: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let bounds_ok_patch: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, trap_start_gt_end);
+            |tape|::resolve(t, out, trap_end_gt_len);
+            |tape|::byte(t, out, |tape|::TRAP);
+            |tape|::resolve(t, out, bounds_ok_patch);
+            // Compute new_ptr = src_ptr + start * element_stride, new_len = end - start.
+            match element_stride != 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, 13u8);
+                    match element_stride != 1u64 {
+                        true -> {
+                            |tape|::immediate(t, out, 3u8, element_stride);
+                            |tape|::pair(t, out, |tape|::MUL, 10u8, 3u8);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, 10u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::SUB, 14u8, 13u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 5u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
+            true
+        }
+    }
+}
