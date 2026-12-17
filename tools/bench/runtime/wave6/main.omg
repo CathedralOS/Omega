@@ -9,16 +9,17 @@ use {omega}/language/core/process/process_exit.omg as exit;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {system}/time_host.omg as clock;
-use {system}/time.omg as time;
-use {system}/console.omg as console;
+use {system}/time.omg;
+use {system}/console.omg;
 use {system}/arguments.omg as args;
 
 public machine main()
-blocks?
-reaches |proc|::ProcessArguments + |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-terminates? {
+    blocks?
+    reaches |proc|::ProcessArguments + |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    terminates?
+{
     mutable raw: [u8; 4096];
-    let n: u64 = |args|::CommandLine::read_command_line(@mutable raw);
+    let n: u64 = |args|::CommandLine::read_command_line_slice(@mutable raw[..]);
     mutable parsed: |h|::ArgList;
     |h|::tokenize_cmdline(@raw[0..n], @mutable parsed);
     let item: |h|::ArgToken = parsed.items[1];
@@ -27,36 +28,46 @@ terminates? {
         false -> |exit|::ProcessExit::exit_process(2)
     }
 
-    machine load(path: @[u8])
-    blocks?
-    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-    terminates? {
+    machine load(
+        path: @[u8]
+    )
+        blocks?
+        reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        terminates?
+    {
         transition |bytes|::no_nul(path) {
             true -> blocks? read_file(path),
             _ -> |exit|::ProcessExit::exit_process(2)
         }
     }
 
-    machine read_file(path: @[u8])
-    requires |bytes|::no_nul(path)
-    blocks?
-    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-    terminates? {
+    machine read_file(
+        path: @[u8]
+    )
+        requires |bytes|::no_nul(path)
+        blocks?
+        reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        terminates?
+    {
         mutable buf: [u8; 393216];
         let read: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable buf[..], 393216);
         match read {
-            |fs|::IoResult::Ok { count } -> match count > 0 && count < 393216 {
-                true -> warm_and_measure(@buf[0..count]),
-                _ -> |exit|::ProcessExit::exit_process(3)
-            },
+            |fs|::IoResult::Ok { count } ->
+                match count > 0 && count < 393216 {
+                    true -> warm_and_measure(@buf[0..count]),
+                    _ -> |exit|::ProcessExit::exit_process(3)
+                },
             _ -> |exit|::ProcessExit::exit_process(3)
         }
     }
 
-    machine warm_and_measure(src: @[u8])
-    requires src.length > 0
-    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
-    terminates? {
+    machine warm_and_measure(
+        src: @[u8]
+    )
+        requires src.length > 0
+        reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
+        terminates?
+    {
         let warm: |ing|::TokenCursor = |wave|::cursor_drain_count(src, 0, src.length - 1);
         transition !warm.err && warm.pos == src.length - 1 {
             true -> measure(src),
@@ -64,9 +75,12 @@ terminates? {
         }
     }
 
-    machine measure(src: @[u8])
-    reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
-    terminates? {
+    machine measure(
+        src: @[u8]
+    )
+        reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost
+        terminates?
+    {
         let start: |time|::Instant = |time|::instant_now();
         let result: |ing|::TokenCursor = |wave|::cursor_drain_count(src, 0, src.length);
         let elapsed: |time|::Duration = |time|::elapsed_since(start);
