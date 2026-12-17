@@ -633,3 +633,95 @@ public machine test_virtual_interferences_fail_closed_guards(
     ];
     require_true(|intf|::compute_interference(@oob_headers[..], 2u64, @f3[..], @mutable big_pairs[..]) == |intf|::INTERFERENCE_OVERFLOW);
 }
+
+public machine test_fixed_constraints_intrusive_builder_and_fail_closed(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    require_true(bufs.op_vregs.length == 8u64);
+
+    // 1. Lazy fast-exit: uninitialized builder yields 0 items without touching dirty fixed_head.
+    mutable head: [u32; 64];
+    mutable tail: [u32; 64];
+    head[0u64] = 999u32;
+    tail[0u64] = 999u32;
+    mutable nodes: [|ca|::FixedConstraintNode; 16];
+    mutable out_items: [|ca|::FixedConstraintItem; 8];
+
+    mutable b: |ca|::FixedConstraintBuilder = |ca|::fixed_constraints_new(64u64);
+    let empty_mat: |ca|::FixedMaterializeOutcome = |ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 0u64, false, @mutable out_items[..]);
+    require_true(empty_mat.ok && empty_mat.count == 0u64 && !b.initialized);
+
+    // 2. Push Entry + 2 Operand constraints to reg 5, and 1 Operand constraint to reg 60 (FIFO order).
+    let c_entry: |ca|::FixedConstraintItem = |ca|::FixedConstraintItem {
+        site_kind: |ca|::FIXED_SITE_ENTRY,
+        position: 0u32,
+        point: 0u32,
+        instruction: 0u32,
+        operand: 0u16,
+        access: |fr|::ACCESS_DEF,
+        view: 7u16
+    };
+    let c_op1: |ca|::FixedConstraintItem = |ca|::FixedConstraintItem {
+        site_kind: |ca|::FIXED_SITE_OPERAND,
+        position: 3u32,
+        point: 6u32,
+        instruction: 11u32,
+        operand: 1u16,
+        access: |fr|::ACCESS_USE,
+        view: 9u16
+    };
+    let c_op2: |ca|::FixedConstraintItem = |ca|::FixedConstraintItem {
+        site_kind: |ca|::FIXED_SITE_OPERAND,
+        position: 8u32,
+        point: 17u32,
+        instruction: 22u32,
+        operand: 0u16,
+        access: |fr|::ACCESS_DEF,
+        view: 12u16
+    };
+    let c_other: |ca|::FixedConstraintItem = |ca|::FixedConstraintItem {
+        site_kind: |ca|::FIXED_SITE_OPERAND,
+        position: 4u32,
+        point: 8u32,
+        instruction: 15u32,
+        operand: 2u16,
+        access: |fr|::ACCESS_USE,
+        view: 3u16
+    };
+
+    require_true(|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[..], 5u64, c_entry));
+    require_true(|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[..], 60u64, c_other));
+    require_true(|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[..], 5u64, c_op1));
+    require_true(|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[..], 5u64, c_op2));
+    require_true(b.initialized && b.node_count == 4u64);
+
+    // Canonical materialization preserves exact FIFO order [c_entry, c_op1, c_op2].
+    let m5: |ca|::FixedMaterializeOutcome = |ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 5u64, false, @mutable out_items[..]);
+    require_true(m5.ok && m5.count == 3u64);
+    require_true(out_items[0u64].site_kind == |ca|::FIXED_SITE_ENTRY && out_items[0u64].view == 7u16);
+    require_true(out_items[1u64].site_kind == |ca|::FIXED_SITE_OPERAND && out_items[1u64].instruction == 11u32 && out_items[1u64].view == 9u16);
+    require_true(out_items[2u64].site_kind == |ca|::FIXED_SITE_OPERAND && out_items[2u64].instruction == 22u32 && out_items[2u64].view == 12u16);
+
+    // Duplicate-register materialization (`skip_entry = true`) skips Entry and preserves [c_op1, c_op2].
+    let m5_dup: |ca|::FixedMaterializeOutcome = |ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 5u64, true, @mutable out_items[..]);
+    require_true(m5_dup.ok && m5_dup.count == 2u64 && out_items[0u64].view == 9u16 && out_items[1u64].view == 12u16);
+
+    // Unconstrained register 10 returns 0 items cleanly; register 60 returns [c_other].
+    let m10: |ca|::FixedMaterializeOutcome = |ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 10u64, false, @mutable out_items[..]);
+    require_true(m10.ok && m10.count == 0u64);
+    let m60: |ca|::FixedMaterializeOutcome = |ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 60u64, false, @mutable out_items[..]);
+    require_true(m60.ok && m60.count == 1u64 && out_items[0u64].view == 3u16);
+
+    // 3. Fail-closed negative twins: OOB register, exhausted node arena, undersized output, corrupted cycle.
+    require_true(!|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[..], 64u64, c_op1));
+    require_true(!|ca|::fixed_constraints_push(@mutable b, @mutable head[..], @mutable tail[..], @mutable nodes[0u64..4u64], 5u64, c_op1));
+    require_true(!|ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 64u64, false, @mutable out_items[..]).ok);
+    require_true(!|ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 5u64, false, @mutable out_items[0u64..2u64]).ok);
+
+    // Corrupted self-cycle in nodes fails closed via budget exhaustion.
+    nodes[0u64].next_node = 0u32;
+    require_true(!|ca|::fixed_constraints_materialize(@b, @head[..], @nodes[..], 5u64, false, @mutable out_items[..]).ok);
+}

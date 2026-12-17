@@ -453,3 +453,187 @@ public machine dedup_unit_list_bitmask(
 {
     dedup_unit_list_loop(units, unit_count, 0u64, 0u64, 0u64, out_units, 0u64)
 }
+
+// =========================================================================
+// Flat FIFO intrusive u32 fixed-constraint accumulator & materializer
+// (1:1 mirror of `from_flow.rs` lazy `fixed_head`/`fixed_tail`/`fixed_nodes`).
+// =========================================================================
+
+public const EMPTY_FIXED_NODE_U32: u32 = 4294967295u32;
+
+public const FIXED_SITE_ENTRY: u8 = 0u8;
+public const FIXED_SITE_OPERAND: u8 = 1u8;
+
+public data FixedConstraintItem [copy] {
+    site_kind: u8;
+    position: u32;
+    point: u32;
+    instruction: u32;
+    operand: u16;
+    access: u8;
+    view: u16;
+}
+
+public data FixedConstraintNode [copy] {
+    item: FixedConstraintItem;
+    next_node: u32;
+}
+
+public data FixedConstraintBuilder [copy] {
+    register_count: u64;
+    node_count: u64;
+    initialized: bool;
+}
+
+public data FixedMaterializeOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine fill_fixed_u32_loop(
+    buf: @mutable [u32],
+    count: u64,
+    val: u32,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            buf[idx] = val;
+            fill_fixed_u32_loop(buf, count, val, idx + 1u64)
+        }
+    }
+}
+
+public machine fixed_constraints_new(
+    register_count: u64
+) -> FixedConstraintBuilder {
+    FixedConstraintBuilder {
+        register_count: register_count,
+        node_count: 0u64,
+        initialized: false
+    }
+}
+
+public machine fixed_constraints_push(
+    builder: @mutable FixedConstraintBuilder,
+    fixed_head: @mutable [u32],
+    fixed_tail: @mutable [u32],
+    fixed_nodes: @mutable [FixedConstraintNode],
+    reg_index: u64,
+    item: FixedConstraintItem
+) -> bool {
+    transition (reg_index < builder.register_count && builder.register_count <= fixed_head.length && builder.register_count <= fixed_tail.length
+            && builder.node_count < fixed_nodes.length && builder.node_count < 4294967295u64) {
+        false -> false,
+        true -> {
+            match !builder.initialized {
+                true -> {
+                    fill_fixed_u32_loop(fixed_head, builder.register_count, EMPTY_FIXED_NODE_U32, 0u64);
+                    fill_fixed_u32_loop(fixed_tail, builder.register_count, EMPTY_FIXED_NODE_U32, 0u64);
+                    builder.initialized = true;
+                },
+                false -> {}
+            };
+            let node_idx: u64 = builder.node_count;
+            let node_id: u32 = node_idx as u32;
+            let prev_tail: u32 = fixed_tail[reg_index];
+            transition (prev_tail == EMPTY_FIXED_NODE_U32) {
+                true -> {
+                    fixed_nodes[node_idx] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
+                    fixed_head[reg_index] = node_id;
+                    fixed_tail[reg_index] = node_id;
+                    builder.node_count = node_idx + 1u64;
+                    true
+                },
+                false -> {
+                    let tail_slot: u64 = prev_tail as u64;
+                    transition (tail_slot < node_idx) {
+                        false -> false,
+                        true -> {
+                            fixed_nodes[node_idx] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
+                            fixed_nodes[tail_slot].next_node = node_id;
+                            fixed_tail[reg_index] = node_id;
+                            builder.node_count = node_idx + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine materialize_fixed_chain_loop(
+    fixed_nodes: @[FixedConstraintNode],
+    node_count: u64,
+    skip_entry: bool,
+    cursor: u32,
+    out_items: @mutable [FixedConstraintItem],
+    written: u64,
+    budget: u64
+) -> FixedMaterializeOutcome
+    requires node_count <= fixed_nodes.length && written <= out_items.length
+    ensures result.count <= out_items.length
+    terminates by budget
+{
+    transition (cursor == EMPTY_FIXED_NODE_U32) {
+        true -> FixedMaterializeOutcome { ok: true, count: written },
+        false -> {
+            transition (budget == 0u64) {
+                true -> FixedMaterializeOutcome { ok: false, count: 0u64 },
+                false -> {
+                    let slot: u64 = cursor as u64;
+                    transition (slot < node_count) {
+                        false -> FixedMaterializeOutcome { ok: false, count: 0u64 },
+                        true -> {
+                            let node: FixedConstraintNode = fixed_nodes[slot];
+                            transition (skip_entry && node.item.site_kind == FIXED_SITE_ENTRY) {
+                                true -> materialize_fixed_chain_loop(fixed_nodes, node_count, skip_entry, node.next_node, out_items, written, budget - 1u64),
+                                false -> {
+                                    transition (written < out_items.length) {
+                                        false -> FixedMaterializeOutcome { ok: false, count: 0u64 },
+                                        true -> {
+                                            out_items[written] = node.item;
+                                            materialize_fixed_chain_loop(
+                                                fixed_nodes,
+                                                node_count,
+                                                skip_entry,
+                                                node.next_node,
+                                                out_items,
+                                                written + 1u64,
+                                                budget - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fixed_constraints_materialize(
+    builder: @FixedConstraintBuilder,
+    fixed_head: @[u32],
+    fixed_nodes: @[FixedConstraintNode],
+    reg_index: u64,
+    skip_entry: bool,
+    out_items: @mutable [FixedConstraintItem]
+) -> FixedMaterializeOutcome {
+    transition (!builder.initialized) {
+        true -> FixedMaterializeOutcome { ok: true, count: 0u64 },
+        false -> {
+            transition (reg_index < builder.register_count && builder.register_count <= fixed_head.length && builder.node_count <= fixed_nodes.length) {
+                false -> FixedMaterializeOutcome { ok: false, count: 0u64 },
+                true -> materialize_fixed_chain_loop(fixed_nodes, builder.node_count, skip_entry, fixed_head[reg_index], out_items, 0u64, builder.node_count)
+            }
+        }
+    }
+}
