@@ -53,7 +53,16 @@ machine issue(
 )
     crashes? Trap
 {
-    host.registrations.owner.activation_id = 7;
+    issue_for(host, 7);
+}
+
+machine issue_for(
+    host: @mutable |requests|::Host,
+    owner: u64
+)
+    crashes? Trap
+{
+    host.registrations.owner.activation_id = owner;
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
     require_ok(host.registrations.count == 2);
@@ -578,8 +587,21 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
     buffers.host.registrations.count = 0;
     require_ok(|scope|::project(@buffers.stack, @mutable buffers.host));
     require_ok(buffers.host.text[0] == 116 && buffers.host.registrations.count == 2);
+    // Suspend a second issuer after its first sibling. The same slot
+    // numbers carry different markers across the two activations.
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    buffers.host.registrations = |registrations|::Registrations { .. };
+    issue_for(@mutable buffers.host, 8);
+    require_ok(|scope|::enter(@buffers.host, "/app/core", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Entered);
+    require_ok(buffers.stack.depth == 2 && buffers.work.pending == 0);
+    require_ok(|scope|::enter(@buffers.host, "/app/deps", second, "system", @mutable buffers.work, @mutable buffers.stack) in |scope|::Step::Cycle);
     collect(buffers, "system");
     mutable product: [u8; 16];
+    require_ok(|scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]) in |scope|::Return::Joined);
+    require_ok(buffers.stack.depth == 1 && buffers.work.pending == 1);
+    require_ok(|scope|::project(@buffers.stack, @mutable buffers.host));
+    require_ok(buffers.host.registrations.owner.activation_id == 7);
+    require_ok(|children|::retain(1, buffers.host.issued[1].marker, second, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
     let returned: |scope|::Return = |scope|::leave(@mutable buffers.stack, @mutable buffers.host, @mutable buffers.work, @mutable product[..]);
     require_ok(buffers.stack.depth == 0 && buffers.work.pending == 1 && !buffers.work.checked);
     transition returned {

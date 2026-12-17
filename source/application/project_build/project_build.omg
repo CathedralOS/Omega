@@ -1,4 +1,3 @@
-use {wire}/record_views.omg as views;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
 use {build_entry}/host/successor_return.omg as predecessor;
@@ -1933,6 +1932,8 @@ machine evaluate_selected(
     terminates?
     crashes? Trap
 {
+    // Only the outer batch can supply installed entry evidence. Nested
+    // evaluations use the same scratch pages without writing these slots.
     match child.scopes.depth == 0 {
         true -> clear_slot(child, slot),
         false -> {}
@@ -2006,7 +2007,12 @@ machine evaluate_selected(
                                         @child.inputs.pool[..extent]
                                     )
                             };
-                            child.entries[slot] = evidence;
+                            match child.scopes.depth == 0 {
+                                true -> {
+                                    child.entries[slot] = evidence;
+                                },
+                                false -> {}
+                            };
                             // Keep one consumption across all Product queries and native
                             // formations, including declarations that never paused.
                             match result in |initial|::Invocation::Query || child.execution.dependencies.native.formation_count != 0 {
@@ -2044,7 +2050,12 @@ machine evaluate_selected(
                                         result,
                                         child
                                     );
-                                    child.leaves[slot] = saved;
+                                    match child.scopes.depth == 0 {
+                                        true -> {
+                                            child.leaves[slot] = saved;
+                                        },
+                                        false -> {}
+                                    };
                                     transition saved in |leaf|::Result::Invalid {
                                         true -> BuildInputResult::InvalidSelection,
                                         false -> outcome
@@ -2083,7 +2094,12 @@ machine evaluate_selected(
                                                 resumed,
                                                 child
                                             );
-                                            child.leaves[slot] = saved;
+                                            match child.scopes.depth == 0 {
+                                                true -> {
+                                                    child.leaves[slot] = saved;
+                                                },
+                                                false -> {}
+                                            };
                                             transition saved in |leaf|::Result::Invalid {
                                                 true -> BuildInputResult::InvalidSelection,
                                                 false -> completed
@@ -2149,7 +2165,12 @@ machine retain_leaf(
                         |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
                         |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                     };
-                    child.seeds[slot] = seed;
+                    match child.scopes.depth == 0 {
+                        true -> {
+                            child.seeds[slot] = seed;
+                        },
+                        false -> {}
+                    };
                     // The declaration anchors are tied to this snapshot. A separate
                     // evaluation receipt still has to bind the executed subset.
                     let record: |measurement|::Record = |measurement|::capture(
@@ -2214,7 +2235,12 @@ machine retain_leaf(
                                                 |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
                                             }
                                     };
-                                    child.seeds[slot] = seed;
+                                    match child.scopes.depth == 0 {
+                                        true -> {
+                                            child.seeds[slot] = seed;
+                                        },
+                                        false -> {}
+                                    };
                                     |leaf|::retain(
                                         slot,
                                         child.cursors[child.scopes.depth].marker,
@@ -2342,8 +2368,7 @@ machine visit_children(
     base_dir: @[u8],
     host: @|requests|::Host,
     library: @mutable |bundled|::Workspace,
-    child: @mutable ChildWorkspace,
-    slot: u64
+    child: @mutable ChildWorkspace
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -2352,12 +2377,13 @@ machine visit_children(
     crashes? Abort
 {
     let depth: u64 = child.scopes.depth;
+    let slot: u64 = child.candidates.pending;
     let count: u64 = match depth == 0 {
         true -> host.registrations.count,
         false -> child.nested.registrations.count
     };
     transition {
-        slot != child.candidates.pending || slot > count -> fail_child(command, path, "invalid registration on the completed Build"),
+        slot > count -> fail_child(command, path, "invalid registration on the completed Build"),
         depth >= child.cursors.length -> fail_child(command, path, "dependency chain exceeds hosted storage"),
         slot == count && depth == 0 -> true,
         slot == count -> {
@@ -2375,8 +2401,8 @@ machine visit_children(
                         length > child.execution.product_text.length -> fail_child(command, path, "invalid nested package name"),
                         child.scopes.depth != 0 && !|scope|::project(@child.scopes, @mutable child.nested) ->
                             fail_child(command, path, "invalid parent registration"),
-                        !finish_child(command, path, host, result, length, child) -> false,
-                        _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, child.candidates.pending)
+                        !finish_child(command, path, host, result, count - slot, length, child) -> false,
+                        _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
                     }
                 }
             }
@@ -2385,25 +2411,11 @@ machine visit_children(
             let selected: |acquisition|::Result = blocks? select_child(command, path, requester, root, base_dir, host, library, child, slot);
             transition {
                 !(selected in |acquisition|::Result::Path) && !(selected in |acquisition|::Result::Bundled) -> false,
-                slot >= child.entries.length || slot >= child.leaves.length || slot >= child.seeds.length ->
-                    fail_child(command, path, "dependency batch exceeds hosted storage"),
                 _ -> {
-                    let entry: |entered|::Evidence = child.entries[slot];
-                    let seed: |consumed|::Seed = child.seeds[slot];
-                    let leaf: |leaf|::Result = child.leaves[slot];
                     let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child);
-                    // The root's installed inputs survive nested sibling reuse.
-                    match depth != 0 {
-                        true -> {
-                            child.entries[slot] = entry;
-                            child.seeds[slot] = seed;
-                            child.leaves[slot] = leaf;
-                        },
-                        false -> {}
-                    };
                     transition {
                         !accept_child(command, path, host, outcome, child) -> false,
-                        _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child, child.candidates.pending)
+                        _ -> blocks? visit_children(command, path, target, requester, root, base_dir, host, library, child)
                     }
                 }
             }
@@ -2433,36 +2445,21 @@ machine select_child(
         true -> host,
         false -> @child.nested
     };
-    let directory: |views|::FieldSpan = match depth != 0 && depth <= child.scopes.frames.length {
-        true -> child.scopes.frames[depth - 1].directory,
-        false -> |views|::FieldSpan { .. }
-    };
-    let start: u64 = directory.offset;
-    let size: u64 = directory.length;
     let invalid: @[u8] = "invalid registration on the completed Build";
     transition {
-        slot >= issuer.dependencies.length || depth >= child.cursors.length || start > child.scopes.text.length || size > child.scopes.text.length - start -> {
+        slot >= issuer.dependencies.length || depth >= child.cursors.length -> {
             _ = fail_child(command, path, invalid);
             |acquisition|::Result::InvalidRequest
         },
         _ -> {
-            let parent: @[u8] = @child.scopes.text[start..start + size];
-            let external: bool = requester in |acquisition|::Requester::ExternalLocal;
-            let selected_root: @[u8] = match depth != 0 && external {
-                true -> parent,
-                false -> root
-            };
-            let base: @[u8] = match depth != 0 && !external {
-                true -> parent,
-                false -> base_dir
-            };
             child.cursors[depth].selected = |requests|::Source::Unknown;
             let selected: |acquisition|::Result = blocks? |acquisition|::capture(
                 issuer,
                 slot,
                 requester,
-                selected_root,
-                base,
+                root,
+                base_dir,
+                @child.scopes,
                 |hosted|::HostTarget::profile(),
                 "",
                 @child.inventory,
@@ -2519,9 +2516,10 @@ machine accept_child(
                     transition outcome {
                         BuildInputResult::Activation { result,.. } -> {
                             let name: @[u8] = @cursor.spelling[pos..pos + size];
+                            let pending: u64 = |installed|::pending(@child.execution.dependencies);
                             transition {
-                                |installed|::pending(@child.execution.dependencies) == 0 ->
-                                    finish_child(command, path, host, result, child.execution.product_text.length, child),
+                                |children|::package_length(result) == 0 -> fail_child(command, name, "dependency Build did not return a package"),
+                                pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
                                 !(cursor.selected in |requests|::Source::Path) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
                                 start >= end || end > cursor.path.length -> fail_child(command, name, "invalid dependency directory"),
@@ -2563,6 +2561,7 @@ machine finish_child(
     path: @[u8],
     host: @|requests|::Host,
     result: |initial|::Invocation,
+    outstanding: u64,
     length: u64,
     child: @mutable ChildWorkspace
 ) -> bool
@@ -2579,7 +2578,7 @@ machine finish_child(
             let retained: |children|::Result = |acquisition|::retain(
                 issuer,
                 result,
-                0,
+                outstanding,
                 @child.execution.product_text[..length],
                 @mutable child.cursors[depth],
                 @mutable child.candidates
@@ -2652,7 +2651,7 @@ machine continue_build(
             child.inventory.issue = |capture|::Issue::None;
             |scope|::reset(@mutable child.scopes);
             child.execution.dependencies.last_activation = runtime.dependencies.last_activation;
-            let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child, 0);
+            let complete: bool = blocks? visit_children(command, path, target, requester, root, base_dir, host, children, child);
             let next: Continuation = match complete {
                 false -> Continuation::Reported,
                 true -> {

@@ -103,7 +103,7 @@ public machine enter(
             let saved: |bytes|::WriteResult = |bytes|::write_bytes(@mutable stack.text[..], root.next_pos, @product[..name]);
             transition {
                 !names.ok || !issued.ok || !root.ok || !saved.ok -> Step::Capacity,
-                !save(issuer, siblings, @mutable stack.rows[first..first + prior + count], prior, 0) -> Step::Invalid,
+                !save(issuer, siblings, @mutable stack.rows[first..first + prior + count], prior, prior + count, 0) -> Step::Invalid,
                 _ -> {
                     stack.frames[depth] = Frame {
                         first: first,
@@ -131,13 +131,15 @@ machine save(
     siblings: @|children|::Workspace,
     rows: @mutable [Row],
     prior: u64,
+    limit: u64,
     index: u64
 ) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
+    requires index <= limit
+    terminates by limit - index
 {
     transition {
-        index == rows.length -> true,
+        index == limit -> true,
+        index >= rows.length -> false,
         index < prior -> {
             transition {
                 index >= siblings.markers.length || index >= siblings.sources.length || index >= siblings.prepared.length -> false,
@@ -147,7 +149,7 @@ machine save(
                         source: siblings.sources[index],
                         entry: siblings.prepared[index]
                     };
-                    save(issuer, siblings, rows, prior, index + 1)
+                    save(issuer, siblings, rows, prior, limit, index + 1)
                 }
             }
         },
@@ -160,7 +162,7 @@ machine save(
                         ticket: issuer.issued[slot],
                         description: issuer.dependencies[slot]
                     };
-                    save(issuer, siblings, rows, prior, index + 1)
+                    save(issuer, siblings, rows, prior, limit, index + 1)
                 }
             }
         }
@@ -188,7 +190,7 @@ public machine project(
                 stack.count > stack.rows.length || start > stack.count || count == 0 || count != stack.count - start -> false,
                 stack.used > stack.text.length || pos > stack.used || size > stack.used - pos -> false,
                 !|bytes|::patch_bytes(@mutable issuer.text[..], 0, @stack.text[pos..pos + size]) -> false,
-                !restore_requests(@stack.rows[start..stack.count], issuer, 0) -> false,
+                !restore_requests(@stack.rows[start..stack.count], issuer, count, 0) -> false,
                 _ -> {
                     issuer.used = size;
                     issuer.registrations = frame.registrations;
@@ -202,20 +204,22 @@ public machine project(
 machine restore_requests(
     rows: @[Row],
     issuer: @mutable |requests|::Host,
+    limit: u64,
     index: u64
 ) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
+    requires index <= limit
+    terminates by limit - index
 {
     transition {
-        index == rows.length -> true,
+        index == limit -> true,
+        index >= rows.length -> false,
         index >= issuer.issued.length || index >= issuer.dependencies.length -> false,
         _ -> {
             transition rows[index] {
                 Row::Request { ticket, description } -> {
                     issuer.issued[index] = ticket;
                     issuer.dependencies[index] = description;
-                    restore_requests(rows, issuer, index + 1)
+                    restore_requests(rows, issuer, limit, index + 1)
                 },
                 _ -> false
             }
@@ -258,7 +262,7 @@ public machine leave(
                             Return::Invalid,
                         !|bytes|::patch_bytes(product, 0, @stack.text[base..stack.used]) -> Return::Invalid,
                         !|bytes|::patch_bytes(@mutable siblings.names[..], 0, @stack.text[pos..pos + size]) -> Return::Invalid,
-                        !restore_siblings(@stack.rows[start..start + prior], siblings, 0) -> Return::Invalid,
+                        !restore_siblings(@stack.rows[start..start + prior], siblings, prior, 0) -> Return::Invalid,
                         _ -> {
                             siblings.pending = prior;
                             siblings.used = size;
@@ -278,13 +282,15 @@ public machine leave(
 machine restore_siblings(
     rows: @[Row],
     siblings: @mutable |children|::Workspace,
+    limit: u64,
     index: u64
 ) -> bool
-    requires index <= rows.length
-    terminates by rows.length - index
+    requires index <= limit
+    terminates by limit - index
 {
     transition {
-        index == rows.length -> true,
+        index == limit -> true,
+        index >= rows.length -> false,
         index >= siblings.markers.length || index >= siblings.sources.length || index >= siblings.prepared.length -> false,
         _ -> {
             transition rows[index] {
@@ -292,7 +298,7 @@ machine restore_siblings(
                     siblings.markers[index] = marker;
                     siblings.sources[index] = source;
                     siblings.prepared[index] = entry;
-                    restore_siblings(rows, siblings, index + 1)
+                    restore_siblings(rows, siblings, limit, index + 1)
                 },
                 _ -> false
             }
