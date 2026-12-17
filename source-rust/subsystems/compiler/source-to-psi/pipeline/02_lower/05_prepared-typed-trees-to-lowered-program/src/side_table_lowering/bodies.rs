@@ -535,8 +535,7 @@ fn lower_single_machine(
         .extend_from_slice(context.syntax.items.statements(state.statements));
     let assembly_target_requirement = state.assembly_target_requirement;
 
-    let borrowed_local_names =
-        collect_borrowed_local_names(context.syntax, &scratch.statement_handles);
+    let borrowed_local_names = collect_borrowed_local_names(context, &scratch.statement_handles);
 
     let return_reference_access = match signature.result {
         Some(ValueType::Record(rec_id, _, _)) => {
@@ -5019,7 +5018,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(atomic_expr);
                 }
                 if let Some(loc_expr) =
-                    self.try_lower_storage_location_call(&call, result_type, source)?
+                    self.try_lower_storage_location_call(handle, &call, result_type, source)?
                 {
                     return Ok(loc_expr);
                 }
@@ -8487,35 +8486,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     fn try_lower_storage_location_call(
         &mut self,
+        handle: ExpressionHandle,
         call: &syntax_trees::expression::TableCallExpression,
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        if call.receiver.is_valid()
-            || !call.machine_arguments.is_empty()
-            || !call.evidence_arguments.is_empty()
-        {
+        let Some((query, operand)) = super::storage_location_operand(self.context, handle, call)
+        else {
             return Ok(None);
-        }
-        let target_name = call.target.as_str(self.context.syntax);
-        let query = match target_name {
-            "address_of" => terminal_psi::StorageLocationQuery::Address,
-            _ => return Ok(None),
         };
-        let arg_handles: Vec<ExpressionHandle> = self
-            .context
-            .syntax
-            .expressions
-            .expression_handles(call.arguments)
-            .to_vec();
-        let [operand] = arg_handles.as_slice() else {
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("address_of requires one storage reference operand"),
-            ));
-        };
-        let argument = self.lower_expression(*operand)?;
+        use terminal_psi::StorageLocationQuery;
+
+        let argument = self.lower_expression(operand)?;
         let invalid = || {
             crate::reject(
                 self.machine_id,
@@ -8527,48 +8509,82 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::Borrow { place, .. } => *place,
             ExpressionKind::Slot(slot) if self.scope.is_borrowed(slot) => argument,
             _ => {
-                let Some(ValueType::Record(record, qualification, _)) = argument.result else {
+                if let Some(ValueType::Record(record, qualification, _)) = argument.result
+                    && let Some(StorageShape::Reference { referent, .. }) =
+                        self.context.records.get(record).map(|row| &row.shape)
+                {
+                    Expression {
+                        call_context: None,
+                        source: argument.source,
+                        result: Some(
+                            element_value_type_for_record(self.context, *referent, qualification)
+                                .ok_or_else(invalid)?,
+                        ),
+                        kind: ExpressionKind::Referent(Box::new(argument)),
+                    }
+                } else if query == StorageLocationQuery::Alignment {
+                    argument
+                } else {
                     return Err(invalid());
-                };
-                let Some(StorageShape::Reference { referent, .. }) =
-                    self.context.records.get(record).map(|row| &row.shape)
-                else {
-                    return Err(invalid());
-                };
-                Expression {
-                    call_context: None,
-                    source: argument.source,
-                    result: Some(
-                        element_value_type_for_record(self.context, *referent, qualification)
-                            .ok_or_else(invalid)?,
-                    ),
-                    kind: ExpressionKind::Referent(Box::new(argument)),
                 }
             }
         };
-        let home = match place.result {
-            Some(ValueType::Record(record_id, _, _)) => self
-                .context
-                .records
-                .get(record_id)
-                .map(|row| row.identity.clone()),
+        let first_element = match (query, place.result) {
+            (StorageLocationQuery::Alignment, Some(ValueType::Record(id, _, _))) => {
+                match self.context.records.get(id).map(|row| &row.shape) {
+                    Some(StorageShape::ElementView { element, .. }) => Some(*element),
+                    Some(StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
+                    )) => Some(self.byte_element_record()),
+                    _ => None,
+                }
+            }
             _ => None,
         };
-        let addr_ty = result_type.unwrap_or_else(|| {
-            ValueType::plain(ScalarType::Integer(
-                IntegerType::address(64).expect("64-bit address type"),
-            ))
+        if first_element.is_none()
+            && !is_place_expression(&place)
+            && !matches!(
+                place.kind,
+                ExpressionKind::Referent(_)
+                    | ExpressionKind::ByteElement { .. }
+                    | ExpressionKind::SavedSubject(_)
+            )
+        {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("location query requires addressable storage"),
+            ));
+        }
+        let home = match place.result {
+            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
+            Some(ValueType::Record(id, _, _)) => {
+                self.context.records.get(id).map(|row| row.identity.clone())
+            }
+            _ => None,
+        };
+        let result = result_type.unwrap_or_else(|| {
+            let integer = match query {
+                terminal_psi::StorageLocationQuery::Address => {
+                    IntegerType::address(64).expect("64-bit address type")
+                }
+                terminal_psi::StorageLocationQuery::Alignment => {
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64")
+                }
+            };
+            ValueType::plain(ScalarType::Integer(integer))
         });
         Ok(Some(Expression {
             call_context: None,
             source,
-            result: Some(addr_ty),
+            result: Some(result),
             kind: ExpressionKind::StorageLocation {
                 query,
                 place: Box::new(place),
                 home,
-                first_element: None,
-                first_element_contract: None,
+                first_element,
+                first_element_contract: first_element
+                    .map(|_| Box::new(default_index_contract(CollectionPrimitive::Read))),
             },
         }))
     }
@@ -9571,57 +9587,58 @@ fn integer_value_from_literal(
 }
 
 fn collect_borrowed_local_names(
-    syntax: &syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'_>,
     statements: &[StatementHandle],
 ) -> Vec<String> {
     let mut borrowed = Vec::new();
     for &statement_handle in statements {
-        collect_borrowed_names_in_statement(syntax, statement_handle, &mut borrowed);
+        collect_borrowed_names_in_statement(context, statement_handle, &mut borrowed);
     }
     borrowed
 }
 
 fn collect_borrowed_names_in_statement(
-    syntax: &syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'_>,
     statement_handle: StatementHandle,
     out: &mut Vec<String>,
 ) {
+    let syntax = context.syntax;
     if !statement_handle.is_valid() {
         return;
     }
     match syntax.statements.statement(statement_handle) {
         StatementNode::LocalData(local) => {
-            collect_borrowed_names_in_expr(syntax, local.initial_value, out);
+            collect_borrowed_names_in_expr(context, local.initial_value, out);
         }
         StatementNode::Assignment(assignment) => {
-            collect_borrowed_names_in_expr(syntax, assignment.target, out);
-            collect_borrowed_names_in_expr(syntax, assignment.value, out);
+            collect_borrowed_names_in_expr(context, assignment.target, out);
+            collect_borrowed_names_in_expr(context, assignment.value, out);
         }
         StatementNode::Call(call) => {
-            collect_borrowed_names_in_expr(syntax, call.expression, out);
+            collect_borrowed_names_in_expr(context, call.expression, out);
         }
         StatementNode::ProofOutputBindingStatement(proof_stmt) => {
-            collect_borrowed_names_in_expr(syntax, proof_stmt.call, out);
+            collect_borrowed_names_in_expr(context, proof_stmt.call, out);
         }
         StatementNode::Expression(expr_handle) => {
-            collect_borrowed_names_in_expr(syntax, *expr_handle, out);
+            collect_borrowed_names_in_expr(context, *expr_handle, out);
         }
         StatementNode::Transition(transition) => {
             if let TransitionGuardNode::When(expr) = transition.guard {
-                collect_borrowed_names_in_expr(syntax, expr, out);
+                collect_borrowed_names_in_expr(context, expr, out);
             }
-            collect_borrowed_names_in_transition_target(syntax, transition.target, out);
+            collect_borrowed_names_in_transition_target(context, transition.target, out);
         }
         StatementNode::Dispatch(dispatch_handle) => {
             let dispatch = syntax.statements.dispatch(*dispatch_handle);
             for &subject in syntax.statements.expression_handles(dispatch.subjects) {
-                collect_borrowed_names_in_expr(syntax, subject, out);
+                collect_borrowed_names_in_expr(context, subject, out);
             }
             for arm in &dispatch.arms {
                 if let TransitionGuardNode::When(expr) = arm.guard {
-                    collect_borrowed_names_in_expr(syntax, expr, out);
+                    collect_borrowed_names_in_expr(context, expr, out);
                 }
-                collect_borrowed_names_in_transition_target(syntax, arm.target, out);
+                collect_borrowed_names_in_transition_target(context, arm.target, out);
             }
         }
         _ => {}
@@ -9629,104 +9646,115 @@ fn collect_borrowed_names_in_statement(
 }
 
 fn collect_borrowed_names_in_transition_target(
-    syntax: &syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'_>,
     target_handle: Handle<TransitionTargetNode>,
     out: &mut Vec<String>,
 ) {
+    let syntax = context.syntax;
     if !target_handle.is_valid() {
         return;
     }
     let target = syntax.statements.transition_target(target_handle);
     if let Some(expr) = target.expression() {
-        collect_borrowed_names_in_expr(syntax, expr, out);
+        collect_borrowed_names_in_expr(context, expr, out);
     }
 }
 
 fn collect_borrowed_names_in_expr(
-    syntax: &syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'_>,
     expr_handle: ExpressionHandle,
     out: &mut Vec<String>,
 ) {
+    let syntax = context.syntax;
     if !expr_handle.is_valid() {
         return;
     }
-    match syntax.expressions.expression(expr_handle) {
-        ExpressionNode::Borrow(borrow) => {
-            let mut root = borrow.target;
-            while root.is_valid() {
-                match syntax.expressions.expression(root) {
-                    ExpressionNode::Name { members, .. } => {
-                        let idents = syntax.expressions.identifier_path_members(*members);
-                        if idents.len() == 1 {
-                            let name = idents[0].as_str(syntax).to_owned();
-                            if !out.contains(&name) {
-                                out.push(name);
-                            }
+    let node = syntax.expressions.expression(expr_handle);
+    let location = match node {
+        ExpressionNode::Borrow(borrow) => Some(borrow.target),
+        ExpressionNode::Call(call) => {
+            super::storage_location_operand(context, expr_handle, call).map(|(_, place)| place)
+        }
+        _ => None,
+    };
+    if let Some(mut root) = location {
+        while root.is_valid() {
+            match syntax.expressions.expression(root) {
+                ExpressionNode::Name { members, .. } => {
+                    let idents = syntax.expressions.identifier_path_members(*members);
+                    if idents.len() == 1 {
+                        let name = idents[0].as_str(syntax).to_owned();
+                        if !out.contains(&name) {
+                            out.push(name);
                         }
-                        break;
                     }
-                    ExpressionNode::Indexed(index) => root = index.collection,
-                    ExpressionNode::Member(member) => root = member.receiver,
-                    _ => break,
+                    break;
                 }
+                ExpressionNode::Indexed(index) => root = index.collection,
+                ExpressionNode::Member(member) => root = member.receiver,
+                _ => break,
             }
-            collect_borrowed_names_in_expr(syntax, borrow.target, out);
+        }
+    }
+    match node {
+        ExpressionNode::Borrow(borrow) => {
+            collect_borrowed_names_in_expr(context, borrow.target, out);
         }
         ExpressionNode::Binary(bin) => {
-            collect_borrowed_names_in_expr(syntax, bin.left, out);
-            collect_borrowed_names_in_expr(syntax, bin.right, out);
+            collect_borrowed_names_in_expr(context, bin.left, out);
+            collect_borrowed_names_in_expr(context, bin.right, out);
         }
         ExpressionNode::Unary(unary) => {
-            collect_borrowed_names_in_expr(syntax, unary.operand, out);
+            collect_borrowed_names_in_expr(context, unary.operand, out);
         }
         ExpressionNode::Cast(cast) => {
-            collect_borrowed_names_in_expr(syntax, cast.value, out);
+            collect_borrowed_names_in_expr(context, cast.value, out);
         }
         ExpressionNode::Call(call) => {
-            collect_borrowed_names_in_expr(syntax, call.receiver, out);
-            collect_borrowed_names_in_expr(syntax, call.callee, out);
+            collect_borrowed_names_in_expr(context, call.receiver, out);
+            collect_borrowed_names_in_expr(context, call.callee, out);
             for &arg in syntax.expressions.expression_handles(call.arguments) {
-                collect_borrowed_names_in_expr(syntax, arg, out);
+                collect_borrowed_names_in_expr(context, arg, out);
             }
         }
         ExpressionNode::Member(member) => {
-            collect_borrowed_names_in_expr(syntax, member.receiver, out);
+            collect_borrowed_names_in_expr(context, member.receiver, out);
         }
         ExpressionNode::Indexed(indexed) => {
-            collect_borrowed_names_in_expr(syntax, indexed.collection, out);
-            collect_borrowed_names_in_expr(syntax, indexed.index, out);
+            collect_borrowed_names_in_expr(context, indexed.collection, out);
+            collect_borrowed_names_in_expr(context, indexed.index, out);
         }
         ExpressionNode::ArrayLiteral(elements) => {
             for &elem in syntax.expressions.expression_handles(*elements) {
-                collect_borrowed_names_in_expr(syntax, elem, out);
+                collect_borrowed_names_in_expr(context, elem, out);
             }
         }
         ExpressionNode::StructLiteral(lit) => {
             for field in syntax.expressions.struct_fields(lit.fields) {
-                collect_borrowed_names_in_expr(syntax, field.value, out);
+                collect_borrowed_names_in_expr(context, field.value, out);
             }
         }
         ExpressionNode::Block(block) => {
             for &stmt in syntax.statements.block_statements(block.statements) {
-                collect_borrowed_names_in_statement(syntax, stmt, out);
+                collect_borrowed_names_in_statement(context, stmt, out);
             }
-            collect_borrowed_names_in_expr(syntax, block.tail, out);
+            collect_borrowed_names_in_expr(context, block.tail, out);
         }
         ExpressionNode::Match(match_expr) => {
             for &capture_handle in syntax.expressions.match_captures(*match_expr) {
                 let capture = syntax.expressions.match_subject(capture_handle);
-                collect_borrowed_names_in_expr(syntax, capture.subject, out);
+                collect_borrowed_names_in_expr(context, capture.subject, out);
             }
             for arm in syntax.expressions.match_arms(match_expr.arms) {
-                collect_borrowed_names_in_expr(syntax, arm.value, out);
+                collect_borrowed_names_in_expr(context, arm.value, out);
             }
         }
         ExpressionNode::Membership(membership) => {
-            collect_borrowed_names_in_expr(syntax, membership.value, out);
+            collect_borrowed_names_in_expr(context, membership.value, out);
         }
         ExpressionNode::Range(range) => {
-            collect_borrowed_names_in_expr(syntax, range.start, out);
-            collect_borrowed_names_in_expr(syntax, range.end, out);
+            collect_borrowed_names_in_expr(context, range.start, out);
+            collect_borrowed_names_in_expr(context, range.end, out);
         }
         _ => {}
     }

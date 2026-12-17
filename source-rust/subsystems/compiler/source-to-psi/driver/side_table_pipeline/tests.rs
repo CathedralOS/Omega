@@ -2633,6 +2633,44 @@ fn inferred_array_equation_call_positive_and_negative_twins() {
 }
 
 #[test]
+fn storage_location_twins_use_the_selected_place() {
+    let source = "
+        machine alignment(word: @u64) -> u64
+            ensures result == align_of(word)
+        { align_of(word) }
+        machine main() {
+            let word: u64 = 42u64;
+            let local: u64 = align_of(word);
+            let borrowed: u64 = alignment(@word);
+        }
+    ";
+    let _ = publish_additive_portable(source, false)
+        .expect("observe the local and the same borrowed word");
+    assert!(
+        publish_additive_portable(&source.replace("{ align_of(word) }", "{ 1u64 }"), false)
+            .is_err()
+    );
+    assert!(
+        publish_additive_portable("machine main() { let n: u64 = align_of(1u64); }", false)
+            .is_err()
+    );
+    assert!(
+        publish_additive_portable(
+            "machine main() { let x: u64 = 7u64; let n: address = address_of(x); }",
+            false,
+        )
+        .is_err()
+    );
+    assert_main_returns_true(
+        "
+        machine align_of(x: u64) -> u64 { x }
+        machine address_of(x: u64) -> u64 { x }
+        machine main() -> bool { align_of(77u64) == 77u64 && address_of(99u64) == 99u64 }
+    ",
+    );
+}
+
+#[test]
 fn trailing_unit_tail_call_signed_rank_and_address_of_twins() {
     let root = repo_root();
     let library_root = root.join("source/library");

@@ -4281,3 +4281,56 @@ fn attach_side_table_closed_reach_applications(
         });
     }
 }
+
+// Bodies and contracts observe the same selected place. A type argument
+// belongs to the layout query handled by preparation, never to a location.
+fn storage_location_operand(
+    context: &context::SideTableContext<'_>,
+    handle: syntax_trees::expression::ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<(
+    terminal_psi::StorageLocationQuery,
+    syntax_trees::expression::ExpressionHandle,
+)> {
+    use language_core::data_layout_queries::DataLayoutQueryKind;
+    use symbol_resolved_trees::side_table::{CallRouteKind, IntrinsicDeclaration};
+    use syntax_trees::expression::ExpressionNode;
+    use terminal_psi::StorageLocationQuery;
+
+    let syntax = context.syntax;
+    let [operand] = syntax.expressions.expression_handles(call.arguments) else {
+        return None;
+    };
+    if call.receiver.is_valid()
+        || !call.machine_arguments.is_empty()
+        || !call.lifetime_arguments.is_empty()
+        || !call.evidence_arguments.is_empty()
+        || (call.callee.is_valid()
+            && matches!(
+                syntax.expressions.expression(call.callee),
+                ExpressionNode::Name {
+                    application: Some(_),
+                    ..
+                }
+            ))
+    {
+        return None;
+    }
+    let query = match context
+        .resolved
+        .call_route_for_expression(context.dense_index, handle)
+        .map(|route| route.kind)
+    {
+        Some(CallRouteKind::DataLayout(DataLayoutQueryKind::Alignment)) => {
+            StorageLocationQuery::Alignment
+        }
+        _ => {
+            let symbol = context.effective_expression_symbol(None, handle)?;
+            if context.resolved.intrinsic(symbol.raw()) != Some(IntrinsicDeclaration::Address) {
+                return None;
+            }
+            StorageLocationQuery::Address
+        }
+    };
+    Some((query, *operand))
+}
