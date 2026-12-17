@@ -1,6 +1,7 @@
 use claim_roster_and_intrinsic.omg as cri;
 use claim_transfer_and_catalog.omg as ctc;
 use flat_claim_catalogue.omg as fcc;
+use owned_structure_claims_entrypoints.omg as entry;
 
 public trait PsiSemanticsOwnedStructureClaimsTests {
     machine run()
@@ -368,4 +369,16 @@ public machine test_flat_claim_catalogue_canonicalize_overlap_and_lookup()
     let r_ov_sort: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable overlap_cat[..], 3u64, 4u64);
     assert_true(r_ov_sort.status == |fcc|::CAT_OK);
     assert_true(|fcc|::sorted_catalogue_has_overlap(@overlap_cat[..], 3u64));
+}
+
+public machine test_wired_all_owned_structure_claims_entrypoints()
+    satisfies PsiSemanticsOwnedStructureClaimsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::owned_structure_claims_intrinsic_claim_required(2u64, 0u64, false));
+    assert_true(!|entry|::owned_structure_claims_intrinsic_claim_required(1u64, 0u64, false));
+
+    let empty_p: |ctc|::ClaimPath4 = |entry|::owned_structure_claims_path_empty();
+    assert_true(empty_p.len == 0u64);
+    assert_true(|entry|::owned_structure_claims_compare_claim_paths(empty_p, empty_p) == 0i8);
 }

@@ -1,0 +1,53 @@
+// Canonical facade entrypoints for the build_evaluation_host_product_queries package.
+// Wires all 3 sibling modules (description_contents, group_providers, product_queries).
+
+use description_contents.omg as contents;
+use group_providers.omg as gp;
+use product_queries.omg as pq;
+
+public machine product_queries_project_description_contents(
+    operation: u8,
+    result_type: u64,
+    names: @[u8],
+    fields: @[|contents|::Field],
+    answer: |contents|::Description,
+    payload: @[u8],
+    output: @mutable |contents|::Aggregate
+) -> bool {
+    |contents|::project(operation, result_type, names, fields, answer, payload, output)
+}
+
+public machine product_queries_validate_original_test_group_loan(
+    has_group_shape: bool,
+    artifact_matches: bool,
+    argument_index: u64,
+    is_mutable_borrow: bool,
+    argument_path_is_empty: bool,
+    referent_path_is_empty: bool,
+    boundary_and_view_authorized: bool,
+    field_path_keys: @[u64],
+    field_count: u64,
+    disabled_path_key: u64
+) -> |gp|::OriginalGroupLoanValidation
+    requires field_count <= field_path_keys.length
+{
+    |gp|::validate_original_test_group_loan(
+        has_group_shape,
+        artifact_matches,
+        argument_index,
+        is_mutable_borrow,
+        argument_path_is_empty,
+        referent_path_is_empty,
+        boundary_and_view_authorized,
+        field_path_keys,
+        field_count,
+        disabled_path_key
+    )
+}
+
+public machine product_queries_answer_role_matches(
+    operation: u8,
+    description_role: u8
+) -> bool {
+    |pq|::answer_role_matches(operation, description_role)
+}

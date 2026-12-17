@@ -1,6 +1,7 @@
 use claims_state_and_bindings.omg as csb;
 use index_relations_and_transfers.omg as irt;
 use claims_plan_tables.omg as cpt;
+use claims_and_indices_entrypoints.omg as entry;
 
 public trait PlainAffineClaimsAndIndicesTests {
     machine run()
@@ -688,4 +689,18 @@ public machine test_atom_pair_open_set_promotes_past_inline_limit()
             }
         }
     }
+}
+
+public machine test_wired_all_claims_and_indices_entrypoints()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    mutable sk: |cpt|::InvocationSiteKey;
+    assert_true(|entry|::claims_and_indices_site_cmp(sk, sk) == 0i8);
+
+    mutable ip: |csb|::InlinePath;
+    assert_true(|entry|::claims_and_indices_paths_equal(ip, ip));
+
+    let a: |irt|::Atom = |irt|::Atom { is_literal: true, val: 7u64 };
+    assert_true(|entry|::claims_and_indices_atom_eq(a, a));
 }

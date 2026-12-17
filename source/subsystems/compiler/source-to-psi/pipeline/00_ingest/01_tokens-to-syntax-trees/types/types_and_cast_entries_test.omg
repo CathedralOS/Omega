@@ -12,6 +12,11 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/delimiters.omg;
 use type_reference_dispatch.omg as types;
 use cast_entries_and_suffixes.omg as casts;
+use casts.omg as casts_mod;
+use expression_lists.omg as expr_lists;
+use mathematical_types.omg as math_types;
+use static_names.omg as snames;
+use types_and_cast_entries_entrypoints.omg as entry;
 
 public trait Stage01TypesAndCastEntriesTests {
     machine run()
@@ -297,4 +302,36 @@ public machine test_failed_cast_preserves_the_previous_expression()
         }
     };
     assert_true(tables.expressions.count == 2 && tables.type_references.count == 1 && tables.type_references.used == 1);
+}
+
+public machine test_wired_all_types_and_cast_entries_entrypoints()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let sp: |spans|::PageHandleSpan = |entry|::stage01_types_arguments_span(0u64, 0u64, 1u32);
+    assert_true(sp.count == 0u32);
+
+    let cem: |casts|::CastEntryMatch = |entry|::stage01_types_cast_entry_kind(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS);
+    assert_true(cem.found && cem.kind == |semantics|::CAST_ENTRY_ADD);
+
+    mutable stream: |tokens|::CompactTokenStream;
+    mutable cursor: |input|::ParserCursor;
+    mutable handle: |spans|::PageHandle;
+    let act: |casts_mod|::Action = |entry|::stage01_types_casts_begin("", @stream, cursor, handle, 0u64, 0u64);
+    assert_true(act in |casts_mod|::Action::Target);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    let list_res: |expr_lists|::Result = |entry|::stage01_types_parse_expression_list("", @stream, cursor, 1u32, |expr_lists|::ListKind::Tuple, @mutable tables);
+    assert_true(list_res in |expr_lists|::Result::Expected);
+
+    let math_res: |math_types|::Read = |entry|::stage01_types_mathematical_term("", @stream, cursor, 1u32, @mutable tables);
+    assert_true(!(math_res in |math_types|::Read::Parsed));
+
+    let err: |refs|::TypeError = |entry|::stage01_types_inline_callable_error();
+    assert_true(err in |refs|::TypeError::Invalid);
+
+    let name_res: |snames|::NameResult = |entry|::stage01_types_parse_static_name(@stream, cursor, 1u32, false, @mutable tables.type_references);
+    assert_true(name_res in |snames|::NameResult::Expected);
+
+    assert_true(|entry|::stage01_types_requires_named_post_check(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS));
 }
