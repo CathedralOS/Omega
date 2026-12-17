@@ -1291,6 +1291,7 @@ machine pause() suspends? {}
 }
 
 const REPORTED_DIAG_INLINE_THRESHOLD: usize = 16;
+const EMPTY_REPORTED_DIAG_SLOT: u32 = u32::MAX;
 
 struct ReportedDiagnosticKey<'a> {
     hash: u64,
@@ -1301,7 +1302,7 @@ struct ReportedDiagnosticKey<'a> {
 #[derive(Default)]
 struct ReportedDiagnosticsSet<'a> {
     entries: Vec<ReportedDiagnosticKey<'a>>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'a> ReportedDiagnosticsSet<'a> {
@@ -1310,12 +1311,16 @@ impl<'a> ReportedDiagnosticsSet<'a> {
         arena::BuildIndexHasher.hash_one((span_key, message))
     }
 
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_REPORTED_DIAG_SLOT)
+            .expect("ReportedDiagnosticsSet entry index fits in u32 slot");
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            if slots[slot_position].is_none() {
-                slots[slot_position] = Some(entry_index);
+            if slots[slot_position] == EMPTY_REPORTED_DIAG_SLOT {
+                slots[slot_position] = slot_value;
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -1331,10 +1336,11 @@ impl<'a> ReportedDiagnosticsSet<'a> {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let Some(entry_index) = slots[slot_position] else {
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_REPORTED_DIAG_SLOT {
                 return false;
-            };
-            let entry = &self.entries[entry_index];
+            }
+            let entry = &self.entries[slot_value as usize];
             if entry.hash == hash && entry.span_key == span_key && entry.message == message {
                 return true;
             }
@@ -1343,7 +1349,7 @@ impl<'a> ReportedDiagnosticsSet<'a> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_REPORTED_DIAG_SLOT; capacity].into_boxed_slice();
         for (entry_index, entry) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry.hash, entry_index);
         }

@@ -323,10 +323,12 @@ impl AccountingKeyHash for (u32, u32) {
     }
 }
 
+const EMPTY_ACCOUNTING_SLOT: u32 = u32::MAX;
+
 #[derive(Debug, Clone)]
 struct OpenAccountingMap<K, V> {
     entries: Vec<(K, V)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<K, V> Default for OpenAccountingMap<K, V> {
@@ -339,6 +341,13 @@ impl<K, V> Default for OpenAccountingMap<K, V> {
 }
 
 impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
+    fn encode_slot(entry_index: usize) -> u32 {
+        u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_ACCOUNTING_SLOT)
+            .expect("OpenAccountingMap entry index fits in u32 slot")
+    }
+
     fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -354,8 +363,11 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
         let mask = slots.len() - 1;
         let mut slot_position = (key.key_hash() as usize) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
-            let (entry_key, value) = &self.entries[entry_index];
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_ACCOUNTING_SLOT {
+                return None;
+            }
+            let (entry_key, value) = &self.entries[slot_value as usize];
             if *entry_key == key {
                 return Some(value);
             }
@@ -388,19 +400,19 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
         let mask = slots.len() - 1;
         let mut slot_position = (key.key_hash() as usize) & mask;
         loop {
-            match slots[slot_position] {
-                Some(entry_index) if self.entries[entry_index].0 == key => {
-                    self.entries[entry_index].1 = value;
-                    return;
-                }
-                Some(_) => slot_position = (slot_position + 1) & mask,
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((key, value));
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_ACCOUNTING_SLOT {
+                let entry_index = self.entries.len();
+                self.entries.push((key, value));
+                slots[slot_position] = Self::encode_slot(entry_index);
+                return;
             }
+            let entry_index = slot_value as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -420,14 +432,14 @@ impl<K: AccountingKeyHash, V> OpenAccountingMap<K, V> {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_ACCOUNTING_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
         for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
             let mut slot_position = (entry_key.key_hash() as usize) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_ACCOUNTING_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = Self::encode_slot(entry_index);
         }
         self.slots = Some(slots);
     }

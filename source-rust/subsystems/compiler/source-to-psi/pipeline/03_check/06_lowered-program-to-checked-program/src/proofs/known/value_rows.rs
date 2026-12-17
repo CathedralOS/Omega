@@ -184,18 +184,23 @@ impl ValueFamily {
 }
 
 const OVERFLOW_INLINE_THRESHOLD: usize = 16;
+const EMPTY_OVERFLOW_SLOT: u32 = u32::MAX;
 
 fn overflow_value_hash(value: ValueId) -> usize {
     use std::hash::BuildHasher;
     arena::BuildIndexHasher.hash_one(value) as usize
 }
 
-fn place_overflow_slot(slots: &mut [Option<usize>], value: ValueId, entry_index: usize) {
+fn place_overflow_slot(slots: &mut [u32], value: ValueId, entry_index: usize) {
+    let slot_value = u32::try_from(entry_index)
+        .ok()
+        .filter(|&slot| slot != EMPTY_OVERFLOW_SLOT)
+        .expect("ValueRows overflow entry index fits in u32 slot");
     let mask = slots.len() - 1;
     let mut slot_position = overflow_value_hash(value) & mask;
     loop {
-        if slots[slot_position].is_none() {
-            slots[slot_position] = Some(entry_index);
+        if slots[slot_position] == EMPTY_OVERFLOW_SLOT {
+            slots[slot_position] = slot_value;
             return;
         }
         slot_position = (slot_position + 1) & mask;
@@ -212,7 +217,7 @@ pub(crate) struct ValueRows<T> {
     overflow: Vec<(ValueId, T)>,
     /// Open-addressed slot index over `overflow`, allocated only past
     /// `OVERFLOW_INLINE_THRESHOLD` so small contexts stay compact.
-    overflow_slots: Option<Box<[Option<usize>]>>,
+    overflow_slots: Option<Box<[u32]>>,
     default: T,
 }
 
@@ -237,7 +242,11 @@ impl<T: Clone> ValueRows<T> {
         let mask = slots.len() - 1;
         let mut slot_position = overflow_value_hash(value) & mask;
         loop {
-            let entry_index = slots[slot_position]?;
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_OVERFLOW_SLOT {
+                return None;
+            }
+            let entry_index = slot_value as usize;
             if self.overflow[entry_index].0 == value {
                 return Some(entry_index);
             }
@@ -246,7 +255,7 @@ impl<T: Clone> ValueRows<T> {
     }
 
     fn rebuild_overflow_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_OVERFLOW_SLOT; capacity].into_boxed_slice();
         for (entry_index, &(existing, _)) in self.overflow.iter().enumerate() {
             place_overflow_slot(&mut slots, existing, entry_index);
         }

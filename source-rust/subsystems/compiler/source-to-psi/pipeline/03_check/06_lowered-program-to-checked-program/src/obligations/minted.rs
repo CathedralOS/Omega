@@ -80,11 +80,12 @@ fn first_static_scalar(machine: &TerminalMachine, value_binders: usize) -> Optio
 }
 
 const OVERFLOW_VISITED_INLINE_THRESHOLD: usize = 16;
+const EMPTY_OVERFLOW_VISITED_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct OverflowVisitedIds {
     entries: Vec<StructuralTypeId>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl OverflowVisitedIds {
@@ -93,12 +94,16 @@ impl OverflowVisitedIds {
         arena::BuildIndexHasher.hash_one(id) as usize
     }
 
-    fn place_slot(slots: &mut [Option<usize>], id: StructuralTypeId, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], id: StructuralTypeId, entry_index: usize) {
+        let slot_value = u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_OVERFLOW_VISITED_SLOT)
+            .expect("OverflowVisitedIds entry index fits in u32 slot");
         let mask = slots.len() - 1;
         let mut slot_position = Self::id_hash(id) & mask;
         loop {
-            if slots[slot_position].is_none() {
-                slots[slot_position] = Some(entry_index);
+            if slots[slot_position] == EMPTY_OVERFLOW_VISITED_SLOT {
+                slots[slot_position] = slot_value;
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -108,7 +113,7 @@ impl OverflowVisitedIds {
     fn clear(&mut self) {
         self.entries.clear();
         if let Some(slots) = self.slots.as_deref_mut() {
-            slots.fill(None);
+            slots.fill(EMPTY_OVERFLOW_VISITED_SLOT);
         }
     }
 
@@ -119,10 +124,11 @@ impl OverflowVisitedIds {
         let mask = slots.len() - 1;
         let mut slot_position = Self::id_hash(id) & mask;
         loop {
-            let Some(entry_index) = slots[slot_position] else {
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_OVERFLOW_VISITED_SLOT {
                 return false;
-            };
-            if self.entries[entry_index] == id {
+            }
+            if self.entries[slot_value as usize] == id {
                 return true;
             }
             slot_position = (slot_position + 1) & mask;
@@ -130,7 +136,7 @@ impl OverflowVisitedIds {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_OVERFLOW_VISITED_SLOT; capacity].into_boxed_slice();
         for (entry_index, &existing) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, existing, entry_index);
         }

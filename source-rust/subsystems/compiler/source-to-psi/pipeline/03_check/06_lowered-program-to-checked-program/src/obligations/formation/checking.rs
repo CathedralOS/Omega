@@ -663,6 +663,7 @@ fn data_domains<'a>(
 }
 
 const VISITED_PREFIX_INLINE_THRESHOLD: usize = 16;
+const EMPTY_VISITED_PREFIX_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct VisitedCarrierPrefixes {
@@ -670,7 +671,7 @@ struct VisitedCarrierPrefixes {
         u64,
         Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
     )>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl VisitedCarrierPrefixes {
@@ -679,12 +680,16 @@ impl VisitedCarrierPrefixes {
         arena::BuildIndexHasher.hash_one(prefix)
     }
 
-    fn place_slot(slots: &mut [Option<usize>], hash: u64, entry_index: usize) {
+    fn place_slot(slots: &mut [u32], hash: u64, entry_index: usize) {
+        let slot_value = u32::try_from(entry_index)
+            .ok()
+            .filter(|&slot| slot != EMPTY_VISITED_PREFIX_SLOT)
+            .expect("VisitedCarrierPrefixes entry index fits in u32 slot");
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            if slots[slot_position].is_none() {
-                slots[slot_position] = Some(entry_index);
+            if slots[slot_position] == EMPTY_VISITED_PREFIX_SLOT {
+                slots[slot_position] = slot_value;
                 return;
             }
             slot_position = (slot_position + 1) & mask;
@@ -704,10 +709,11 @@ impl VisitedCarrierPrefixes {
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
         loop {
-            let Some(entry_index) = slots[slot_position] else {
+            let slot_value = slots[slot_position];
+            if slot_value == EMPTY_VISITED_PREFIX_SLOT {
                 return false;
-            };
-            let (entry_hash, existing) = &self.entries[entry_index];
+            }
+            let (entry_hash, existing) = &self.entries[slot_value as usize];
             if *entry_hash == hash && existing.as_slice() == prefix {
                 return true;
             }
@@ -716,7 +722,7 @@ impl VisitedCarrierPrefixes {
     }
 
     fn rebuild_slots(&mut self, capacity: usize) {
-        let mut slots = vec![None; capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_VISITED_PREFIX_SLOT; capacity].into_boxed_slice();
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
             Self::place_slot(&mut slots, entry_hash, entry_index);
         }
