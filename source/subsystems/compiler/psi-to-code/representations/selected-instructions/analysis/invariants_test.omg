@@ -1,0 +1,237 @@
+// Positive and negative-twin tests for `invariants.omg` (1:1 port of `invariants.rs`).
+
+use invariants.omg as inv;
+
+public data InvariantsTestBufs {
+    scratch: |inv|::SelectedInvariantScratch;
+    func: |inv|::InvariantFunctionSpec;
+}
+
+public trait InvariantsTests {
+    machine run(
+        bufs: @mutable InvariantsTestBufs
+    )
+        crashes? Trap;
+}
+
+public data InvariantsTestFn = machine(bufs: @mutable InvariantsTestBufs) crashes? Trap;
+
+public machine with_invariants_bufs<const Test: InvariantsTestFn>()
+    crashes? Trap
+{
+    mutable bufs: InvariantsTestBufs;
+    |inv|::invariant_scratch_init(@mutable bufs.scratch);
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine seed_minimal_valid_function(
+    f: @mutable |inv|::InvariantFunctionSpec
+) {
+    f.
+    machine = 1u64;
+    f.ids_are_positions = true;
+    f.local_slot_count = 2u64;
+    f.local_slots[0u64] = 10u64;
+    f.local_slots[1u64] = 20u64;
+    f.outgoing_slot_count = 1u64;
+    f.outgoing_slots[0u64] = 5u64;
+
+    f.vreg_count = 4u64;
+    // v0: defined by inst 0
+    f.vregs[0u64] = |inv|::InvariantVreg {
+        id: 0u32,
+        is_entry_defined: false,
+        has_entry_fixed_view: false,
+        has_origin_inst: true,
+        origin_inst: 0u32,
+        has_origin_block: false,
+        origin_block: 0u32
+    };
+    // v1: entry fixed view (live-in at entry)
+    f.vregs[1u64] = |inv|::InvariantVreg {
+        id: 1u32,
+        is_entry_defined: false,
+        has_entry_fixed_view: true,
+        has_origin_inst: false,
+        origin_inst: 0u32,
+        has_origin_block: false,
+        origin_block: 0u32
+    };
+    // v2: block parameter defined on edge to block 1
+    f.vregs[2u64] = |inv|::InvariantVreg {
+        id: 2u32,
+        is_entry_defined: false,
+        has_entry_fixed_view: false,
+        has_origin_inst: false,
+        origin_inst: 0u32,
+        has_origin_block: true,
+        origin_block: 1u32
+    };
+    // v3: unreferenced tombstone with dangling origin (must be ignored!)
+    f.vregs[3u64] = |inv|::InvariantVreg {
+        id: 3u32,
+        is_entry_defined: false,
+        has_entry_fixed_view: false,
+        has_origin_inst: true,
+        origin_inst: 999u32,
+        has_origin_block: true,
+        origin_block: 888u32
+    };
+
+    f.inst_count = 3u64;
+    // inst 0: local slot load defining v0
+    f.insts[0u64].id = 0u32;
+    f.insts[0u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_LOCAL;
+    f.insts[0u64].slot_id = 10u64;
+    f.insts[0u64].operand_count = 1u64;
+    f.insts[0u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_DEF };
+    // inst 1: outgoing slot store reading v0 & v1
+    f.insts[1u64].id = 1u32;
+    f.insts[1u64].slot_ref_kind = |inv|::SLOT_REF_FRAME_OUTGOING;
+    f.insts[1u64].slot_id = 5u64;
+    f.insts[1u64].operand_count = 2u64;
+    f.insts[1u64].operands[0u64] = |inv|::InvariantOperand { vreg: 0u32, access: |inv|::OP_ACCESS_USE };
+    f.insts[1u64].operands[1u64] = |inv|::InvariantOperand { vreg: 1u32, access: |inv|::OP_ACCESS_USE };
+    // inst 2: block 1 return reading v2
+    f.insts[2u64].id = 2u32;
+    f.insts[2u64].slot_ref_kind = |inv|::SLOT_REF_DEDICATED_LOCAL;
+    f.insts[2u64].slot_id = 20u64;
+    f.insts[2u64].operand_count = 1u64;
+    f.insts[2u64].operands[0u64] = |inv|::InvariantOperand { vreg: 2u32, access: |inv|::OP_ACCESS_USE };
+
+    f.block_count = 2u64;
+    f.blocks[0u64].id = 0u32;
+    f.blocks[0u64].inst_start = 0u64;
+    f.blocks[0u64].inst_count = 2u64;
+    f.blocks[0u64].succ_count = 1u64;
+    f.blocks[0u64].succs[0u64].val_binding_count = 1u64;
+    f.blocks[0u64].succs[0u64].val_bindings[0u64] = |inv|::InvariantValueBinding { is_registers: true, argument: 0u32, parameter: 2u32 };
+    f.blocks[0u64].succs[0u64].struct_binding_count = 1u64;
+    f.blocks[0u64].succs[0u64].struct_bindings[0u64] = |inv|::InvariantStructuralBinding {
+        transport_kind: |inv|::STRANS_ADDRESS_LOCAL,
+        destination_slot: 20u64,
+        base_slot: 10u64,
+        reg: 0u32
+    };
+    f.blocks[0u64].succs[0u64].case_source_kind = |inv|::CASE_SRC_BORROWED;
+    f.blocks[0u64].succs[0u64].case_source_reg = 1u32;
+    f.blocks[0u64].succs[0u64].case_payload_count = 1u64;
+    f.blocks[0u64].succs[0u64].case_payloads[0u64] = |inv|::InvariantCasePayload {
+        transport_kind: |inv|::CPAYLOAD_UNMATERIALIZED,
+        argument: 0u32,
+        parameter: 2u32
+    };
+
+    f.blocks[1u64].id = 1u32;
+    f.blocks[1u64].inst_start = 2u64;
+    f.blocks[1u64].inst_count = 1u64;
+    f.blocks[1u64].succ_count = 0u64;
+}
+
+public machine test_invariants_valid_tombstones_non_contiguous_and_scratch_reuse(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap
+{
+    seed_minimal_valid_function(@mutable bufs.func);
+    let ok1: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    require_true(ok1.kind == |inv|::INV_OK);
+
+    // Non-contiguous instruction IDs & non-dense blocks + >8 local slots (exercises SortedScratchSet + StampSet backfill)
+    bufs.func.ids_are_positions = false;
+    bufs.func.local_slot_count = 10u64;
+    bufs.func.local_slots[2u64] = 30u64;
+    bufs.func.local_slots[3u64] = 40u64;
+    bufs.func.local_slots[4u64] = 50u64;
+    bufs.func.local_slots[5u64] = 60u64;
+    bufs.func.local_slots[6u64] = 70u64;
+    bufs.func.local_slots[7u64] = 80u64;
+    bufs.func.local_slots[8u64] = 90u64;
+    bufs.func.local_slots[9u64] = 100u64;
+    bufs.func.insts[0u64].id = 7u32;
+    bufs.func.vregs[0u64].origin_inst = 7u32;
+    bufs.func.blocks[1u64].id = 9u32;
+    bufs.func.vregs[2u64].origin_block = 9u32;
+    let ok2: |inv|::SelectedInvariantError = |inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch);
+    require_true(ok2.kind == |inv|::INV_OK);
+}
+
+public machine test_invariants_all_error_classes_and_plan_ranges(
+    bufs: @mutable InvariantsTestBufs
+)
+    satisfies InvariantsTests::run
+    crashes? Trap
+{
+    // 1. UnmappedLocalSlot
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.insts[0u64].slot_id = 999u64;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_LOCAL_SLOT);
+
+    // 2. UnmappedOutgoingSlot
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.insts[1u64].slot_id = 999u64;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_OUTGOING_SLOT);
+
+    // 3. UnmappedSuccessorLocalSlot
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.blocks[0u64].succs[0u64].struct_bindings[0u64].base_slot = 777u64;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNMAPPED_SUCCESSOR_LOCAL_SLOT);
+
+    // 4. DanglingVirtualRegisterOrigin
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.vregs[0u64].origin_inst = 42u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_DANGLING_VREG_ORIGIN);
+
+    // 5. DanglingBlockParameterOrigin
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.vregs[2u64].origin_block = 42u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_DANGLING_BLOCK_PARAM_ORIGIN);
+
+    // 6. UndeclaredVirtualRegister
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.insts[1u64].operands[1u64].vreg = 99u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDECLARED_VREG);
+
+    // 7. UndefinedVirtualRegisterUse
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.vregs[1u64].has_entry_fixed_view = false;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDEFINED_VREG_USE);
+
+    // 8. UndeclaredEdgeVirtualRegister & UndefinedEdgeVirtualRegisterUse
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.blocks[0u64].succs[0u64].val_bindings[0u64].parameter = 88u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDECLARED_EDGE_VREG);
+
+    seed_minimal_valid_function(@mutable bufs.func);
+    bufs.func.vregs[3u64].has_origin_inst = false;
+    bufs.func.vregs[3u64].has_origin_block = false;
+    bufs.func.blocks[0u64].succs[0u64].val_bindings[0u64].argument = 3u32;
+    require_true(|inv|::verify_selected_function_invariants_with_scratch(@bufs.func, @mutable bufs.scratch).kind == |inv|::INV_ERR_UNDEFINED_EDGE_VREG_USE);
+
+    // 9. verify_selected_plan_value_ranges: strictly sorted valid vs duplicate/unordered
+    mutable entries: [|inv|::PlanRangeEntry; 16];
+    entries[0u64] = |inv|::PlanRangeEntry { machine_id: 1u64, invariants_valid: true };
+    entries[1u64] = |inv|::PlanRangeEntry { machine_id: 5u64, invariants_valid: true };
+    require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_OK);
+    entries[1u64].machine_id = 1u64;
+    require_true(|inv|::verify_selected_plan_value_ranges(@entries, 2u64).kind == |inv|::INV_ERR_INVALID_VALUE_RANGES);
+}
