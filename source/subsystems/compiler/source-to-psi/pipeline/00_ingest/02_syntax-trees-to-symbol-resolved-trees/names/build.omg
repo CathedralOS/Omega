@@ -1,8 +1,19 @@
+use {omega}/build/dependency.omg;
 use names_test.omg as ntest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage02_names" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "blocks_and_spelled_integers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body_expression_symbols" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "clause_resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declaration_targets_and_domains" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "namespace_resolution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "namespace_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime_callables_and_predicates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "top_level_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "type_reference_resolution" }));
     _ = builder.tests.group::<|ntest|::Stage02NamesTests::run, |ntest|::with_stage02_names_bufs>();
 }

@@ -1,6 +1,7 @@
 use domain_projections.omg as dp;
 use template_subjects.omg as ts;
 use symbol_table_extension.omg as ste;
+use names_entrypoints.omg as ne;
 
 public data Stage02NamesBufs [copy] {
     projections: |dp|::DomainProjectionIndex;
@@ -198,4 +199,54 @@ public machine test_assignment_phase_symbol_custody(
 
     |ts|::ts_reset(@mutable bufs.subjects);
     require_true(ok);
+}
+
+public machine test_wired_stage02_names_subpackages(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    |ts|::ts_reset(@mutable bufs.subjects);
+
+    // 1. blocks_and_spelled_integers
+    let u64_name: [u8; 3] = [117u8, 54u8, 52u8];
+    let bad_name: [u8; 3] = [117u8, 120u8, 52u8];
+    require_true(|ne|::names_spelled_integer_bits(@u64_name[..]) == 64u32);
+    require_true(|ne|::names_spelled_integer_bits(@bad_name[..]) == 0u32);
+
+    // 2. body_expression_symbols
+    require_true(|ne|::names_should_try_nested_receiver_call_fallback(false, false, false, 3u64));
+    require_true(!|ne|::names_should_try_nested_receiver_call_fallback(false, false, false, 2u64));
+
+    // 3. clause_resolution
+    require_true(|ne|::names_membership_gates_zero(true, false));
+    require_true(!|ne|::names_membership_gates_zero(true, true));
+
+    // 4. declaration_targets_and_domains
+    require_true(|ne|::names_validate_content_projection_home(true, 5u32, true) == 0u32);
+    require_true(|ne|::names_validate_content_projection_home(true, 5u32, false) != 0u32);
+
+    // 5. namespace_resolution
+    require_true(|ne|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 100u64) == 42u32);
+    require_true(|ne|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 999u64) == 4294967295u32);
+
+    // 6. namespace_validation
+    require_true(|ne|::names_should_register_file_import(true, true, true));
+    require_true(!|ne|::names_should_register_file_import(true, false, true));
+
+    // 7. runtime_callables_and_predicates
+    require_true(|ne|::names_expr_has_type_role(3u32, 2u32));
+    require_true(!|ne|::names_expr_has_type_role(4u32, 5u32));
+
+    // 8. tables
+    require_true(|ne|::names_handle_key_lt(1u32, 0u32, 1u32, 1u32));
+    require_true(!|ne|::names_handle_key_lt(2u32, 0u32, 1u32, 9u32));
+
+    // 9. top_level_declarations
+    require_true(|ne|::names_expected_trait_binder_kind(3u32) != |ne|::names_expected_trait_binder_kind(0u32));
+
+    // 10. type_reference_resolution
+    require_true(|ne|::names_classify_trait_slot_flags(3u32, true) == 1u8);
+    require_true(|ne|::names_classify_trait_slot_flags(3u32, false) == 0u8);
 }
