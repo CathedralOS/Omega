@@ -1,0 +1,2474 @@
+// 1:1 port of instruction-selection/selection/structural/{block_views,entry,structural}.rs.
+// Covers:
+//   - `block_views::block_entry`: StructuralBlockParameter slot, AddressLocal + FrameAddress,
+//     and joined 8-byte referent Load64 dereference
+//   - `entry::entry` & `retain_owned_home`:
+//       * x86-64 AssemblyHardwareEntry / IdtErrorCode activation-base & unused-linear-ack rules
+//       * owned inline stack fragments (contiguous offset verification + Incoming FrameAddress)
+//       * owned inline register fragments (Vector128 PackedCopy128Reg vs GPR CopyI64)
+//       * unused non-owned parameter skip, stack indirect pointer, register indirect/borrow
+//       * `retain_owned_home` (incoming pointer whole byte-copy vs inline Vector128/GPR store)
+//   - `structural.rs`:
+//       * Transport sorted view insertion & O(log N) binary-search lookup
+//       * `place_pointer_at_site` (pointer hit + offset cache, OR unique local home fallback)
+//       * `memory_pointer` / `displaced_memory_pointer` (displacement check + offset cache)
+//       * `scale_by_stride_lazy` & `add_scaled_stride_lazy` (power-of-two shift / AddShiftedLeft)
+//       * `dispatch_structural_operation` (all 40+ LegalizedScalarInstructionKind structural arms,
+//         UpgradeMutability descriptor vs reference split, BoundarySettlement exact-match & index)
+
+use activation_and_local_storage_lowering.omg as als;
+
+public const ST_ERR_UNSUPPORTED_SHAPE: u8 = 4u8;
+
+public data StructuralInstKind [copy] {
+    case FrameAddressLocal;
+    case FrameAddressActivationBase;
+    case FrameAddressIncoming;
+    case Load64;
+    case CopyI64;
+    case PackedCopy128Reg;
+    case PackedStore128;
+    case ByteCopy;
+    case StoreHomeRange;
+    case AddressOffset;
+    case ShiftLeftI64Imm;
+    case MaterializeI64;
+    case WrappingMultiplyI64;
+    case AddShiftedLeftI64;
+    case ByteViewAddress;
+}
+
+public data StructuralDispatchKeys [copy] {
+    frame_address: u32;
+    load64: u32;
+    copy_i64: u32;
+    packed_copy_128_reg: u32;
+    packed_store_128: u32;
+    byte_copy: u32;
+    store_home: u32;
+    address_offset: u32;
+    extend_integer_word: u32;
+    materialize_i64: u32;
+    multiply_i64: u32;
+    add_shifted_left_i64: u32;
+    byte_view_address: u32;
+}
+
+public data StructuralInst [copy] {
+    kind: StructuralInstKind;
+    constraint_key: u32;
+    slot_id_tag: u8;
+    site_id: u64;
+    place_or_param: u64;
+    imm_u64: u64;
+    byte_offset: u32;
+    byte_width: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+}
+
+public const SLOT_TAG_LOCAL: u8 = 0u8;
+public const SLOT_TAG_BLOCK_PARAM: u8 = 1u8;
+public const SLOT_TAG_STRUCTURAL_PARAM: u8 = 2u8;
+public const SLOT_TAG_ACTIVATION_BASE: u8 = 3u8;
+public const SLOT_TAG_INCOMING: u8 = 4u8;
+
+public data StructuralTransportFrag [copy] {
+    place: u64;
+    byte_offset: u32;
+    byte_size: u32;
+    vreg: u32;
+    is_vec128: bool;
+}
+
+public data SortedViewEntry [copy] {
+    place: u64;
+    home_vreg: u32;
+    byte_offset_vreg: u32;
+    root_length_vreg: u32;
+}
+
+public data OffsetAddrCacheEntry [copy] {
+    base_vreg: u32;
+    byte_offset: u32;
+    result_vreg: u32;
+}
+
+public data ScaledIndexCacheEntry [copy] {
+    index_vreg: u32;
+    stride: u64;
+    result_vreg: u32;
+}
+
+public data ScaledAddrCacheEntry [copy] {
+    base_vreg: u32;
+    index_vreg: u32;
+    stride: u64;
+    result_vreg: u32;
+}
+
+public data BoundarySettlementEntry [copy] {
+    block_id: u64;
+    instruction_index: u32;
+    operation: u64;
+}
+
+public data StructuralTransportState [copy] {
+    keys: StructuralDispatchKeys;
+    is_x86_64: bool;
+    max_add_shifted_left: u8;
+    max_scalar_disp: u32;
+    max_vector_disp: u32;
+    next_vreg: u32;
+    slot_len: u64;
+    inst_len: u64;
+    fp_len: u64;
+    ptr_len: u64;
+    frag_len: u64;
+    view_len: u64;
+    elem_view_len: u64;
+    offset_cache_len: u64;
+    scaled_idx_cache_len: u64;
+    scaled_addr_cache_len: u64;
+    settlement_len: u64;
+}
+
+public data BlockParamSpec [copy] {
+    place: u64;
+    is_joined: bool;
+    shape_valid: bool;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data HardwareEntryKind [copy] {
+    case None;
+    case IdtNoErrorCode;
+    case IdtErrorCode;
+}
+
+public data StructuralAccessKind [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public data EntryParamPlacementKind [copy] {
+    case InlineStack;
+    case InlineRegisters;
+    case StackIndirectPointer;
+    case RegisterIndirectPointer;
+    case RegisterDirectBorrow;
+    case Invalid;
+}
+
+public data EntryInlineLoc [copy] {
+    is_stack: bool;
+    stack_byte_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u32;
+    is_vec128: bool;
+    fixed_reg_valid: bool;
+    fixed_reg_id: u32;
+}
+
+public data EntryParamSpec [copy] {
+    place: u64;
+    position: u32;
+    access: StructuralAccessKind;
+    is_linear: bool;
+    referent_used: bool;
+    needs_owned_home: bool;
+    shape_byte_size: u32;
+    shape_alignment: u16;
+    placement_kind: EntryParamPlacementKind;
+    call_plan_matches: bool;
+    stack_ptr_offset: u32;
+    reg_ptr_fixed_valid: bool;
+    reg_ptr_fixed_id: u32;
+    loc_start: u64;
+    loc_len: u64;
+}
+
+public data EntryUnitSpec [copy] {
+    has_structural: bool;
+    hardware_entry: HardwareEntryKind;
+    hardware_frame_bytes: u32;
+    accepts_graph: bool;
+    scalar_param_count: u64;
+}
+
+public data StructuralOpKind [copy] {
+    case InstallStaticInterrupt;
+    case IeeeFloatClassify;
+    case EstablishByteSequenceConcatenation;
+    case StructuralByteSequenceFieldByteStore;
+    case ByteSequenceStore;
+    case StructuralByteSequenceFieldStore;
+    case StructuralByteViewFieldStore;
+    case ByteSequenceWrite;
+    case ElementViewWrite;
+    case EstablishPrimitiveLocal;
+    case PrimitiveLocalStore;
+    case EstablishRecord;
+    case StaticInterrupt;
+    case AccessLifecycle;
+    case EstablishCase;
+    case StructuralLeafCopy;
+    case StoreStructuralField;
+    case PackedOperation;
+    case EstablishStructuralArray;
+    case EstablishScalarArray;
+    case EstablishZeroedStructural;
+    case EstablishStructuralLocal;
+    case StructuralScalarFieldStore;
+    case WriteOnlyPrimitiveStore;
+    case ActivationClaimOp;
+    case RunPartitionOp;
+    case EstablishNativeCodeLayout;
+    case EstablishByteSequenceLiteral;
+    case SubsliceOp;
+    case EstablishElementView;
+    case BorrowAt;
+    case UpgradeMutability;
+    case EstablishReference;
+    case EstablishAccessReference;
+    case ElementViewFixedArray;
+    case NormalizedForeignCall;
+    case ReleaseReference;
+    case DecomposeStructuralValue;
+    case EstablishTrivialAffineLocal;
+    case BoundarySettlement;
+    case Call;
+    case Other;
+}
+
+public data StructuralDispatchTarget [copy] {
+    case NotHandled;
+    case InterruptInstallation;
+    case IeeeFloatClassify;
+    case ByteConcatenation;
+    case ByteFieldReplaceByte;
+    case ByteFieldReplace;
+    case ByteViewFieldReplace;
+    case ByteViewsWrite;
+    case ElementViewWrite;
+    case PrimitiveLocalsWrite;
+    case RecordEstablish;
+    case StaticInterrupts;
+    case AccessLifecycles;
+    case ScalarCaseEstablish;
+    case LeafCopy;
+    case LeafReseat;
+    case PackedInteger;
+    case StructuralArrayEstablish;
+    case ScalarArrayEstablish;
+    case ZeroedEstablish;
+    case StructuralLocalEstablish;
+    case ScalarStore;
+    case ActivationStorage;
+    case RunPartition;
+    case NativeCodeLayout;
+    case ByteSequenceLiteral;
+    case SubsliceCreate;
+    case ElementEstablishment;
+    case ReferenceBorrowAt;
+    case DescriptorOperandsUpgrade;
+    case ReferenceEstablish;
+    case ReferenceViewWindow;
+    case NormalizedForeign;
+    case NoOpStructural;
+    case BoundarySettlementRecorded;
+    case UnitCall;
+}
+
+public data StructuralOpRowSpec [copy] {
+    kind: StructuralOpKind;
+    block_id: u64;
+    block_start: u64;
+    operation: u64;
+    has_result: bool;
+    upgrade_target_is_view_descriptor: bool;
+    settlement_operation_matches: bool;
+    settlement_metadata_matches: bool;
+}
+
+public data StructuralDispatchResult [copy] {
+    status: u8;
+    handled: bool;
+    target: StructuralDispatchTarget;
+}
+
+public data DisplacedPtrResult [copy] {
+    status: u8;
+    vreg: u32;
+    displacement: u32;
+}
+
+public data ViewLookupResult [copy] {
+    found: bool;
+    entry: SortedViewEntry;
+}
+
+data StPtrLookup [copy] {
+    found: bool;
+    index: u64;
+    vreg: u32;
+}
+
+data StCacheLookup [copy] {
+    found: bool;
+    vreg: u32;
+}
+
+machine st_zero_slot(
+) -> |als|::SelectedLocalSlotId {
+    |als|::SelectedLocalSlotId {
+        kind: |als|::LocalSlotKind::StructuralLocal,
+        site_id: 0u64,
+        place_or_arg: 0u64
+    }
+}
+
+machine st_alloc_vreg(
+    st: @mutable StructuralTransportState
+) -> u32 {
+    let id: u32 = st.next_vreg;
+    transition id < 4294967295u32 {
+        true -> {
+            st.next_vreg = id + 1u32;
+            id
+        },
+        false -> id
+    }
+}
+
+machine st_push_slot(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    slot: |als|::SelectedLocalSlotId,
+    byte_size: u32,
+    alignment: u16
+) -> u8 {
+    let idx: u64 = st.slot_len;
+    transition idx >= slots.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            slots[idx] = |als|::SelectedLocalSlot { id: slot, byte_size: byte_size, alignment: alignment };
+            st.slot_len = idx + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine st_push_inst(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    inst: StructuralInst
+) -> u8 {
+    let idx: u64 = st.inst_len;
+    transition idx >= insts.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            insts[idx] = inst;
+            st.inst_len = idx + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine st_push_fp(
+    st: @mutable StructuralTransportState,
+    fps: @mutable [|als|::StorageFootprint],
+    role: |als|::StorageFootprintRole,
+    place: u64,
+    slot: |als|::SelectedLocalSlotId,
+    byte_offset: u32,
+    byte_count: u32
+) -> u8 {
+    let idx: u64 = st.fp_len;
+    transition idx >= fps.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            fps[idx] = |als|::StorageFootprint {
+                role: role,
+                place: place,
+                slot: slot,
+                byte_offset: byte_offset,
+                byte_count: byte_count,
+                has_runtime_indices: false
+            };
+            st.fp_len = idx + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine st_push_ptr(
+    st: @mutable StructuralTransportState,
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    place: u64,
+    vreg: u32
+) -> u8 {
+    let idx: u64 = st.ptr_len;
+    transition idx >= ptrs.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            ptrs[idx] = |als|::StoragePointerEntry { place: place, vreg: vreg };
+            st.ptr_len = idx + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine st_push_frag(
+    st: @mutable StructuralTransportState,
+    frags: @mutable [StructuralTransportFrag],
+    place: u64,
+    byte_offset: u32,
+    byte_size: u32,
+    vreg: u32,
+    is_vec128: bool
+) -> u8 {
+    let idx: u64 = st.frag_len;
+    transition idx >= frags.length {
+        true -> |als|::ST_ERR_CAPACITY,
+        false -> {
+            frags[idx] = StructuralTransportFrag {
+                place: place,
+                byte_offset: byte_offset,
+                byte_size: byte_size,
+                vreg: vreg,
+                is_vec128: is_vec128
+            };
+            st.frag_len = idx + 1u64;
+            |als|::ST_OK
+        }
+    }
+}
+
+machine st_find_ptr_fwd(
+    ptrs: @[|als|::StoragePointerEntry],
+    count: u64,
+    place: u64,
+    idx: u64
+) -> StPtrLookup
+    requires count <= ptrs.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> StPtrLookup { found: false, index: 0u64, vreg: 0u32 },
+        false -> {
+            let e: |als|::StoragePointerEntry = ptrs[idx];
+            transition e.place == place {
+                true -> StPtrLookup { found: true, index: idx, vreg: e.vreg },
+                false -> st_find_ptr_fwd(ptrs, count, place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine st_remove_ptr_shift_loop(
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= ptrs.length
+    requires count >= 1u64
+    requires idx < count
+    terminates by count - 1u64 - idx
+{
+    transition idx + 1u64 >= count {
+        true -> {},
+        false -> {
+            ptrs[idx] = ptrs[idx + 1u64];
+            st_remove_ptr_shift_loop(ptrs, count, idx + 1u64)
+        }
+    }
+}
+
+machine st_find_frag_offset(
+    frags: @[StructuralTransportFrag],
+    count: u64,
+    place: u64,
+    offset: u32,
+    idx: u64
+) -> StCacheLookup
+    requires count <= frags.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> StCacheLookup { found: false, vreg: 0u32 },
+        false -> {
+            let f: StructuralTransportFrag = frags[idx];
+            transition f.place == place && f.byte_offset == offset {
+                true -> StCacheLookup { found: true, vreg: f.vreg },
+                false -> st_find_frag_offset(frags, count, place, offset, idx + 1u64)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Sorted Transport views (`push_view`, `view` binary search, structural.rs 146-190)
+// ============================================================================
+
+machine lower_bound_view_loop(
+    views: @[SortedViewEntry],
+    lo: u64,
+    span: u64,
+    limit: u64,
+    place: u64
+) -> u64
+    requires limit <= views.length
+    requires lo <= limit
+    requires span <= limit - lo
+    ensures result <= limit
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= limit - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition views[mid].place < place {
+                        true -> lower_bound_view_loop(views, mid + 1u64, span - half - 1u64, limit, place),
+                        false -> lower_bound_view_loop(views, lo, half, limit, place)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_view_loop(
+    views: @[SortedViewEntry],
+    lo: u64,
+    span: u64,
+    limit: u64,
+    place: u64
+) -> u64
+    requires limit <= views.length
+    requires lo <= limit
+    requires span <= limit - lo
+    ensures result <= limit
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= limit - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition views[mid].place <= place {
+                        true -> upper_bound_view_loop(views, mid + 1u64, span - half - 1u64, limit, place),
+                        false -> upper_bound_view_loop(views, lo, half, limit, place)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_views_right_loop(
+    views: @mutable [SortedViewEntry],
+    pos: u64,
+    cur: u64
+)
+    requires cur < views.length
+    requires pos <= cur
+    terminates by cur - pos
+{
+    transition cur == pos {
+        true -> {},
+        false -> {
+            views[cur] = views[cur - 1u64];
+            shift_views_right_loop(views, pos, cur - 1u64)
+        }
+    }
+}
+
+public machine push_sorted_view(
+    views: @mutable [SortedViewEntry],
+    len: u64,
+    entry: SortedViewEntry
+) -> u64 {
+    transition len >= views.length {
+        true -> len,
+        false -> {
+            let append_fast: bool = len == 0u64 || views[len - 1u64].place <= entry.place;
+            transition append_fast {
+                true -> {
+                    views[len] = entry;
+                    len + 1u64
+                },
+                false -> {
+                    let pos: u64 = upper_bound_view_loop(views, 0u64, len, len, entry.place);
+                    shift_views_right_loop(views, pos, len);
+                    views[pos] = entry;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_view(
+    views: @[SortedViewEntry],
+    len: u64,
+    place: u64
+) -> ViewLookupResult {
+    transition len > views.length || len == 0u64 {
+        true -> ViewLookupResult {
+                found: false,
+                entry: SortedViewEntry {
+                    place: 0u64,
+                    home_vreg: 0u32,
+                    byte_offset_vreg: 0u32,
+                    root_length_vreg: 0u32
+                }
+            },
+        false -> {
+            let pos: u64 = lower_bound_view_loop(views, 0u64, len, len, place);
+            transition pos < len && views[pos].place == place {
+                true -> ViewLookupResult { found: true, entry: views[pos] },
+                false ->
+                    ViewLookupResult {
+                        found: false,
+                        entry: SortedViewEntry {
+                            place: 0u64,
+                            home_vreg: 0u32,
+                            byte_offset_vreg: 0u32,
+                            root_length_vreg: 0u32
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// block_views.rs: `block_entry` (lines 8-78)
+// ============================================================================
+
+machine emit_block_entry_loop(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    block_id: u64,
+    params: @[BlockParamSpec],
+    idx: u64
+) -> u8
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx == params.length {
+        true -> |als|::ST_OK,
+        false -> {
+            let p: BlockParamSpec = params[idx];
+            let k_fa: u32 = st.keys.frame_address;
+            transition !p.shape_valid || k_fa == 0u32 {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let alloc_bytes: u32 = match p.byte_size >= 1u32 {
+                        true -> p.byte_size,
+                        false -> 1u32
+                    };
+                    let slot: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
+                        kind: |als|::LocalSlotKind::StructuralLocal,
+                        site_id: block_id,
+                        place_or_arg: p.place
+                    };
+                    let s_sl: u8 = st_push_slot(st, slots, slot, alloc_bytes, p.alignment);
+                    transition s_sl != |als|::ST_OK {
+                        true -> s_sl,
+                        false -> {
+                            let ptr: u32 = st_alloc_vreg(st);
+                            let s_fp: u8 = st_push_fp(st, fps, |als|::StorageFootprintRole::AddressLocal, p.place, slot, 0u32, alloc_bytes);
+                            transition s_fp != |als|::ST_OK {
+                                true -> s_fp,
+                                false -> {
+                                    let s_fa: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: StructuralInstKind::FrameAddressLocal,
+                                            constraint_key: k_fa,
+                                            slot_id_tag: SLOT_TAG_BLOCK_PARAM,
+                                            site_id: block_id,
+                                            place_or_param: p.place,
+                                            imm_u64: 0u64,
+                                            byte_offset: 0u32,
+                                            byte_width: alloc_bytes,
+                                            op0: ptr,
+                                            op1: 0u32,
+                                            op2: 0u32
+                                        }
+                                    );
+                                    transition s_fa != |als|::ST_OK {
+                                        true -> s_fa,
+                                        false -> {
+                                            let final_ptr: |als|::VregEmitResult = match p.is_joined && p.byte_size == 8u32 {
+                                                false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: ptr },
+                                                true -> emit_block_joined_referent_load(st, insts, fps, p.place, ptr)
+                                            };
+                                            transition final_ptr.status != |als|::ST_OK {
+                                                true -> final_ptr.status,
+                                                false -> {
+                                                    let s_p: u8 = st_push_ptr(st, ptrs, p.place, final_ptr.vreg);
+                                                    transition s_p != |als|::ST_OK {
+                                                        true -> s_p,
+                                                        false -> emit_block_entry_loop(st, slots, insts, fps, ptrs, block_id, params, idx + 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_block_joined_referent_load(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    place: u64,
+    slot_ptr: u32
+) -> |als|::VregEmitResult {
+    let k_ld: u32 = st.keys.load64;
+    transition k_ld == 0u32 {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let referent: u32 = st_alloc_vreg(st);
+            let s_fp: u8 = st_push_fp(st, fps, |als|::StorageFootprintRole::ReadPlace, place, st_zero_slot(), 0u32, 8u32);
+            transition s_fp != |als|::ST_OK {
+                true -> |als|::VregEmitResult { status: s_fp, vreg: 0u32 },
+                false -> {
+                    let s_ld: u8 = st_push_inst(
+                        st,
+                        insts,
+                        StructuralInst {
+                            kind: StructuralInstKind::Load64,
+                            constraint_key: k_ld,
+                            slot_id_tag: SLOT_TAG_LOCAL,
+                            site_id: 0u64,
+                            place_or_param: place,
+                            imm_u64: 0u64,
+                            byte_offset: 0u32,
+                            byte_width: 8u32,
+                            op0: slot_ptr,
+                            op1: referent,
+                            op2: 0u32
+                        }
+                    );
+                    |als|::VregEmitResult { status: s_ld, vreg: referent }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_block_entry(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    block_id: u64,
+    params: @[BlockParamSpec]
+) -> u8 {
+    emit_block_entry_loop(st, slots, insts, fps, ptrs, block_id, params, 0u64)
+}
+
+// ============================================================================
+// entry.rs: `entry` & `retain_owned_home` (lines 16-462)
+// ============================================================================
+
+machine emit_hw_entry_loop(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    hw_kind: HardwareEntryKind,
+    expected_frame_bytes: u32,
+    params: @[EntryParamSpec],
+    idx: u64,
+    saw_frame: bool,
+    saw_ack: bool
+) -> u8
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx == params.length {
+        true ->
+            match hw_kind {
+                HardwareEntryKind::IdtErrorCode ->
+                    match saw_frame {
+                        true -> |als|::ST_OK,
+                        false -> ST_ERR_UNSUPPORTED_SHAPE
+                    },
+                _ -> |als|::ST_OK
+            },
+        false -> {
+            let p: EntryParamSpec = params[idx];
+            let is_borrow: bool = match p.access {
+                StructuralAccessKind::SharedBorrow -> true,
+                StructuralAccessKind::MutableBorrow -> true,
+                _ -> false
+            };
+            let is_frame: bool = is_borrow && expected_frame_bytes > 0u32 && p.shape_byte_size == expected_frame_bytes;
+            let is_owned: bool = match p.access {
+                StructuralAccessKind::Owned -> true,
+                _ -> false
+            };
+            let is_unused_linear_ack: bool = is_owned && p.is_linear && !p.referent_used;
+            transition is_frame && !saw_frame && !saw_ack {
+                true -> {
+                    let s_f: u8 = match p.referent_used {
+                        false -> |als|::ST_OK,
+                        true -> emit_hw_activation_base_ptr(st, insts, ptrs, p.place)
+                    };
+                    transition s_f != |als|::ST_OK {
+                        true -> s_f,
+                        false -> emit_hw_entry_loop(st, insts, ptrs, hw_kind, expected_frame_bytes, params, idx + 1u64, true, saw_ack)
+                    }
+                },
+                false -> {
+                    transition is_unused_linear_ack && !saw_ack {
+                        true -> emit_hw_entry_loop(st, insts, ptrs, hw_kind, expected_frame_bytes, params, idx + 1u64, saw_frame, true),
+                        false -> ST_ERR_UNSUPPORTED_SHAPE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_hw_activation_base_ptr(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    place: u64
+) -> u8 {
+    let k_fa: u32 = st.keys.frame_address;
+    transition k_fa == 0u32 {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let ptr: u32 = st_alloc_vreg(st);
+            let s_i: u8 = st_push_inst(
+                st,
+                insts,
+                StructuralInst {
+                    kind: StructuralInstKind::FrameAddressActivationBase,
+                    constraint_key: k_fa,
+                    slot_id_tag: SLOT_TAG_ACTIVATION_BASE,
+                    site_id: 0u64,
+                    place_or_param: place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 0u32,
+                    op0: ptr,
+                    op1: 0u32,
+                    op2: 0u32
+                }
+            );
+            transition s_i != |als|::ST_OK {
+                true -> s_i,
+                false -> st_push_ptr(st, ptrs, place, ptr)
+            }
+        }
+    }
+}
+
+machine verify_inline_stack_locs_loop(
+    locs: @[EntryInlineLoc],
+    base: u32,
+    idx: u64,
+    end: u64
+) -> bool
+    requires end <= locs.length
+    requires idx <= end
+    terminates by end - idx
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            let loc: EntryInlineLoc = locs[idx];
+            let ok: bool = loc.is_stack && loc.stack_byte_offset >= base && (loc.stack_byte_offset - base) == loc.value_byte_offset;
+            transition !ok {
+                true -> false,
+                false -> verify_inline_stack_locs_loop(locs, base, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine emit_inline_reg_locs_loop(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    frags: @mutable [StructuralTransportFrag],
+    place: u64,
+    locs: @[EntryInlineLoc],
+    idx: u64,
+    end: u64
+) -> u8
+    requires end <= locs.length
+    requires idx <= end
+    terminates by end - idx
+{
+    transition idx == end {
+        true -> |als|::ST_OK,
+        false -> {
+            let loc: EntryInlineLoc = locs[idx];
+            transition loc.is_stack || !loc.fixed_reg_valid {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let is_v128: bool = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
+                    let key: u32 = match is_v128 {
+                        true -> st.keys.packed_copy_128_reg,
+                        false -> st.keys.copy_i64
+                    };
+                    let kind: StructuralInstKind = match is_v128 {
+                        true -> StructuralInstKind::PackedCopy128Reg,
+                        false -> StructuralInstKind::CopyI64
+                    };
+                    transition key == 0u32 {
+                        true -> |als|::ST_ERR_INVALID,
+                        false -> {
+                            let inp: u32 = st_alloc_vreg(st);
+                            let out: u32 = st_alloc_vreg(st);
+                            let s_i: u8 = st_push_inst(
+                                st,
+                                insts,
+                                StructuralInst {
+                                    kind: kind,
+                                    constraint_key: key,
+                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                    site_id: 0u64,
+                                    place_or_param: place,
+                                    imm_u64: loc.fixed_reg_id as u64,
+                                    byte_offset: loc.value_byte_offset,
+                                    byte_width: loc.byte_size,
+                                    op0: inp,
+                                    op1: out,
+                                    op2: 0u32
+                                }
+                            );
+                            transition s_i != |als|::ST_OK {
+                                true -> s_i,
+                                false -> {
+                                    let s_f: u8 = st_push_frag(st, frags, place, loc.value_byte_offset, loc.byte_size, out, is_v128);
+                                    transition s_f != |als|::ST_OK {
+                                        true -> s_f,
+                                        false -> emit_inline_reg_locs_loop(st, insts, frags, place, locs, idx + 1u64, end)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_retain_inline_locs_loop(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    frags: @[StructuralTransportFrag],
+    frag_count: u64,
+    place: u64,
+    home_ptr: u32,
+    locs: @[EntryInlineLoc],
+    idx: u64,
+    end: u64
+) -> u8
+    requires frag_count <= frags.length
+    requires end <= locs.length
+    requires idx <= end
+    terminates by end - idx
+{
+    transition idx == end {
+        true -> |als|::ST_OK,
+        false -> {
+            let loc: EntryInlineLoc = locs[idx];
+            let flk: StCacheLookup = st_find_frag_offset(frags, frag_count, place, loc.value_byte_offset, 0u64);
+            transition !flk.found {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let is_v128: bool = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
+                    let key: u32 = match is_v128 {
+                        true -> st.keys.packed_store_128,
+                        false -> st.keys.store_home
+                    };
+                    let kind: StructuralInstKind = match is_v128 {
+                        true -> StructuralInstKind::PackedStore128,
+                        false -> StructuralInstKind::StoreHomeRange
+                    };
+                    transition key == 0u32 {
+                        true -> |als|::ST_ERR_INVALID,
+                        false -> {
+                            let s_fp: u8 = st_push_fp(
+                                st,
+                                fps,
+                                |als|::StorageFootprintRole::WriteLocal,
+                                place,
+                                st_zero_slot(),
+                                loc.value_byte_offset,
+                                loc.byte_size
+                            );
+                            transition s_fp != |als|::ST_OK {
+                                true -> s_fp,
+                                false -> {
+                                    let s_i: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: kind,
+                                            constraint_key: key,
+                                            slot_id_tag: SLOT_TAG_STRUCTURAL_PARAM,
+                                            site_id: 0u64,
+                                            place_or_param: place,
+                                            imm_u64: 0u64,
+                                            byte_offset: loc.value_byte_offset,
+                                            byte_width: loc.byte_size,
+                                            op0: home_ptr,
+                                            op1: flk.vreg,
+                                            op2: 0u32
+                                        }
+                                    );
+                                    transition s_i != |als|::ST_OK {
+                                        true -> s_i,
+                                        false -> emit_retain_inline_locs_loop(st, insts, fps, frags, frag_count, place, home_ptr, locs, idx + 1u64, end)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_retain_owned_home(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @[StructuralTransportFrag],
+    p: EntryParamSpec,
+    locs: @[EntryInlineLoc]
+) -> u8 {
+    transition !p.needs_owned_home {
+        true -> |als|::ST_OK,
+        false -> {
+            let k_fa: u32 = st.keys.frame_address;
+            let ptr_count: u64 = st.ptr_len;
+            let frag_count: u64 = st.frag_len;
+            transition k_fa == 0u32 || ptr_count > ptrs.length || frag_count > frags.length {
+                true -> |als|::ST_ERR_INVALID,
+                false -> {
+                    let alloc_bytes: u32 = match p.shape_byte_size >= 1u32 {
+                        true -> p.shape_byte_size,
+                        false -> 1u32
+                    };
+                    let slot: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
+                        kind: |als|::LocalSlotKind::StructuralLocal,
+                        site_id: 0u64,
+                        place_or_arg: p.place
+                    };
+                    let s_sl: u8 = st_push_slot(st, slots, slot, alloc_bytes, p.shape_alignment);
+                    transition s_sl != |als|::ST_OK {
+                        true -> s_sl,
+                        false -> {
+                            let home_ptr: u32 = st_alloc_vreg(st);
+                            let s_fp: u8 = st_push_fp(st, fps, |als|::StorageFootprintRole::AddressLocal, p.place, slot, 0u32, alloc_bytes);
+                            transition s_fp != |als|::ST_OK {
+                                true -> s_fp,
+                                false -> {
+                                    let s_fa: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: StructuralInstKind::FrameAddressLocal,
+                                            constraint_key: k_fa,
+                                            slot_id_tag: SLOT_TAG_STRUCTURAL_PARAM,
+                                            site_id: 0u64,
+                                            place_or_param: p.place,
+                                            imm_u64: 0u64,
+                                            byte_offset: 0u32,
+                                            byte_width: alloc_bytes,
+                                            op0: home_ptr,
+                                            op1: 0u32,
+                                            op2: 0u32
+                                        }
+                                    );
+                                    transition s_fa != |als|::ST_OK {
+                                        true -> s_fa,
+                                        false -> {
+                                            let existing: StPtrLookup = st_find_ptr_fwd(ptrs, ptr_count, p.place, 0u64);
+                                            transition existing.found {
+                                                true -> {
+                                                    let k_bc: u32 = st.keys.byte_copy;
+                                                    transition k_bc == 0u32 || ptr_count == 0u64 || existing.index >= ptr_count {
+                                                        true -> |als|::ST_ERR_INVALID,
+                                                        false -> {
+                                                            st_remove_ptr_shift_loop(ptrs, ptr_count, existing.index);
+                                                            st.ptr_len = ptr_count - 1u64;
+                                                            let s_bc: u8 = st_push_inst(
+                                                                st,
+                                                                insts,
+                                                                StructuralInst {
+                                                                    kind: StructuralInstKind::ByteCopy,
+                                                                    constraint_key: k_bc,
+                                                                    slot_id_tag: SLOT_TAG_STRUCTURAL_PARAM,
+                                                                    site_id: 0u64,
+                                                                    place_or_param: p.place,
+                                                                    imm_u64: 0u64,
+                                                                    byte_offset: 0u32,
+                                                                    byte_width: p.shape_byte_size,
+                                                                    op0: existing.vreg,
+                                                                    op1: home_ptr,
+                                                                    op2: 0u32
+                                                                }
+                                                            );
+                                                            transition s_bc != |als|::ST_OK {
+                                                                true -> s_bc,
+                                                                false -> st_push_ptr(st, ptrs, p.place, home_ptr)
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition p.loc_start > locs.length || p.loc_len > locs.length - p.loc_start {
+                                                        true -> |als|::ST_ERR_INVALID,
+                                                        false -> {
+                                                            let s_il: u8 = emit_retain_inline_locs_loop(
+                                                                st,
+                                                                insts,
+                                                                fps,
+                                                                frags,
+                                                                frag_count,
+                                                                p.place,
+                                                                home_ptr,
+                                                                locs,
+                                                                p.loc_start,
+                                                                p.loc_start + p.loc_len
+                                                            );
+                                                            transition s_il != |als|::ST_OK {
+                                                                true -> s_il,
+                                                                false -> st_push_ptr(st, ptrs, p.place, home_ptr)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_normal_entry_param(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @mutable [StructuralTransportFrag],
+    scalar_param_count: u64,
+    param_idx: u64,
+    p: EntryParamSpec,
+    locs: @[EntryInlineLoc]
+) -> u8 {
+    let is_owned: bool = match p.access {
+        StructuralAccessKind::Owned -> true,
+        _ -> false
+    };
+    let is_inline: bool = match p.placement_kind {
+        EntryParamPlacementKind::InlineStack -> true,
+        EntryParamPlacementKind::InlineRegisters -> true,
+        _ -> false
+    };
+    transition is_owned && is_inline {
+        true -> emit_entry_owned_inline(st, slots, insts, fps, ptrs, frags, scalar_param_count, param_idx, p, locs),
+        false -> emit_entry_indirect_or_borrow(st, slots, insts, fps, ptrs, frags, scalar_param_count, param_idx, p, locs, is_owned)
+    }
+}
+
+machine emit_entry_owned_inline(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @mutable [StructuralTransportFrag],
+    scalar_param_count: u64,
+    param_idx: u64,
+    p: EntryParamSpec,
+    locs: @[EntryInlineLoc]
+) -> u8 {
+    transition p.loc_start >= locs.length || p.loc_len == 0u64 || p.loc_len > locs.length - p.loc_start {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let end: u64 = p.loc_start + p.loc_len;
+            match p.placement_kind {
+                EntryParamPlacementKind::InlineStack -> {
+                    let k_fa: u32 = st.keys.frame_address;
+                    let base: u32 = locs[p.loc_start].stack_byte_offset;
+                    let locs_ok: bool = verify_inline_stack_locs_loop(locs, base, p.loc_start, end);
+                    transition !p.call_plan_matches || !locs_ok || k_fa == 0u32 || scalar_param_count > 4294967295u64 || param_idx > 4294967295u64 - scalar_param_count {
+                        true -> |als|::ST_ERR_INVALID,
+                        false -> {
+                            let addr: u32 = st_alloc_vreg(st);
+                            let s_fa: u8 = st_push_inst(
+                                st,
+                                insts,
+                                StructuralInst {
+                                    kind: StructuralInstKind::FrameAddressIncoming,
+                                    constraint_key: k_fa,
+                                    slot_id_tag: SLOT_TAG_INCOMING,
+                                    site_id: scalar_param_count + param_idx,
+                                    place_or_param: p.place,
+                                    imm_u64: 0u64,
+                                    byte_offset: base,
+                                    byte_width: p.shape_byte_size,
+                                    op0: addr,
+                                    op1: 0u32,
+                                    op2: 0u32
+                                }
+                            );
+                            transition s_fa != |als|::ST_OK {
+                                true -> s_fa,
+                                false -> {
+                                    let s_p: u8 = st_push_ptr(st, ptrs, p.place, addr);
+                                    transition s_p != |als|::ST_OK {
+                                        true -> s_p,
+                                        false -> emit_retain_owned_home(st, slots, insts, fps, ptrs, frags, p, locs)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let s_r: u8 = emit_inline_reg_locs_loop(st, insts, frags, p.place, locs, p.loc_start, end);
+                    transition s_r != |als|::ST_OK {
+                        true -> s_r,
+                        false -> emit_retain_owned_home(st, slots, insts, fps, ptrs, frags, p, locs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_entry_indirect_or_borrow(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @[StructuralTransportFrag],
+    scalar_param_count: u64,
+    param_idx: u64,
+    p: EntryParamSpec,
+    locs: @[EntryInlineLoc],
+    is_owned: bool
+) -> u8 {
+    let has_owned_ptr: bool = is_owned && match p.placement_kind {
+        EntryParamPlacementKind::StackIndirectPointer -> true,
+        EntryParamPlacementKind::RegisterIndirectPointer -> true,
+        _ -> false
+    };
+    transition is_owned && !has_owned_ptr {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            transition !has_owned_ptr && !p.referent_used {
+                true -> |als|::ST_OK,
+                false -> {
+                    match p.placement_kind {
+                        EntryParamPlacementKind::StackIndirectPointer -> {
+                            let k_fa: u32 = st.keys.frame_address;
+                            let k_ld: u32 = st.keys.load64;
+                            transition k_fa == 0u32 || k_ld == 0u32 || scalar_param_count > 4294967295u64 || param_idx > 4294967295u64 - scalar_param_count {
+                                true -> |als|::ST_ERR_INVALID,
+                                false -> {
+                                    let addr: u32 = st_alloc_vreg(st);
+                                    let s_fa: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: StructuralInstKind::FrameAddressIncoming,
+                                            constraint_key: k_fa,
+                                            slot_id_tag: SLOT_TAG_INCOMING,
+                                            site_id: scalar_param_count + param_idx,
+                                            place_or_param: p.place,
+                                            imm_u64: 0u64,
+                                            byte_offset: p.stack_ptr_offset,
+                                            byte_width: 8u32,
+                                            op0: addr,
+                                            op1: 0u32,
+                                            op2: 0u32
+                                        }
+                                    );
+                                    transition s_fa != |als|::ST_OK {
+                                        true -> s_fa,
+                                        false -> {
+                                            let ptr: u32 = st_alloc_vreg(st);
+                                            let s_ld: u8 = st_push_inst(
+                                                st,
+                                                insts,
+                                                StructuralInst {
+                                                    kind: StructuralInstKind::Load64,
+                                                    constraint_key: k_ld,
+                                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                                    site_id: 0u64,
+                                                    place_or_param: p.place,
+                                                    imm_u64: 0u64,
+                                                    byte_offset: 0u32,
+                                                    byte_width: 8u32,
+                                                    op0: addr,
+                                                    op1: ptr,
+                                                    op2: 0u32
+                                                }
+                                            );
+                                            transition s_ld != |als|::ST_OK {
+                                                true -> s_ld,
+                                                false -> {
+                                                    let s_p: u8 = st_push_ptr(st, ptrs, p.place, ptr);
+                                                    transition s_p != |als|::ST_OK {
+                                                        true -> s_p,
+                                                        false ->
+                                                            match is_owned {
+                                                                true -> emit_retain_owned_home(st, slots, insts, fps, ptrs, frags, p, locs),
+                                                                false -> |als|::ST_OK
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        EntryParamPlacementKind::RegisterIndirectPointer -> emit_entry_reg_ptr(st, slots, insts, fps, ptrs, frags, p, locs, is_owned),
+                        EntryParamPlacementKind::RegisterDirectBorrow -> {
+                            transition is_owned {
+                                true -> |als|::ST_ERR_INVALID,
+                                false -> emit_entry_reg_ptr(st, slots, insts, fps, ptrs, frags, p, locs, false)
+                            }
+                        },
+                        _ -> |als|::ST_ERR_INVALID
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_entry_reg_ptr(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @[StructuralTransportFrag],
+    p: EntryParamSpec,
+    locs: @[EntryInlineLoc],
+    is_owned: bool
+) -> u8 {
+    let k_cp: u32 = st.keys.copy_i64;
+    transition !p.reg_ptr_fixed_valid || k_cp == 0u32 {
+        true -> |als|::ST_ERR_INVALID,
+        false -> {
+            let inp: u32 = st_alloc_vreg(st);
+            let out: u32 = st_alloc_vreg(st);
+            let s_c: u8 = st_push_inst(
+                st,
+                insts,
+                StructuralInst {
+                    kind: StructuralInstKind::CopyI64,
+                    constraint_key: k_cp,
+                    slot_id_tag: SLOT_TAG_LOCAL,
+                    site_id: 0u64,
+                    place_or_param: p.place,
+                    imm_u64: p.reg_ptr_fixed_id as u64,
+                    byte_offset: 0u32,
+                    byte_width: 8u32,
+                    op0: inp,
+                    op1: out,
+                    op2: 0u32
+                }
+            );
+            transition s_c != |als|::ST_OK {
+                true -> s_c,
+                false -> {
+                    let s_p: u8 = st_push_ptr(st, ptrs, p.place, out);
+                    transition s_p != |als|::ST_OK {
+                        true -> s_p,
+                        false ->
+                            match is_owned {
+                                true -> emit_retain_owned_home(st, slots, insts, fps, ptrs, frags, p, locs),
+                                false -> |als|::ST_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_normal_entry_loop(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @mutable [StructuralTransportFrag],
+    scalar_param_count: u64,
+    params: @[EntryParamSpec],
+    locs: @[EntryInlineLoc],
+    idx: u64
+) -> u8
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx == params.length {
+        true -> |als|::ST_OK,
+        false -> {
+            let s: u8 = emit_normal_entry_param(st, slots, insts, fps, ptrs, frags, scalar_param_count, idx, params[idx], locs);
+            transition s != |als|::ST_OK {
+                true -> s,
+                false -> emit_normal_entry_loop(st, slots, insts, fps, ptrs, frags, scalar_param_count, params, locs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine emit_structural_entry(
+    st: @mutable StructuralTransportState,
+    slots: @mutable [|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @mutable [|als|::StoragePointerEntry],
+    frags: @mutable [StructuralTransportFrag],
+    unit: EntryUnitSpec,
+    params: @[EntryParamSpec],
+    locs: @[EntryInlineLoc]
+) -> u8 {
+    transition !unit.has_structural {
+        true ->
+            match unit.hardware_entry {
+                HardwareEntryKind::IdtErrorCode -> ST_ERR_UNSUPPORTED_SHAPE,
+                _ -> |als|::ST_OK
+            },
+        false -> {
+            match unit.hardware_entry {
+                HardwareEntryKind::None -> {
+                    transition !unit.accepts_graph {
+                        true -> ST_ERR_UNSUPPORTED_SHAPE,
+                        false -> emit_normal_entry_loop(st, slots, insts, fps, ptrs, frags, unit.scalar_param_count, params, locs, 0u64)
+                    }
+                },
+                _ -> {
+                    transition !st.is_x86_64 {
+                        true -> ST_ERR_UNSUPPORTED_SHAPE,
+                        false -> emit_hw_entry_loop(st, insts, ptrs, unit.hardware_entry, unit.hardware_frame_bytes, params, 0u64, false, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// structural.rs: `place_pointer_at_site`, `memory_pointer`, `scale_by_stride_lazy`,
+// `add_scaled_stride_lazy`, and `dispatch_structural_operation`
+// ============================================================================
+
+machine lookup_offset_cache_loop(
+    cache: @[OffsetAddrCacheEntry],
+    count: u64,
+    base_vreg: u32,
+    byte_offset: u32,
+    idx: u64
+) -> StCacheLookup
+    requires count <= cache.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> StCacheLookup { found: false, vreg: 0u32 },
+        false -> {
+            let e: OffsetAddrCacheEntry = cache[idx];
+            transition e.base_vreg == base_vreg && e.byte_offset == byte_offset {
+                true -> StCacheLookup { found: true, vreg: e.result_vreg },
+                false -> lookup_offset_cache_loop(cache, count, base_vreg, byte_offset, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine record_offset_cache(
+    st: @mutable StructuralTransportState,
+    cache: @mutable [OffsetAddrCacheEntry],
+    base_vreg: u32,
+    byte_offset: u32,
+    result_vreg: u32
+) {
+    let idx: u64 = st.offset_cache_len;
+    transition idx < cache.length {
+        true -> {
+            cache[idx] = OffsetAddrCacheEntry {
+                base_vreg: base_vreg,
+                byte_offset: byte_offset,
+                result_vreg: result_vreg
+            };
+            st.offset_cache_len = idx + 1u64;
+        },
+        false -> {}
+    }
+}
+
+data UniqueHomeLookup [copy] {
+    count: u8;
+    slot: |als|::SelectedLocalSlotId;
+    byte_size: u32;
+}
+
+machine find_unique_home_loop(
+    slots: @[|als|::SelectedLocalSlot],
+    slot_count: u64,
+    place: u64,
+    idx: u64,
+    found_count: u8,
+    found_slot: |als|::SelectedLocalSlotId,
+    found_bytes: u32
+) -> UniqueHomeLookup
+    requires slot_count <= slots.length
+    requires idx <= slot_count
+    terminates by slot_count - idx
+{
+    transition idx == slot_count {
+        true -> UniqueHomeLookup { count: found_count, slot: found_slot, byte_size: found_bytes },
+        false -> {
+            let s: |als|::SelectedLocalSlot = slots[idx];
+            let matches_place: bool = match s.id.kind {
+                |als|::LocalSlotKind::StructuralLocal -> s.id.place_or_arg == place,
+                _ -> false
+            };
+            transition matches_place {
+                true -> {
+                    transition found_count >= 1u8 {
+                        true -> UniqueHomeLookup { count: 2u8, slot: found_slot, byte_size: found_bytes },
+                        false -> find_unique_home_loop(slots, slot_count, place, idx + 1u64, 1u8, s.id, s.byte_size)
+                    }
+                },
+                false -> find_unique_home_loop(slots, slot_count, place, idx + 1u64, found_count, found_slot, found_bytes)
+            }
+        }
+    }
+}
+
+// Mirrors `structural::place_pointer_at_site` (structural.rs lines 388-456).
+public machine emit_place_pointer_at_site(
+    st: @mutable StructuralTransportState,
+    slots: @[|als|::SelectedLocalSlot],
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    ptrs: @[|als|::StoragePointerEntry],
+    offset_cache: @mutable [OffsetAddrCacheEntry],
+    place: u64,
+    byte_offset: u32,
+    work_empty: bool,
+    has_single_origin: bool
+) -> |als|::VregEmitResult {
+    let ptr_count: u64 = st.ptr_len;
+    let slot_count: u64 = st.slot_len;
+    let oc_count: u64 = st.offset_cache_len;
+    transition ptr_count > ptrs.length || slot_count > slots.length || oc_count > offset_cache.length {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let plk: StPtrLookup = st_find_ptr_fwd(ptrs, ptr_count, place, 0u64);
+            let inp_r: |als|::VregEmitResult = match plk.found {
+                true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: plk.vreg },
+                false -> emit_unique_home_pointer(st, slots, slot_count, insts, fps, place, has_single_origin)
+            };
+            transition inp_r.status != |als|::ST_OK {
+                true -> inp_r,
+                false -> {
+                    transition byte_offset == 0u32 && work_empty {
+                        true -> inp_r,
+                        false -> {
+                            let cached: StCacheLookup = match byte_offset != 0u32 && work_empty {
+                                true -> lookup_offset_cache_loop(offset_cache, oc_count, inp_r.vreg, byte_offset, 0u64),
+                                false -> StCacheLookup { found: false, vreg: 0u32 }
+                            };
+                            transition cached.found {
+                                true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: cached.vreg },
+                                false -> {
+                                    let kind: StructuralInstKind = match byte_offset == 0u32 {
+                                        true -> StructuralInstKind::CopyI64,
+                                        false -> StructuralInstKind::AddressOffset
+                                    };
+                                    let key: u32 = match byte_offset == 0u32 {
+                                        true -> st.keys.copy_i64,
+                                        false -> st.keys.address_offset
+                                    };
+                                    transition key == 0u32 {
+                                        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                                        false -> {
+                                            let out: u32 = st_alloc_vreg(st);
+                                            let s_i: u8 = st_push_inst(
+                                                st,
+                                                insts,
+                                                StructuralInst {
+                                                    kind: kind,
+                                                    constraint_key: key,
+                                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                                    site_id: 0u64,
+                                                    place_or_param: place,
+                                                    imm_u64: 0u64,
+                                                    byte_offset: byte_offset,
+                                                    byte_width: 0u32,
+                                                    op0: inp_r.vreg,
+                                                    op1: out,
+                                                    op2: 0u32
+                                                }
+                                            );
+                                            transition s_i != |als|::ST_OK {
+                                                true -> |als|::VregEmitResult { status: s_i, vreg: 0u32 },
+                                                false -> {
+                                                    transition byte_offset != 0u32 {
+                                                        true -> {
+                                                            record_offset_cache(st, offset_cache, inp_r.vreg, byte_offset, out);
+                                                            |als|::VregEmitResult { status: |als|::ST_OK, vreg: out }
+                                                        },
+                                                        false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: out }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_unique_home_pointer(
+    st: @mutable StructuralTransportState,
+    slots: @[|als|::SelectedLocalSlot],
+    slot_count: u64,
+    insts: @mutable [StructuralInst],
+    fps: @mutable [|als|::StorageFootprint],
+    place: u64,
+    has_single_origin: bool
+) -> |als|::VregEmitResult
+    requires slot_count <= slots.length
+{
+    let home: UniqueHomeLookup = find_unique_home_loop(slots, slot_count, place, 0u64, 0u8, st_zero_slot(), 0u32);
+    let k_fa: u32 = st.keys.frame_address;
+    transition home.count != 1u8 || !has_single_origin || k_fa == 0u32 {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let ptr: u32 = st_alloc_vreg(st);
+            let s_fp: u8 = st_push_fp(st, fps, |als|::StorageFootprintRole::AddressLocal, place, home.slot, 0u32, home.byte_size);
+            transition s_fp != |als|::ST_OK {
+                true -> |als|::VregEmitResult { status: s_fp, vreg: 0u32 },
+                false -> {
+                    let s_fa: u8 = st_push_inst(
+                        st,
+                        insts,
+                        StructuralInst {
+                            kind: StructuralInstKind::FrameAddressLocal,
+                            constraint_key: k_fa,
+                            slot_id_tag: SLOT_TAG_LOCAL,
+                            site_id: home.slot.site_id,
+                            place_or_param: place,
+                            imm_u64: 0u64,
+                            byte_offset: 0u32,
+                            byte_width: home.byte_size,
+                            op0: ptr,
+                            op1: 0u32,
+                            op2: 0u32
+                        }
+                    );
+                    |als|::VregEmitResult { status: s_fa, vreg: ptr }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `admits_memory_displacement` + `memory_pointer` / `displaced_memory_pointer` (structural.rs 688-746).
+public machine admits_memory_displacement(
+    st: StructuralTransportState,
+    byte_offset: u32,
+    byte_size: u32
+) -> bool {
+    let is_vec: bool = byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32;
+    match is_vec {
+        true -> byte_offset <= st.max_vector_disp,
+        false -> byte_offset <= st.max_scalar_disp
+    }
+}
+
+public machine emit_memory_pointer(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    offset_cache: @mutable [OffsetAddrCacheEntry],
+    place: u64,
+    pointer: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    work_empty: bool
+) -> DisplacedPtrResult {
+    transition admits_memory_displacement(st, byte_offset, byte_size) {
+        true -> DisplacedPtrResult {
+                status: |als|::ST_OK,
+                vreg: pointer,
+                displacement: byte_offset
+            },
+        false -> {
+            let oc_count: u64 = st.offset_cache_len;
+            transition oc_count > offset_cache.length {
+                true -> DisplacedPtrResult {
+                        status: |als|::ST_ERR_INVALID,
+                        vreg: 0u32,
+                        displacement: 0u32
+                    },
+                false -> {
+                    let cached: StCacheLookup = match work_empty {
+                        true -> lookup_offset_cache_loop(offset_cache, oc_count, pointer, byte_offset, 0u64),
+                        false -> StCacheLookup { found: false, vreg: 0u32 }
+                    };
+                    transition cached.found {
+                        true -> DisplacedPtrResult { status: |als|::ST_OK, vreg: cached.vreg, displacement: 0u32 },
+                        false -> {
+                            let k_off: u32 = st.keys.address_offset;
+                            transition k_off == 0u32 {
+                                true -> DisplacedPtrResult {
+                                        status: |als|::ST_ERR_INVALID,
+                                        vreg: 0u32,
+                                        displacement: 0u32
+                                    },
+                                false -> {
+                                    let addr: u32 = st_alloc_vreg(st);
+                                    let s: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: StructuralInstKind::AddressOffset,
+                                            constraint_key: k_off,
+                                            slot_id_tag: SLOT_TAG_LOCAL,
+                                            site_id: 0u64,
+                                            place_or_param: place,
+                                            imm_u64: 0u64,
+                                            byte_offset: byte_offset,
+                                            byte_width: 0u32,
+                                            op0: pointer,
+                                            op1: addr,
+                                            op2: 0u32
+                                        }
+                                    );
+                                    transition s != |als|::ST_OK {
+                                        true -> DisplacedPtrResult { status: s, vreg: 0u32, displacement: 0u32 },
+                                        false -> {
+                                            record_offset_cache(st, offset_cache, pointer, byte_offset, addr);
+                                            DisplacedPtrResult { status: |als|::ST_OK, vreg: addr, displacement: 0u32 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Power-of-two shift extraction (returns 0 if not power of two or stride <= 1, else 1..=63).
+machine pow2_shift_loop(
+    val: u64,
+    shift: u8
+) -> u8
+    requires shift <= 63u8
+    terminates by 63u8 - shift
+{
+    transition val == 1u64 {
+        true -> shift,
+        false -> {
+            transition val == 0u64 || (val % 2u64) != 0u64 || shift == 63u8 {
+                true -> 0u8,
+                false -> pow2_shift_loop(val / 2u64, shift + 1u8)
+            }
+        }
+    }
+}
+
+machine lookup_scaled_idx_loop(
+    cache: @[ScaledIndexCacheEntry],
+    count: u64,
+    index_vreg: u32,
+    stride: u64,
+    idx: u64
+) -> StCacheLookup
+    requires count <= cache.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> StCacheLookup { found: false, vreg: 0u32 },
+        false -> {
+            let e: ScaledIndexCacheEntry = cache[idx];
+            transition e.index_vreg == index_vreg && e.stride == stride {
+                true -> StCacheLookup { found: true, vreg: e.result_vreg },
+                false -> lookup_scaled_idx_loop(cache, count, index_vreg, stride, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_scaled_addr_loop(
+    cache: @[ScaledAddrCacheEntry],
+    count: u64,
+    base_vreg: u32,
+    index_vreg: u32,
+    stride: u64,
+    idx: u64
+) -> StCacheLookup
+    requires count <= cache.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> StCacheLookup { found: false, vreg: 0u32 },
+        false -> {
+            let e: ScaledAddrCacheEntry = cache[idx];
+            transition e.base_vreg == base_vreg && e.index_vreg == index_vreg && e.stride == stride {
+                true -> StCacheLookup { found: true, vreg: e.result_vreg },
+                false -> lookup_scaled_addr_loop(cache, count, base_vreg, index_vreg, stride, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `structural::scale_by_stride_lazy` (structural.rs lines 218-262).
+public machine emit_scale_by_stride_lazy(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    scaled_idx_cache: @mutable [ScaledIndexCacheEntry],
+    place: u64,
+    index_vreg: u32,
+    stride: u64,
+    pure: bool
+) -> |als|::VregEmitResult {
+    transition stride == 1u64 {
+        true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: index_vreg },
+        false -> {
+            let c_len: u64 = st.scaled_idx_cache_len;
+            transition c_len > scaled_idx_cache.length {
+                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                false -> {
+                    let cached: StCacheLookup = match pure {
+                        true -> lookup_scaled_idx_loop(scaled_idx_cache, c_len, index_vreg, stride, 0u64),
+                        false -> StCacheLookup { found: false, vreg: 0u32 }
+                    };
+                    transition cached.found {
+                        true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: cached.vreg },
+                        false -> {
+                            let shift_b: u8 = pow2_shift_loop(stride, 0u8);
+                            transition shift_b >= 1u8 {
+                                true -> {
+                                    let k_ext: u32 = st.keys.extend_integer_word;
+                                    transition k_ext == 0u32 {
+                                        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                                        false -> {
+                                            let scaled: u32 = st_alloc_vreg(st);
+                                            let s: u8 = st_push_inst(
+                                                st,
+                                                insts,
+                                                StructuralInst {
+                                                    kind: StructuralInstKind::ShiftLeftI64Imm,
+                                                    constraint_key: k_ext,
+                                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                                    site_id: 0u64,
+                                                    place_or_param: place,
+                                                    imm_u64: shift_b as u64,
+                                                    byte_offset: 0u32,
+                                                    byte_width: 0u32,
+                                                    op0: index_vreg,
+                                                    op1: scaled,
+                                                    op2: 0u32
+                                                }
+                                            );
+                                            transition s != |als|::ST_OK {
+                                                true -> |als|::VregEmitResult { status: s, vreg: 0u32 },
+                                                false -> {
+                                                    let n_idx: u64 = st.scaled_idx_cache_len;
+                                                    transition n_idx < scaled_idx_cache.length {
+                                                        true -> {
+                                                            scaled_idx_cache[n_idx] = ScaledIndexCacheEntry {
+                                                                index_vreg: index_vreg,
+                                                                stride: stride,
+                                                                result_vreg: scaled
+                                                            };
+                                                            st.scaled_idx_cache_len = n_idx + 1u64;
+                                                            |als|::VregEmitResult { status: |als|::ST_OK, vreg: scaled }
+                                                        },
+                                                        false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: scaled }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let k_mat: u32 = st.keys.materialize_i64;
+                                    let k_mul: u32 = st.keys.multiply_i64;
+                                    transition k_mat == 0u32 || k_mul == 0u32 {
+                                        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                                        false -> {
+                                            let scaled: u32 = st_alloc_vreg(st);
+                                            let sreg: u32 = st_alloc_vreg(st);
+                                            let s0: u8 = st_push_inst(
+                                                st,
+                                                insts,
+                                                StructuralInst {
+                                                    kind: StructuralInstKind::MaterializeI64,
+                                                    constraint_key: k_mat,
+                                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                                    site_id: 0u64,
+                                                    place_or_param: place,
+                                                    imm_u64: stride,
+                                                    byte_offset: 0u32,
+                                                    byte_width: 0u32,
+                                                    op0: sreg,
+                                                    op1: 0u32,
+                                                    op2: 0u32
+                                                }
+                                            );
+                                            transition s0 != |als|::ST_OK {
+                                                true -> |als|::VregEmitResult { status: s0, vreg: 0u32 },
+                                                false -> {
+                                                    let s1: u8 = st_push_inst(
+                                                        st,
+                                                        insts,
+                                                        StructuralInst {
+                                                            kind: StructuralInstKind::WrappingMultiplyI64,
+                                                            constraint_key: k_mul,
+                                                            slot_id_tag: SLOT_TAG_LOCAL,
+                                                            site_id: 0u64,
+                                                            place_or_param: place,
+                                                            imm_u64: 0u64,
+                                                            byte_offset: 0u32,
+                                                            byte_width: 0u32,
+                                                            op0: index_vreg,
+                                                            op1: sreg,
+                                                            op2: scaled
+                                                        }
+                                                    );
+                                                    transition s1 != |als|::ST_OK {
+                                                        true -> |als|::VregEmitResult { status: s1, vreg: 0u32 },
+                                                        false -> {
+                                                            let n_idx: u64 = st.scaled_idx_cache_len;
+                                                            transition n_idx < scaled_idx_cache.length {
+                                                                true -> {
+                                                                    scaled_idx_cache[n_idx] = ScaledIndexCacheEntry {
+                                                                        index_vreg: index_vreg,
+                                                                        stride: stride,
+                                                                        result_vreg: scaled
+                                                                    };
+                                                                    st.scaled_idx_cache_len = n_idx + 1u64;
+                                                                    |als|::VregEmitResult { status: |als|::ST_OK, vreg: scaled }
+                                                                },
+                                                                false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: scaled }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural::add_scaled_stride_lazy` (structural.rs lines 268-316).
+public machine emit_add_scaled_stride_lazy(
+    st: @mutable StructuralTransportState,
+    insts: @mutable [StructuralInst],
+    scaled_idx_cache: @mutable [ScaledIndexCacheEntry],
+    scaled_addr_cache: @mutable [ScaledAddrCacheEntry],
+    place: u64,
+    base: u32,
+    index_vreg: u32,
+    stride: u64,
+    pure: bool
+) -> |als|::VregEmitResult {
+    let a_len: u64 = st.scaled_addr_cache_len;
+    transition a_len > scaled_addr_cache.length {
+        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        false -> {
+            let cached: StCacheLookup = match pure {
+                true -> lookup_scaled_addr_loop(scaled_addr_cache, a_len, base, index_vreg, stride, 0u64),
+                false -> StCacheLookup { found: false, vreg: 0u32 }
+            };
+            transition cached.found {
+                true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: cached.vreg },
+                false -> {
+                    let shift_b: u8 = pow2_shift_loop(stride, 0u8);
+                    let max_sh: u8 = st.max_add_shifted_left;
+                    transition shift_b >= 1u8 && shift_b <= max_sh {
+                        true -> {
+                            let k_asl: u32 = st.keys.add_shifted_left_i64;
+                            transition k_asl == 0u32 {
+                                true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                                false -> {
+                                    let joined: u32 = st_alloc_vreg(st);
+                                    let s: u8 = st_push_inst(
+                                        st,
+                                        insts,
+                                        StructuralInst {
+                                            kind: StructuralInstKind::AddShiftedLeftI64,
+                                            constraint_key: k_asl,
+                                            slot_id_tag: SLOT_TAG_LOCAL,
+                                            site_id: 0u64,
+                                            place_or_param: place,
+                                            imm_u64: shift_b as u64,
+                                            byte_offset: 0u32,
+                                            byte_width: 0u32,
+                                            op0: base,
+                                            op1: index_vreg,
+                                            op2: joined
+                                        }
+                                    );
+                                    transition s != |als|::ST_OK {
+                                        true -> |als|::VregEmitResult { status: s, vreg: 0u32 },
+                                        false -> {
+                                            let n_idx: u64 = st.scaled_addr_cache_len;
+                                            transition n_idx < scaled_addr_cache.length {
+                                                true -> {
+                                                    scaled_addr_cache[n_idx] = ScaledAddrCacheEntry {
+                                                        base_vreg: base,
+                                                        index_vreg: index_vreg,
+                                                        stride: stride,
+                                                        result_vreg: joined
+                                                    };
+                                                    st.scaled_addr_cache_len = n_idx + 1u64;
+                                                    |als|::VregEmitResult { status: |als|::ST_OK, vreg: joined }
+                                                },
+                                                false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: joined }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let sc_r: |als|::VregEmitResult = emit_scale_by_stride_lazy(st, insts, scaled_idx_cache, place, index_vreg, stride, pure);
+                            transition sc_r.status != |als|::ST_OK {
+                                true -> sc_r,
+                                false -> {
+                                    let k_bva: u32 = st.keys.byte_view_address;
+                                    transition k_bva == 0u32 {
+                                        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+                                        false -> {
+                                            let joined: u32 = st_alloc_vreg(st);
+                                            let s: u8 = st_push_inst(
+                                                st,
+                                                insts,
+                                                StructuralInst {
+                                                    kind: StructuralInstKind::ByteViewAddress,
+                                                    constraint_key: k_bva,
+                                                    slot_id_tag: SLOT_TAG_LOCAL,
+                                                    site_id: 0u64,
+                                                    place_or_param: place,
+                                                    imm_u64: 0u64,
+                                                    byte_offset: 0u32,
+                                                    byte_width: 0u32,
+                                                    op0: base,
+                                                    op1: sc_r.vreg,
+                                                    op2: joined
+                                                }
+                                            );
+                                            transition s != |als|::ST_OK {
+                                                true -> |als|::VregEmitResult { status: s, vreg: 0u32 },
+                                                false -> {
+                                                    let n_idx: u64 = st.scaled_addr_cache_len;
+                                                    transition n_idx < scaled_addr_cache.length {
+                                                        true -> {
+                                                            scaled_addr_cache[n_idx] = ScaledAddrCacheEntry {
+                                                                base_vreg: base,
+                                                                index_vreg: index_vreg,
+                                                                stride: stride,
+                                                                result_vreg: joined
+                                                            };
+                                                            st.scaled_addr_cache_len = n_idx + 1u64;
+                                                            |als|::VregEmitResult { status: |als|::ST_OK, vreg: joined }
+                                                        },
+                                                        false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: joined }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural::operation` (structural.rs lines 486-615).
+public machine dispatch_structural_operation(
+    st: @mutable StructuralTransportState,
+    settlements: @mutable [BoundarySettlementEntry],
+    row: StructuralOpRowSpec
+) -> StructuralDispatchResult {
+    match row.kind {
+        StructuralOpKind::InstallStaticInterrupt ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::InterruptInstallation
+            },
+        StructuralOpKind::IeeeFloatClassify ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::IeeeFloatClassify
+            },
+        StructuralOpKind::EstablishByteSequenceConcatenation ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteConcatenation
+            },
+        StructuralOpKind::StructuralByteSequenceFieldByteStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteFieldReplaceByte
+            },
+        StructuralOpKind::ByteSequenceStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteFieldReplace
+            },
+        StructuralOpKind::StructuralByteSequenceFieldStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteFieldReplace
+            },
+        StructuralOpKind::StructuralByteViewFieldStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteViewFieldReplace
+            },
+        StructuralOpKind::ByteSequenceWrite ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteViewsWrite
+            },
+        StructuralOpKind::ElementViewWrite ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ElementViewWrite
+            },
+        StructuralOpKind::EstablishPrimitiveLocal ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::PrimitiveLocalsWrite
+            },
+        StructuralOpKind::PrimitiveLocalStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::PrimitiveLocalsWrite
+            },
+        StructuralOpKind::EstablishRecord -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::RecordEstablish
+            },
+        StructuralOpKind::StaticInterrupt ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::StaticInterrupts
+            },
+        StructuralOpKind::AccessLifecycle ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::AccessLifecycles
+            },
+        StructuralOpKind::EstablishCase ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ScalarCaseEstablish
+            },
+        StructuralOpKind::StructuralLeafCopy -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::LeafCopy
+            },
+        StructuralOpKind::StoreStructuralField -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::LeafReseat
+            },
+        StructuralOpKind::PackedOperation -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::PackedInteger
+            },
+        StructuralOpKind::EstablishStructuralArray ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::StructuralArrayEstablish
+            },
+        StructuralOpKind::EstablishScalarArray ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ScalarArrayEstablish
+            },
+        StructuralOpKind::EstablishZeroedStructural ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ZeroedEstablish
+            },
+        StructuralOpKind::EstablishStructuralLocal ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::StructuralLocalEstablish
+            },
+        StructuralOpKind::StructuralScalarFieldStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ScalarStore
+            },
+        StructuralOpKind::WriteOnlyPrimitiveStore ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ScalarStore
+            },
+        StructuralOpKind::ActivationClaimOp ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ActivationStorage
+            },
+        StructuralOpKind::RunPartitionOp -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::RunPartition
+            },
+        StructuralOpKind::EstablishNativeCodeLayout ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::NativeCodeLayout
+            },
+        StructuralOpKind::EstablishByteSequenceLiteral ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ByteSequenceLiteral
+            },
+        StructuralOpKind::SubsliceOp -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::SubsliceCreate
+            },
+        StructuralOpKind::EstablishElementView ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ElementEstablishment
+            },
+        StructuralOpKind::BorrowAt -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ReferenceBorrowAt
+            },
+        StructuralOpKind::UpgradeMutability ->
+            match row.upgrade_target_is_view_descriptor {
+                true -> StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: true,
+                        target: StructuralDispatchTarget::DescriptorOperandsUpgrade
+                    },
+                false -> StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: true,
+                        target: StructuralDispatchTarget::ReferenceEstablish
+                    }
+            },
+        StructuralOpKind::EstablishReference ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ReferenceEstablish
+            },
+        StructuralOpKind::EstablishAccessReference ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ReferenceEstablish
+            },
+        StructuralOpKind::ElementViewFixedArray ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::ReferenceViewWindow
+            },
+        StructuralOpKind::NormalizedForeignCall ->
+            StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::NormalizedForeign
+            },
+        StructuralOpKind::ReleaseReference -> dispatch_noop_structural(row.has_result),
+        StructuralOpKind::DecomposeStructuralValue -> dispatch_noop_structural(row.has_result),
+        StructuralOpKind::EstablishTrivialAffineLocal -> dispatch_noop_structural(row.has_result),
+        StructuralOpKind::BoundarySettlement -> dispatch_boundary_settlement(st, settlements, row),
+        StructuralOpKind::Call ->
+            match row.has_result {
+                true -> StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: false,
+                        target: StructuralDispatchTarget::NotHandled
+                    },
+                false -> StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: true,
+                        target: StructuralDispatchTarget::UnitCall
+                    }
+            },
+        StructuralOpKind::Other ->
+            match row.has_result {
+                true -> StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: false,
+                        target: StructuralDispatchTarget::NotHandled
+                    },
+                false -> StructuralDispatchResult {
+                        status: |als|::ST_ERR_INVALID,
+                        handled: false,
+                        target: StructuralDispatchTarget::NotHandled
+                    }
+            }
+    }
+}
+
+machine dispatch_noop_structural(
+    has_result: bool
+) -> StructuralDispatchResult {
+    match has_result {
+        true -> StructuralDispatchResult {
+                status: |als|::ST_ERR_INVALID,
+                handled: false,
+                target: StructuralDispatchTarget::NotHandled
+            },
+        false -> StructuralDispatchResult {
+                status: |als|::ST_OK,
+                handled: true,
+                target: StructuralDispatchTarget::NoOpStructural
+            }
+    }
+}
+
+machine dispatch_boundary_settlement(
+    st: @mutable StructuralTransportState,
+    settlements: @mutable [BoundarySettlementEntry],
+    row: StructuralOpRowSpec
+) -> StructuralDispatchResult {
+    let valid: bool = !row.has_result && row.settlement_operation_matches && row.settlement_metadata_matches && st.inst_len >= row.block_start
+        && (st.inst_len - row.block_start) <= 4294967295u64;
+    transition !valid {
+        true -> StructuralDispatchResult {
+                status: |als|::ST_ERR_INVALID,
+                handled: false,
+                target: StructuralDispatchTarget::NotHandled
+            },
+        false -> {
+            let s_idx: u64 = st.settlement_len;
+            transition s_idx >= settlements.length {
+                true -> StructuralDispatchResult {
+                        status: |als|::ST_ERR_CAPACITY,
+                        handled: false,
+                        target: StructuralDispatchTarget::NotHandled
+                    },
+                false -> {
+                    settlements[s_idx] = BoundarySettlementEntry {
+                        block_id: row.block_id,
+                        instruction_index: (st.inst_len - row.block_start) as u32,
+                        operation: row.operation
+                    };
+                    st.settlement_len = s_idx + 1u64;
+                    StructuralDispatchResult {
+                        status: |als|::ST_OK,
+                        handled: true,
+                        target: StructuralDispatchTarget::BoundarySettlementRecorded
+                    }
+                }
+            }
+        }
+    }
+}
