@@ -1,0 +1,24 @@
+// Package facade wiring all 3 `backend_direct_boundaries` modules
+// (`bindings`, `schemas`, `scoped_selection`) behind a single package entrypoint.
+
+use bindings.omg as bnd;
+use schemas.omg as sch;
+use scoped_selection.omg as sc;
+
+public machine db_direct_binding_source_from_execution(
+    execution_kind: u8
+) -> u8 {
+    |bnd|::direct_binding_source_from_execution(execution_kind)
+}
+
+public machine db_empty_projected_schema(
+) -> |sch|::ProjectedServiceSchema {
+    |sch|::empty_projected_schema()
+}
+
+public machine db_check_nominees(
+    nominees: @[u64],
+    leaf_matches: @[bool]
+) -> u8 {
+    |sc|::check_nominees(nominees, leaf_matches)
+}

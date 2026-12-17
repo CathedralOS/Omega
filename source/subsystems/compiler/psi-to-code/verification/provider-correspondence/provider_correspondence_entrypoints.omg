@@ -1,0 +1,112 @@
+// Package facade wiring all 9 `provider_correspondence` modules (`bodies`,
+// `boundary`, `callback_roots`, `callbacks`, `external_providers`,
+// `installation_reach`, `intrinsic_selection`, `provider_grants`,
+// `scoped_selection`) and `backend_direct_boundaries`
+// (`direct_boundaries_entrypoints.omg`) behind a single package entrypoint.
+
+use {compiler_foundation}/graphs/reach.omg;
+use {backend_direct_boundaries}/direct_boundaries_entrypoints.omg as db_entry;
+use {backend_direct_boundaries}/schemas.omg as db_schemas;
+use bodies.omg as bd;
+use boundary.omg as bnd;
+use callback_roots.omg as cbr;
+use callbacks.omg as cb;
+use external_providers.omg as ep;
+use installation_reach.omg as ir;
+use intrinsic_selection.omg as isel;
+use provider_grants.omg as pg;
+use scoped_selection.omg as ss;
+
+public machine pc_direct_binding_source_from_execution(
+    execution_kind: u8
+) -> u8 {
+    |db_entry|::db_direct_binding_source_from_execution(execution_kind)
+}
+
+public machine pc_empty_projected_schema(
+) -> |db_schemas|::ProjectedServiceSchema {
+    |db_entry|::db_empty_projected_schema()
+}
+
+public machine pc_select_terminal_checked_body(
+    candidates: @[|bd|::BoundaryApplicationCandidate],
+    requirement_id: u32,
+    application_id: u32,
+    plan: |ep|::PlanSummary,
+    row: |ep|::PlanRowSummary
+) -> |bd|::CheckedBodySelectionOutcome {
+    |bd|::select_terminal_checked_body(candidates, requirement_id, application_id, plan, row)
+}
+
+public machine pc_select_boundary_applications(
+    plans: @[|ep|::PlanSummary],
+    provenance: @[|bnd|::PlanProvenanceEntry],
+    flat_rows: @[|bnd|::FlatSelectedRow],
+    external_providers: @[|ep|::ExternalProviderRecord],
+    body_candidates: @[|bd|::BoundaryApplicationCandidate],
+    demands: @[|bnd|::BoundaryApplicationDemand],
+    out_realizations: @mutable [|bnd|::BoundaryApplicationRealization]
+) -> |bnd|::SelectBoundaryOutcome {
+    |bnd|::select_boundary_applications(plans, provenance, flat_rows, external_providers, body_candidates, demands, out_realizations)
+}
+
+public machine pc_select_callback_declarations(
+    uses: @[|cbr|::CallbackUseRecord],
+    calling_requirements: @[u32],
+    providers_prepared: bool,
+    prepared_rows: @[|cbr|::PreparedCallbackProviderRow],
+    out_roots: @mutable [u32],
+    out_diags: @mutable [u32]
+) -> |cbr|::SelectCallbacksOutcome {
+    |cbr|::select_callback_declarations(uses, calling_requirements, providers_prepared, prepared_rows, out_roots, out_diags)
+}
+
+public machine pc_expected_callback_thunk_identity(
+    caller_identity: u64,
+    placement_index: u64
+) -> u64 {
+    |cb|::expected_callback_thunk_identity(caller_identity, placement_index)
+}
+
+public machine pc_execution_is_numeric(
+    exec_id: u32
+) -> bool {
+    |ep|::execution_is_numeric(exec_id)
+}
+
+public machine pc_resolve_installation_reach(
+    workspace: @mutable |reach|::ReachWorkspace,
+    rows: @[|ir|::InstallationRowSpec],
+    fixed_pool: @[u32],
+    requirements: @[u32],
+    scratch: @mutable [u32]
+) -> |reach|::ReachResult {
+    |ir|::resolve_installation_reach(workspace, rows, fixed_pool, requirements, scratch)
+}
+
+public machine pc_visit_selected_intrinsics(
+    plans: @[|ep|::PlanSummary],
+    provenance: @[|bnd|::PlanProvenanceEntry],
+    intrinsic_rows: @[|isel|::SelectedIntrinsicRow],
+    demanded: @[|isel|::DemandedBoundaryQuery],
+    boundaries: @[|isel|::TerminalBoundaryDeclaration],
+    out_visits: @mutable [|isel|::MatchedIntrinsicVisit],
+    out_diags: @mutable [u32]
+) -> |isel|::VisitIntrinsicsOutcome {
+    |isel|::visit_selected_intrinsics(plans, provenance, intrinsic_rows, demanded, boundaries, out_visits, out_diags)
+}
+
+public machine pc_lookup_plan_range(
+    plans: @[|pg|::SelectedPlanKey],
+    type_id: u32,
+    app_id: u32
+) -> |pg|::PlanRange {
+    |pg|::lookup_plan_range(plans, type_id, app_id)
+}
+
+public machine pc_check_nominees(
+    nominees: @[u64],
+    matches: @[bool]
+) -> u8 {
+    |ss|::check_nominees(nominees, matches)
+}

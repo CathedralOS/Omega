@@ -9,6 +9,12 @@ use {backend_direct_boundaries}/schemas.omg as db_schemas;
 use scoped_selection.omg as ss;
 use installation_reach.omg as ir;
 use provider_grants.omg as pg;
+use bodies.omg as bd;
+use boundary.omg as bnd;
+use callback_roots.omg as cbr;
+use external_providers.omg as ep;
+use intrinsic_selection.omg as isel;
+use provider_correspondence_entrypoints.omg as pce;
 
 public data CorrespondenceBufs {
     ws: |reach|::ReachWorkspace;
@@ -437,4 +443,105 @@ public machine test_direct_boundaries_selection_and_terminal_binding(
         @mutable buffers.scoped_scratch.sch_scratch
     );
     require_true(unbound.status == |db_bindings|::DB_OK && !unbound.bound);
+}
+
+public machine test_wired_all_provider_correspondence_entrypoints(
+    bufs: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+{
+    // 1. direct-boundaries facade wiring
+    require_true(|pce|::pc_direct_binding_source_from_execution(|db_schemas|::EXEC_PROVIDER) == |db_bindings|::SOURCE_PROVIDER);
+    require_true(|pce|::pc_direct_binding_source_from_execution(255u8) == |db_bindings|::SOURCE_ERR_COMPILER_OWNED);
+    require_true(|pce|::pc_empty_projected_schema().requirement_boundary_id == 0u64);
+
+    // 2. bodies (empty candidate set fails closed)
+    let empty_cands: [|bd|::BoundaryApplicationCandidate; 0] = [];
+    let empty_plan: |ep|::PlanSummary = |ep|::PlanSummary { .. };
+    let empty_row: |ep|::PlanRowSummary = |ep|::PlanRowSummary { .. };
+    let body_res: |bd|::CheckedBodySelectionOutcome = |pce|::pc_select_terminal_checked_body(@empty_cands[..], 1u32, 1u32, empty_plan, empty_row);
+    require_true(body_res.status != |bd|::BODY_OK);
+
+    // 3. boundary
+    let empty_plans: [|ep|::PlanSummary; 0] = [];
+    let empty_prov: [|bnd|::PlanProvenanceEntry; 0] = [];
+    let empty_rows: [|bnd|::FlatSelectedRow; 0] = [];
+    let empty_ext: [|ep|::ExternalProviderRecord; 0] = [];
+    let empty_dem: [|bnd|::BoundaryApplicationDemand; 0] = [];
+    mutable empty_real: [|bnd|::BoundaryApplicationRealization; 0] = [];
+    let bnd_res: |bnd|::SelectBoundaryOutcome = |pce|::pc_select_boundary_applications(
+        @empty_plans[..],
+        @empty_prov[..],
+        @empty_rows[..],
+        @empty_ext[..],
+        @empty_cands[..],
+        @empty_dem[..],
+        @mutable empty_real[..]
+    );
+    require_true(bnd_res.written == 0u64);
+
+    // 4. callback_roots
+    let empty_uses: [|cbr|::CallbackUseRecord; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_prep: [|cbr|::PreparedCallbackProviderRow; 0] = [];
+    mutable out_roots: [u32; 0] = [];
+    mutable out_diags: [u32; 0] = [];
+    let cb_sel: |cbr|::SelectCallbacksOutcome = |pce|::pc_select_callback_declarations(
+        @empty_uses[..],
+        @empty_u32[..],
+        true,
+        @empty_prep[..],
+        @mutable out_roots[..],
+        @mutable out_diags[..]
+    );
+    require_true(cb_sel.roots_len == 0u64);
+
+    // 5. callbacks
+    let tid0: u64 = |pce|::pc_expected_callback_thunk_identity(10u64, 0u64);
+    let tid1: u64 = |pce|::pc_expected_callback_thunk_identity(10u64, 1u64);
+    require_true(tid0 != tid1);
+
+    // 6. external_providers
+    require_true(|pce|::pc_execution_is_numeric(|ep|::EXEC_NUMERIC_BASE));
+    require_true(!|pce|::pc_execution_is_numeric(0u32));
+
+    // 7. installation_reach
+    let empty_inst_rows: [|ir|::InstallationRowSpec; 0] = [];
+    let r_res: |reach|::ReachResult = |pce|::pc_resolve_installation_reach(
+        @mutable bufs.ws,
+        @empty_inst_rows[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable bufs.scratch_deps[..]
+    );
+    require_true(r_res.status == |reach|::REACH_OK);
+
+    // 8. intrinsic_selection
+    let empty_intr: [|isel|::SelectedIntrinsicRow; 0] = [];
+    let empty_dq: [|isel|::DemandedBoundaryQuery; 0] = [];
+    let empty_tb: [|isel|::TerminalBoundaryDeclaration; 0] = [];
+    mutable empty_vis: [|isel|::MatchedIntrinsicVisit; 0] = [];
+    let vis_res: |isel|::VisitIntrinsicsOutcome = |pce|::pc_visit_selected_intrinsics(
+        @empty_plans[..],
+        @empty_prov[..],
+        @empty_intr[..],
+        @empty_dq[..],
+        @empty_tb[..],
+        @mutable empty_vis[..],
+        @mutable out_diags[..]
+    );
+    require_true(vis_res.visits_len == 0u64);
+
+    // 9. provider_grants
+    let empty_pkeys: [|pg|::SelectedPlanKey; 0] = [];
+    let prange: |pg|::PlanRange = |pce|::pc_lookup_plan_range(@empty_pkeys[..], 1u32, 1u32);
+    require_true(prange.start == 0u64 && prange.end == 0u64);
+
+    // 10. scoped_selection
+    let one_nom: [u64; 1] = [0u64];
+    let ok_m: [bool; 1] = [true];
+    let bad_m: [bool; 1] = [false];
+    require_true(|pce|::pc_check_nominees(@one_nom[..], @ok_m[..]) == |db_scoped|::SCOPED_OK);
+    require_true(|pce|::pc_check_nominees(@one_nom[..], @bad_m[..]) != |db_scoped|::SCOPED_OK);
 }

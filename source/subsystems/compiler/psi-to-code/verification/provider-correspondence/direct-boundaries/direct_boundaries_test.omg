@@ -1,6 +1,7 @@
 use schemas.omg as sch;
 use bindings.omg as bnd;
 use scoped_selection.omg as sc;
+use direct_boundaries_entrypoints.omg as dbe;
 
 public data Trap [copy] {}
 
@@ -751,4 +752,31 @@ public machine test_direct_leaf_custody_binding_and_plain_execution(
         @mutable prim_out_count
     );
     require_true(prim_fail_st == |sch|::SCH_ERR_INVALID_NUMERIC && prim_out_count == 0u64);
+}
+
+public machine test_wired_all_direct_boundaries_entrypoints(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap
+{
+    // 1. bindings
+    require_true(|dbe|::db_direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
+    require_true(|dbe|::db_direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
+    require_true(|dbe|::db_direct_binding_source_from_execution(255u8) == |bnd|::SOURCE_ERR_COMPILER_OWNED);
+
+    // 2. schemas
+    let empty_sch: |sch|::ProjectedServiceSchema = |dbe|::db_empty_projected_schema();
+    require_true(empty_sch.requirement_boundary_id == 0u64 && !empty_sch.has_result);
+
+    // 3. scoped_selection
+    let empty_u64: [u64; 0] = [];
+    let empty_bool: [bool; 0] = [];
+    let one_nom: [u64; 1] = [0u64];
+    let one_match: [bool; 1] = [true];
+    let one_nom_miss: [bool; 1] = [false];
+    require_true(|dbe|::db_check_nominees(@empty_u64[..], @empty_bool[..]) == |sc|::SCOPED_OK);
+    require_true(|dbe|::db_check_nominees(@one_nom[..], @one_match[..]) == |sc|::SCOPED_OK);
+    require_true(|dbe|::db_check_nominees(@one_nom[..], @one_nom_miss[..]) != |sc|::SCOPED_OK);
+    bufs.out_schemas[0u64] = empty_sch;
 }

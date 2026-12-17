@@ -8,6 +8,8 @@ use backing_geometry.omg as bg;
 use verify_published_objects.omg as vpo;
 use fact_transport.omg as ft;
 use fact_transport_entry_and_widening.omg as ftew;
+use obj_verify.omg as ov;
+use published_objects_entrypoints.omg as poe;
 
 public trait PublishedObjectsTests {
     machine run()
@@ -2647,4 +2649,57 @@ public machine test_fact_transport_unambiguous_constants_and_reconciliation()
             }
         }
     }
+}
+
+public machine test_wired_all_published_objects_entrypoints()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 1. allocation
+    let sorted_homes: [u32; 2] = [1u32, 2u32];
+    require_true(|poe|::po_validate_keyed_homes_roster(@sorted_homes[..], 2u64) == |al|::ALLOC_OK);
+    require_true(|poe|::po_validate_keyed_homes_roster(@sorted_homes[..], 3u64) == |al|::ALLOC_ROSTER_MISMATCH);
+
+    // 2. backing_geometry
+    let empty_ops: [|bg|::SourceOpRow; 0] = [];
+    require_true(|poe|::po_source_operation_position(@empty_ops[..], 7u64).status != 0u8);
+
+    // 3. fact_transport
+    require_true(|poe|::po_exact_arithmetic_is_commutative(|ft|::EXACT_ADD));
+    require_true(!|poe|::po_exact_arithmetic_is_commutative(|ft|::EXACT_SUBTRACT));
+
+    // 4. fact_transport_entry_and_widening
+    let empty_params: [|ftew|::StructuralParamContract; 0] = [];
+    require_true(!|poe|::po_find_fixed_view_shape(@empty_params[..], 0u64).has);
+
+    // 5. obj_verify (negative twin: truncated image fails closed with OBJ_ERR_HEADER)
+    let short_img: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let ov_res: |ov|::ObjVerifyResult = |poe|::po_verify_elf64_image(@short_img[..], 4u64);
+    require_true(!ov_res.ok && ov_res.err_code == |ov|::OBJ_ERR_HEADER);
+
+    // 6. replay_archive
+    let empty_bodies: [|ra|::PrivateBodyEntry; 0] = [];
+    require_true(|poe|::po_validate_sorted_private_bodies(@empty_bodies[..]) == |ra|::REPLAY_OK);
+
+    // 7. source_sites
+    let s1: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
+        caller_machine: 1u32,
+        site_kind: |ss|::SITE_KIND_CLEANUP,
+        edge_id: 2u64,
+        action_ordinal: 0u32
+    };
+    let s2: |ss|::SourceSiteKey = |ss|::SourceSiteKey {
+        caller_machine: 2u32,
+        site_kind: |ss|::SITE_KIND_CLEANUP,
+        edge_id: 2u64,
+        action_ordinal: 0u32
+    };
+    require_true(|poe|::po_cmp_source_site_key(s1, s2) == -1i8);
+    require_true(|poe|::po_cmp_source_site_key(s2, s1) == 1i8);
+    require_true(|poe|::po_cmp_source_site_key(s1, s1) == 0i8);
+
+    // 8. verify_published_objects
+    require_true(|poe|::po_check_object_originals(true, 42u64, 42u64, true) == |vpo|::AUDIT_OK);
+    require_true(|poe|::po_check_object_originals(false, 42u64, 42u64, true) == |vpo|::AUDIT_ERR_REPLAY_UNAVAILABLE);
+    require_true(|poe|::po_check_object_originals(true, 42u64, 99u64, true) == |vpo|::AUDIT_ERR_OBJECT_MISMATCH);
 }
