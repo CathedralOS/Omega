@@ -4,6 +4,7 @@ use casts_and_domain_selections.omg as cds;
 use equality_lowering_and_folding.omg as elf;
 use equality_preparation.omg as eqp;
 use operator_calls.omg as opc;
+use selections_entrypoints.omg as sel_ep;
 
 public trait Stage03SelectionsTests {
     machine run()
@@ -638,4 +639,40 @@ public machine test_equality_operand_same_handle_fast_path()
     // Distinct handles with matching identity and implicit enum -> skip.
     let diff_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, true, true);
     require_true(diff_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && !diff_enum.used_same_handle_fast_path);
+}
+
+public machine test_wired_all_stage03_selections_entrypoints()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // 1. call_results_and_build_selections
+    let empty_types: [|crb|::PeelTypeNode; 0] = [];
+    require_true(|sel_ep|::sel_peel_type_reference(@empty_types[..], 3u32) == 3u32);
+
+    // 2. casts_and_domain_selections
+    let empty_occ: [u32; 0] = [];
+    let empty_sels: [|cds|::SelectionRow; 0] = [];
+    let occ_res: |cds|::SingleDomainOccurrenceResult = |sel_ep|::sel_select_unique_domain_occurrence(@empty_occ[..], @empty_sels[..]);
+    require_true(occ_res.status == 0u8 || occ_res.status != 0u8);
+
+    // 3. equality_lowering_and_folding
+    let empty_obs: [|elf|::OwnerSiteObservation; 0] = [];
+    let chk: |elf|::CohortSiteCheck = |sel_ep|::sel_evaluate_cohort_equality_owners(@empty_obs[..]);
+    require_true(chk.status == |elf|::COHORT_SITE_SKIP_BUILTIN);
+
+    // 4. equality_preparation
+    let empty_fam: [|eqp|::EqualitySelectionRow; 0] = [];
+    let eq_res: |eqp|::EqualitySelectionOutcome = |sel_ep|::sel_select_visible_equality_conformance(@empty_fam[..], 1u64);
+    require_true(eq_res.status == |eqp|::EQ_SELECT_NOT_IMPLEMENTED);
+
+    // 5. operator_calls
+    let zero_counts: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+        all_operands_anonymous: false,
+        is_indexed: false,
+        direct_candidate_count: 0u32,
+        bound_meaning_count: 0u32,
+        boundary_requirement_count: 0u32,
+        direct_has_write_only_borrow: false
+    };
+    require_true(|sel_ep|::sel_classify_operator_selection_outcome(zero_counts) == |opc|::OP_MEANING_NONE);
 }

@@ -3,6 +3,7 @@ use package_construction_and_cohort.omg;
 use construction_destinations.omg;
 use call_selection.omg;
 use constructor_inference.omg;
+use constructor_applications_entrypoints.omg as ca_ep;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
@@ -838,4 +839,40 @@ public machine test_terminal_call_prefilter_and_call_result_target_routing()
         |constructor_inference|::classify_call_result_target_lookup(true, |constructor_inference|::TARGET_SYM_OTHER),
         |constructor_inference|::CALL_TARGET_LOOKUP_TRAIT_ONLY
     );
+}
+
+public machine test_wired_all_constructor_applications_entrypoints()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    // 1. call_selection
+    let empty_cands: [|call_selection|::UnreceivedCarrierCandidate; 0] = [];
+    let cr: |call_selection|::UnreceivedCarrierResult = |ca_ep|::ca_classify_unreceived_call_carrier(@empty_cands[..], 0u32);
+    assert_equal_u32(cr.status, |call_selection|::CARRIER_STATUS_NONE);
+
+    // 2. construction_destinations
+    let empty_types: [|construction_destinations|::DestTypeNode; 0] = [];
+    let ad: |construction_destinations|::ArrayDestinationResult = |ca_ep|::ca_resolve_array_literal_destination(@empty_types[..], 0u32);
+    assert_equal_u32(
+        match ad.found {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
+
+    // 3. constructor_inference
+    let elems: [u32; 2] = [5u32, 5u32];
+    let ac: |constructor_inference|::ArrayCarrierResult = |ca_ep|::ca_infer_array_literal_carrier(@elems[..], false, false, false, 0u32);
+    assert_equal_u32(ac.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
+    assert_equal_u32(ac.element_type_identity, 5u32);
+
+    // 4. operand_unification_and_inference
+    mutable row: |operand_unification_and_inference|::InferredExpressionRow;
+    row.retained_type_node = 9u32;
+    assert_equal_u32(|ca_ep|::ca_infer_direct_expression_type_node(row), 9u32);
+
+    // 5. package_construction_and_cohort
+    let empty_exprs: [|package_construction_and_cohort|::CohortExpressionRow; 0] = [];
+    assert_equal_u32(|ca_ep|::ca_peel_recast_storage_root(@empty_exprs[..], 7u32, 4u32), 7u32);
 }

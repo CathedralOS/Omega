@@ -1,0 +1,55 @@
+// Canonical entrypoint facade for Stage 03 `contracts_and_signatures`, wiring
+// all 5 direct modules (`invocations_and_parameter_domains`,
+// `membership_domain_selections`, `runtime_callable_inventory`,
+// `runtime_callables`, and `signatures_and_lifetimes`).
+
+use invocations_and_parameter_domains.omg as cs_inv;
+use membership_domain_selections.omg as cs_mds;
+use runtime_callable_inventory.omg as cs_rci;
+use runtime_callables.omg as cs_rc;
+use signatures_and_lifetimes.omg as cs_sl;
+
+public machine cs_is_plain_qualified_identifier_path(
+    path_bytes: @[u8]
+) -> bool {
+    |cs_inv|::is_plain_qualified_identifier_path(path_bytes)
+}
+
+public machine cs_validate_holder_carrier_identities(
+    holders: @[|cs_mds|::HolderCarrierRow]
+) -> u32 {
+    |cs_mds|::validate_holder_carrier_identities(holders)
+}
+
+public machine cs_insert_scope_sorted_inline(
+    first: u32,
+    extra: @mutable [u32],
+    extra_len: u64,
+    scope: u32
+) -> |cs_rci|::ScopeInsertResult
+    requires extra.length <= 4096u64
+    requires extra_len < extra.length
+{
+    |cs_rci|::insert_scope_sorted_inline(first, extra, extra_len, scope)
+}
+
+public machine cs_classify_named_requirement_contract_eligibility(
+    owner_matches_lexical_owner: bool,
+    has_lifetime_parameters: bool,
+    trait_type_param_kinds: @[u32]
+) -> u32 {
+    |cs_rc|::classify_named_requirement_contract_eligibility(owner_matches_lexical_owner, has_lifetime_parameters, trait_type_param_kinds)
+}
+
+public machine cs_bind_invocation_lifetime_slots(
+    signature_symbol: u32,
+    parameters: @[u32],
+    tags: @[u32],
+    retained: @[|cs_sl|::LifetimeIdentityRow],
+    regions: @mutable [|cs_sl|::LifetimeIdentityRow]
+) -> |cs_sl|::LifetimeBindResult
+    requires parameters.length <= 4294967296u64
+    requires tags.length <= regions.length
+{
+    |cs_sl|::bind_invocation_lifetime_slots(signature_symbol, parameters, tags, retained, regions)
+}

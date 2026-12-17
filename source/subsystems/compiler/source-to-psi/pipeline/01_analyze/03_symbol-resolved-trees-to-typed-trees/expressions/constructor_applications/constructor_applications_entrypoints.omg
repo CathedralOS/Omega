@@ -1,0 +1,48 @@
+// Canonical entrypoint facade for Stage 03 `constructor_applications`, wiring
+// all 5 direct modules (`call_selection`, `construction_destinations`,
+// `constructor_inference`, `operand_unification_and_inference`, and
+// `package_construction_and_cohort`).
+
+use call_selection.omg as ca_cs;
+use construction_destinations.omg as ca_cd;
+use constructor_inference.omg as ca_ci;
+use operand_unification_and_inference.omg as ca_oui;
+use package_construction_and_cohort.omg as ca_pcc;
+
+public machine ca_classify_unreceived_call_carrier(
+    candidates: @[|ca_cs|::UnreceivedCarrierCandidate],
+    argument_count: u32
+) -> |ca_cs|::UnreceivedCarrierResult {
+    |ca_cs|::classify_unreceived_call_carrier(candidates, argument_count)
+}
+
+public machine ca_resolve_array_literal_destination(
+    types: @[|ca_cd|::DestTypeNode],
+    destination_index: u32
+) -> |ca_cd|::ArrayDestinationResult {
+    |ca_cd|::resolve_array_literal_destination(types, destination_index)
+}
+
+public machine ca_infer_array_literal_carrier(
+    element_types: @[u32],
+    has_destination: bool,
+    receiving_valid: bool,
+    receiving_is_slice: bool,
+    receiving_element_type: u32
+) -> |ca_ci|::ArrayCarrierResult {
+    |ca_ci|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)
+}
+
+public machine ca_infer_direct_expression_type_node(
+    row: |ca_oui|::InferredExpressionRow
+) -> u32 {
+    |ca_oui|::infer_direct_expression_type_node(row)
+}
+
+public machine ca_peel_recast_storage_root(
+    expressions: @[|ca_pcc|::CohortExpressionRow],
+    root_expression: u32,
+    remaining_steps: u32
+) -> u32 {
+    |ca_pcc|::peel_recast_storage_root(expressions, root_expression, remaining_steps)
+}
