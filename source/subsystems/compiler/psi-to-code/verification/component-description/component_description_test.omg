@@ -207,7 +207,7 @@ machine populate_full_description(
     desc.realization_identity = make_digest(0x99u8);
 }
 
-machine test_component_wire_tag_ranges(
+public machine test_component_wire_tag_ranges(
     _bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -241,7 +241,7 @@ machine test_component_wire_tag_ranges(
     require_true(!|r|::obligation_kind_tag_valid(7u8));
 }
 
-machine test_component_round_trip_all_nine_rosters(
+public machine test_component_round_trip_all_nine_rosters(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -284,7 +284,7 @@ machine test_component_round_trip_all_nine_rosters(
     require_true(bufs.dst.realization_identity[0u64] == 0x99u8);
 }
 
-machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing_bytes(
+public machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing_bytes(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -338,7 +338,7 @@ machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_trailing
     require_true(err_utf8 == |r|::DEC_ERR_IDENTITY_INVALID);
 }
 
-machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
+public machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -374,7 +374,7 @@ machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     require_true(err_assump == |r|::DEC_ERR_NON_CANONICAL_ORDER);
 }
 
-machine test_verify_entries_exports_and_assumptions(
+public machine test_verify_entries_exports_and_assumptions(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -416,7 +416,7 @@ machine test_verify_entries_exports_and_assumptions(
     require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_EXPORT);
 }
 
-machine test_verify_imports_obligations_and_providers(
+public machine test_verify_imports_obligations_and_providers(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
@@ -649,7 +649,7 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     require_true(!|r|::desc_intern_bytes_checked(@mutable bufs.src, "x").ok);
 }
 
-machine test_retained_provider_plan_closure_wiring(
+public machine test_retained_provider_plan_closure_wiring(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run

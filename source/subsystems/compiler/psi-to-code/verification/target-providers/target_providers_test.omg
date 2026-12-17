@@ -179,7 +179,7 @@ machine make_candidate(
 }
 
 // Test 1: selected_checked_adapter_header + selected_checked_invocation_rows + missing target + all 9 refusals.
-machine test_headers_and_invocation_rows(
+public machine test_headers_and_invocation_rows(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
@@ -440,7 +440,7 @@ machine test_headers_and_invocation_rows(
 
 // Test 2: candidate roster, selecting declaration custody, duplicate coordinate refusal,
 // specialization reprojection idempotence, and inherited requirement declaring receiver.
-machine test_roster_specializations_and_inherited_receiver(
+public machine test_roster_specializations_and_inherited_receiver(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
@@ -654,7 +654,7 @@ machine test_roster_specializations_and_inherited_receiver(
 }
 
 // Test 3: provider replacement closing realization-inventory cycle (fused + independent + missing outgoing).
-machine test_composition_cycles_and_independent_providers(
+public machine test_composition_cycles_and_independent_providers(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
@@ -1199,7 +1199,7 @@ machine test_composition_cycles_and_independent_providers(
 }
 
 // Test 4: reachable entry ceilings, sibling method isolation, and direct native leaf cycles.
-machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
+public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
@@ -1594,7 +1594,7 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
 }
 
 // Test 5: folded constants, service schema validation, and end-to-end admit_selection / admit_checked_roster.
-machine test_folded_constants_schemas_and_admission(
+public machine test_folded_constants_schemas_and_admission(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
@@ -1817,7 +1817,7 @@ machine test_folded_constants_schemas_and_admission(
     require_true(admit_nt.status == |tp|::TP_ERR_NO_TARGET);
 }
 
-machine test_target_providers_fail_closed_guards(
+public machine test_target_providers_fail_closed_guards(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run

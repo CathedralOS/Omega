@@ -1751,7 +1751,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
     ];
     mutable still_called_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
     mutable still_called_vcount: u64 = 0u64;
-    _ = |ft|::audit_selected_function_inventory_with_inlining(
+    let still_called_verified: u64 = |ft|::audit_selected_function_inventory_with_inlining(
         @still_called_inventory[..],
         3u64,
         @valid_records[..],
@@ -1764,7 +1764,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
         @mutable violations[..],
         @mutable still_called_vcount
     );
-    require_true(still_called_report.unexplained_loss_violations == 1u64 && still_called_vcount == 1u64 && violations[0u64].machine_id == 2u64);
+    require_true(still_called_verified == 2u64 && still_called_report.unexplained_loss_violations == 1u64 && still_called_vcount == 1u64 && violations[0u64].machine_id == 2u64);
 
     // 5. Negative: non-internal body (e.g. external root or callable descriptor) cannot be omitted.
     let external_inventory: [|ft|::SelectedMachineInventoryRecord; 3] = [
@@ -1779,7 +1779,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
     ];
     mutable external_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
     mutable external_vcount: u64 = 0u64;
-    _ = |ft|::audit_selected_function_inventory_with_inlining(
+    let external_verified: u64 = |ft|::audit_selected_function_inventory_with_inlining(
         @external_inventory[..],
         3u64,
         @valid_records[..],
@@ -1792,7 +1792,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
         @mutable violations[..],
         @mutable external_vcount
     );
-    require_true(external_report.unexplained_loss_violations == 1u64 && external_vcount == 1u64 && violations[0u64].machine_id == 3u64);
+    require_true(external_verified == 2u64 && external_report.unexplained_loss_violations == 1u64 && external_vcount == 1u64 && violations[0u64].machine_id == 3u64);
 
     // 6. Negative: disconnected cycle (2 <-> 3) with no surviving root rejects both machines.
     let cycle_calls: [|ft|::LegalizedAuthoredCallRecord; 2] = [
