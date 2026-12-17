@@ -151,3 +151,142 @@ public machine test_wired_calling_policy_plans_subpackages()
     require_ok(|cpe|::cpp_validate_calling_policy_custody(1u64, false, true) != 0u64);
     require_ok(|cpe|::cpp_validate_calling_policy_custody(1u64, true, false) != 0u64);
 }
+
+public machine test_policy_cache_fail_closed_and_tail_append()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    let zero_row: |cp|::PolicyCacheRow = |cp|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
+    mutable rows: [|cp|::PolicyCacheRow; 3] = [zero_row, zero_row, zero_row];
+    // Monotonic tail-append path and capacity saturation.
+    let n1: u64 = |cp|::cache_upsert(@mutable rows[..], 0u64, 1u64, 10u64, 1u32);
+    let n2: u64 = |cp|::cache_upsert(@mutable rows[..], n1, 1u64, 20u64, 2u32);
+    let n3: u64 = |cp|::cache_upsert(@mutable rows[..], n2, 2u64, 5u64, 3u32);
+    let n_full: u64 = |cp|::cache_upsert(@mutable rows[..], n3, 3u64, 0u64, 4u32);
+    require_ok(n3 == 3u64 && n_full == 3u64);
+    require_ok(|cp|::cache_lookup(@rows[..], n3, 1u64, 10u64) == 1u32);
+    require_ok(|cp|::cache_lookup(@rows[..], n3, 2u64, 5u64) == 3u32);
+    require_ok(|cp|::cache_lookup(@rows[..], n3, 3u64, 0u64) == |cp|::CACHE_MISS);
+
+    // Unsorted prefix fails closed in both lookup and upsert without mutation.
+    mutable unsorted: [|cp|::PolicyCacheRow; 3] = [
+        |cp|::PolicyCacheRow { key_hi: 5u64, key_lo: 0u64, value_index: 50u32 },
+        |cp|::PolicyCacheRow { key_hi: 2u64, key_lo: 0u64, value_index: 20u32 },
+        zero_row
+    ];
+    require_ok(|cp|::cache_lookup(@unsorted[..], 2u64, 5u64, 0u64) == |cp|::CACHE_MISS);
+    let n_unsorted: u64 = |cp|::cache_upsert(@mutable unsorted[..], 2u64, 9u64, 0u64, 90u32);
+    require_ok(n_unsorted == 2u64 && unsorted[2u64].value_index == 0u32);
+}
+
+public machine test_validate_calling_policy_result_and_entry_contract()
+    satisfies AdmitCallingPolicyPlansTests::run
+    crashes? Trap
+{
+    let empty_native: [|cp|::NativeParameterDesc; 0] = [];
+    let empty_planned: [|cp|::PlannedParameterShape; 0] = [];
+
+    // 1. Twin of `nominal_callback_binder_cannot_disappear_with_an_empty_demand_list`.
+    let no_cb: |cp|::PolicyResultSummary = |cp|::PolicyResultSummary {
+        accepted: true,
+        has_dispatch: false,
+        dispatch_param_identity: 0u64,
+        sig_has_result: false,
+        plan_has_result: false,
+        result_shape_valid: true,
+        callback_demand_count: 0u64,
+        callback_binder_count: 0u64,
+        callback_materializations_valid: false
+    };
+    let r_ord: |cp|::PolicyValidationOutcome = |cp|::validate_calling_policy_result_rules(no_cb, @empty_native[..], @empty_planned[..]);
+    require_ok(r_ord.status == |cp|::POLICY_RESULT_ADMIT_ORDINARY && !r_ord.has_dispatch_only);
+
+    mutable binder_only: |cp|::PolicyResultSummary = no_cb;
+    binder_only.callback_binder_count = 1u64;
+    let r_binder_omitted: |cp|::PolicyValidationOutcome = |cp|::validate_calling_policy_result_rules(binder_only, @empty_native[..], @empty_planned[..]);
+    require_ok(r_binder_omitted.status == |cp|::POLICY_RESULT_REFUSE_MISSING_CALLBACK_MATERIALIZATION);
+
+    binder_only.callback_materializations_valid = true;
+    let r_binder_ok: |cp|::PolicyValidationOutcome = |cp|::validate_calling_policy_result_rules(binder_only, @empty_native[..], @empty_planned[..]);
+    require_ok(r_binder_ok.status == |cp|::POLICY_RESULT_ADMIT_WITH_CALLBACKS);
+
+    // 2. Twin of `canonical_input_keeps_native_only_arguments_and_callback_obligations`.
+    let native_params: [|cp|::NativeParameterDesc; 2] = [
+        |cp|::NativeParameterDesc {
+            identity: 13u64,
+            origin: |cp|::PARAM_ORIGIN_SEMANTIC_FORMAL,
+            formal_ordinal: 0u32,
+            shape_kind: |cp|::PARAM_SHAPE_SEMANTIC,
+            expected_byte_size: 8u32,
+            expected_alignment: 8u32
+        },
+        |cp|::NativeParameterDesc {
+            identity: 14u64,
+            origin: |cp|::PARAM_ORIGIN_PRIVATE_CALLBACK,
+            formal_ordinal: 0u32,
+            shape_kind: |cp|::PARAM_SHAPE_TARGET_FN_PTR,
+            expected_byte_size: 8u32,
+            expected_alignment: 8u32
+        }
+    ];
+    let word_shape: |cp|::PlannedParameterShape = |cp|::PlannedParameterShape {
+        semantic_shape_valid: true,
+        is_integer_shape: true,
+        byte_size: 8u32,
+        alignment: 8u32
+    };
+    let bad_fn_ptr: |cp|::PlannedParameterShape = |cp|::PlannedParameterShape {
+        semantic_shape_valid: true,
+        is_integer_shape: true,
+        byte_size: 4u32,
+        alignment: 4u32
+    };
+    let two_words: [|cp|::PlannedParameterShape; 2] = [word_shape, word_shape];
+    let bad_cb_width: [|cp|::PlannedParameterShape; 2] = [word_shape, bad_fn_ptr];
+    let one_word: [|cp|::PlannedParameterShape; 1] = [word_shape];
+
+    let cb_summary: |cp|::PolicyResultSummary = |cp|::PolicyResultSummary {
+        accepted: true,
+        has_dispatch: false,
+        dispatch_param_identity: 0u64,
+        sig_has_result: false,
+        plan_has_result: false,
+        result_shape_valid: true,
+        callback_demand_count: 1u64,
+        callback_binder_count: 1u64,
+        callback_materializations_valid: true
+    };
+    require_ok(|cp|::validate_calling_policy_result_rules(cb_summary, @native_params[..], @two_words[..]).status == |cp|::POLICY_RESULT_ADMIT_WITH_CALLBACKS);
+    require_ok(|cp|::validate_calling_policy_result_rules(cb_summary, @native_params[..], @bad_cb_width[..]).status == |cp|::POLICY_RESULT_REFUSE_PARAM_SHAPE_MISMATCH);
+
+    // Dispatch on private callback (14) or absent parameter (15) refused; dispatch on semantic formal (13) succeeds with 1 remaining param.
+    mutable disp_cb: |cp|::PolicyResultSummary = cb_summary;
+    disp_cb.has_dispatch = true;
+    disp_cb.dispatch_param_identity = 14u64;
+    require_ok(|cp|::validate_calling_policy_result_rules(disp_cb, @native_params[..], @one_word[..]).status == |cp|::POLICY_RESULT_REFUSE_INVALID_DISPATCH);
+
+    disp_cb.dispatch_param_identity = 15u64;
+    require_ok(|cp|::validate_calling_policy_result_rules(disp_cb, @native_params[..], @one_word[..]).status == |cp|::POLICY_RESULT_REFUSE_INVALID_DISPATCH);
+
+    disp_cb.dispatch_param_identity = 13u64;
+    let r_disp_ok: |cp|::PolicyValidationOutcome = |cp|::validate_calling_policy_result_rules(disp_cb, @native_params[..], @one_word[..]);
+    require_ok(r_disp_ok.status == |cp|::POLICY_RESULT_ADMIT_WITH_CALLBACKS && r_disp_ok.has_dispatch_only && r_disp_ok.dispatch_only_formal_ordinal == 0u32);
+    require_ok(|cp|::validate_calling_policy_result_rules(disp_cb, @native_params[..], @two_words[..]).status == |cp|::POLICY_RESULT_REFUSE_PARAM_COUNT_MISMATCH);
+
+    // Result presence and result shape mismatches.
+    mutable res_mismatch: |cp|::PolicyResultSummary = no_cb;
+    res_mismatch.sig_has_result = true;
+    res_mismatch.plan_has_result = false;
+    require_ok(|cp|::validate_calling_policy_result_rules(res_mismatch, @empty_native[..], @empty_planned[..]).status == |cp|::POLICY_RESULT_REFUSE_RESULT_PRESENCE_MISMATCH);
+    res_mismatch.plan_has_result = true;
+    res_mismatch.result_shape_valid = false;
+    require_ok(|cp|::validate_calling_policy_result_rules(res_mismatch, @empty_native[..], @empty_planned[..]).status == |cp|::POLICY_RESULT_REFUSE_RESULT_SHAPE_MISMATCH);
+
+    // 3. Entry contract validation (`execution.rs`).
+    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_OK);
+    require_ok(|cp|::validate_calling_policy_entry_contract(1u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_MISSING_PROVIDER);
+    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 1u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS);
+    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 2u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_REQUIRES_ONE_STRUCTURAL_PARAM);
+    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, false, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_STRUCTURAL_RESULT);
+    require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 8u64) == |cp|::CALLING_EXEC_REFUSE_TARGET_MISMATCH);
+}
