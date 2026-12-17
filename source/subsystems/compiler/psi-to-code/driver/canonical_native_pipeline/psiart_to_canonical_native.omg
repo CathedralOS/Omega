@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Hosted source builds and saved programs share target selection here.
 // All targets admit the same dense abstract operations. Wasm lowers
 // them to stack instructions. Register targets select, rewrite and allocate.
@@ -257,14 +258,15 @@ machine lower_compare_scalar_op(
 // positions correspond exactly to the wire list of scalar arguments.
 machine pack_call_arguments(
     locals: @|record_fields|::LocalFields,
-    place: u64,
-    fields: u64,
+    records: @|inputs|::Table,
+    span: |inputs|::Span,
     scalars: @[u64],
     values: @mutable [u64]
 ) -> bool {
+    let fields: u64 = span.fields as u64;
     transition {
-        (place == 0) != (fields == 0) || fields > values.length -> false,
-        fields != 0 && !|record_fields|::call_arguments(locals, place, @mutable values[..fields], 0) -> false,
+        fields > values.length -> false,
+        !|record_fields|::call_arguments(locals, records, span.first as u64, span.count as u64, @mutable values[..fields]) -> false,
         _ -> {
             let tail: @mutable [u64] = @mutable values[fields..];
             transition scalars.length == tail.length {
@@ -280,6 +282,7 @@ machine pack_call_arguments(
 
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
+    records: @|inputs|::Table,
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
@@ -418,7 +421,7 @@ machine lower_one_scalar_op(
             lower_compare_scalar_op(types, op, dest_cursor, out_input),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
-            let arg_count: u64 = op.constant_high +| op.argument_count;
+            let arg_count: u64 = (op.record_arguments.fields as u64) +| op.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
@@ -428,8 +431,8 @@ machine lower_one_scalar_op(
                     let end: u64 = start + arg_count;
                     transition pack_call_arguments(
                             locals,
-                            op.left,
-                            op.constant_high,
+                            records,
+                            op.record_arguments,
                             @arguments[arg_start..arg_start + op.argument_count],
                             @mutable out_input.arguments.values[start..end]
                         ) {
@@ -497,6 +500,7 @@ machine translate_scalar_ops(
     types: @|value_types|::ValueTypeTable,
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
+    records: @|inputs|::Table,
     arguments: @[u64],
     op_start: u64,
     dest_cursor: u64,
@@ -513,7 +517,7 @@ machine translate_scalar_ops(
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, arguments, op, dest_cursor, locals, in_acyclic_entry, out_input);
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, arguments, op, dest_cursor, locals, in_acyclic_entry, out_input);
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
                     op,
@@ -522,7 +526,20 @@ machine translate_scalar_ops(
                 )) {
                 false -> failed_scalar_op(dest_cursor),
                 true ->
-                    translate_scalar_ops(types, machine_id, ops, arguments, op_start, step.next_dest, offset + 1u64, count, locals, in_acyclic_entry, out_input)
+                    translate_scalar_ops(
+                        types,
+                        machine_id,
+                        ops,
+                        records,
+                        arguments,
+                        op_start,
+                        step.next_dest,
+                        offset + 1u64,
+                        count,
+                        locals,
+                        in_acyclic_entry,
+                        out_input
+                    )
             }
         }
     }
@@ -721,6 +738,7 @@ machine translate_blocks(
                         types,
                         machine_id,
                         ops,
+                        @blocks_table.records,
                         arguments,
                         op_start,
                         op_cursor,
@@ -802,9 +820,8 @@ machine parameter_types(
 {
     transition index < output.length {
         true -> {
-            // A record parameter occupies the first packed fields. It has
-            // no entries in the scalar parameter table.
-            output[index] = match index < layout.parameter.count && index < layout.fields.length {
+            // Packed record fields precede the scalar parameters.
+            output[index] = match index < (layout.parameters.span.fields as u64) && index < layout.fields.length {
                 true -> map_scalar_type(layout.fields[index]),
                 false -> map_scalar_type(|value_types|::get(types, index + 1))
             };
@@ -853,7 +870,7 @@ machine translate_machines(
                 false -> 0
             };
             let argument_end: u64 = machine_summary.body.argument_end;
-            let fields: u64 = machine_summary.body.layout.parameter.count;
+            let fields: u64 = machine_summary.body.layout.parameters.span.fields as u64;
             // The checked fields occupy scalar positions. Only the call plan
             // decides which positions need stack slots on a register target.
             let arity: u64 = param_count +| fields;
@@ -889,7 +906,7 @@ machine translate_machines(
                     mutable types: |value_types|::ValueTypeTable;
                     mutable locals: |record_fields|::LocalFields;
                     locals.layout = machine_summary.body.layout;
-                    transition !compacted || !|record_fields|::bind_parameter(@mutable locals) || !|value_types|::index(
+                    transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || !|value_types|::index(
                             @mutable types,
                             @params[machine_param_base..machine_param_base + param_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
