@@ -767,3 +767,52 @@ public machine test_wired_reach_scope_and_proposal_entrypoints(
     require_true(bufs.perm_rows[1].service_schema_key == 10u64 && bufs.perm_rows[1].requirement_key == 5u64);
     require_true(bufs.perm_rows[2].service_schema_key == 20u64 && bufs.perm_rows[2].requirement_key == 1u64);
 }
+
+public machine test_wired_all_target_bound_program_entrypoints(
+    bufs: @mutable TbpTestBufs
+)
+    satisfies TargetBoundProgramTests::run
+    crashes? Trap
+{
+    // 1. proposal subpackage facade
+    let mods: [u64; 2] = [1u64, 2u64];
+    let bad_scope: [u64; 2] = [2u64, 1u64];
+    require_true(|tbpe|::tbp_validate_comparison_scope(@mods[..], 2u64, @mods[..], 2u64));
+    require_true(!|tbpe|::tbp_validate_comparison_scope(@mods[..], 2u64, @bad_scope[..], 2u64));
+
+    // 2. bound_reach
+    let empty_src: |br|::NativeScopeSource = |tbpe|::tbp_empty_scope_source();
+    require_true(empty_src.selection_digest == 0u64);
+
+    // 3. builtins
+    let empty_b: |blt|::SelectedCompilerBuiltin = |blt|::empty_builtin();
+    require_true(|tbpe|::tbp_builtin_belongs_to(empty_b, 0u64));
+    require_true(!|tbpe|::tbp_builtin_belongs_to(empty_b, 77u64));
+
+    // 4. entry_call
+    let call: |ec|::SelectedProgramEntryCall = |tbpe|::tbp_settled_entry_call(1u32, 2u64, 3u32, 4u64);
+    require_true(call.boundary_id == 1u32 && call.callee_machine_id == 3u32);
+
+    // 5. entry_settlement
+    let empty_set: |es|::ValidatedEntrySettlement = |tbpe|::tbp_empty_validated_settlement();
+    require_true(empty_set.checked_terminal_entry == 0u32);
+
+    // 6. execution_preparation
+    let empty_w: [|ep|::PreparedWorkerRecord; 0] = [];
+    let empty_bnds: [|ep|::ReachedBoundaryActivation; 0] = [];
+    mutable out_h: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable out_s: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let oh: |ep|::OwnerHomesOutcome = |tbpe|::tbp_compute_owner_homes(@empty_w[..], @empty_bnds[..], false, @mutable out_h[..], 0u64, @mutable out_s[..]);
+    require_true(oh.status == |ep|::PREP_OK && oh.homes_len == 0u64);
+
+    // 7. provider_bindings
+    let hdr: |pb|::SelectedProviderAdaptersHeader = |pb|::SelectedProviderAdaptersHeader { selection_digest: 55u64, .. };
+    require_true(|tbpe|::tbp_require_adapter_selection(hdr, 55u64) == |pb|::PB_OK);
+    require_true(|tbpe|::tbp_require_adapter_selection(hdr, 99u64) == |pb|::PB_ERR_WRONG_SELECTION);
+
+    // 8. scalar_demand
+    require_true(|tbpe|::tbp_transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_SHARED_BORROW));
+    require_true(!|tbpe|::tbp_transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_OWNED));
+
+    bufs.perm_rows[0].requirement_key = 0u64;
+}

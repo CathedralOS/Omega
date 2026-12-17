@@ -3,6 +3,7 @@ use component_inputs.omg as ci;
 use boundary_application_settlement.omg as bas;
 use comparison_settlement.omg as cmp;
 use native_proposal.omg as np;
+use proposal_entrypoints.omg as pe;
 
 public data ProposalTestBufs {
     cb_apps: [|cb|::CallbackApplicationSummary; 8];
@@ -1026,4 +1027,59 @@ public machine test_native_proposal_projection_and_suppliers(
     require_true(bufs.np_perms[0u64].service_schema_key == 10u64 && bufs.np_perms[0u64].requirement_key == 1u64);
     require_true(bufs.np_perms[1u64].service_schema_key == 10u64 && bufs.np_perms[1u64].requirement_key == 5u64);
     require_true(bufs.np_perms[2u64].service_schema_key == 20u64 && bufs.np_perms[2u64].requirement_key == 2u64);
+}
+
+public machine test_wired_all_proposal_entrypoints(
+    bufs: @mutable ProposalTestBufs
+)
+    satisfies ProposalTests::run
+    crashes? Trap
+{
+    // 1. boundary_application_settlement (terminal psi mismatch fails closed)
+    let empty_dem: [|bas|::BoundaryDemandRow; 0] = [];
+    let empty_bnd: [|bas|::NativeBindingCandidate; 0] = [];
+    let empty_cal: [|bas|::OpaqueCallingRow; 0] = [];
+    mutable out_nat: [u64; 0] = [];
+    mutable out_prv: [u64; 0] = [];
+    let bas_bad: |bas|::BoundarySettlementOutcome = |pe|::prop_settle_boundary_applications(
+        1u64,
+        2u64,
+        @empty_dem[..],
+        0u64,
+        @empty_bnd[..],
+        0u64,
+        @empty_cal[..],
+        0u64,
+        false,
+        0u32,
+        @mutable out_nat[..],
+        @mutable out_prv[..]
+    );
+    require_true(bas_bad.status == |bas|::BAS_ERR_TERMINAL_MISMATCH);
+
+    // 2. callback_settlement
+    let k1: |cb|::CallbackOpKey = |cb|::CallbackOpKey { machine_id: 1u64, operation_id: 2u64 };
+    let k2: |cb|::CallbackOpKey = |cb|::CallbackOpKey { machine_id: 1u64, operation_id: 3u64 };
+    require_true(|pe|::prop_callback_key_eq(k1, k1) && !|pe|::prop_callback_key_eq(k1, k2));
+
+    // 3. comparison_settlement
+    let mods: [u64; 2] = [1u64, 2u64];
+    let good_scope: [u64; 2] = [1u64, 2u64];
+    let bad_scope: [u64; 2] = [2u64, 1u64];
+    require_true(|pe|::prop_validate_comparison_scope(@mods[..], 2u64, @good_scope[..], 2u64));
+    require_true(!|pe|::prop_validate_comparison_scope(@mods[..], 2u64, @bad_scope[..], 2u64));
+
+    // 4. component_inputs
+    let imp: |ci|::ComponentImportHeader = |ci|::ComponentImportHeader { receiver_psi: 7u64, plan_digest: 9u64, .. };
+    require_true(|pe|::prop_component_import_matches(imp, 7u64, 9u64));
+    require_true(!|pe|::prop_component_import_matches(imp, 7u64, 10u64));
+
+    // 5. native_proposal
+    let p_a: |np|::AuthorityPermissionRow = |np|::AuthorityPermissionRow { service_schema_key: 1u64, requirement_key: 2u64, .. };
+    let p_b: |np|::AuthorityPermissionRow = |np|::AuthorityPermissionRow { service_schema_key: 1u64, requirement_key: 5u64, .. };
+    require_true(|pe|::prop_permission_less(p_a, p_b) && !|pe|::prop_permission_less(p_b, p_a));
+    bufs.np_perms[0u64] = p_b;
+    bufs.np_perms[1u64] = p_a;
+    |pe|::prop_sort_authority_permissions(@mutable bufs.np_perms[..], 2u64);
+    require_true(bufs.np_perms[0u64].requirement_key == 2u64 && bufs.np_perms[1u64].requirement_key == 5u64);
 }

@@ -9,6 +9,7 @@ use owner_loans.omg as ol;
 use address_joins.omg as aj;
 use storage_projection.omg as sp;
 use access_reference_validation.omg as arv;
+use queries_entrypoints.omg as ssqe;
 
 public data Trap [copy] {}
 
@@ -846,4 +847,30 @@ public machine test_fail_closed_tags_and_uniqueness()
 
     // Duplicate field identity fails closed in storage_projection.
     require_true(|sp|::structural_storage_projection(@decls[..], @fields[..], @cases[..], 6u64, @p_field1[..]).kind == |sp|::PROJ_NONE);
+}
+
+public machine test_wired_all_queries_entrypoints()
+    satisfies QueriesTests::run
+    crashes? Trap
+{
+    // 1. access_reference_validation (negative twin: empty owner/fields fails closed)
+    let empty_owner: |sch|::StructuralTypeDesc = |sch|::StructuralTypeDesc { .. };
+    let empty_fields: [|sch|::StructuralFieldDesc; 0] = [];
+    require_true(!|ssqe|::ssq_validate_resident_owner_fields(empty_owner, @empty_fields[..], 1u64, 2u64));
+
+    // 2. address_joins (empty path is trivially static)
+    let empty_path: [|sch|::PathSegment; 0] = [];
+    require_true(|ssqe|::ssq_is_static_projection(@empty_path[..]));
+
+    // 3. owner_loans (negative twin: empty decls fails closed)
+    let empty_param: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc { .. };
+    let empty_decls: [|sch|::StructuralTypeDesc; 0] = [];
+    require_true(!|ssqe|::ssq_is_bounded_owner_loan(empty_param, @empty_decls[..]));
+
+    // 4. schema
+    require_true(|ssqe|::ssq_is_valid_borrow_access(|stc|::ACCESS_SHARED_BORROW));
+    require_true(!|ssqe|::ssq_is_valid_borrow_access(255u8));
+
+    // 5. storage_projection
+    require_true(|ssqe|::ssq_proj_none().kind == |sp|::PROJ_NONE);
 }

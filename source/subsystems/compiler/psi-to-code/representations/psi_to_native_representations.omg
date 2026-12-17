@@ -46,7 +46,10 @@ use {backend_selected_body}/published.omg as rep_44;
 use {backend_selected_analysis_facts}/history.omg as rep_45;
 use {structural_storage}/structural_type_catalog.omg as rep_47;
 use {structural_storage_queries}/storage_projection.omg as rep_48;
+use {structural_storage_queries}/queries_entrypoints.omg as rep_ssq_entry;
 use {target_bound_program}/bound_reach.omg as rep_49;
+use {target_bound_program}/target_bound_program_entrypoints.omg as rep_tbp_entry;
+use {program_entry_contracts}/program_entry_contracts_entrypoints.omg as rep_pec_entry;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg as rep_50;
 use {target_bound_proposal}/callback_settlement.omg as rep_51;
 use {backend_native_body_plan}/body_plan.omg as rep_52;
@@ -484,4 +487,40 @@ public machine psi_to_native_representations_ready(
 ) -> bool {
     let res: PsiToNativeRepresentationsEnvelopeResult = validate_psi_to_native_representations_envelope(8u16);
     res.status == REPR_OK && res.alignment_valid && res.checked_subpackages == 57u64
+}
+
+public machine repr_tbp_validate_comparison_scope(
+    module_machines: @[u64],
+    mod_len: u64,
+    scope_machines: @[u64],
+    scope_len: u64
+) -> bool
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
+{
+    |rep_tbp_entry|::tbp_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
+}
+
+public machine repr_tbp_transports_borrow_without_inline_storage(
+    shape_kind: u8,
+    access: u8
+) -> bool {
+    |rep_tbp_entry|::tbp_transports_borrow_without_inline_storage(shape_kind, access)
+}
+
+public machine repr_pec_is_power_of_two_u16(
+    value: u16
+) -> bool {
+    |rep_pec_entry|::pec_is_power_of_two_u16(value)
+}
+
+public machine repr_pec_supports_hosted_receiver_profile(
+    profile: u8
+) -> bool {
+    |rep_pec_entry|::pec_supports_hosted_receiver_profile(profile)
+}
+
+public machine repr_ssq_is_valid_borrow_access(
+    access: u8
+) -> bool {
+    |rep_ssq_entry|::ssq_is_valid_borrow_access(access)
 }

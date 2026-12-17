@@ -1,10 +1,20 @@
-// Parent facade wiring `execution-reach` (`native_execution_reach`),
-// `native_execution_scope` (`target_bound_program_native_execution_scope`),
-// and `proposal` (`target_bound_proposal`) into `target_bound_program`.
+// Package facade wiring all 7 direct `target_bound_program` modules
+// (`bound_reach`, `builtins`, `entry_call`, `entry_settlement`,
+// `execution_preparation`, `provider_bindings`, `scalar_demand`) and all 3
+// child subpackages (`execution-reach`, `native_execution_scope`, `proposal`)
+// behind a single package entrypoint.
 
 use {native_execution_reach}/reach.omg as er;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
 use {target_bound_proposal}/native_proposal.omg as prop;
+use {target_bound_proposal}/proposal_entrypoints.omg as prop_entry;
+use bound_reach.omg as br;
+use builtins.omg as blt;
+use entry_call.omg as ec;
+use entry_settlement.omg as es;
+use execution_preparation.omg as ep;
+use provider_bindings.omg as pb;
+use scalar_demand.omg as sd;
 
 public machine execution_reach_contains_entry(
     reach: @|er|::ExecutionReach,
@@ -34,5 +44,69 @@ public machine sort_proposal_authority_permissions(
 )
     requires len <= rows.length
 {
-    |prop|::sort_authority_permissions(rows, len);
+    |prop_entry|::prop_sort_authority_permissions(rows, len);
+}
+
+public machine tbp_validate_comparison_scope(
+    module_machines: @[u64],
+    mod_len: u64,
+    scope_machines: @[u64],
+    scope_len: u64
+) -> bool
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
+{
+    |prop_entry|::prop_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
+}
+
+public machine tbp_empty_scope_source(
+) -> |br|::NativeScopeSource {
+    |br|::empty_scope_source()
+}
+
+public machine tbp_builtin_belongs_to(
+    builtin: |blt|::SelectedCompilerBuiltin,
+    selection_digest: u64
+) -> bool {
+    |blt|::builtin_belongs_to(builtin, selection_digest)
+}
+
+public machine tbp_settled_entry_call(
+    boundary_id: u32,
+    source_signature_digest: u64,
+    callee_machine_id: u32,
+    provider_plan_digest: u64
+) -> |ec|::SelectedProgramEntryCall {
+    |ec|::settled_entry_call(boundary_id, source_signature_digest, callee_machine_id, provider_plan_digest)
+}
+
+public machine tbp_empty_validated_settlement(
+) -> |es|::ValidatedEntrySettlement {
+    |es|::empty_validated_settlement()
+}
+
+public machine tbp_compute_owner_homes(
+    workers: @[|ep|::PreparedWorkerRecord],
+    boundaries: @[|ep|::ReachedBoundaryActivation],
+    has_parent: bool,
+    out_homes: @mutable [u32],
+    initial_homes_len: u64,
+    out_step_boundaries: @mutable [u32]
+) -> |ep|::OwnerHomesOutcome
+    requires initial_homes_len <= out_homes.length
+{
+    |ep|::compute_owner_homes(workers, boundaries, has_parent, out_homes, initial_homes_len, out_step_boundaries)
+}
+
+public machine tbp_require_adapter_selection(
+    header: |pb|::SelectedProviderAdaptersHeader,
+    expected_selection_digest: u64
+) -> u32 {
+    |pb|::require_adapter_selection(header, expected_selection_digest)
+}
+
+public machine tbp_transports_borrow_without_inline_storage(
+    shape_kind: u8,
+    access: u8
+) -> bool {
+    |sd|::transports_borrow_without_inline_storage(shape_kind, access)
 }

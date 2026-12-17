@@ -1,0 +1,40 @@
+// Package facade wiring all 4 `program_entry_contracts` modules
+// (`entry_signature`, `hosted_receiver`, `physical_contract`,
+// `storage_binding`) behind a single package entrypoint.
+
+use entry_signature.omg as es;
+use hosted_receiver.omg as hr;
+use physical_contract.omg as pc;
+use storage_binding.omg as sb;
+
+public machine pec_is_power_of_two_u16(
+    value: u16
+) -> bool {
+    |es|::is_power_of_two_u16(value)
+}
+
+public machine pec_canonical_extent_layout(
+) -> |es|::ExtentValueLayout {
+    |es|::canonical_extent_layout()
+}
+
+public machine pec_supports_hosted_receiver_profile(
+    profile: u8
+) -> bool {
+    |hr|::supports_hosted_receiver_profile(profile)
+}
+
+public machine pec_validate_physical_contract(
+    spec: |pc|::PhysicalContractSpec,
+    param_type_identities: @[|es|::TextSpan]
+) -> u8 {
+    |pc|::validate_physical_contract(spec, param_type_identities)
+}
+
+public machine pec_validate_storage_entry_binding(
+    spec: |sb|::StorageBindingSpec,
+    methods: @[|sb|::SchemaMethodRow],
+    text: @[u8]
+) -> u8 {
+    |sb|::validate_storage_entry_binding(spec, methods, text)
+}

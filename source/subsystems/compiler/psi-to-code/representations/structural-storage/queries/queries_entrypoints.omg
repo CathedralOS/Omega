@@ -1,0 +1,42 @@
+// Package facade wiring all 5 `structural_storage_queries` modules
+// (`access_reference_validation`, `address_joins`, `owner_loans`, `schema`,
+// `storage_projection`) behind a single package entrypoint.
+
+use access_reference_validation.omg as arv;
+use address_joins.omg as aj;
+use owner_loans.omg as ol;
+use schema.omg as sch;
+use storage_projection.omg as sp;
+
+public machine ssq_validate_resident_owner_fields(
+    owner: |sch|::StructuralTypeDesc,
+    fields: @[|sch|::StructuralFieldDesc],
+    base_field_id: u64,
+    length_field_id: u64
+) -> bool {
+    |arv|::validate_resident_owner_fields(owner, fields, base_field_id, length_field_id)
+}
+
+public machine ssq_is_static_projection(
+    path: @[|sch|::PathSegment]
+) -> bool {
+    |aj|::is_static_projection(path)
+}
+
+public machine ssq_is_bounded_owner_loan(
+    param: |sch|::StructuralParamDesc,
+    decls: @[|sch|::StructuralTypeDesc]
+) -> bool {
+    |ol|::is_bounded_owner_loan(param, decls)
+}
+
+public machine ssq_is_valid_borrow_access(
+    access: u8
+) -> bool {
+    |sch|::is_valid_borrow_access(access)
+}
+
+public machine ssq_proj_none(
+) -> |sp|::StructuralStorageProjection {
+    |sp|::proj_none()
+}
