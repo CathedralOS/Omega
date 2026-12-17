@@ -239,11 +239,13 @@ public machine check_entry(
                 !|sources|::page_imports(@work.inputs.pool[start..start + size], @work.product.parsed.roots, 0, 1, true, @mutable work.inputs.requests, 0) ->
                     false,
                 !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, 0) -> false,
-                // A Product query demands one owner. Native requirement
-                // selection needs the complete declaration set instead.
-                name.length != 0 -> check_declarations(name, @mutable work.inputs, @mutable work.product),
                 _ -> {
-                    work.resolution = |sources|::resolve_selected(@work.product.parsed.roots, @mutable work.inputs, @mutable work.product.resolved, true);
+                    // Native selection reads all declarations. A named query
+                    // selects one owner. Both keep the refusing page for report_child.
+                    work.resolution = match name.length == 0 {
+                        true -> |sources|::resolve_selected(@work.product.parsed.roots, @mutable work.inputs, @mutable work.product.resolved, true),
+                        false -> resolve_member(name, @mutable work.inputs, @mutable work.product)
+                    };
                     transition work.resolution in |resolver|::ModuleResult::Complete {
                         false -> false,
                         true -> {
@@ -266,23 +268,25 @@ public machine check_entry(
 // The query sees a Product module with a single owning entry. Build
 // preludes and shared namespaces belong to a different selection. Check
 // the requested owner without demanding unrelated record fields or machine bodies.
-machine check_declarations(
+machine resolve_member(
     name: @[u8],
     inputs: @mutable |sources|::Workspace,
     product: @mutable |frontend|::Stage03Workspace
-) -> bool {
+) -> |resolver|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = |sources|::additional_count(inputs);
     let edges: u64 = inputs.prepared.import_count;
     transition {
-        !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length -> false,
-        length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length -> false,
-        edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> false,
+        !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
-            false,
-        _ -> {
-            let resolved: |resolver|::ModuleResult = |resolver|::resolve_imported_member_headers(
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        _ ->
+            |resolver|::resolve_imported_member_headers(
                 name,
                 @inputs.pool[..length],
                 inputs.files[0],
@@ -294,23 +298,7 @@ machine check_declarations(
                 @mutable inputs.entry_binding,
                 @mutable inputs.additional_bindings[..],
                 @mutable product.resolved
-            );
-            transition resolved {
-                |resolver|::ModuleResult::Complete ->
-                    |typing|::type_imported_headers(
-                        @inputs.pool[..length],
-                        @product.parsed.roots,
-                        @inputs.entry_binding,
-                        @inputs.pool[..used],
-                        @inputs.additional[..count],
-                        @inputs.additional_bindings[..count],
-                        @mutable product.resolved,
-                        @mutable product.typed,
-                        @mutable inputs.typed_pages[..]
-                    ) in |typing|::ModuleResult::Complete,
-                _ -> false
-            }
-        }
+            )
     }
 }
 
