@@ -87,7 +87,7 @@ machine assert_true(
     }
 }
 
-machine test_abi_hosted_kernel_thunks_frames_and_msr(
+public machine test_abi_hosted_kernel_thunks_frames_and_msr(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -249,7 +249,7 @@ machine test_abi_hosted_kernel_thunks_frames_and_msr(
     assert_true(bufs.insts.length == 16u64);
 }
 
-machine test_instruction_decoder_and_generated_entry(
+public machine test_instruction_decoder_and_generated_entry(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -350,7 +350,7 @@ machine test_instruction_decoder_and_generated_entry(
     assert_true(dec_hi.error == |ge|::X86_GEN_ERR_HIGH_BYTE_REG);
 }
 
-machine test_inspection_decoders(
+public machine test_inspection_decoders(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -498,7 +498,7 @@ machine test_inspection_decoders(
     assert_true(wb.some && wb.register.index == 0u8 && wb.displacement == 16u32);
 }
 
-machine test_physical_model_and_preservation_storage(
+public machine test_physical_model_and_preservation_storage(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -643,7 +643,7 @@ machine test_physical_model_and_preservation_storage(
     assert_true(bad_mod.error == |xps|::X86_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
 }
 
-machine test_form_effects(
+public machine test_form_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -751,7 +751,7 @@ machine test_form_effects(
     assert_true(ra_hlt.size.minimum_bytes == 1u16 && ra_hlt.size.kind == |fe|::SIZE_EXACT);
 }
 
-machine test_calling_and_keys(
+public machine test_calling_and_keys(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
@@ -937,7 +937,7 @@ machine test_calling_and_keys(
     }
 }
 
-machine test_catalog_and_machine_effects(
+public machine test_catalog_and_machine_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run

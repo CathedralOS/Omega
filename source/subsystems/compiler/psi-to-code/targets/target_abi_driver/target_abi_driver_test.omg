@@ -53,7 +53,7 @@ machine assert_true(
 
 // Positive twin 1: Full 6-hosted-target cross-target ABI, layout, runtime-ABI,
 // register-environment, calling-convention, frame-protocol, and ISA-encoding matrix.
-machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
+public machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run
@@ -135,7 +135,7 @@ machine test_all_six_hosted_targets_full_abi_and_isa_matrix(
 
 // Positive twin 2: Architecture-matched intrinsics, allocatable x18 on
 // `linux_arm64`, float binary intrinsics, and large probed frames.
-machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
+public machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run
@@ -181,7 +181,7 @@ machine test_arch_matched_intrinsics_allocatable_regs_and_probed_frames(
 // Negative twins 1: Invalid target ID, non-hosted target, arch/ABI mismatch,
 // realization/layout mismatches, and runtime-ABI violations fail closed with
 // exact refusal codes.
-machine test_target_layout_and_runtime_abi_negative_twins(
+public machine test_target_layout_and_runtime_abi_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run
@@ -258,7 +258,7 @@ machine test_target_layout_and_runtime_abi_negative_twins(
 // Negative twins 2: Unsupported/retired intrinsics, reserved-register conflicts,
 // inapplicable platform overlays, invalid callback roots, broken frame protocols,
 // and malformed generated entry sequences fail closed with exact refusal codes.
-machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
+public machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     workspace: @mutable |driver|::TargetAbiDriverWorkspace
 )
     satisfies TargetAbiDriverTests::run

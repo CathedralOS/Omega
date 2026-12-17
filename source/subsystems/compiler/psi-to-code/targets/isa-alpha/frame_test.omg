@@ -24,7 +24,7 @@ machine require_true(
     }
 }
 
-machine test_spills_do_not_overlap_saved_homes()
+public machine test_spills_do_not_overlap_saved_homes()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -70,7 +70,7 @@ machine test_spills_do_not_overlap_saved_homes()
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
 }
 
-machine test_ninth_function_and_late_block_have_distinct_targets()
+public machine test_ninth_function_and_late_block_have_distinct_targets()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -138,7 +138,7 @@ machine test_ninth_function_and_late_block_have_distinct_targets()
     }
 }
 
-machine test_call_captures_all_arguments_before_permuting()
+public machine test_call_captures_all_arguments_before_permuting()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -165,7 +165,7 @@ machine test_call_captures_all_arguments_before_permuting()
     require_true(t.length == 48);
 }
 
-machine test_saturating_branches_target_the_final_store()
+public machine test_saturating_branches_target_the_final_store()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -522,7 +522,7 @@ machine eval_alpha_tape(
     }
 }
 
-machine test_saturating_mul_64_executes_all_boundaries()
+public machine test_saturating_mul_64_executes_all_boundaries()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -637,7 +637,7 @@ machine test_saturating_mul_64_executes_all_boundaries()
     }
 }
 
-machine test_neg_and_div_rem_executes_all_modes_and_traps()
+public machine test_neg_and_div_rem_executes_all_modes_and_traps()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -792,7 +792,7 @@ machine test_neg_and_div_rem_executes_all_modes_and_traps()
     }
 }
 
-machine test_shifts_execute_all_directions_and_counts()
+public machine test_shifts_execute_all_directions_and_counts()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -909,7 +909,7 @@ machine test_shifts_execute_all_directions_and_counts()
     }
 }
 
-machine test_trapping_integer_executes_all_operations_and_traps()
+public machine test_trapping_integer_executes_all_operations_and_traps()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1170,7 +1170,7 @@ machine test_trapping_integer_executes_all_operations_and_traps()
     }
 }
 
-machine test_saturating_div_rem_and_memory_load_store()
+public machine test_saturating_div_rem_and_memory_load_store()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1398,7 +1398,7 @@ machine test_saturating_div_rem_and_memory_load_store()
     }
 }
 
-machine test_bitwise_or_xor_ror_and_mneg()
+public machine test_bitwise_or_xor_ror_and_mneg()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1529,7 +1529,7 @@ machine test_bitwise_or_xor_ror_and_mneg()
     }
 }
 
-machine test_bitfield_extract_mul_add_and_shifted_alu()
+public machine test_bitfield_extract_mul_add_and_shifted_alu()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1671,7 +1671,7 @@ machine test_bitfield_extract_mul_add_and_shifted_alu()
     }
 }
 
-machine test_test_bit_branch_encodes_and_executes_all_bits()
+public machine test_test_bit_branch_encodes_and_executes_all_bits()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1806,7 +1806,7 @@ machine test_test_bit_branch_encodes_and_executes_all_bits()
     }
 }
 
-machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
+public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -1991,7 +1991,7 @@ machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted()
     require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
 }
 
-machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
+public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -2253,7 +2253,7 @@ machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     require_true(|encoding|::encode(@prog, @mutable out[..]) in |encoding|::Outcome::Unsupported);
 }
 
-machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
+public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -2405,7 +2405,7 @@ machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
     }
 }
 
-machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
+public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -2567,7 +2567,7 @@ machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
     }
 }
 
-machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
+public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -2796,7 +2796,7 @@ machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
     }
 }
 
-machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
+public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -3010,7 +3010,7 @@ machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
     }
 }
 
-machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
+public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -4092,7 +4092,7 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
     }
 }
 
-machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
+public machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -4355,7 +4355,7 @@ machine test_byte_runs_and_raw_borrows_execute_on_alpha_vm()
     }
 }
 
-machine test_activation_claims_execute_and_fail_closed()
+public machine test_activation_claims_execute_and_fail_closed()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -4526,7 +4526,7 @@ machine test_activation_claims_execute_and_fail_closed()
     }
 }
 
-machine test_storage_and_access_references_execute_and_fail_closed()
+public machine test_storage_and_access_references_execute_and_fail_closed()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -4743,7 +4743,7 @@ machine test_storage_and_access_references_execute_and_fail_closed()
     }
 }
 
-machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
+public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -4974,7 +4974,7 @@ machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
     }
 }
 
-machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm()
+public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -5221,7 +5221,7 @@ machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_alpha_vm
     }
 }
 
-machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
+public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -5480,7 +5480,7 @@ machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     }
 }
 
-machine test_ieee_float_add_and_subtract_on_alpha_vm()
+public machine test_ieee_float_add_and_subtract_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -5615,7 +5615,7 @@ machine test_ieee_float_add_and_subtract_on_alpha_vm()
     }
 }
 
-machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
+public machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -5866,7 +5866,7 @@ machine test_ieee_float_mul_div_sqrt_and_multiply_then_add_on_alpha_vm()
     }
 }
 
-machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
+public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -6114,7 +6114,7 @@ machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     }
 }
 
-machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
+public machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -6257,7 +6257,7 @@ machine test_ieee_float_fma_and_directed_fma_on_alpha_vm()
     }
 }
 
-machine test_scalar_representation_view()
+public machine test_scalar_representation_view()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -6323,7 +6323,7 @@ machine test_scalar_representation_view()
     }
 }
 
-machine test_projected_cases_initializers_and_byte_operands()
+public machine test_projected_cases_initializers_and_byte_operands()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {
@@ -6639,7 +6639,7 @@ machine test_projected_cases_initializers_and_byte_operands()
     }
 }
 
-machine test_accessor_scalar_and_structural_access()
+public machine test_accessor_scalar_and_structural_access()
     satisfies AlphaFrameTests::run
     crashes? Trap
 {

@@ -122,7 +122,7 @@ machine make_digest(
     }
 }
 
-machine test_frame_abi_preservation_and_displacement_immediates(
+public machine test_frame_abi_preservation_and_displacement_immediates(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
@@ -201,7 +201,7 @@ machine test_frame_abi_preservation_and_displacement_immediates(
     require_true(!|re|::admits_scalar_add_offset(wasm32, 0i32));
 }
 
-machine test_conservative_baseline_reservation_policy(
+public machine test_conservative_baseline_reservation_policy(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
@@ -290,7 +290,7 @@ machine test_conservative_baseline_reservation_policy(
     require_true(sel_wa.ok && sel_wa.count == 2u64);
 }
 
-machine test_assemble_environment_validation_and_identity_sealing(
+public machine test_assemble_environment_validation_and_identity_sealing(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
@@ -479,7 +479,7 @@ machine test_assemble_environment_validation_and_identity_sealing(
     ).ok);
 }
 
-machine test_target_exit_abi_model_binding_and_syscalls(
+public machine test_target_exit_abi_model_binding_and_syscalls(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
@@ -512,7 +512,7 @@ machine test_target_exit_abi_model_binding_and_syscalls(
     require_true(!|re|::target_exit_abi_allows_system_call(@exit_abi, 303u32));
 }
 
-machine test_alpha_physical_register_model_and_allocation_window(
+public machine test_alpha_physical_register_model_and_allocation_window(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run

@@ -60,7 +60,7 @@ machine require_true(
     }
 }
 
-machine test_target_profile_and_app_id(
+public machine test_target_profile_and_app_id(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -377,7 +377,7 @@ machine test_target_profile_and_app_id(
     }
 }
 
-machine test_explicit_target_set(
+public machine test_explicit_target_set(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -411,7 +411,7 @@ machine test_explicit_target_set(
     require_true(!r_bad.ok && r_bad.first_error == |ets|::TSET_ERR_WILDCARD && r_bad.error_count == 4u64);
 }
 
-machine test_linux_filesystem(
+public machine test_linux_filesystem(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -427,7 +427,7 @@ machine test_linux_filesystem(
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_MACOS_ARM64, 56i64) == |lfs|::LINUX_FS_NONE);
 }
 
-machine test_aarch64_features(
+public machine test_aarch64_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -474,7 +474,7 @@ machine test_aarch64_features(
     require_true(!|af|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @tampered_bits));
 }
 
-machine test_x86_features(
+public machine test_x86_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -627,7 +627,7 @@ machine test_x86_features(
     }
 }
 
-machine test_elf_loader(
+public machine test_elf_loader(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -664,7 +664,7 @@ machine test_elf_loader(
     require_true(|tp|::bytes_eq(|el|::declared_elf_interpreter_default_path(|tp|::PROFILE_LINUX_ARM64), "/lib/ld-linux-aarch64.so.1"));
 }
 
-machine test_target_semantics(
+public machine test_target_semantics(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -757,7 +757,7 @@ machine test_target_semantics(
     }
 }
 
-machine test_foreign_locator(
+public machine test_foreign_locator(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -858,7 +858,7 @@ machine test_foreign_locator(
     require_true(!|fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, 99u8, 60u32).ok);
 }
 
-machine test_component_locator(
+public machine test_component_locator(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -931,7 +931,7 @@ machine test_component_locator(
     require_true(!|af|::digest32_eq(@s1, @s2));
 }
 
-machine test_float_realization(
+public machine test_float_realization(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -1002,7 +1002,7 @@ machine test_float_realization(
     }
 }
 
-machine test_simd_features(
+public machine test_simd_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -1110,7 +1110,7 @@ machine test_simd_features(
     }
 }
 
-machine test_image_request_and_entry_contract(
+public machine test_image_request_and_entry_contract(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -1206,7 +1206,7 @@ machine test_image_request_and_entry_contract(
     require_true(!|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @tampered));
 }
 
-machine test_target_contract_sources(
+public machine test_target_contract_sources(
     _bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
@@ -1250,7 +1250,7 @@ machine test_target_contract_sources(
     }
 }
 
-machine test_cpu_feature_policies(
+public machine test_cpu_feature_policies(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run

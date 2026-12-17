@@ -87,7 +87,7 @@ machine assert_true(
     }
 }
 
-machine test_abi_thunks_frames_floats_and_saturating(
+public machine test_abi_thunks_frames_floats_and_saturating(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -162,7 +162,7 @@ machine test_abi_thunks_frames_floats_and_saturating(
     assert_true(|sat|::realization_upper_condition(r_mulu8) == 8u32 && |sat|::realization_byte_size(r_mulu8) == 16u16);
 }
 
-machine test_write_line_generated_entry_and_inspection(
+public machine test_write_line_generated_entry_and_inspection(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -246,7 +246,7 @@ machine test_write_line_generated_entry_and_inspection(
     assert_true(!|insp|::decode_aarch64_selected_hosted_exit_process_i32(|tp|::target_macos_arm64(), @ex_lin[..]).some);
 }
 
-machine test_physical_model_and_preservation_storage(
+public machine test_physical_model_and_preservation_storage(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -387,7 +387,7 @@ machine test_physical_model_and_preservation_storage(
     assert_true(bad_m.error == |aps|::A64_PRES_ERR_PHYSICAL_MODEL_MISMATCH);
 }
 
-machine test_form_effects(
+public machine test_form_effects(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -568,7 +568,7 @@ machine test_form_effects(
     assert_true(!ta_cb.some);
 }
 
-machine test_calling_and_keys(
+public machine test_calling_and_keys(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -797,7 +797,7 @@ machine test_calling_and_keys(
     }
 }
 
-machine test_catalog_and_machine_effects(
+public machine test_catalog_and_machine_effects(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
@@ -1043,7 +1043,7 @@ machine inspect_words(
     |mem_insp|::inspect_aarch64_memory_transfers(@byte_scratch[0u64..words.length * 4u64], range_scratch)
 }
 
-machine test_memory_inspection_transfers(
+public machine test_memory_inspection_transfers(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
