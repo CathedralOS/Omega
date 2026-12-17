@@ -28,7 +28,6 @@ public X86HostCpu satisfies HostCpu {
         reaches none
     {
         mutable bits: u32 = 0u32;
-        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse2), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE2));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse3), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE3));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Ssse3), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSSE3));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse4_1), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE4_1));
@@ -47,7 +46,7 @@ public X86HostCpu satisfies HostCpu {
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::ShaNi), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SHA_NI));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_CMPXCHG16B));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512Vnni), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512_VNNI));
-        |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: bits })
+        capture_x86(|x86|::cpu_supports(|x86|::Feature::Sse2), bits)
     }
 }
 
@@ -57,11 +56,51 @@ public Aarch64HostCpu satisfies HostCpu {
         reaches none
     {
         mutable bits: u32 = 0u32;
-        bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Neon), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_NEON));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::DotProd), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_DOT_PROD));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Pmull), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_PMULL));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sha3), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SHA3));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Sve), |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SVE));
-        |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: bits })
+        capture_aarch64(|arm|::cpu_supports(|arm|::Feature::Neon), bits)
+    }
+}
+
+// Keep the architecture baseline separate from optional observations so
+// portable tests can exercise capture without querying a foreign processor.
+public machine capture_x86(
+    sse2: bool,
+    optional_bits: u32
+) -> |cpu|::CpuFeatureSet
+    reaches none
+{
+    let baseline: u32 = |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE2);
+    |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: optional_bits | observed(sse2, baseline) })
+}
+
+public machine capture_aarch64(
+    neon: bool,
+    optional_bits: u32
+) -> |cpu|::CpuFeatureSet
+    reaches none
+{
+    let baseline: u32 = |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_NEON);
+    |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: optional_bits | observed(neon, baseline) })
+}
+
+public trait HostCpuTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_optional_features_do_not_supply_a_missing_baseline()
+    satisfies HostCpuTests::run
+    crashes? Trap
+{
+    let avx2: u32 = |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX2);
+    let sve: u32 = |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SVE);
+    match capture_x86(false, avx2).bits == avx2 && capture_aarch64(false, sve).bits == sve {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }

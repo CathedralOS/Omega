@@ -6,10 +6,9 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "host_cpu" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
-    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, linux_x86_64);
+    _ = builder.tests.group::<|host_cpu|::HostCpuTests::run>();
+    // The execution package adds the x86-64 rows. Keep one implementation per Build so target-neutral checking sees an unambiguous slot.
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::Aarch64HostCpu>(builder, linux_arm64);
-    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, macos_x86_64);
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::Aarch64HostCpu>(builder, macos_arm64);
-    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, windows_x86_64);
     Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::Aarch64HostCpu>(builder, windows_arm64);
 }

@@ -3011,8 +3011,8 @@ public data TailPromoteConfig [copy] {
     boundary_settlement_count: u64;
 }
 
-machine prov_contains_op_loop(
-    p: @CallProv,
+machine contains_provenance_id(
+    identifiers: @[u64; 4],
     needle: u64,
     idx: u64,
     limit: u64
@@ -3023,28 +3023,9 @@ machine prov_contains_op_loop(
     match idx >= limit {
         true -> false,
         false ->
-            match p.ops[idx] == needle {
+            match identifiers[idx] == needle {
                 true -> true,
-                false -> prov_contains_op_loop(p, needle, idx + 1u64, limit)
-            }
-    }
-}
-
-machine prov_contains_edge_loop(
-    p: @CallProv,
-    needle: u64,
-    idx: u64,
-    limit: u64
-) -> bool
-    requires idx <= limit && limit <= 4u64
-    terminates by limit - idx
-{
-    match idx >= limit {
-        true -> false,
-        false ->
-            match p.edges[idx] == needle {
-                true -> true,
-                false -> prov_contains_edge_loop(p, needle, idx + 1u64, limit)
+                false -> contains_provenance_id(identifiers, needle, idx + 1u64, limit)
             }
     }
 }
@@ -3086,8 +3067,8 @@ machine check_work_claimed_loop(
         false -> {
             let w: CallWorkSettlement = p.work[idx];
             let claimed: bool = match w.site_kind {
-                CallWorkSiteKind::Operation -> prov_contains_op_loop(@p, w.site_id, 0u64, op_limit),
-                CallWorkSiteKind::Edge -> prov_contains_edge_loop(@p, w.site_id, 0u64, edge_limit)
+                CallWorkSiteKind::Operation -> contains_provenance_id(@p.ops, w.site_id, 0u64, op_limit),
+                CallWorkSiteKind::Edge -> contains_provenance_id(@p.edges, w.site_id, 0u64, edge_limit)
             };
             let dup: bool = work_has_duplicate_after_loop(p, w.site_kind, w.site_id, idx + 1u64, work_limit);
             match claimed && !dup {
@@ -3124,7 +3105,7 @@ machine append_unique_edge(
     match cur > 4u64 {
         true -> false,
         false ->
-            match prov_contains_edge_loop(dst, edge_id, 0u64, cur) {
+            match contains_provenance_id(@dst.edges, edge_id, 0u64, cur) {
                 true -> true,
                 false ->
                     match cur < 4u64 {
@@ -3147,7 +3128,7 @@ machine append_unique_op(
     match cur > 4u64 {
         true -> false,
         false ->
-            match prov_contains_op_loop(dst, op_id, 0u64, cur) {
+            match contains_provenance_id(@dst.ops, op_id, 0u64, cur) {
                 true -> true,
                 false ->
                     match cur < 4u64 {
@@ -3770,7 +3751,7 @@ machine op_matches_foreign_insts_loop(
                 true -> row.prov.op_count as u64,
                 false -> 4u64
             };
-            match is_nf && prov_contains_op_loop(@row.prov, op_id, 0u64, op_lim) {
+            match is_nf && contains_provenance_id(@row.prov.ops, op_id, 0u64, op_lim) {
                 true -> true,
                 false -> op_matches_foreign_insts_loop(insts, inst_limit, op_id, idx + 1u64)
             }

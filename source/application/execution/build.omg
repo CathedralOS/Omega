@@ -1,3 +1,4 @@
+use {host_cpu}/host_cpu.omg;
 use policy_test.omg as policy_tests;
 use {omega}/build/dependency.omg;
 use run_test.omg as run_tests;
@@ -11,4 +12,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host_cpu" }));
     _ = builder.tests.group::<|run_tests|::RunAndSavedProgramTests::run>();
     _ = builder.tests.group::<|policy_tests|::ExecutionPolicyTests::run>();
+    // The host_cpu dependency supplies the complementary AArch64 rows.
+    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, linux_x86_64);
+    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, macos_x86_64);
+    Build::select_provider::<|host_cpu|::HostCpu, |host_cpu|::X86HostCpu>(builder, windows_x86_64);
 }
