@@ -22,6 +22,23 @@ public const REF_STAGE_ERR_SOURCE_NOT_UNIQUE: u8 = 4u8;
 public const REF_STAGE_ERR_ANCHOR_MISMATCH: u8 = 5u8;
 public const REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED: u8 = 6u8;
 public const REF_STAGE_ERR_REQUEST_COUNT_MISMATCH: u8 = 7u8;
+public const REF_STAGE_ERR_DESTINATION_NOT_UNIQUE: u8 = 8u8;
+public const REF_STAGE_ERR_BUFFER_NOT_UNIQUE: u8 = 9u8;
+public const REF_STAGE_ERR_REQUEST_NOT_UNIQUE: u8 = 10u8;
+public const REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS: u8 = 11u8;
+public const REF_STAGE_ERR_INVALID_SOURCE_CASE_STATE: u8 = 12u8;
+public const REF_STAGE_ERR_INVALID_DEPENDENCY: u8 = 13u8;
+public const REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED: u8 = 14u8;
+public const REF_STAGE_ERR_DESCRIPTOR_MEMBERSHIP_DISALLOWED: u8 = 15u8;
+public const REF_STAGE_ERR_MISSING_NORMAL_MEMBERSHIP: u8 = 16u8;
+public const REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE: u8 = 17u8;
+public const REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW: u8 = 18u8;
+
+// Reference output write kinds (`structural_buffer::ReferenceOutputWrite`).
+public const REF_WRITE_DESCRIPTOR: u8 = 0u8;
+public const REF_WRITE_ADDRESS: u8 = 1u8;
+
+public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 
 public data CapturedReferenceEntry [copy] {
     identity_token: u64;
@@ -196,5 +213,761 @@ public machine validate_address_only_reference_write(
     match !scalars_equal || (referent_is_primitive && !has_old_scalar) {
         true -> REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED,
         false -> REF_STAGE_OK
+    }
+}
+
+public data BindingIdentityEntry [copy] {
+    argument_index: u64;
+    identity_token: u64;
+}
+
+public data StructuralBufferDescriptor [copy] {
+    buffer_kind: u8;
+    argument_index: u64;
+    identity_token: u64;
+    reference_request_count: u64;
+}
+
+public data BufferLookupResult [copy] {
+    status: u8;
+    buffer_index: u64;
+}
+
+public data RequestTotalsResult [copy] {
+    status: u8;
+    total_request_count: u64;
+}
+
+public data ReferenceReplacementRequest [copy] {
+    path_hash: u64;
+    source_argument_index: u64;
+    source_identity_token: u64;
+    source_access: u8;
+    write_kind: u8;
+}
+
+public data RequestLookupResult [copy] {
+    status: u8;
+    request_index: u64;
+}
+
+public data SortedCasePrefixEntry [copy] {
+    path_hash: u64;
+    case_id: u64;
+}
+
+public data CasePrefixLookupResult [copy] {
+    found: bool;
+    case_id: u64;
+}
+
+public data LifetimeDependencyEntry [copy] {
+    argument_index: u64;
+    expected_access: u8;
+    is_stored_path: bool;
+    parameter_exists: bool;
+    parameter_access: u8;
+    tip_is_reference: bool;
+    tip_access: u8;
+    projection_live: bool;
+    relative_prefix_matches_anchor: bool;
+}
+
+public data RequiredNormalQualificationRow [copy] {
+    argument_index: u64;
+    under_output_path: bool;
+    starts_with_referent: bool;
+    is_whole_after_referent: bool;
+    is_active_after_referent: bool;
+    relative_path_hash: u64;
+    domain_id: u64;
+}
+
+public data ProjectedQualificationEntry [copy] {
+    relative_path_hash: u64;
+    domain_id: u64;
+}
+
+public data OpaqueLeafDescriptor [copy] {
+    is_opaque: bool;
+    declaration_id: u64;
+    canonical_path_hash: u64;
+    destination_id: u64;
+}
+
+public data DestinationLeafLookupResult [copy] {
+    status: u8;
+    destination_id: u64;
+}
+
+// Mirrors `reference_outputs.rs:44-56`: every declared reference output
+// destination parameter must correspond to exactly one captured loan binding.
+public machine validate_reference_output_destinations_unique(
+    output_destination_arguments: @[u64],
+    binding_arguments: @[u64]
+) -> u8
+    reaches none
+{
+    scan_outputs(output_destination_arguments, binding_arguments, 0u64)
+
+    machine count_binding_matches(
+        binding_arguments: @[u64],
+        target_argument: u64,
+        index: u64,
+        matches: u64
+    ) -> u64
+        requires index <= binding_arguments.length
+        terminates by binding_arguments.length - index
+    {
+        transition index < binding_arguments.length {
+            false -> matches,
+            true ->
+                match binding_arguments[index] == target_argument {
+                    true ->
+                        match matches >= 1u64 {
+                            true -> 2u64,
+                            false -> count_binding_matches(binding_arguments, target_argument, index + 1u64, 1u64)
+                        },
+                    false -> count_binding_matches(binding_arguments, target_argument, index + 1u64, matches)
+                }
+        }
+    }
+
+    machine scan_outputs(
+        outputs: @[u64],
+        binding_arguments: @[u64],
+        index: u64
+    ) -> u8
+        requires index <= outputs.length
+        terminates by outputs.length - index
+    {
+        transition index < outputs.length {
+            false -> REF_STAGE_OK,
+            true ->
+                match count_binding_matches(binding_arguments, outputs[index], 0u64, 0u64) == 1u64 {
+                    false -> REF_STAGE_ERR_DESTINATION_NOT_UNIQUE,
+                    true -> scan_outputs(outputs, binding_arguments, index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:59-72`: locates the unique structural storage
+// buffer matching `(argument_index, identity_token)`.
+public machine find_unique_structural_buffer_for_binding(
+    buffers: @[StructuralBufferDescriptor],
+    target_argument_index: u64,
+    target_identity_token: u64
+) -> BufferLookupResult
+    reaches none
+{
+    scan(buffers, target_argument_index, target_identity_token, 0u64, false, 0u64)
+
+    machine scan(
+        buffers: @[StructuralBufferDescriptor],
+        argument_index: u64,
+        identity_token: u64,
+        index: u64,
+        has_match: bool,
+        matched_index: u64
+    ) -> BufferLookupResult
+        requires index <= buffers.length
+        terminates by buffers.length - index
+    {
+        transition index < buffers.length {
+            false ->
+                match has_match {
+                    true -> BufferLookupResult { status: REF_STAGE_OK, buffer_index: matched_index },
+                    false -> BufferLookupResult { status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE, buffer_index: 0u64 }
+                },
+            true -> {
+                let entry: StructuralBufferDescriptor = buffers[index];
+                let hit: bool = entry.buffer_kind == STORAGE_BUFFER_STRUCTURAL && entry.argument_index == argument_index && entry.identity_token == identity_token;
+                match hit {
+                    false -> scan(buffers, argument_index, identity_token, index + 1u64, has_match, matched_index),
+                    true ->
+                        match has_match {
+                            true -> BufferLookupResult { status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE, buffer_index: 0u64 },
+                            false -> scan(buffers, argument_index, identity_token, index + 1u64, true, index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:37-42, 59-75`: rejects undeclared reference
+// requests when no outputs exist; otherwise resolves every binding's unique
+// structural buffer and overflow-checks total staged request count.
+public machine accumulate_structural_buffer_requests(
+    buffers: @[StructuralBufferDescriptor],
+    bindings: @[BindingIdentityEntry],
+    has_declared_outputs: bool
+) -> RequestTotalsResult
+    reaches none
+{
+    match !has_declared_outputs {
+        true -> check_no_undeclared_requests(buffers, 0u64),
+        false -> sum_binding_requests(buffers, bindings, 0u64, 0u64)
+    }
+
+    machine check_no_undeclared_requests(
+        buffers: @[StructuralBufferDescriptor],
+        index: u64
+    ) -> RequestTotalsResult
+        requires index <= buffers.length
+        terminates by buffers.length - index
+    {
+        transition index < buffers.length {
+            false -> RequestTotalsResult { status: REF_STAGE_OK, total_request_count: 0u64 },
+            true -> {
+                let entry: StructuralBufferDescriptor = buffers[index];
+                match entry.buffer_kind == STORAGE_BUFFER_STRUCTURAL && entry.reference_request_count > 0u64 {
+                    true -> RequestTotalsResult {
+                            status: REF_STAGE_ERR_UNDECLARED_REQUEST,
+                            total_request_count: 0u64
+                        },
+                    false -> check_no_undeclared_requests(buffers, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine sum_binding_requests(
+        buffers: @[StructuralBufferDescriptor],
+        bindings: @[BindingIdentityEntry],
+        index: u64,
+        total: u64
+    ) -> RequestTotalsResult
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        transition index < bindings.length {
+            false -> RequestTotalsResult { status: REF_STAGE_OK, total_request_count: total },
+            true -> {
+                let binding: BindingIdentityEntry = bindings[index];
+                let found: BufferLookupResult = find_unique_structural_buffer_for_binding(buffers, binding.argument_index, binding.identity_token);
+                match found.status != REF_STAGE_OK {
+                    true -> RequestTotalsResult { status: found.status, total_request_count: 0u64 },
+                    false ->
+                        match found.buffer_index < buffers.length {
+                            false -> RequestTotalsResult {
+                                    status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE,
+                                    total_request_count: 0u64
+                                },
+                            true -> {
+                                let req_count: u64 = buffers[found.buffer_index].reference_request_count;
+                                match total > MAX_U64_VALUE - req_count {
+                                    true -> RequestTotalsResult {
+                                            status: REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW,
+                                            total_request_count: 0u64
+                                        },
+                                    false -> sum_binding_requests(buffers, bindings, index + 1u64, total +| req_count)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:124-131`: locates the unique reference
+// replacement request targeting `output_path_hash`.
+public machine find_unique_reference_request_for_path(
+    requests: @[ReferenceReplacementRequest],
+    output_path_hash: u64
+) -> RequestLookupResult
+    reaches none
+{
+    scan(requests, output_path_hash, 0u64, false, 0u64)
+
+    machine scan(
+        requests: @[ReferenceReplacementRequest],
+        output_path_hash: u64,
+        index: u64,
+        has_match: bool,
+        matched_index: u64
+    ) -> RequestLookupResult
+        requires index <= requests.length
+        terminates by requests.length - index
+    {
+        transition index < requests.length {
+            false ->
+                match has_match {
+                    true -> RequestLookupResult { status: REF_STAGE_OK, request_index: matched_index },
+                    false -> RequestLookupResult {
+                            status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE,
+                            request_index: 0u64
+                        }
+                },
+            true ->
+                match requests[index].path_hash == output_path_hash {
+                    false -> scan(requests, output_path_hash, index + 1u64, has_match, matched_index),
+                    true ->
+                        match has_match {
+                            true -> RequestLookupResult {
+                                    status: REF_STAGE_ERR_REQUEST_NOT_UNIQUE,
+                                    request_index: 0u64
+                                },
+                            false -> scan(requests, output_path_hash, index + 1u64, true, index)
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:105-116, 132-137`: checks destination reference
+// endpoint access, mutable destination binding access, and source access coverage.
+public machine validate_reference_output_endpoint_and_source_access(
+    endpoint_is_reference: bool,
+    endpoint_access: u8,
+    output_access: u8,
+    binding_access: u8,
+    request_source_access: u8,
+    selected_access: u8
+) -> u8
+    reaches none
+{
+    match !endpoint_is_reference || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
+        true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
+        false ->
+            match request_source_access != output_access || !ref_access_covers(selected_access, output_access) {
+                true -> REF_STAGE_ERR_ACCESS_EXCEEDED,
+                false -> REF_STAGE_OK
+            }
+    }
+}
+
+// Mirrors `reference_outputs.rs:166-170`: lazily sorts `source_cases` by
+// `path_hash` only when length > 1 and not already non-decreasing.
+public machine sort_source_case_prefixes(
+    cases: @mutable [SortedCasePrefixEntry],
+    count: u64
+)
+    reaches none
+    requires count <= cases.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted(cases, count, 1u64) {
+                true -> {},
+                false -> sort_step(cases, count, 1u64)
+            }
+    }
+
+    machine is_sorted(
+        cases: @[SortedCasePrefixEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= cases.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match cases[index].path_hash < cases[index - 1u64].path_hash {
+                    true -> false,
+                    false -> is_sorted(cases, count, index + 1u64)
+                }
+        }
+    }
+
+    machine insert_down(
+        cases: @mutable [SortedCasePrefixEntry],
+        cursor: u64,
+        key: SortedCasePrefixEntry
+    )
+        requires cursor < cases.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            false -> {
+                cases[0u64] = key;
+            },
+            true -> {
+                let prev: SortedCasePrefixEntry = cases[cursor - 1u64];
+                match key.path_hash < prev.path_hash {
+                    true -> {
+                        cases[cursor] = prev;
+                        insert_down(cases, cursor - 1u64, key)
+                    },
+                    false -> {
+                        cases[cursor] = key;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_step(
+        cases: @mutable [SortedCasePrefixEntry],
+        count: u64,
+        index: u64
+    )
+        requires count <= cases.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let key: SortedCasePrefixEntry = cases[index];
+                insert_down(cases, index, key);
+                sort_step(cases, count, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:179-203`: first/last bounds fast-path followed
+// by interior binary search over `cases[1..last_index]`.
+public machine lookup_sorted_source_case_prefix(
+    cases: @[SortedCasePrefixEntry],
+    count: u64,
+    prefix_path_hash: u64
+) -> CasePrefixLookupResult
+    reaches none
+    requires count <= cases.length
+{
+    match count == 0u64 {
+        true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+        false -> {
+            let first: SortedCasePrefixEntry = cases[0u64];
+            match prefix_path_hash < first.path_hash {
+                true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+                false ->
+                    match prefix_path_hash == first.path_hash {
+                        true -> CasePrefixLookupResult { found: true, case_id: first.case_id },
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+                                false -> {
+                                    let last: SortedCasePrefixEntry = cases[last_index];
+                                    match prefix_path_hash > last.path_hash {
+                                        true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+                                        false ->
+                                            match prefix_path_hash == last.path_hash {
+                                                true -> CasePrefixLookupResult { found: true, case_id: last.case_id },
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+                                                        false -> binary_search(cases, last_index, prefix_path_hash, 1u64, last_index, last_index)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search(
+        cases: @[SortedCasePrefixEntry],
+        end_exclusive: u64,
+        target: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> CasePrefixLookupResult
+        requires end_exclusive <= cases.length && lo <= hi && hi <= end_exclusive
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> CasePrefixLookupResult { found: false, case_id: 0u64 },
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let entry: SortedCasePrefixEntry = cases[mid];
+                match entry.path_hash == target {
+                    true -> CasePrefixLookupResult { found: true, case_id: entry.case_id },
+                    false ->
+                        match entry.path_hash < target {
+                            true -> binary_search(cases, end_exclusive, target, mid + 1u64, hi, remaining - 1u64),
+                            false -> binary_search(cases, end_exclusive, target, lo, mid, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:211-279`: validates EVERY declared lifetime
+// dependency (unique capture, referent vs stored-path access/live checks) and
+// confirms at least one dependency anchors the selected reference source.
+public machine match_reference_output_dependencies(
+    dependencies: @[LifetimeDependencyEntry],
+    captures: @[CapturedReferenceEntry],
+    request_source_argument_index: u64,
+    output_access: u8,
+    selected_access: u8,
+    relative_has_referent_step: bool
+) -> u8
+    reaches none
+{
+    scan_dependencies(dependencies, captures, request_source_argument_index, output_access, selected_access, relative_has_referent_step, 0u64, false)
+
+    machine find_unique_capture_by_argument(
+        captures: @[CapturedReferenceEntry],
+        argument_index: u64,
+        index: u64,
+        has_match: bool,
+        matched_access: u8
+    ) -> ReferenceSourceLookupResult
+        requires index <= captures.length
+        terminates by captures.length - index
+    {
+        transition index < captures.length {
+            false ->
+                match has_match {
+                    true -> ReferenceSourceLookupResult { status: REF_STAGE_OK, capture_index: matched_access as u64 },
+                    false -> ReferenceSourceLookupResult {
+                            status: REF_STAGE_ERR_INVALID_DEPENDENCY,
+                            capture_index: 0u64
+                        }
+                },
+            true -> {
+                let entry: CapturedReferenceEntry = captures[index];
+                match entry.argument_index == argument_index {
+                    false -> find_unique_capture_by_argument(captures, argument_index, index + 1u64, has_match, matched_access),
+                    true ->
+                        match has_match {
+                            true -> ReferenceSourceLookupResult {
+                                    status: REF_STAGE_ERR_INVALID_DEPENDENCY,
+                                    capture_index: 0u64
+                                },
+                            false -> find_unique_capture_by_argument(captures, argument_index, index + 1u64, true, entry.access)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_dependencies(
+        dependencies: @[LifetimeDependencyEntry],
+        captures: @[CapturedReferenceEntry],
+        request_source_argument_index: u64,
+        output_access: u8,
+        selected_access: u8,
+        relative_has_referent_step: bool,
+        index: u64,
+        anchor_matched: bool
+    ) -> u8
+        requires index <= dependencies.length
+        terminates by dependencies.length - index
+    {
+        transition index < dependencies.length {
+            false ->
+                match anchor_matched {
+                    true -> REF_STAGE_OK,
+                    false -> REF_STAGE_ERR_ANCHOR_MISMATCH
+                },
+            true -> {
+                let dep: LifetimeDependencyEntry = dependencies[index];
+                match !dep.parameter_exists {
+                    true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
+                    false -> {
+                        let capture: ReferenceSourceLookupResult = find_unique_capture_by_argument(captures, dep.argument_index, 0u64, false, 0u8);
+                        match capture.status != REF_STAGE_OK {
+                            true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
+                            false -> {
+                                let dep_valid: bool = match dep.is_stored_path {
+                                    true -> dep.tip_is_reference && ref_access_covers(dep.tip_access, dep.expected_access) && dep.projection_live,
+                                    false -> capture.capture_index != (REF_ACCESS_OWNED as u64) && ref_access_covers(dep.parameter_access, dep.expected_access)
+                                };
+                                match !dep_valid {
+                                    true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
+                                    false -> {
+                                        let this_matches: bool = check_reference_output_lifetime_anchor(LifetimeAnchorCheck {
+                                            dependency_argument_index: dep.argument_index,
+                                            request_source_argument_index: request_source_argument_index,
+                                            expected_access: dep.expected_access,
+                                            output_access: output_access,
+                                            selected_access: selected_access,
+                                            dependency_is_stored_path: dep.is_stored_path,
+                                            relative_has_referent_step: relative_has_referent_step,
+                                            relative_prefix_matches_anchor: dep.relative_prefix_matches_anchor
+                                        }) == REF_STAGE_OK;
+                                        scan_dependencies(
+                                            dependencies,
+                                            captures,
+                                            request_source_argument_index,
+                                            output_access,
+                                            selected_access,
+                                            relative_has_referent_step,
+                                            index + 1u64,
+                                            anchor_matched || this_matches
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:286-346`: verifies non-shared source normal
+// qualification preservation, rejects descriptor-level membership rows lacking
+// a leading `Referent` segment, and confirms all declared whole and active
+// projected memberships are present on the selected source.
+public machine validate_reference_output_normal_memberships(
+    selected_access: u8,
+    normal_qualifications_preserved: bool,
+    destination_argument_index: u64,
+    required_rows: @[RequiredNormalQualificationRow],
+    actual_whole_domains: @[u64],
+    actual_projected_rows: @[ProjectedQualificationEntry]
+) -> u8
+    reaches none
+{
+    match selected_access != REF_ACCESS_SHARED_BORROW && !normal_qualifications_preserved {
+        true -> REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED,
+        false -> scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, 0u64)
+    }
+
+    machine contains_whole_domain(
+        domains: @[u64],
+        domain_id: u64,
+        index: u64
+    ) -> bool
+        requires index <= domains.length
+        terminates by domains.length - index
+    {
+        transition index < domains.length {
+            false -> false,
+            true ->
+                match domains[index] == domain_id {
+                    true -> true,
+                    false -> contains_whole_domain(domains, domain_id, index + 1u64)
+                }
+        }
+    }
+
+    machine contains_projected(
+        rows: @[ProjectedQualificationEntry],
+        relative_path_hash: u64,
+        domain_id: u64,
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> false,
+            true -> {
+                let entry: ProjectedQualificationEntry = rows[index];
+                match entry.relative_path_hash == relative_path_hash && entry.domain_id == domain_id {
+                    true -> true,
+                    false -> contains_projected(rows, relative_path_hash, domain_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_rows(
+        destination_argument_index: u64,
+        required_rows: @[RequiredNormalQualificationRow],
+        actual_whole_domains: @[u64],
+        actual_projected_rows: @[ProjectedQualificationEntry],
+        index: u64
+    ) -> u8
+        requires index <= required_rows.length
+        terminates by required_rows.length - index
+    {
+        transition index < required_rows.length {
+            false -> REF_STAGE_OK,
+            true -> {
+                let row: RequiredNormalQualificationRow = required_rows[index];
+                match row.argument_index == destination_argument_index && row.under_output_path {
+                    false -> scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, index + 1u64),
+                    true ->
+                        match !row.starts_with_referent {
+                            true -> REF_STAGE_ERR_DESCRIPTOR_MEMBERSHIP_DISALLOWED,
+                            false ->
+                                match row.is_whole_after_referent {
+                                    true ->
+                                        match contains_whole_domain(actual_whole_domains, row.domain_id, 0u64) {
+                                            false -> REF_STAGE_ERR_MISSING_NORMAL_MEMBERSHIP,
+                                            true ->
+                                                scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, index + 1u64)
+                                        },
+                                    false ->
+                                        match row.is_active_after_referent {
+                                            false ->
+                                                scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, index + 1u64),
+                                            true ->
+                                                match contains_projected(actual_projected_rows, row.relative_path_hash, row.domain_id, 0u64) {
+                                                    false -> REF_STAGE_ERR_MISSING_NORMAL_MEMBERSHIP,
+                                                    true ->
+                                                        scan_rows(
+                                                            destination_argument_index,
+                                                            required_rows,
+                                                            actual_whole_domains,
+                                                            actual_projected_rows,
+                                                            index + 1u64
+                                                        )
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs:367-384`: locates the unique opaque leaf
+// matching `(endpoint_declaration_id, output_path_hash)`.
+public machine find_unique_opaque_reference_destination(
+    leaves: @[OpaqueLeafDescriptor],
+    endpoint_declaration_id: u64,
+    output_path_hash: u64
+) -> DestinationLeafLookupResult
+    reaches none
+{
+    scan(leaves, endpoint_declaration_id, output_path_hash, 0u64, false, 0u64)
+
+    machine scan(
+        leaves: @[OpaqueLeafDescriptor],
+        declaration_id: u64,
+        output_path_hash: u64,
+        index: u64,
+        has_match: bool,
+        matched_destination: u64
+    ) -> DestinationLeafLookupResult
+        requires index <= leaves.length
+        terminates by leaves.length - index
+    {
+        transition index < leaves.length {
+            false ->
+                match has_match {
+                    true -> DestinationLeafLookupResult { status: REF_STAGE_OK, destination_id: matched_destination },
+                    false -> DestinationLeafLookupResult {
+                            status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE,
+                            destination_id: 0u64
+                        }
+                },
+            true -> {
+                let leaf: OpaqueLeafDescriptor = leaves[index];
+                let hit: bool = leaf.is_opaque && leaf.declaration_id == declaration_id && leaf.canonical_path_hash == output_path_hash;
+                match hit {
+                    false -> scan(leaves, declaration_id, output_path_hash, index + 1u64, has_match, matched_destination),
+                    true ->
+                        match has_match {
+                            true -> DestinationLeafLookupResult {
+                                    status: REF_STAGE_ERR_DESTINATION_LEAF_NOT_UNIQUE,
+                                    destination_id: 0u64
+                                },
+                            false -> scan(leaves, declaration_id, output_path_hash, index + 1u64, true, leaf.destination_id)
+                        }
+                }
+            }
+        }
     }
 }
