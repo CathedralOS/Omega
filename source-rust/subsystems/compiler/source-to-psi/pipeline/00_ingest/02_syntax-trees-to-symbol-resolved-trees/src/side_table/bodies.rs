@@ -1992,24 +1992,21 @@ fn resolve_static_machine_argument(
             namespace_mask | NS_CONFORMANCE,
         ) {
             QualifiedNameLookup::Resolved { symbol, .. } => {
-                if let Some(last) = argument.path.last()
-                    && symbols
-                        .record(symbol)
-                        .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
-                {
-                    sink.side_table
-                        .static_conformances
-                        .push((last.source_span(), symbol));
-                }
                 if let [name] = argument.path.as_ref()
                     && name.as_str(ast).starts_with('|')
-                    && symbols
-                        .record(symbol)
-                        .is_some_and(|row| row.kind == SideTableSymbolKind::Data)
-                    && !sink
-                        .side_table
-                        .bind_static_data_argument(name.source_span(), symbol)
+                    && let Some(declaration) = symbols.record(symbol)
+                    && matches!(
+                        declaration.kind,
+                        SideTableSymbolKind::Data | SideTableSymbolKind::Conformance
+                    )
                 {
+                    if sink.side_table.bind_static_descriptor(
+                        name.source_span(),
+                        symbol,
+                        declaration.alias_target_symbol,
+                    ) {
+                        return Some(symbol);
+                    }
                     SideTableSymbolIndex::record_refusal(
                         sink.side_table,
                         ResolveRefusalKind::InvalidHandle,
@@ -2018,6 +2015,15 @@ fn resolve_static_machine_argument(
                         None,
                     );
                     return None;
+                }
+                if let Some(last) = argument.path.last()
+                    && symbols
+                        .record(symbol)
+                        .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
+                {
+                    sink.side_table
+                        .static_conformances
+                        .push((last.source_span(), symbol));
                 }
                 Some(symbol)
             }

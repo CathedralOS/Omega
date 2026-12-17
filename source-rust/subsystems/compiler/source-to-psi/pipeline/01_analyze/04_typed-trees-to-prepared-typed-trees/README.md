@@ -13,6 +13,11 @@ cannot handle stays on the owning declaration for lowering to report if the
 program actually uses it. Subsequent passes attach domain theories and field
 identities to the trees, and stage 06 checks the resulting lowered form.
 
+For a file-qualified implementation argument such as `|engine|::Vector`,
+[specialization](src/side_table_preparation.rs) uses the typed descriptor
+of the declaration selected in stage 02. Forwarding the argument preserves
+that descriptor so a call through the binder selects the same member.
+
 An owned-activation operation has no Omega body. When its reply type is known,
 specialization closes its parameter and result types like a normal body while
 leaving the declaration bodyless; later stages keep the selected core operation

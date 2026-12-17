@@ -13,6 +13,10 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../../03_check/06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+For a call through a generic implementation parameter, [machine planning](src/side_table_lowering/declarations.rs)
+follows the concrete member selected for each reachable specialization. The
+written trait requirement alone cannot identify the implementation body.
+
 A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
 
 A conformance witness can call a mutable helper whose body also belongs to the
