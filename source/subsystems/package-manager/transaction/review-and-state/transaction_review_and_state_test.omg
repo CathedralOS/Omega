@@ -1,3 +1,4 @@
+use change_decisions_render.omg as cdr;
 use publication_journal.omg as pjournal;
 use source_review_render.omg as srr;
 use transaction_review_and_state.omg as trs;
@@ -595,5 +596,170 @@ public machine test_source_review_document_and_report_assembly()
     assert_eq_u64(
         |srr|::assemble_source_review(@standalone_rows[..], pool, false, "p", |srr|::SOURCE_DIFF_MAXIMUM_BYTES, @mutable doc_buf[..], @mutable tiny_buf[..]).status,
         |srr|::SOURCE_REVIEW_ERR_CAPACITY
+    );
+}
+
+public machine test_change_decisions_report_and_state_paths()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    // 1. State review document names, paths, and discard report messages.
+    mutable path_buf: [u8; 128];
+    let rev_name: |cdr|::FormatPathOutcome = |cdr|::format_review_document_name("linux_x86_64", @mutable path_buf[..]);
+    assert_eq_bool(rev_name.ok, true);
+    assert_eq_bool(bytes_eq(@path_buf[0u64..rev_name.written], "review-linux_x86_64.txt"), true);
+
+    let full_path: |cdr|::FormatPathOutcome = |cdr|::format_state_document_path("/work/app", "review-linux_x86_64.txt", @mutable path_buf[..]);
+    assert_eq_bool(full_path.ok, true);
+    assert_eq_bool(bytes_eq(@path_buf[0u64..full_path.written], "/work/app/build/package-manager/review-linux_x86_64.txt"), true);
+
+    let root_path: |cdr|::FormatPathOutcome = |cdr|::format_state_document_path("/", "source-diff.txt", @mutable path_buf[..]);
+    assert_eq_bool(root_path.ok, true);
+    assert_eq_bool(bytes_eq(@path_buf[0u64..root_path.written], "/build/package-manager/source-diff.txt"), true);
+
+    assert_eq_bool(
+        bytes_eq(
+            |cdr|::discard_review_report_bytes(true),
+            "Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back."
+        ),
+        true
+    );
+    assert_eq_bool(bytes_eq(|cdr|::discard_review_report_bytes(false), "No pending package review to discard."), true);
+
+    // Negative twins for path helpers: empty target/doc name or undersized buffer fail closed.
+    assert_eq_bool(|cdr|::format_review_document_name("", @mutable path_buf[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/work/app", "", @mutable path_buf[..]).ok, false);
+    mutable tiny_path: [u8; 8];
+    assert_eq_bool(|cdr|::format_review_document_name("linux_x86_64", @mutable tiny_path[..]).ok, false);
+    assert_eq_bool(|cdr|::format_state_document_path("/work/app", "source-diff.txt", @mutable tiny_path[..]).ok, false);
+
+    // 2. Full report matching Rust `change_decisions.rs::tests::change_decision_report_helpers_emit_canonical_lines`.
+    // Pool layout:
+    //  0..12:  "linux_x86_64"
+    //  12..23: "macos_arm64"
+    //  23..30: "core_io"
+    //  30..36: "helper"
+    //  36..52: "findings changed"
+    let pool: @[u8] = "linux_x86_64macos_arm64core_iohelperfindings changed";
+    let audits: [|cdr|::AuditPackageEntry; 2] = [
+        |cdr|::AuditPackageEntry {
+            name_offset: 23u64,
+            name_length: 7u64,
+            identity_prefix: [0xdeu8, 0xadu8, 0xbeu8, 0xefu8, 0x01u8, 0x23u8],
+            audit_recommended: true
+        },
+        |cdr|::AuditPackageEntry {
+            name_offset: 30u64,
+            name_length: 6u64,
+            identity_prefix: [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8],
+            audit_recommended: false
+        }
+    ];
+    let targets: [|cdr|::ChangeDecisionTargetRow; 2] = [
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 0u64,
+            target_name_length: 12u64,
+            rendered_bytes: 200u64,
+            disk_present: true,
+            disk_bytes: 210u64,
+            recovery_outcome: |cdr|::CD_RECOVER_SOME_REJECTED,
+            parse_error_offset: 0u64,
+            parse_error_length: 0u64,
+            source_package_count: 4u64,
+            audit_start: 0u64,
+            audit_count: 2u64
+        },
+        |cdr|::ChangeDecisionTargetRow {
+            target_name_offset: 12u64,
+            target_name_length: 11u64,
+            rendered_bytes: 150u64,
+            disk_present: true,
+            disk_bytes: 160u64,
+            recovery_outcome: |cdr|::CD_RECOVER_UNRESOLVED,
+            parse_error_offset: 0u64,
+            parse_error_length: 0u64,
+            source_package_count: 0u64,
+            audit_start: 2u64,
+            audit_count: 0u64
+        }
+    ];
+    mutable report_buf: [u8; 1024];
+    mutable err_buf: [u8; 256];
+    let ok_out: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @targets[..],
+        @audits[..],
+        pool,
+        true,
+        true,
+        1000u64,
+        @mutable report_buf[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(ok_out.status, |cdr|::CD_OK);
+    assert_eq_bool(ok_out.blocked, true);
+    assert_eq_u64(ok_out.total_bytes, 370u64);
+    assert_eq_u64(ok_out.resolutions_count, 1u64);
+    assert_eq_u64(ok_out.reads_count, 2u64);
+    assert_eq_u64(ok_out.error_written, 0u64);
+
+    let expected_report: @[u8] = "No accepted lock baseline: reviewing the complete candidate graph.\nlinux_x86_64: one or more changes were rejected; this proposal cannot publish.\nlinux_x86_64: checked 4 source packages.\nAudit recommended: core_io [deadbeef0123].\nmacos_arm64: checked 0 source packages.\n";
+    assert_eq_bool(bytes_eq(@report_buf[0u64..ok_out.report_written], expected_report), true);
+
+    // 3. Negative twins: missing doc, corrupt doc, byte limit exceeded, invalid input, undersized buffers.
+    let missing_targets: [|cdr|::ChangeDecisionTargetRow; 1] = [|cdr|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 100u64, disk_present: false, disk_bytes: 0u64, recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+    let missing_out: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @missing_targets[..],
+        @audits[..],
+        pool,
+        true,
+        false,
+        1000u64,
+        @mutable report_buf[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(missing_out.status, |cdr|::CD_ERR_MISSING_DOC);
+    assert_eq_bool(
+        bytes_eq(@err_buf[0u64..missing_out.error_written], "missing review document review-linux_x86_64.txt; discard the proposal and regenerate findings"),
+        true
+    );
+
+    let corrupt_targets: [|cdr|::ChangeDecisionTargetRow; 1] = [|cdr|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 100u64, disk_present: true, disk_bytes: 100u64, recovery_outcome: |cdr|::CD_RECOVER_PARSE_ERROR, parse_error_offset: 36u64, parse_error_length: 16u64, source_package_count: 1u64, audit_start: 0u64, audit_count: 0u64 }];
+    let corrupt_out: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @corrupt_targets[..],
+        @audits[..],
+        pool,
+        true,
+        false,
+        1000u64,
+        @mutable report_buf[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(corrupt_out.status, |cdr|::CD_ERR_CORRUPT_DOC);
+    assert_eq_bool(
+        bytes_eq(@err_buf[0u64..corrupt_out.error_written], "cannot resume review-linux_x86_64.txt: findings changed; accepted project files are unchanged"),
+        true
+    );
+
+    let limit_out: |cdr|::ChangeDecisionsReportOutcome = |cdr|::assemble_change_decisions_report(
+        @targets[..],
+        @audits[..],
+        pool,
+        false,
+        false,
+        300u64,
+        @mutable report_buf[..],
+        @mutable err_buf[..]
+    );
+    assert_eq_u64(limit_out.status, |cdr|::CD_ERR_BYTE_LIMIT);
+    assert_eq_bool(bytes_eq(@err_buf[0u64..limit_out.error_written], "combined package review documents exceed the byte limit"), true);
+
+    mutable tiny_buf: [u8; 16];
+    assert_eq_u64(
+        |cdr|::assemble_change_decisions_report(@targets[..], @audits[..], pool, true, true, 1000u64, @mutable tiny_buf[..], @mutable err_buf[..]).status,
+        |cdr|::CD_ERR_CAPACITY
+    );
+    assert_eq_u64(
+        |cdr|::assemble_change_decisions_report(@missing_targets[..], @audits[..], pool, true, false, 1000u64, @mutable report_buf[..], @mutable tiny_buf[..]).status,
+        |cdr|::CD_ERR_CAPACITY
     );
 }

@@ -3,6 +3,7 @@ use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
 use transaction_entrypoints.omg as txe;
 use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg as cdr;
 use {package_manager_transaction_review_and_state}/source_review_render.omg as srr;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as rbg;
 use {wire}/record_views.omg as views;
@@ -273,6 +274,41 @@ public machine test_wired_transaction_subpackages()
         @mutable srr_rep[..]
     );
     require_true(srr_cap.status == |srr|::SOURCE_REVIEW_ERR_CAPACITY);
+
+    mutable tx_path_buf: [u8; 96];
+    let tx_rev_name: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name("linux_x86_64", @mutable tx_path_buf[..]);
+    require_true(tx_rev_name.ok && |review_render|::bytes_eq(@tx_path_buf[0u64..tx_rev_name.written], "review-linux_x86_64.txt"));
+    let tx_state_path: |cdr|::FormatPathOutcome = |txe|::tx_format_state_document_path("/proj", "review-linux_x86_64.txt", @mutable tx_path_buf[..]);
+    require_true(tx_state_path.ok && |review_render|::bytes_eq(@tx_path_buf[0u64..tx_state_path.written], "/proj/build/package-manager/review-linux_x86_64.txt"));
+    require_true(|txe|::tx_discard_review_report(false).length > 0u64 && |txe|::tx_discard_review_report(true).length > 0u64);
+
+    let cd_pool: @[u8] = "linux_x86_64";
+    let cd_audits: [|cdr|::AuditPackageEntry; 0] = [];
+    let cd_targets: [|cdr|::ChangeDecisionTargetRow; 1] = [|cdr|::ChangeDecisionTargetRow { target_name_offset: 0u64, target_name_length: 12u64, rendered_bytes: 50u64, disk_present: true, disk_bytes: 50u64, recovery_outcome: |cdr|::CD_RECOVER_ALL_ACCEPTED, parse_error_offset: 0u64, parse_error_length: 0u64, source_package_count: 2u64, audit_start: 0u64, audit_count: 0u64 }];
+    mutable cd_rep: [u8; 256];
+    mutable cd_err: [u8; 128];
+    let cd_ok: |cdr|::ChangeDecisionsReportOutcome = |txe|::tx_assemble_change_decisions_report(
+        @cd_targets[..],
+        @cd_audits[..],
+        cd_pool,
+        false,
+        false,
+        1024u64,
+        @mutable cd_rep[..],
+        @mutable cd_err[..]
+    );
+    require_true(cd_ok.status == |cdr|::CD_OK && !cd_ok.blocked && cd_ok.resolutions_count == 1u64 && cd_ok.reads_count == 1u64);
+    let cd_over: |cdr|::ChangeDecisionsReportOutcome = |txe|::tx_assemble_change_decisions_report(
+        @cd_targets[..],
+        @cd_audits[..],
+        cd_pool,
+        false,
+        false,
+        10u64,
+        @mutable cd_rep[..],
+        @mutable cd_err[..]
+    );
+    require_true(cd_over.status == |cdr|::CD_ERR_BYTE_LIMIT && cd_over.error_written > 0u64);
 }
 
 machine fill_digest_32(

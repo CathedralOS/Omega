@@ -5,6 +5,7 @@
 use proposal_encode.omg as pe;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg as tx_cdr;
 use {package_manager_transaction_review_and_state}/source_review_render.omg as tx_srr;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as tx_rev;
 
@@ -112,4 +113,42 @@ public machine tx_assemble_source_review(
     report_out: @mutable [u8]
 ) -> |tx_srr|::SourceReviewAssemblyOutcome {
     |tx_srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
+}
+
+public machine tx_format_review_document_name(
+    target_name: @[u8],
+    output: @mutable [u8]
+) -> |tx_cdr|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |tx_cdr|::format_review_document_name(target_name, output)
+}
+
+public machine tx_format_state_document_path(
+    project_root: @[u8],
+    document_name: @[u8],
+    output: @mutable [u8]
+) -> |tx_cdr|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |tx_cdr|::format_state_document_path(project_root, document_name, output)
+}
+
+public machine tx_discard_review_report(
+    had_pending_proposal: bool
+) -> @[u8] {
+    |tx_cdr|::discard_review_report_bytes(had_pending_proposal)
+}
+
+public machine tx_assemble_change_decisions_report(
+    targets: @[|tx_cdr|::ChangeDecisionTargetRow],
+    audits: @[|tx_cdr|::AuditPackageEntry],
+    text_pool: @[u8],
+    resume: bool,
+    missing_baseline: bool,
+    byte_limit: u64,
+    report_out: @mutable [u8],
+    error_out: @mutable [u8]
+) -> |tx_cdr|::ChangeDecisionsReportOutcome {
+    |tx_cdr|::assemble_change_decisions_report(targets, audits, text_pool, resume, missing_baseline, byte_limit, report_out, error_out)
 }
