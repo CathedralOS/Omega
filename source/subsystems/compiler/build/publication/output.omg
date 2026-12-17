@@ -16,18 +16,22 @@ public const PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT: u8 = 4u8;
 public const PRODUCT_DYNAMIC_ELF_EXECUTABLE: u8 = 5u8;
 public const PRODUCT_RETAINED_WASM_ARTIFACT: u8 = 6u8;
 public const PRODUCT_WASM_EXECUTABLE: u8 = 7u8;
+public const PRODUCT_RETAINED_ALPHA_TAPE: u8 = 8u8;
+public const PRODUCT_PUBLISHED_ALPHA_TAPE: u8 = 9u8;
 
 // RetainedNativeProgramIdentity variants.
 public const NATIVE_ID_NONE: u8 = 0u8;
 public const NATIVE_ID_DIRECT: u8 = 1u8;
 public const NATIVE_ID_DYNAMIC_ELF: u8 = 2u8;
 public const NATIVE_ID_WASM: u8 = 3u8;
+public const NATIVE_ID_ALPHA: u8 = 4u8;
 
 // Target object format tags (mirrors `target::ObjectFormat`).
 public const OBJ_FMT_ELF: u8 = 0u8;
 public const OBJ_FMT_MACHO: u8 = 1u8;
 public const OBJ_FMT_COFF: u8 = 2u8;
 public const OBJ_FMT_WASM: u8 = 3u8;
+public const OBJ_FMT_ALPHA: u8 = 4u8;
 
 // HostedApplicationIntent tags (mirrors `target::HostedApplicationIntent`).
 public const INTENT_NONE: u8 = 0u8;
@@ -55,6 +59,9 @@ public const OUT_ERR_MISSING_FILENAME: u8 = 16u8;
 public const OUT_ERR_MANIFEST_MISMATCH: u8 = 17u8;
 public const OUT_ERR_SEMANTIC_MISMATCH: u8 = 18u8;
 public const OUT_ERR_COHORT_PUBLICATION_MISMATCH: u8 = 19u8;
+public const OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED: u8 = 20u8;
+public const OUT_ERR_EMPTY_ALPHA_TAPE: u8 = 21u8;
+public const OUT_ERR_ALPHA_NON_EXECUTABLE: u8 = 22u8;
 
 public data NativeApplicationMeta [copy] {
     name_hash: u64;
@@ -164,6 +171,8 @@ public machine product_output_kind(
         5u8 -> OUTPUT_NATIVE_EXECUTABLE,
         6u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
         7u8 -> OUTPUT_NATIVE_EXECUTABLE,
+        8u8 -> OUTPUT_RETAINED_NATIVE_ARTIFACT,
+        9u8 -> OUTPUT_NATIVE_EXECUTABLE,
         _ -> OUTPUT_INVALID
     }
 }
@@ -178,6 +187,8 @@ public machine product_has_application(
         5u8 -> true,
         6u8 -> true,
         7u8 -> true,
+        8u8 -> true,
+        9u8 -> true,
         _ -> false
     }
 }
@@ -194,7 +205,7 @@ public machine completed_from_native_checked(
     psi_semantic_hash: u64,
     psi_byte_len: u64
 ) -> ProductTransitionResult {
-    match requested_kind == NATIVE_ID_DIRECT || requested_kind == NATIVE_ID_DYNAMIC_ELF || requested_kind == NATIVE_ID_WASM {
+    match requested_kind == NATIVE_ID_DIRECT || requested_kind == NATIVE_ID_DYNAMIC_ELF || requested_kind == NATIVE_ID_WASM || requested_kind == NATIVE_ID_ALPHA {
         false ->
             ProductTransitionResult {
                 status: OUT_ERR_WRONG_PRODUCT_KIND,
@@ -243,6 +254,7 @@ public machine completed_from_native(
     let product_kind: u8 = match requested_kind {
         1u8 -> PRODUCT_RETAINED_NATIVE_ARTIFACT,
         2u8 -> PRODUCT_RETAINED_DYNAMIC_ELF_ARTIFACT,
+        4u8 -> PRODUCT_RETAINED_ALPHA_TAPE,
         _ -> PRODUCT_RETAINED_WASM_ARTIFACT
     };
     CompletedProductState {
@@ -329,6 +341,7 @@ public machine retained_native_program(
         2u8 -> NATIVE_ID_DIRECT,
         4u8 -> NATIVE_ID_DYNAMIC_ELF,
         6u8 -> NATIVE_ID_WASM,
+        8u8 -> NATIVE_ID_ALPHA,
         _ -> NATIVE_ID_NONE
     };
     match kind {
@@ -355,6 +368,7 @@ public machine can_retain_psi_program(
         2u8 -> true,
         4u8 -> true,
         6u8 -> true,
+        8u8 -> true,
         _ -> false
     }
 }
@@ -405,6 +419,11 @@ public machine checked_native_executable_path(
                 _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
             },
         7u8 ->
+            match p.has_executable {
+                true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
+                _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
+            },
+        9u8 ->
             match p.has_executable {
                 true -> CheckedPathResult { ok: true, path_hash: p.executable.output_path_hash },
                 _ -> CheckedPathResult { ok: false, path_hash: 0u64 }
@@ -587,6 +606,46 @@ public machine record_wasm_publication(
                     psi_semantic_hash: p.psi_semantic_hash,
                     psi_byte_len: p.psi_byte_len
                 }
+            }
+    }
+}
+
+// Mirrors `CompletedProduct::publish_native` Alpha tape branch (`RetainedAlphaTape` -> `PublishedAlphaTape`).
+// Refuses linked components (`component_count > 0`) and empty tape output (`byte_count == 0`).
+public machine record_alpha_tape_publication(
+    p: CompletedProductState,
+    exec: ExecutableReceiptMeta
+) -> ProductTransitionResult {
+    match p.product_kind != PRODUCT_RETAINED_ALPHA_TAPE || p.wrote_output {
+        true -> ProductTransitionResult { status: OUT_ERR_WRONG_PRODUCT_KIND, product: p },
+        false ->
+            match p.component_count > 0u64 {
+                true -> ProductTransitionResult { status: OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED, product: p },
+                false ->
+                    match exec.byte_count == 0u64 {
+                        true -> ProductTransitionResult { status: OUT_ERR_EMPTY_ALPHA_TAPE, product: p },
+                        false ->
+                            ProductTransitionResult {
+                                status: OUT_OK,
+                                product: CompletedProductState {
+                                    product_kind: PRODUCT_PUBLISHED_ALPHA_TAPE,
+                                    wrote_output: true,
+                                    has_runtime_provisions: p.has_runtime_provisions,
+                                    component_count: p.component_count,
+                                    has_contained_artifact: p.has_contained_artifact,
+                                    target_object_format: p.target_object_format,
+                                    application: p.application,
+                                    has_executable: true,
+                                    executable: exec,
+                                    has_package: false,
+                                    package_receipt: empty_package_receipt(),
+                                    native_identity_hash: p.native_identity_hash,
+                                    psi_manifest_hash: p.psi_manifest_hash,
+                                    psi_semantic_hash: p.psi_semantic_hash,
+                                    psi_byte_len: p.psi_byte_len
+                                }
+                            }
+                    }
             }
     }
 }
