@@ -74,62 +74,122 @@ fn inst_clobbers_view(
         || view_overlaps_units(physical, view, &inst.implicit_defs)
 }
 
-#[derive(Clone, Default)]
-enum VregFixedViews {
-    #[default]
-    Empty,
-    One(RegisterViewId),
-    Many(Vec<RegisterViewId>),
+const NONE_INDEX: u32 = u32::MAX;
+
+const FLAG_USED_IN_MULTIPLE_BLOCKS: u8 = 1 << 0;
+const FLAG_USED_IN_TERM: u8 = 1 << 1;
+const FLAG_USE_AMBIGUOUS: u8 = 1 << 2;
+const FLAG_HAS_EXTRA_FIXED_VIEWS: u8 = 1 << 3;
+
+#[derive(Clone, Copy)]
+struct SingleFixedUse {
+    block: u32,
+    inst: u32,
+    view: RegisterViewId,
 }
 
-impl VregFixedViews {
-    fn push(&mut self, view: RegisterViewId) {
-        match self {
-            Self::Empty => *self = Self::One(view),
-            Self::One(existing) => {
-                if *existing != view {
-                    *self = Self::Many(vec![*existing, view]);
-                }
-            }
-            Self::Many(views) => {
-                if !views.contains(&view) {
-                    views.push(view);
-                }
+impl SingleFixedUse {
+    const NONE: Self = Self {
+        block: NONE_INDEX,
+        inst: NONE_INDEX,
+        view: RegisterViewId(0),
+    };
+
+    fn is_some(self) -> bool {
+        self.block != NONE_INDEX
+    }
+
+    fn get(self) -> Option<(u32, u32, RegisterViewId)> {
+        (self.block != NONE_INDEX).then_some((self.block, self.inst, self.view))
+    }
+}
+
+struct VregFixedViewTable {
+    first: Vec<Option<RegisterViewId>>,
+    extra: Vec<(u32, RegisterViewId)>,
+}
+
+impl VregFixedViewTable {
+    fn new(vreg_count: usize) -> Self {
+        Self {
+            first: vec![None; vreg_count],
+            extra: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, flags: &mut [u8], reg: VirtualRegisterId, view: RegisterViewId) {
+        let idx = reg.0 as usize;
+        let Some(slot) = self.first.get_mut(idx) else {
+            return;
+        };
+        match *slot {
+            None => *slot = Some(view),
+            Some(existing) if existing == view => {}
+            Some(_) => {
+                flags[idx] |= FLAG_HAS_EXTRA_FIXED_VIEWS;
+                self.extra.push((reg.0, view));
             }
         }
     }
 
-    fn as_slice(&self) -> &[RegisterViewId] {
-        match self {
-            Self::Empty => &[],
-            Self::One(view) => std::slice::from_ref(view),
-            Self::Many(views) => views.as_slice(),
+    fn finish(&mut self) {
+        if !self.extra.is_empty() {
+            self.extra.sort_unstable_by_key(|&(r, v)| (r, v.0));
+            self.extra.dedup();
         }
     }
-}
 
-fn record_vreg_fixed_view(
-    table: &mut [VregFixedViews],
-    reg: VirtualRegisterId,
-    view: RegisterViewId,
-) {
-    if let Some(views) = table.get_mut(reg.0 as usize) {
-        views.push(view);
+    fn overlaps_view(
+        &self,
+        physical: &ValidatedPhysicalRegisterModel,
+        flags: &[u8],
+        reg: VirtualRegisterId,
+        view: RegisterViewId,
+    ) -> bool {
+        let idx = reg.0 as usize;
+        let Some(Some(first)) = self.first.get(idx).copied() else {
+            return false;
+        };
+        if views_overlap(physical, first, view) {
+            return true;
+        }
+        if flags[idx] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
+            return false;
+        }
+        let start = self.extra.partition_point(|&(r, _)| r < reg.0);
+        for &(r, extra_view) in &self.extra[start..] {
+            if r != reg.0 {
+                break;
+            }
+            if views_overlap(physical, extra_view, view) {
+                return true;
+            }
+        }
+        false
     }
-}
 
-fn vreg_overlaps_view(
-    physical: &ValidatedPhysicalRegisterModel,
-    table: &[VregFixedViews],
-    reg: VirtualRegisterId,
-    view: RegisterViewId,
-) -> bool {
-    table.get(reg.0 as usize).is_some_and(|views| {
-        views
-            .as_slice()
-            .iter()
-            .any(|&v| views_overlap(physical, v, view))
-    })
+    fn for_each_view(
+        &self,
+        flags: &[u8],
+        reg: VirtualRegisterId,
+        mut f: impl FnMut(RegisterViewId),
+    ) {
+        let idx = reg.0 as usize;
+        let Some(Some(first)) = self.first.get(idx).copied() else {
+            return;
+        };
+        f(first);
+        if flags[idx] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
+            return;
+        }
+        let start = self.extra.partition_point(|&(r, _)| r < reg.0);
+        for &(r, extra_view) in &self.extra[start..] {
+            if r != reg.0 {
+                break;
+            }
+            f(extra_view);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -186,7 +246,6 @@ fn forward_fixed_views_inner(
                 .any(|succ| succ.block == function.entry_block)
         });
 
-    const NONE_INDEX: u32 = u32::MAX;
     if function.blocks.len() >= NONE_INDEX as usize
         || function
             .blocks
@@ -199,24 +258,21 @@ fn forward_fixed_views_inner(
     let mut total_defs = vec![0u32; vreg_count];
     let mut total_uses = vec![0u32; vreg_count];
     let mut use_block: Vec<u32> = vec![NONE_INDEX; vreg_count];
-    let mut used_in_multiple_blocks = vec![false; vreg_count];
-    let mut used_in_term = vec![false; vreg_count];
     let mut max_non_term_use_idx: Vec<u32> = vec![NONE_INDEX; vreg_count];
-    let mut single_fixed_use: Vec<Option<(usize, usize, RegisterViewId)>> = vec![None; vreg_count];
-    let mut use_ambiguous = vec![false; vreg_count];
-    let mut vreg_fixed_views: Vec<VregFixedViews> = vec![VregFixedViews::Empty; vreg_count];
+    let mut flags = vec![0u8; vreg_count];
+    let mut single_fixed_use: Vec<SingleFixedUse> = vec![SingleFixedUse::NONE; vreg_count];
+    let mut vreg_fixed_views = VregFixedViewTable::new(vreg_count);
 
     for vreg in &function.virtual_registers {
         if let Some(view) = vreg.entry_fixed_view {
-            record_vreg_fixed_view(&mut vreg_fixed_views, vreg.id, view);
+            vreg_fixed_views.record(&mut flags, vreg.id, view);
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
             for target in [register, vreg.id] {
                 let idx = target.0 as usize;
                 if idx < vreg_count {
                     total_uses[idx] = total_uses[idx].saturating_add(2);
-                    used_in_multiple_blocks[idx] = true;
-                    use_ambiguous[idx] = true;
+                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
                 }
             }
         }
@@ -229,6 +285,7 @@ fn forward_fixed_views_inner(
             .any(|vreg| vreg.entry_fixed_view.is_some());
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
+        let b_idx_u32 = b_idx as u32;
         let term_idx = block.instructions.len();
         for (inst_idx, inst) in block
             .instructions
@@ -239,13 +296,14 @@ fn forward_fixed_views_inner(
                 terminator_instruction(&block.terminator),
             )))
         {
+            let inst_idx_u32 = inst_idx as u32;
             for op in &inst.operands {
                 let idx = op.virtual_register.0 as usize;
                 if idx >= vreg_count {
                     continue;
                 }
                 if let Some(view) = op.fixed_view {
-                    record_vreg_fixed_view(&mut vreg_fixed_views, op.virtual_register, view);
+                    vreg_fixed_views.record(&mut flags, op.virtual_register, view);
                     if op.access == RegisterOperandAccess::Def
                         && op.tied_to.is_none()
                         && !op.early_clobber
@@ -267,17 +325,15 @@ fn forward_fixed_views_inner(
                     continue;
                 }
                 total_uses[idx] = total_uses[idx].saturating_add(1);
-                let b_idx_u32 = b_idx as u32;
                 let prev_block = use_block[idx];
                 if prev_block == NONE_INDEX {
                     use_block[idx] = b_idx_u32;
                 } else if prev_block != b_idx_u32 {
-                    used_in_multiple_blocks[idx] = true;
+                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS;
                 }
                 if inst_idx == term_idx {
-                    used_in_term[idx] = true;
+                    flags[idx] |= FLAG_USED_IN_TERM;
                 } else {
-                    let inst_idx_u32 = inst_idx as u32;
                     let prev_max = max_non_term_use_idx[idx];
                     max_non_term_use_idx[idx] = if prev_max == NONE_INDEX {
                         inst_idx_u32
@@ -290,12 +346,16 @@ fn forward_fixed_views_inner(
                     && let Some(view) = op.fixed_view
                 {
                     if single_fixed_use[idx].is_some() {
-                        use_ambiguous[idx] = true;
+                        flags[idx] |= FLAG_USE_AMBIGUOUS;
                     } else {
-                        single_fixed_use[idx] = Some((b_idx, inst_idx, view));
+                        single_fixed_use[idx] = SingleFixedUse {
+                            block: b_idx_u32,
+                            inst: inst_idx_u32,
+                            view,
+                        };
                     }
                 } else {
-                    use_ambiguous[idx] = true;
+                    flags[idx] |= FLAG_USE_AMBIGUOUS;
                 }
             }
         }
@@ -304,8 +364,7 @@ fn forward_fixed_views_inner(
                 let idx = reg.0 as usize;
                 if idx < vreg_count {
                     total_uses[idx] = total_uses[idx].saturating_add(2);
-                    used_in_multiple_blocks[idx] = true;
-                    use_ambiguous[idx] = true;
+                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
                 }
             };
             let mut mark_edge_def = |reg: VirtualRegisterId| {
@@ -374,6 +433,7 @@ fn forward_fixed_views_inner(
     if !has_any_fixed_source {
         return;
     }
+    vreg_fixed_views.finish();
 
     #[derive(Clone, Copy)]
     struct FixedSource {
@@ -386,15 +446,15 @@ fn forward_fixed_views_inner(
         copy_reg: VirtualRegisterId,
         source_reg: VirtualRegisterId,
         fixed_view: RegisterViewId,
-        copy_inst_idx: usize,
+        copy_inst_idx: u32,
     }
 
     struct Rewrite {
-        block_idx: usize,
-        inst_idx: usize,
+        block_idx: u32,
+        inst_idx: u32,
         old_src: VirtualRegisterId,
         new_src: VirtualRegisterId,
-        copy_inst_idx: usize,
+        copy_inst_idx: u32,
     }
 
     let mut rewrites: Vec<Rewrite> = Vec::new();
@@ -406,6 +466,7 @@ fn forward_fixed_views_inner(
         if block_len < 2 {
             continue;
         }
+        let b_idx_u32 = b_idx as u32;
         fixed_sources.clear();
         aliases.clear();
 
@@ -414,9 +475,8 @@ fn forward_fixed_views_inner(
                 let idx = vreg.id.0 as usize;
                 if let Some(view) = vreg.entry_fixed_view
                     && total_defs[idx] == 0
-                    && !used_in_multiple_blocks[idx]
-                    && use_block[idx] == b_idx as u32
-                    && !used_in_term[idx]
+                    && flags[idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM) == 0
+                    && use_block[idx] == b_idx_u32
                     && !fixed_sources
                         .iter()
                         .any(|s| s.reg == vreg.id || views_overlap(physical, s.fixed_view, view))
@@ -430,6 +490,7 @@ fn forward_fixed_views_inner(
         }
 
         for idx in 0..block_len {
+            let idx_u32 = idx as u32;
             let inst = &block.instructions[idx];
             let is_pure_copy = matches!(
                 inst.kind,
@@ -460,16 +521,17 @@ fn forward_fixed_views_inner(
                     let dst_vreg = &function.virtual_registers[dst_idx];
 
                     if let Some(source) = fixed_sources.iter().copied().find(|s| s.reg == src) {
-                        let already_targeting_same_view = !use_ambiguous[dst_idx]
-                            && single_fixed_use[dst_idx]
-                                .is_some_and(|(ub, _, uv)| ub == b_idx && uv == source.fixed_view);
+                        let already_targeting_same_view = flags[dst_idx] & FLAG_USE_AMBIGUOUS == 0
+                            && single_fixed_use[dst_idx].get().is_some_and(|(ub, _, uv)| {
+                                ub == b_idx_u32 && uv == source.fixed_view
+                            });
                         if !already_targeting_same_view
                             && dst_vreg.entry_fixed_view.is_none()
                             && src_vreg.class == dst_vreg.class
                             && src_vreg.scalar_type == dst_vreg.scalar_type
-                            && !used_in_multiple_blocks[src_idx]
-                            && use_block[src_idx] == b_idx as u32
-                            && !used_in_term[src_idx]
+                            && flags[src_idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM)
+                                == 0
+                            && use_block[src_idx] == b_idx_u32
                             && !aliases.iter().any(|a| {
                                 a.source_reg == src
                                     || views_overlap(physical, a.fixed_view, source.fixed_view)
@@ -479,7 +541,7 @@ fn forward_fixed_views_inner(
                                 copy_reg: dst,
                                 source_reg: src,
                                 fixed_view: source.fixed_view,
-                                copy_inst_idx: idx,
+                                copy_inst_idx: idx_u32,
                             });
                             recorded_copy_reg = Some(dst);
                         }
@@ -488,53 +550,57 @@ fn forward_fixed_views_inner(
                         let source_idx = alias.source_reg.0 as usize;
                         let source_vreg = &function.virtual_registers[source_idx];
                         if total_uses[dst_idx] == 1
-                            && !used_in_multiple_blocks[dst_idx]
-                            && !use_ambiguous[dst_idx]
+                            && flags[dst_idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS)
+                                == 0
                             && let Some((use_block_idx, use_idx, use_view)) =
-                                single_fixed_use[dst_idx]
-                            && use_block_idx == b_idx
-                            && use_idx > idx
+                                single_fixed_use[dst_idx].get()
+                            && use_block_idx == b_idx_u32
+                            && use_idx > idx_u32
                             && use_view == alias.fixed_view
-                            && idx.saturating_sub(alias.copy_inst_idx) <= MAX_FORWARD_WINDOW
+                            && idx_u32.saturating_sub(alias.copy_inst_idx) as usize
+                                <= MAX_FORWARD_WINDOW
                             && source_vreg.class == dst_vreg.class
                             && source_vreg.scalar_type == dst_vreg.scalar_type
-                            && !used_in_multiple_blocks[source_idx]
-                            && use_block[source_idx] == b_idx as u32
-                            && !used_in_term[source_idx]
+                            && flags[source_idx]
+                                & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM)
+                                == 0
+                            && use_block[source_idx] == b_idx_u32
                             && (max_non_term_use_idx[source_idx] == NONE_INDEX
-                                || (max_non_term_use_idx[source_idx] as usize) < idx)
+                                || max_non_term_use_idx[source_idx] < idx_u32)
                         {
-                            let path_clear = ((idx + 1)..use_idx.min(block_len)).all(|mid| {
-                                let mid_inst = &block.instructions[mid];
-                                !inst_clobbers_view(physical, mid_inst, alias.fixed_view)
-                                    && mid_inst.operands.iter().all(|op| {
-                                        let op_view_clear = op.fixed_view.is_none_or(|v| {
-                                            !views_overlap(physical, v, alias.fixed_view)
-                                        });
-                                        let def_vreg_clear = !matches!(
-                                            op.access,
-                                            RegisterOperandAccess::Def
-                                                | RegisterOperandAccess::UseDef
-                                        ) || !vreg_overlaps_view(
-                                            physical,
-                                            &vreg_fixed_views,
-                                            op.virtual_register,
-                                            alias.fixed_view,
-                                        );
-                                        op_view_clear && def_vreg_clear
-                                    })
-                            });
+                            let path_clear =
+                                ((idx + 1)..(use_idx as usize).min(block_len)).all(|mid| {
+                                    let mid_inst = &block.instructions[mid];
+                                    !inst_clobbers_view(physical, mid_inst, alias.fixed_view)
+                                        && mid_inst.operands.iter().all(|op| {
+                                            let op_view_clear = op.fixed_view.is_none_or(|v| {
+                                                !views_overlap(physical, v, alias.fixed_view)
+                                            });
+                                            let def_vreg_clear = !matches!(
+                                                op.access,
+                                                RegisterOperandAccess::Def
+                                                    | RegisterOperandAccess::UseDef
+                                            ) || !vreg_fixed_views
+                                                .overlaps_view(
+                                                    physical,
+                                                    &flags,
+                                                    op.virtual_register,
+                                                    alias.fixed_view,
+                                                );
+                                            op_view_clear && def_vreg_clear
+                                        })
+                                });
                             if path_clear {
                                 rewrites.push(Rewrite {
-                                    block_idx: b_idx,
-                                    inst_idx: idx,
+                                    block_idx: b_idx_u32,
+                                    inst_idx: idx_u32,
                                     old_src: src,
                                     new_src: alias.source_reg,
                                     copy_inst_idx: alias.copy_inst_idx,
                                 });
                                 total_uses[src_idx] = total_uses[src_idx].saturating_sub(1);
                                 total_uses[source_idx] = total_uses[source_idx].saturating_add(1);
-                                max_non_term_use_idx[source_idx] = idx as u32;
+                                max_non_term_use_idx[source_idx] = idx_u32;
                                 aliases.remove(alias_pos);
                                 fixed_sources.retain(|s| {
                                     !views_overlap(physical, s.fixed_view, alias.fixed_view)
@@ -589,10 +655,8 @@ fn forward_fixed_views_inner(
                                     fixed_sources.retain(|s| s.reg != def_reg);
                                 }
                             }
-                            if (!aliases.is_empty() || !fixed_sources.is_empty())
-                                && let Some(views) = vreg_fixed_views.get(def_reg.0 as usize)
-                            {
-                                for &fv in views.as_slice() {
+                            if !aliases.is_empty() || !fixed_sources.is_empty() {
+                                vreg_fixed_views.for_each_view(&flags, def_reg, |fv| {
                                     if forwarded_view != Some(fv) {
                                         if !aliases.is_empty() {
                                             aliases.retain(|a| {
@@ -605,7 +669,7 @@ fn forward_fixed_views_inner(
                                             });
                                         }
                                     }
-                                }
+                                });
                             }
                         }
                     }
@@ -639,9 +703,8 @@ fn forward_fixed_views_inner(
                         && function.virtual_registers[def_idx]
                             .entry_fixed_view
                             .is_none()
-                        && !used_in_multiple_blocks[def_idx]
-                        && use_block[def_idx] == b_idx as u32
-                        && !used_in_term[def_idx]
+                        && flags[def_idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM) == 0
+                        && use_block[def_idx] == b_idx_u32
                         && !fixed_sources.iter().any(|s| {
                             s.reg == def_reg || views_overlap(physical, s.fixed_view, view)
                         })
@@ -660,9 +723,10 @@ fn forward_fixed_views_inner(
         return;
     }
 
-    let mut candidate_dead_copies: Vec<(usize, usize)> = Vec::new();
+    let mut candidate_dead_copies: Vec<(u32, u32)> = Vec::new();
     for rewrite in rewrites {
-        function.blocks[rewrite.block_idx].instructions[rewrite.inst_idx].operands[0]
+        function.blocks[rewrite.block_idx as usize].instructions[rewrite.inst_idx as usize]
+            .operands[0]
             .virtual_register = rewrite.new_src;
         let old_idx = rewrite.old_src.0 as usize;
         if total_uses[old_idx] == 0
@@ -705,13 +769,14 @@ fn forward_fixed_views_inner(
     let mut pos = 0usize;
     let mut remove_indices: Vec<bool> = Vec::new();
     while pos < candidate_dead_copies.len() {
-        let b_idx = candidate_dead_copies[pos].0;
+        let b_idx_u32 = candidate_dead_copies[pos].0;
+        let b_idx = b_idx_u32 as usize;
         let block_len = function.blocks[b_idx].instructions.len();
         remove_indices.clear();
         remove_indices.resize(block_len, false);
         let mut block_removed = false;
-        while pos < candidate_dead_copies.len() && candidate_dead_copies[pos].0 == b_idx {
-            let copy_idx = candidate_dead_copies[pos].1;
+        while pos < candidate_dead_copies.len() && candidate_dead_copies[pos].0 == b_idx_u32 {
+            let copy_idx = candidate_dead_copies[pos].1 as usize;
             pos += 1;
             let inst = &function.blocks[b_idx].instructions[copy_idx];
             if inst.provenance.work.is_empty()
