@@ -216,7 +216,7 @@ machine verify_streaming_case(
         true -> {
             |dde|::dde_init(@mutable bufs.dde, @domain[..]);
             |dde|::dde_bytes(@mutable bufs.dde, @bufs.enc_buf[..enc.written]);
-            let materialized: [u8; 32] = |dde|::dde_finish(@mutable bufs.dde);
+            let materialized: [u8; 32] = |dde|::dde_finish(@bufs.dde);
 
             |dde|::dde_init(@mutable bufs.dde, @domain[..]);
             let stream_status: u8 = |prov|::hash_canonical_consumed_unit(
@@ -233,7 +233,7 @@ machine verify_streaming_case(
                 content_digest
             );
             require_true(stream_status == |prov|::UNIT_OK);
-            let streamed: [u8; 32] = |dde|::dde_finish(@mutable bufs.dde);
+            let streamed: [u8; 32] = |dde|::dde_finish(@bufs.dde);
             require_true(digest_eq(streamed, materialized));
         },
         _ -> require_true(false)

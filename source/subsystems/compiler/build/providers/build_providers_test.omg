@@ -1334,10 +1334,10 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     loc_unknown.locator_kind = 5u8;
     |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
     |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_valid);
-    let d_loc_valid: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    let d_loc_valid: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
     |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_unknown);
-    let d_loc_unknown: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    let d_loc_unknown: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@d_loc_valid[..], @d_loc_unknown[..]));
 
     mutable kind_valid: |pl|::ProviderBindingRecord;
@@ -1346,10 +1346,10 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     kind_unknown.kind = 99u8;
     |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
     |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_valid);
-    let d_kind_valid: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    let d_kind_valid: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
     |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_unknown);
-    let d_kind_unknown: [u8; 32] = |dde|::dde_finish(@mutable bufs.enc);
+    let d_kind_unknown: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@d_kind_valid[..], @d_kind_unknown[..]));
 
     machine check_bad_kinds(
@@ -1372,7 +1372,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     }
 }
 
-machine test_wired_provider_subpackage_entrypoints(
+public machine test_wired_provider_subpackage_entrypoints(
     _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
