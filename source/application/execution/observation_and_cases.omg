@@ -1,0 +1,940 @@
+// 1:1 Omega port of:
+// - `source-rust/application/src/execution/termination.rs`
+// - `source-rust/application/src/execution/observation.rs`
+// - `source-rust/application/src/execution/cases.rs`
+// - `source-rust/application/src/execution/execution.rs` (`format_work_tsv`, `retain_terminal_observation` naming)
+//
+// Owns zero-allocation TSV formatting (`termination.tsv`, `psi.work.tsv`,
+// `results.tsv`), signed/unsigned decimal & hex encoding, case file-stem
+// extraction, sorted distinct case-name validation (`search_seen_case_name`),
+// entry-RAM and case output filename formatting, and case artifact retention
+// admission.
+
+use policy.omg as ep;
+
+public const FMT_OK: u8 = 0u8;
+public const FMT_ERR_CAPACITY: u8 = 1u8;
+
+public const CASE_OK: u8 = 0u8;
+public const CASE_ERR_INVALID_NAME: u8 = 1u8;
+public const CASE_ERR_DUPLICATE_NAME: u8 = 2u8;
+public const CASE_ERR_INVALID_SPAN: u8 = 3u8;
+public const CASE_ERR_CAPACITY: u8 = 4u8;
+
+const CMP_LT: u8 = 0u8;
+const CMP_EQ: u8 = 1u8;
+const CMP_GT: u8 = 2u8;
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data FormatResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data BranchExecutionRow [copy] {
+    machine_id: u64;
+    block_id: u64;
+    edge_id: u64;
+    executions: u64;
+}
+
+public data CaseSearchResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Low-level buffer writers (zero heap allocation)
+// ---------------------------------------------------------------------------
+
+machine write_byte(
+    out: @mutable [u8],
+    pos: u64,
+    b: u8
+) -> FormatResult
+    requires pos <= out.length
+{
+    match pos < out.length {
+        false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        true -> {
+            out[pos] = b;
+            FormatResult { status: FMT_OK, len: pos + 1u64 }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    out: @mutable [u8],
+    dst_base: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst_base <= out.length && src.length <= out.length - dst_base && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            out[dst_base + idx] = src[idx];
+            copy_bytes_loop(out, dst_base, src, idx + 1u64)
+        }
+    }
+}
+
+machine write_slice(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> FormatResult
+    requires pos <= out.length
+{
+    match src.length <= out.length - pos {
+        false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        true -> {
+            copy_bytes_loop(out, pos, src, 0u64);
+            FormatResult { status: FMT_OK, len: pos + src.length }
+        }
+    }
+}
+
+machine write_sanitized_loop(
+    out: @mutable [u8],
+    dst_base: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires dst_base <= out.length && src.length <= out.length - dst_base && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            out[dst_base + idx] = |ep|::sanitize_tsv_byte(src[idx]);
+            write_sanitized_loop(out, dst_base, src, idx + 1u64)
+        }
+    }
+}
+
+machine write_sanitized_slice(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> FormatResult
+    requires pos <= out.length
+{
+    match src.length <= out.length - pos {
+        false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        true -> {
+            write_sanitized_loop(out, pos, src, 0u64);
+            FormatResult { status: FMT_OK, len: pos + src.length }
+        }
+    }
+}
+
+machine count_u64_digits_loop(
+    val: u64,
+    digits: u64
+) -> u64
+    requires digits <= 20u64
+    terminates by val
+{
+    match val < 10u64 {
+        true ->
+            match digits < 20u64 {
+                true -> digits + 1u64,
+                false -> 20u64
+            },
+        false ->
+            match digits < 20u64 {
+                true -> count_u64_digits_loop(val / 10u64, digits + 1u64),
+                false -> 20u64
+            }
+    }
+}
+
+machine write_u64_digits_rev_loop(
+    out: @mutable [u8],
+    remaining: u64,
+    val: u64
+)
+    requires remaining <= out.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let slot: u64 = remaining - 1u64;
+            let digit: u8 = (val % 10u64) as u8;
+            out[slot] = 48u8 + digit;
+            write_u64_digits_rev_loop(out, slot, val / 10u64)
+        }
+    }
+}
+
+public machine write_u64_decimal(
+    out: @mutable [u8],
+    pos: u64,
+    val: u64
+) -> FormatResult
+    requires pos <= out.length
+{
+    let n_digits: u64 = count_u64_digits_loop(val, 0u64);
+    match n_digits <= out.length - pos {
+        false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        true -> {
+            write_u64_digits_rev_loop(@mutable out[pos..pos + n_digits], n_digits, val);
+            FormatResult { status: FMT_OK, len: pos + n_digits }
+        }
+    }
+}
+
+public machine write_i32_decimal(
+    out: @mutable [u8],
+    pos: u64,
+    val: i32
+) -> FormatResult
+    requires pos <= out.length
+{
+    match val >= 0i32 {
+        true -> write_u64_decimal(out, pos, val as u64),
+        false -> {
+            let minus_res: FormatResult = write_byte(out, pos, 45u8);
+            match minus_res.status != FMT_OK || minus_res.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                false -> {
+                    let mag: u64 = match val == -2147483648i32 {
+                        true -> 2147483648u64,
+                        false -> (-val) as u64
+                    };
+                    write_u64_decimal(out, minus_res.len, mag)
+                }
+            }
+        }
+    }
+}
+
+machine hex_nibble(
+    n: u8
+) -> u8
+    requires n < 16u8
+{
+    match n < 10u8 {
+        true -> 48u8 + n,
+        false -> 87u8 + n
+    }
+}
+
+machine write_hex32_loop(
+    out: @mutable [u8],
+    digest: @[u8; 32],
+    idx: u64
+)
+    requires out.length == 64u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> {},
+        true -> {
+            let b: u8 = digest[idx];
+            let hi: u8 = (b >> 4u8) & 15u8;
+            let lo: u8 = b & 15u8;
+            let off: u64 = idx * 2u64;
+            out[off] = hex_nibble(hi);
+            out[off + 1u64] = hex_nibble(lo);
+            write_hex32_loop(out, digest, idx + 1u64)
+        }
+    }
+}
+
+machine write_hex32(
+    out: @mutable [u8],
+    pos: u64,
+    digest: @[u8; 32]
+) -> FormatResult
+    requires pos <= out.length
+{
+    match 64u64 <= out.length - pos {
+        false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        true -> {
+            write_hex32_loop(@mutable out[pos..pos + 64u64], digest, 0u64);
+            FormatResult { status: FMT_OK, len: pos + 64u64 }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Termination kind label & `termination.tsv` formatting (`observation.rs`, `termination.rs`)
+// ---------------------------------------------------------------------------
+
+machine write_termination_kind_label(
+    out: @mutable [u8],
+    pos: u64,
+    kind: |ep|::PsiTerminationKind
+) -> FormatResult
+    requires pos <= out.length
+{
+    match kind {
+        |ep|::PsiTerminationKind::Returned -> {
+            let lbl: [u8; 6] = "return";
+            write_slice(out, pos, @lbl[..])
+        },
+        |ep|::PsiTerminationKind::Exited -> {
+            let lbl: [u8; 4] = "exit";
+            write_slice(out, pos, @lbl[..])
+        },
+        |ep|::PsiTerminationKind::Crashed -> {
+            let lbl: [u8; 5] = "crash";
+            write_slice(out, pos, @lbl[..])
+        },
+        |ep|::PsiTerminationKind::Incomplete -> {
+            let lbl: [u8; 10] = "incomplete";
+            write_slice(out, pos, @lbl[..])
+        },
+        |ep|::PsiTerminationKind::Unavailable -> {
+            let lbl: [u8; 11] = "unavailable";
+            write_slice(out, pos, @lbl[..])
+        },
+        |ep|::PsiTerminationKind::Failed -> {
+            let lbl: [u8; 6] = "failed";
+            write_slice(out, pos, @lbl[..])
+        }
+    }
+}
+
+// 1:1 port of `observation::write` termination.tsv formatting:
+// - `Returned` -> `"psi\treturn\n"`
+// - `Exited(code)` -> `"psi\texit\t<code>\n"`
+// - other -> `"psi\t<kind>\t<detail>\n"`
+public machine format_termination_tsv(
+    out: @mutable [u8],
+    kind: |ep|::PsiTerminationKind,
+    exit_code: i32,
+    detail: @[u8]
+) -> FormatResult {
+    let prefix: [u8; 4] = "psi\t";
+    let r0: FormatResult = write_slice(out, 0u64, @prefix[..]);
+    match r0.status != FMT_OK || r0.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            let r1: FormatResult = write_termination_kind_label(out, r0.len, kind);
+            match r1.status != FMT_OK || r1.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                false ->
+                    match !|ep|::observation_record_has_detail_column(kind) {
+                        true -> write_byte(out, r1.len, 10u8),
+                        false -> {
+                            let r2: FormatResult = write_byte(out, r1.len, 9u8);
+                            match r2.status != FMT_OK || r2.len > out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                false -> {
+                                    let r3: FormatResult = match kind {
+                                        |ep|::PsiTerminationKind::Exited -> write_i32_decimal(out, r2.len, exit_code),
+                                        _ -> write_slice(out, r2.len, detail)
+                                    };
+                                    match r3.status != FMT_OK || r3.len > out.length {
+                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                        false -> write_byte(out, r3.len, 10u8)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `psi.work.tsv` formatting (`execution.rs:format_work_tsv`, `cases.rs:170-186`)
+// ---------------------------------------------------------------------------
+
+public machine format_work_tsv(
+    out: @mutable [u8],
+    psi_work_budget: u64,
+    work_used: u64,
+    work_schedule_label: @[u8]
+) -> FormatResult {
+    let h0: [u8; 12] = "work_budget\t";
+    let h1: [u8; 11] = "\nwork_used\t";
+    let h2: [u8; 15] = "\nwork_schedule\t";
+    let r0: FormatResult = write_slice(out, 0u64, @h0[..]);
+    match r0.status != FMT_OK || r0.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            let r1: FormatResult = write_u64_decimal(out, r0.len, psi_work_budget);
+            match r1.status != FMT_OK || r1.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                false -> {
+                    let r2: FormatResult = write_slice(out, r1.len, @h1[..]);
+                    match r2.status != FMT_OK || r2.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                        false -> {
+                            let r3: FormatResult = write_u64_decimal(out, r2.len, work_used);
+                            match r3.status != FMT_OK || r3.len > out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                false -> {
+                                    let r4: FormatResult = write_slice(out, r3.len, @h2[..]);
+                                    match r4.status != FMT_OK || r4.len > out.length {
+                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                        false -> {
+                                            let r5: FormatResult = write_slice(out, r4.len, work_schedule_label);
+                                            match r5.status != FMT_OK || r5.len > out.length {
+                                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                                false -> write_byte(out, r5.len, 10u8)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_branch_rows_loop(
+    out: @mutable [u8],
+    pos: u64,
+    branches: @[BranchExecutionRow],
+    idx: u64
+) -> FormatResult
+    requires pos <= out.length && idx <= branches.length
+    terminates by branches.length - idx
+{
+    transition idx < branches.length {
+        false -> FormatResult { status: FMT_OK, len: pos },
+        true -> {
+            let row: BranchExecutionRow = branches[idx];
+            match row.executions == 0u64 {
+                true -> append_branch_rows_loop(out, pos, branches, idx + 1u64),
+                false -> {
+                    let p0: [u8; 8] = "branch\tm";
+                    let p1: [u8; 2] = "\tb";
+                    let p2: [u8; 2] = "\te";
+                    let r0: FormatResult = write_slice(out, pos, @p0[..]);
+                    match r0.status != FMT_OK || r0.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                        false -> {
+                            let r1: FormatResult = write_u64_decimal(out, r0.len, row.machine_id);
+                            match r1.status != FMT_OK || r1.len > out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                false -> {
+                                    let r2: FormatResult = write_slice(out, r1.len, @p1[..]);
+                                    match r2.status != FMT_OK || r2.len > out.length {
+                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                        false -> {
+                                            let r3: FormatResult = write_u64_decimal(out, r2.len, row.block_id);
+                                            match r3.status != FMT_OK || r3.len > out.length {
+                                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                false -> {
+                                                    let r4: FormatResult = write_slice(out, r3.len, @p2[..]);
+                                                    match r4.status != FMT_OK || r4.len > out.length {
+                                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                        false -> {
+                                                            let r5: FormatResult = write_u64_decimal(out, r4.len, row.edge_id);
+                                                            match r5.status != FMT_OK || r5.len > out.length {
+                                                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                                false -> {
+                                                                    let r6: FormatResult = write_byte(out, r5.len, 9u8);
+                                                                    match r6.status != FMT_OK || r6.len > out.length {
+                                                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                                        false -> {
+                                                                            let r7: FormatResult = write_u64_decimal(out, r6.len, row.executions);
+                                                                            match r7.status != FMT_OK || r7.len > out.length {
+                                                                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                                                false -> {
+                                                                                    let r8: FormatResult = write_byte(out, r7.len, 10u8);
+                                                                                    match r8.status != FMT_OK || r8.len > out.length {
+                                                                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                                                                        false -> append_branch_rows_loop(out, r8.len, branches, idx + 1u64)
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `cases.rs:170-186` case `psi.work.tsv` formatting.
+public machine format_case_work_tsv(
+    out: @mutable [u8],
+    psi_work_budget: u64,
+    work_used: u64,
+    work_schedule_label: @[u8],
+    has_fingerprint: bool,
+    program_fingerprint: @[u8; 32],
+    branches: @[BranchExecutionRow]
+) -> FormatResult {
+    let base: FormatResult = format_work_tsv(out, psi_work_budget, work_used, work_schedule_label);
+    match base.status != FMT_OK || base.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false ->
+            match !has_fingerprint {
+                true -> append_branch_rows_loop(out, base.len, branches, 0u64),
+                false -> {
+                    let fp_hdr: [u8; 20] = "program_fingerprint\t";
+                    let r1: FormatResult = write_slice(out, base.len, @fp_hdr[..]);
+                    match r1.status != FMT_OK || r1.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                        false -> {
+                            let r2: FormatResult = write_hex32(out, r1.len, program_fingerprint);
+                            match r2.status != FMT_OK || r2.len > out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                false -> {
+                                    let r3: FormatResult = write_byte(out, r2.len, 10u8);
+                                    match r3.status != FMT_OK || r3.len > out.length {
+                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                                        false -> append_branch_rows_loop(out, r3.len, branches, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `results.tsv` formatting (`cases.rs:153, 197-211`)
+// ---------------------------------------------------------------------------
+
+public machine format_results_tsv_header(
+    out: @mutable [u8]
+) -> FormatResult {
+    let hdr: [u8; 24] = "case\ttermination\tdetail\n";
+    write_slice(out, 0u64, @hdr[..])
+}
+
+// Appends one sanitized `<case>\t<kind>\t<detail>\n` row to `results.tsv`.
+public machine append_results_tsv_row(
+    out: @mutable [u8],
+    pos: u64,
+    case_name: @[u8],
+    kind: |ep|::PsiTerminationKind,
+    exit_code: i32,
+    detail: @[u8]
+) -> FormatResult
+    requires pos <= out.length
+{
+    let r0: FormatResult = write_slice(out, pos, case_name);
+    match r0.status != FMT_OK || r0.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+        false -> {
+            let r1: FormatResult = write_byte(out, r0.len, 9u8);
+            match r1.status != FMT_OK || r1.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                false -> {
+                    let r2: FormatResult = write_termination_kind_label(out, r1.len, kind);
+                    match r2.status != FMT_OK || r2.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                        false -> {
+                            let r3: FormatResult = write_byte(out, r2.len, 9u8);
+                            match r3.status != FMT_OK || r3.len > out.length {
+                                true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                false -> {
+                                    let r4: FormatResult = match kind {
+                                        |ep|::PsiTerminationKind::Returned -> FormatResult { status: FMT_OK, len: r3.len },
+                                        |ep|::PsiTerminationKind::Exited -> write_i32_decimal(out, r3.len, exit_code),
+                                        _ -> write_sanitized_slice(out, r3.len, detail)
+                                    };
+                                    match r4.status != FMT_OK || r4.len > out.length {
+                                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
+                                        false -> write_byte(out, r4.len, 10u8)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Case file-stem extraction, distinctness validation & retention (`cases.rs`)
+// ---------------------------------------------------------------------------
+
+machine find_last_sep_loop(
+    path: @[u8],
+    idx: u64,
+    found: bool,
+    last_pos: u64
+) -> CaseSearchResult
+    requires idx <= path.length
+    terminates by path.length - idx
+{
+    transition idx < path.length {
+        false -> CaseSearchResult { found: found, position: last_pos },
+        true -> {
+            let b: u8 = path[idx];
+            match b == 47u8 || b == 92u8 {
+                true -> find_last_sep_loop(path, idx + 1u64, true, idx),
+                false -> find_last_sep_loop(path, idx + 1u64, found, last_pos)
+            }
+        }
+    }
+}
+
+machine find_last_dot_loop(
+    path: @[u8],
+    base: u64,
+    idx: u64,
+    found: bool,
+    last_dot: u64
+) -> CaseSearchResult
+    requires base <= idx && idx <= path.length
+    terminates by path.length - idx
+{
+    transition idx < path.length {
+        false -> CaseSearchResult { found: found, position: last_dot },
+        true ->
+            match path[idx] == 46u8 {
+                true -> find_last_dot_loop(path, base, idx + 1u64, true, idx),
+                false -> find_last_dot_loop(path, base, idx + 1u64, found, last_dot)
+            }
+    }
+}
+
+// Mirrors `Path::file_stem` over UTF-8/ASCII paths (`/` and `\` separators).
+// Returns an empty span when the final component is empty or `.` / `..`.
+public machine extract_file_stem(
+    path: @[u8]
+) -> TextSpan {
+    let sep: CaseSearchResult = find_last_sep_loop(path, 0u64, false, 0u64);
+    let base: u64 = match sep.found && sep.position < path.length {
+        true -> sep.position + 1u64,
+        false -> 0u64
+    };
+    match base >= path.length {
+        true -> TextSpan { start: 0u64, len: 0u64 },
+        false -> {
+            let name_len: u64 = path.length - base;
+            let is_dot: bool = name_len == 1u64 && path[base] == 46u8;
+            let is_dotdot: bool = name_len == 2u64 && path[base] == 46u8 && path[base + 1u64] == 46u8;
+            match is_dot || is_dotdot {
+                true -> TextSpan { start: 0u64, len: 0u64 },
+                false -> {
+                    let dot: CaseSearchResult = find_last_dot_loop(path, base, base, false, 0u64);
+                    // Leading dot (e.g. `.hidden`) has no extension; stem is the whole name.
+                    match dot.found && dot.position > base && dot.position <= path.length {
+                        true -> TextSpan { start: base, len: dot.position - base },
+                        false -> TextSpan { start: base, len: name_len }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_bytes_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64,
+    min_len: u64
+) -> u8
+    requires min_len <= a.length && min_len <= b.length && idx <= min_len
+    terminates by min_len - idx
+{
+    transition idx < min_len {
+        false ->
+            match a.length < b.length {
+                true -> CMP_LT,
+                false ->
+                    match a.length > b.length {
+                        true -> CMP_GT,
+                        false -> CMP_EQ
+                    }
+            },
+        true ->
+            match a[idx] < b[idx] {
+                true -> CMP_LT,
+                false ->
+                    match a[idx] > b[idx] {
+                        true -> CMP_GT,
+                        false -> cmp_bytes_loop(a, b, idx + 1u64, min_len)
+                    }
+            }
+    }
+}
+
+machine cmp_spans(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> u8 {
+    let a_ok: bool = a.start <= pool.length && a.len <= pool.length - a.start;
+    let b_ok: bool = b.start <= pool.length && b.len <= pool.length - b.start;
+    match a_ok && b_ok {
+        false -> CMP_LT,
+        true -> {
+            let sa: @[u8] = @pool[a.start..a.start + a.len];
+            let sb: @[u8] = @pool[b.start..b.start + b.len];
+            let min_len: u64 = match sa.length < sb.length {
+                true -> sa.length,
+                false -> sb.length
+            };
+            cmp_bytes_loop(sa, sb, 0u64, min_len)
+        }
+    }
+}
+
+machine bsearch_seen_loop(
+    seen_indices: @[u64],
+    spans: @[TextSpan],
+    pool: @[u8],
+    needle: TextSpan,
+    lo: u64,
+    hi: u64
+) -> CaseSearchResult
+    requires lo <= hi && hi <= seen_indices.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> CaseSearchResult { found: false, position: lo },
+        false -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> CaseSearchResult { found: false, position: lo },
+                true -> {
+                    let existing_idx: u64 = seen_indices[mid];
+                    match existing_idx < spans.length {
+                        false -> CaseSearchResult { found: false, position: lo },
+                        true -> {
+                            let ord: u8 = cmp_spans(pool, spans[existing_idx], needle);
+                            match ord == CMP_EQ {
+                                true -> CaseSearchResult { found: true, position: mid },
+                                false ->
+                                    match ord == CMP_LT {
+                                        true -> bsearch_seen_loop(seen_indices, spans, pool, needle, mid + 1u64, hi),
+                                        false -> bsearch_seen_loop(seen_indices, spans, pool, needle, lo, mid)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `cases.rs:search_seen_case_name` (fast-path first/last + binary search).
+public machine search_seen_case_name(
+    seen_indices: @[u64],
+    seen_count: u64,
+    spans: @[TextSpan],
+    pool: @[u8],
+    needle: TextSpan
+) -> CaseSearchResult
+    requires seen_count <= seen_indices.length
+{
+    match seen_count == 0u64 {
+        true -> CaseSearchResult { found: false, position: 0u64 },
+        false -> {
+            let first_idx: u64 = seen_indices[0u64];
+            match first_idx < spans.length {
+                false -> CaseSearchResult { found: false, position: 0u64 },
+                true -> {
+                    let ord_first: u8 = cmp_spans(pool, spans[first_idx], needle);
+                    match ord_first == CMP_GT {
+                        true -> CaseSearchResult { found: false, position: 0u64 },
+                        false ->
+                            match ord_first == CMP_EQ {
+                                true -> CaseSearchResult { found: true, position: 0u64 },
+                                false ->
+                                    match seen_count == 1u64 {
+                                        true -> CaseSearchResult { found: false, position: 1u64 },
+                                        false -> {
+                                            let last_slot: u64 = seen_count - 1u64;
+                                            let last_idx: u64 = seen_indices[last_slot];
+                                            match last_idx < spans.length {
+                                                false -> CaseSearchResult { found: false, position: seen_count },
+                                                true -> {
+                                                    let ord_last: u8 = cmp_spans(pool, spans[last_idx], needle);
+                                                    match ord_last == CMP_LT {
+                                                        true -> CaseSearchResult { found: false, position: seen_count },
+                                                        false ->
+                                                            match ord_last == CMP_EQ {
+                                                                true -> CaseSearchResult { found: true, position: last_slot },
+                                                                false -> bsearch_seen_loop(seen_indices, spans, pool, needle, 1u64, last_slot)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_u64_loop(
+    buf: @mutable [u64],
+    pos: u64,
+    insert_at: u64
+)
+    requires insert_at <= pos && pos < buf.length
+    terminates by pos - insert_at
+{
+    transition pos > insert_at {
+        false -> {},
+        true -> {
+            buf[pos] = buf[pos - 1u64];
+            shift_right_u64_loop(buf, pos - 1u64, insert_at)
+        }
+    }
+}
+
+machine validate_case_names_loop(
+    spans: @[TextSpan],
+    pool: @[u8],
+    seen_indices: @mutable [u64],
+    idx: u64
+) -> u8
+    requires spans.length <= seen_indices.length && idx <= spans.length
+    terminates by spans.length - idx
+{
+    transition idx < spans.length {
+        false -> CASE_OK,
+        true -> {
+            let sp: TextSpan = spans[idx];
+            match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+                false -> CASE_ERR_INVALID_SPAN,
+                true ->
+                    match !|ep|::is_valid_case_name(@pool[sp.start..sp.start + sp.len]) {
+                        true -> CASE_ERR_INVALID_NAME,
+                        false -> {
+                            let found: CaseSearchResult = search_seen_case_name(@seen_indices[..], idx, spans, pool, sp);
+                            match found.found {
+                                true -> CASE_ERR_DUPLICATE_NAME,
+                                false ->
+                                    match found.position <= idx {
+                                        false -> CASE_ERR_CAPACITY,
+                                        true -> {
+                                            shift_right_u64_loop(seen_indices, idx, found.position);
+                                            seen_indices[found.position] = idx;
+                                            validate_case_names_loop(spans, pool, seen_indices, idx + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `cases.rs:81-104` case-name validity and uniqueness check.
+public machine validate_distinct_case_names(
+    spans: @[TextSpan],
+    pool: @[u8],
+    seen_indices: @mutable [u64]
+) -> u8 {
+    match spans.length > seen_indices.length {
+        true -> CASE_ERR_CAPACITY,
+        false -> validate_case_names_loop(spans, pool, seen_indices, 0u64)
+    }
+}
+
+// 1:1 port of `cases.rs:128-136` artifact retention predicate.
+machine all_cases_retainable_loop(
+    terminations: @[|ep|::PsiTerminationKind],
+    idx: u64
+) -> bool
+    requires idx <= terminations.length
+    terminates by terminations.length - idx
+{
+    transition idx < terminations.length {
+        false -> true,
+        true ->
+            match terminations[idx] {
+                |ep|::PsiTerminationKind::Unavailable -> false,
+                |ep|::PsiTerminationKind::Failed -> false,
+                _ -> all_cases_retainable_loop(terminations, idx + 1u64)
+            }
+    }
+}
+
+public machine should_retain_case_artifacts(
+    keep_artifacts: bool,
+    terminations: @[|ep|::PsiTerminationKind]
+) -> bool {
+    keep_artifacts && terminations.length > 0u64 && all_cases_retainable_loop(terminations, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Observation & case output filenames (`observation.rs`, `execution.rs`, `cases.rs`)
+// ---------------------------------------------------------------------------
+
+// Formats `<prefix>entry-ram.<position>.bin` (use `""` for `observation.rs`,
+// `"terminal."` for `execution.rs`, or `"<case>."` via `format_case_entry_ram_filename`).
+public machine format_entry_ram_filename(
+    out: @mutable [u8],
+    prefix: @[u8],
+    position: u32
+) -> FormatResult {
+    let mid: [u8; 10] = "entry-ram.";
+    let ext: [u8; 4] = ".bin";
+    let r0: FormatResult = write_slice(out, 0u64, prefix);
+    match r0.status != FMT_OK || r0.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            let r1: FormatResult = write_slice(out, r0.len, @mid[..]);
+            match r1.status != FMT_OK || r1.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                false -> {
+                    let r2: FormatResult = write_u64_decimal(out, r1.len, position as u64);
+                    match r2.status != FMT_OK || r2.len > out.length {
+                        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                        false -> write_slice(out, r2.len, @ext[..])
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Formats `<case_name>.<suffix>` (`cases.rs:44-46`).
+public machine format_case_output_filename(
+    out: @mutable [u8],
+    case_name: @[u8],
+    suffix: @[u8]
+) -> FormatResult {
+    let r0: FormatResult = write_slice(out, 0u64, case_name);
+    match r0.status != FMT_OK || r0.len > out.length {
+        true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+        false -> {
+            let r1: FormatResult = write_byte(out, r0.len, 46u8);
+            match r1.status != FMT_OK || r1.len > out.length {
+                true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
+                false -> write_slice(out, r1.len, suffix)
+            }
+        }
+    }
+}
