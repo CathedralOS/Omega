@@ -320,10 +320,10 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
 
 pub(crate) fn validate_structural_foundation(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
-    sealed: &std::collections::BTreeSet<(
+    sealed: &[(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::ObligationId,
-    )>,
+    )],
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     validate_callable_scalar_types(module)?;

@@ -7,10 +7,10 @@ use terminal_psi::{
 
 pub(crate) fn validate(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
-    sealed: &std::collections::BTreeSet<(
+    sealed: &[(
         semantic_vocabulary::MachineId,
         semantic_vocabulary::ObligationId,
-    )>,
+    )],
 ) -> Result<(), CodecError> {
     let module = analyses.module();
     super::super::proof_scope::validate(
@@ -217,7 +217,10 @@ pub(crate) fn validate(
             {
                 // Stage 06 only retains a target range when ordinary
                 // operation safety did not discharge this obligation.
-                if sealed.contains(&(machine.id, expected.obligation)) {
+                if sealed
+                    .binary_search(&(machine.id, expected.obligation))
+                    .is_ok()
+                {
                     continue;
                 }
                 if !contains_sorted_pending(&pending, expected.owner)
@@ -404,7 +407,7 @@ mod tests {
     fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         super::validate(
             &terminal_semantics::ModuleAnalyses::new(module).unwrap(),
-            &Default::default(),
+            &[],
         )
     }
 
@@ -593,12 +596,12 @@ mod tests {
         refusal(&module);
         let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
         let obligation = ObligationId::new(1).unwrap();
-        super::validate(&analyses, &[(caller, obligation)].into()).unwrap();
+        super::validate(&analyses, &[(caller, obligation)]).unwrap();
         for wrong in [
             (evaluator, obligation),
             (caller, ObligationId::new(2).unwrap()),
         ] {
-            assert!(super::validate(&analyses, &[wrong].into()).is_err());
+            assert!(super::validate(&analyses, &[wrong]).is_err());
         }
         let types = terminal_semantics::SortedValueTypes::new(
             (2..=4).map(|raw| (value(raw).id, scalar_type)).collect(),

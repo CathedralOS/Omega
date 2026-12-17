@@ -730,18 +730,29 @@ fn has_registrar(module: &TerminalModule) -> bool {
 
 fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
     // Derive sites from the calls, independently of the application list.
-    // One removal per binder checks both directions, even for an empty list.
-    let mut applications = std::collections::BTreeMap::new();
-    for app in &module.interfaces.callback_applications {
-        let slot = (
-            app.registrar_machine,
-            app.registrar,
-            app.static_machine_ordinal,
-        );
-        if applications.insert(slot, app).is_some() {
-            return Err("duplicate callback registration");
-        }
+    // Matching each binder against a sorted flat table checks both directions,
+    // even for an empty list, without BTreeMap node allocations.
+    let mut applications: Vec<_> = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .map(|app| {
+            (
+                (
+                    app.registrar_machine,
+                    app.registrar,
+                    app.static_machine_ordinal,
+                ),
+                app,
+            )
+        })
+        .collect();
+    applications.sort_unstable_by_key(|(slot, _)| *slot);
+    if applications.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("duplicate callback registration");
     }
+    let mut matched = vec![false; applications.len()];
+    let mut remaining = applications.len();
     for machine in &module.machines {
         for op in machine.operations() {
             let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
@@ -761,9 +772,16 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
                     return Err("synchronous callback");
                 }
                 let slot = (machine.id, op.id, binder.static_machine_ordinal);
-                let app = applications
-                    .remove(&slot)
-                    .ok_or("missing callback registration")?;
+                let Ok(app_index) = applications.binary_search_by_key(&slot, |(key, _)| *key)
+                else {
+                    return Err("missing callback registration");
+                };
+                if matched[app_index] {
+                    return Err("missing callback registration");
+                }
+                matched[app_index] = true;
+                remaining -= 1;
+                let app = applications[app_index].1;
                 let inbound = app
                     .boundary
                     .and_then(|id| module.boundary_machine(id))
@@ -810,7 +828,7 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
             }
         }
     }
-    if !applications.is_empty() {
+    if remaining != 0 {
         return Err("callback lacks a registrar binder");
     }
     Ok(())
@@ -864,9 +882,13 @@ pub fn visit_at(
     // Compute the catalog obligation once, and only for modules with
     // indirect calls. Every possible descriptor must select a local body.
     let local = std::cell::LazyCell::new(|| {
-        let ids: std::collections::BTreeSet<_> = module.machines.iter().map(|m| m.id).collect();
+        let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
+        ids.sort_unstable();
         let descriptors = &execution.callables.descriptors;
-        !descriptors.is_empty() && descriptors.iter().all(|d| ids.contains(&d.machine))
+        !descriptors.is_empty()
+            && descriptors
+                .iter()
+                .all(|d| ids.binary_search(&d.machine).is_ok())
     });
     for machine in &module.machines {
         let mut emit = |row| record(Some(machine), row);
