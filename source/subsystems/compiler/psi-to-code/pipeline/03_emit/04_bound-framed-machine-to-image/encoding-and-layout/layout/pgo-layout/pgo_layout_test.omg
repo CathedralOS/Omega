@@ -1433,3 +1433,220 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
     );
     require_ok(cold_cnt == 2u64 && !is_cold[0u64] && is_cold[1u64] && is_cold[2u64]);
 }
+
+// 1:1 port of `#19261` `pgo_layout/tests.rs::preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches`.
+public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    // 1. Control provenance classification matrix (`is_cold_control` vs `is_exiting_control`).
+    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_RETURN) && |pgo|::is_exiting_control(|pgo|::CONTROL_RETURN));
+    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_TAIL_CALL) && |pgo|::is_exiting_control(|pgo|::CONTROL_TAIL_CALL));
+    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION) && !|pgo|::is_exiting_control(|pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION));
+    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL) && |pgo|::is_exiting_control(|pgo|::CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL));
+    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_OPERATION_TRAP) && |pgo|::is_exiting_control(|pgo|::CONTROL_OPERATION_TRAP));
+    require_ok(|pgo|::is_cold_control(|pgo|::CONTROL_CRASH) && |pgo|::is_exiting_control(|pgo|::CONTROL_CRASH));
+    require_ok(!|pgo|::is_cold_control(|pgo|::CONTROL_NONE) && !|pgo|::is_exiting_control(|pgo|::CONTROL_NONE));
+
+    let jz_b0: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
+        control_kind: |pgo|::CONTROL_NONE,
+        branch_kind: |pgo|::TERM_COND,
+        taken_or_jump: 2u64,
+        fallthrough: 1u64,
+        can_flip: true
+    };
+    let nop_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
+        control_kind: |pgo|::CONTROL_NONE,
+        branch_kind: |pgo|::TERM_NONE,
+        taken_or_jump: 0u64,
+        fallthrough: 0u64,
+        can_flip: false
+    };
+    let ret_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
+        control_kind: |pgo|::CONTROL_RETURN,
+        branch_kind: |pgo|::TERM_NONE,
+        taken_or_jump: 0u64,
+        fallthrough: 0u64,
+        can_flip: false
+    };
+    let cleanup_row: |pgo|::FragmentInstructionRow = |pgo|::FragmentInstructionRow {
+        control_kind: |pgo|::CONTROL_INTERNAL_CALL_CLEANUP_ACTION,
+        branch_kind: |pgo|::TERM_NONE,
+        taken_or_jump: 0u64,
+        fallthrough: 0u64,
+        can_flip: false
+    };
+
+    let three_single_spans: [|pgo|::FragmentBlockSpan; 3] = [
+        |pgo|::FragmentBlockSpan {
+            block_id: 0u32,
+            instruction_start: 0u64,
+            instruction_count: 1u64
+        },
+        |pgo|::FragmentBlockSpan {
+            block_id: 1u32,
+            instruction_start: 1u64,
+            instruction_count: 1u64
+        },
+        |pgo|::FragmentBlockSpan {
+            block_id: 2u32,
+            instruction_start: 2u64,
+            instruction_count: 1u64
+        }
+    ];
+    let hot_b2_profile: [|pgo|::EmpiricalEdge; 2] = [
+        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
+    ];
+
+    mutable summaries_scratch: [|pgo|::BlockSummary; 3];
+    mutable is_cold: [bool; 3] = [false, false, false];
+    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable back_tails: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable back_headers: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable loop_queue: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable following: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable flip_cands: [|pgo|::FlipCandidate; 3];
+    mutable jump_cands: [|pgo|::JumpCandidate; 3];
+    mutable flipped_out: [bool; 3] = [false, false, false];
+    mutable placed: [bool; 3] = [false, false, false];
+    mutable order_out: [u64; 3] = [0u64, 0u64, 0u64];
+
+    // Negative twin 1: B1 has no branch and no exiting control -> implicit fallthrough
+    // B1 -> B2 must be locked, so B0 must NOT flip to pull B2 ahead of B1.
+    let implicit_fall_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, nop_row, ret_row];
+    let implicit_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+        @three_single_spans[..],
+        @implicit_fall_instructions[..],
+        @hot_b2_profile[..],
+        2u64,
+        @mutable summaries_scratch[..],
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(implicit_result.order_len == 3u64 && implicit_result.flipped_count == 0u64 && !flipped_out[0u64]);
+    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+    require_ok(summaries_scratch[1u64].term_kind == |pgo|::TERM_FALLTHROUGH && summaries_scratch[1u64].fallthrough == 2u64);
+
+    // Negative twin 2: cold cleanup call in B1 does NOT exit control flow -> still locks B1 -> B2.
+    let cleanup_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, cleanup_row, ret_row];
+    let cleanup_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+        @three_single_spans[..],
+        @cleanup_instructions[..],
+        @hot_b2_profile[..],
+        2u64,
+        @mutable summaries_scratch[..],
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(cleanup_result.order_len == 3u64 && cleanup_result.flipped_count == 0u64);
+    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+
+    // Positive twin: when B1 terminates with an explicit Return, B0 flips so hot B2 follows B0.
+    let explicit_exit_instructions: [|pgo|::FragmentInstructionRow; 3] = [jz_b0, ret_row, ret_row];
+    let explicit_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+        @three_single_spans[..],
+        @explicit_exit_instructions[..],
+        @hot_b2_profile[..],
+        2u64,
+        @mutable summaries_scratch[..],
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(explicit_result.order_len == 3u64 && explicit_result.flipped_count == 1u64 && flipped_out[0u64]);
+    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 2u64 && order_out[2u64] == 1u64);
+
+    // Negative twin 3: branch before final instruction in B0 fails closed to identity order.
+    let mid_branch_spans: [|pgo|::FragmentBlockSpan; 3] = [
+        |pgo|::FragmentBlockSpan {
+            block_id: 0u32,
+            instruction_start: 0u64,
+            instruction_count: 2u64
+        },
+        |pgo|::FragmentBlockSpan {
+            block_id: 1u32,
+            instruction_start: 2u64,
+            instruction_count: 1u64
+        },
+        |pgo|::FragmentBlockSpan {
+            block_id: 2u32,
+            instruction_start: 3u64,
+            instruction_count: 1u64
+        }
+    ];
+    let mid_branch_instructions: [|pgo|::FragmentInstructionRow; 4] = [jz_b0, nop_row, ret_row, ret_row];
+    let mid_summary: |pgo|::FragmentSummaryStatus = |pgo|::summarize_fragment_blocks_for_pgo(
+        @mid_branch_spans[..],
+        @mid_branch_instructions[..],
+        @mutable summaries_scratch[..]
+    );
+    require_ok(!mid_summary.ok && mid_summary.status_code == |pgo|::FRAGMENT_SUMMARY_ERR_MID_BLOCK_BRANCH && mid_summary.failing_block_index == 0u64);
+
+    let mid_result: |pgo|::LayoutResult = |pgo|::compute_pgo_fragment_layout(
+        @mid_branch_spans[..],
+        @mid_branch_instructions[..],
+        @hot_b2_profile[..],
+        2u64,
+        @mutable summaries_scratch[..],
+        @mutable is_cold[..],
+        @mutable in_loop[..],
+        @mutable dfs_state[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable back_tails[..],
+        @mutable back_headers[..],
+        @mutable loop_queue[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable flip_cands[..],
+        @mutable jump_cands[..],
+        @mutable flipped_out[..],
+        @mutable placed[..],
+        @mutable order_out[..]
+    );
+    require_ok(mid_result.order_len == 3u64 && mid_result.flipped_count == 0u64 && !flipped_out[0u64]);
+    require_ok(order_out[0u64] == 0u64 && order_out[1u64] == 1u64 && order_out[2u64] == 2u64);
+}
