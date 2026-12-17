@@ -1,6 +1,7 @@
 // Admission after ruling out a publication journal under the transaction
 // lock. These results describe current files only. They never authorize a
 // proposal, accept policy, or issue a publication action.
+use driver/accepted_graph.omg;
 use driver/driver.omg as package_driver;
 use driver/proposal_recovery.omg as proposal_codec;
 use {source_acquisition_selection}/selection.omg;
@@ -21,6 +22,7 @@ public data ReviewState [copy] {
     case ProposalOtherCommand;
     case ProposalChangedProjectFiles;
     case ProposalMissingAcceptedGraph;
+    case ProposalRefreshSelectionDiffers;
     case ProposalReady;
     case NeedsPlanning;
 }
@@ -73,9 +75,23 @@ machine validate_pending_proposal(
                     transition !build_matches || !lock_matches {
                         true -> ReviewState::ProposalChangedProjectFiles,
                         false -> {
-                            transition recovered.has_refresh_selection && recovered.refresh_count > 0u64 && !has_lock {
-                                true -> ReviewState::ProposalMissingAcceptedGraph,
-                                false -> ReviewState::ProposalReady
+                            transition recovered.has_refresh_selection && recovered.refresh_count > 0u64 {
+                                false -> ReviewState::ProposalReady,
+                                true -> {
+                                    transition !has_lock {
+                                        true -> ReviewState::ProposalMissingAcceptedGraph,
+                                        false ->
+                                            match |accepted_graph|::verify_resume_refresh_keys(
+                                                    lock,
+                                                    proposal,
+                                                    recovered.refresh_keys_offset,
+                                                    recovered.refresh_count
+                                                ) {
+                                                true -> ReviewState::ProposalReady,
+                                                false -> ReviewState::ProposalRefreshSelectionDiffers
+                                            }
+                                    }
+                                }
                             }
                         }
                     }

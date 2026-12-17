@@ -1,0 +1,2105 @@
+// Zero-copy `omega-source-closure 8` reader over verified `omega.lock` files.
+// Implements 1:1 accepted-graph package/alias selection (`transaction/planning.rs`),
+// `--to` root-authored Git dependency verification, and `PendingPackageChange::resume_updates`
+// refresh-key identity verification (`transaction/proposal.rs`).
+
+use {omega}/language/core/cryptography/blake3.omg;
+use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lock_hex;
+use {package_manager_review_inspect}/rendering.omg as review_render;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {wire}/record_views.omg as views;
+
+const MAXIMUM_CLOSURE_BYTES: u64 = 16777216u64;
+const MAXIMUM_PACKAGES: u64 = 4096u64;
+const MAXIMUM_EDGES: u64 = 16384u64;
+const BITSET_WORDS: u64 = 64u64;
+const REFRESH_KEY_ROW_BYTES: u64 = 77u64;
+const REFRESH_KEY_PREFIX_BYTES: u64 = 12u64;
+const HEX_DIGEST_BYTES: u64 = 64u64;
+
+const DOMAIN_PACKAGE_KEY_V1: [u8; 29] = "omega-package-key-identity-v1";
+
+public data UpdateSelectionStatus [copy] {
+    case Selected;
+    case InvalidAcceptedGraph;
+    case UnknownDependency;
+    case AmbiguousPackageName;
+    case DuplicateDependency;
+    case RevisionNeedsOneSelection;
+    case RevisionNeedsRootGitDependency;
+}
+
+public data UpdateSelectionOutcome [copy] {
+    status: UpdateSelectionStatus;
+    selected_count: u64;
+    offending_argument: |views|::FieldSpan;
+}
+
+data LineCursor [copy] {
+    position: u64;
+}
+
+data TextSpan [copy] {
+    valid: bool;
+    start: u64;
+    length: u64;
+}
+
+data PackageKeySpan [copy] {
+    name_start: u64;
+    name_length: u64;
+    lineage_start: u64;
+    lineage_length: u64;
+}
+
+data DecodedByteStep [copy] {
+    ok: bool;
+    byte_value: u8;
+    next_position: u64;
+}
+
+data UnescapedLengthOutcome [copy] {
+    ok: bool;
+    length: u64;
+}
+
+data ClosureHeader [copy] {
+    valid: bool;
+    root_key: PackageKeySpan;
+    packages_start: u64;
+    package_count: u64;
+    edges_start: u64;
+    edge_count: u64;
+}
+
+data KeyScanOutcome [copy] {
+    valid: bool;
+    key: PackageKeySpan;
+}
+
+data PackageIndexOutcome [copy] {
+    found: bool;
+    index: u64;
+}
+
+data AliasedScanOutcome [copy] {
+    valid: bool;
+    count: u64;
+    first_key: PackageKeySpan;
+}
+
+data NameMatchOutcome [copy] {
+    valid: bool;
+    match_count: u64;
+    matched_index: u64;
+    matched_key: PackageKeySpan;
+}
+
+data RootGitCheckOutcome [copy] {
+    valid: bool;
+    found_git_edge: bool;
+}
+
+data BinarySearchOutcome [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine empty_field_span(
+) -> |views|::FieldSpan {
+    |views|::FieldSpan { offset: 0u64, length: 0u64 }
+}
+
+machine empty_text_span(
+) -> TextSpan {
+    TextSpan { valid: false, start: 0u64, length: 0u64 }
+}
+
+machine empty_package_key(
+) -> PackageKeySpan {
+    PackageKeySpan {
+        name_start: 0u64,
+        name_length: 0u64,
+        lineage_start: 0u64,
+        lineage_length: 0u64
+    }
+}
+
+machine u64_to_big_endian_bytes(
+    value: u64
+) -> [u8; 8] {
+    [
+        ((value >> 56u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        (value & 255u64) as u8
+    ]
+}
+
+machine starts_with_bytes_loop(
+    haystack: @[u8],
+    prefix: @[u8],
+    byte_index: u64
+) -> bool
+    requires prefix.length <= haystack.length
+    requires byte_index <= prefix.length
+    terminates by prefix.length - byte_index
+{
+    transition byte_index < prefix.length {
+        false -> true,
+        true ->
+            match haystack[byte_index] == prefix[byte_index] {
+                true -> starts_with_bytes_loop(haystack, prefix, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine starts_with_bytes(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool {
+    transition prefix.length <= haystack.length {
+        false -> false,
+        true -> starts_with_bytes_loop(haystack, prefix, 0u64)
+    }
+}
+
+machine find_newline_loop(
+    text: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= text.length
+    terminates by text.length - byte_index
+{
+    transition byte_index < text.length {
+        false -> text.length,
+        true ->
+            match text[byte_index] == 10u8 {
+                true -> byte_index,
+                false -> find_newline_loop(text, byte_index + 1u64)
+            }
+    }
+}
+
+machine read_line_span(
+    text: @[u8],
+    cursor: @mutable LineCursor
+) -> TextSpan {
+    let start_offset: u64 = cursor.position;
+    transition start_offset < text.length && text.length <= MAXIMUM_CLOSURE_BYTES {
+        false -> empty_text_span(),
+        true -> {
+            let newline_offset: u64 = find_newline_loop(text, start_offset);
+            transition newline_offset < text.length && newline_offset >= start_offset {
+                false -> empty_text_span(),
+                true -> {
+                    cursor.position = newline_offset + 1u64;
+                    TextSpan {
+                        valid: true,
+                        start: start_offset,
+                        length: newline_offset - start_offset
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expect_exact_line(
+    text: @[u8],
+    cursor: @mutable LineCursor,
+    expected: @[u8]
+) -> bool {
+    let line_span: TextSpan = read_line_span(text, cursor);
+    let line_start: u64 = line_span.start;
+    let line_length: u64 = line_span.length;
+    transition line_span.valid && line_start <= text.length && line_length <= text.length - line_start {
+        false -> false,
+        true -> |review_render|::bytes_eq(@text[line_start..line_start + line_length], expected)
+    }
+}
+
+machine read_prefixed_u64_line(
+    text: @[u8],
+    cursor: @mutable LineCursor,
+    prefix: @[u8],
+    maximum_value: u64
+) -> |lock_hex|::CanonicalU64Result {
+    let line_span: TextSpan = read_line_span(text, cursor);
+    let line_start: u64 = line_span.start;
+    let line_length: u64 = line_span.length;
+    transition line_span.valid && line_start <= text.length && line_length <= text.length - line_start {
+        false -> |lock_hex|::CanonicalU64Result { ok: false, value: 0u64 },
+        true -> {
+            let line_slice: @[u8] = @text[line_start..line_start + line_length];
+            transition line_slice.length > prefix.length && starts_with_bytes(line_slice, prefix) {
+                false -> |lock_hex|::CanonicalU64Result { ok: false, value: 0u64 },
+                true -> {
+                    let parsed: |lock_hex|::CanonicalU64Result = |lock_hex|::parse_canonical_u64(@line_slice[prefix.length..line_slice.length]);
+                    match parsed.ok && parsed.value <= maximum_value {
+                        true -> parsed,
+                        false -> |lock_hex|::CanonicalU64Result { ok: false, value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Extracts the first target's `omega-source-closure 8` byte slice from a verified `omega.lock` v4 file.
+machine extract_first_source_closure(
+    lock_bytes: @[u8]
+) -> TextSpan {
+    transition lock_bytes.length > MAXIMUM_CLOSURE_BYTES {
+        true -> empty_text_span(),
+        false -> {
+            mutable cursor: LineCursor = LineCursor { position: 0u64 };
+            transition !expect_exact_line(lock_bytes, @mutable cursor, "omega_lock 4") {
+                true -> empty_text_span(),
+                false -> {
+                    let targets_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(lock_bytes, @mutable cursor, "targets ", 16u64);
+                    transition !targets_count.ok || targets_count.value == 0u64 {
+                        true -> empty_text_span(),
+                        false -> {
+                            let target_line: TextSpan = read_line_span(lock_bytes, @mutable cursor);
+                            let target_start: u64 = target_line.start;
+                            let target_length: u64 = target_line.length;
+                            transition !target_line.valid || target_start > lock_bytes.length || target_length > lock_bytes.length - target_start {
+                                true -> empty_text_span(),
+                                false -> {
+                                    transition !starts_with_bytes(@lock_bytes[target_start..target_start + target_length], "target ") {
+                                        true -> empty_text_span(),
+                                        false -> {
+                                            let source_length_result: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(
+                                                lock_bytes,
+                                                @mutable cursor,
+                                                "source ",
+                                                MAXIMUM_CLOSURE_BYTES
+                                            );
+                                            let closure_start: u64 = cursor.position;
+                                            let closure_length: u64 = source_length_result.value;
+                                            transition source_length_result.ok && closure_start <= lock_bytes.length && closure_length <= lock_bytes.length - closure_start {
+                                                false -> empty_text_span(),
+                                                true -> TextSpan { valid: true, start: closure_start, length: closure_length }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_lowercase_hex_nibble(
+    byte_value: u8
+) -> u8 {
+    transition {
+        byte_value >= 48u8 && byte_value <= 57u8 -> byte_value - 48u8,
+        byte_value >= 97u8 && byte_value <= 102u8 -> byte_value - 87u8,
+        _ -> 255u8
+    }
+}
+
+machine decode_quoted_step(
+    bytes: @[u8],
+    position: u64,
+    end_offset: u64
+) -> DecodedByteStep
+    requires position < end_offset && end_offset <= bytes.length
+{
+    let current_byte: u8 = bytes[position];
+    transition end_offset > MAXIMUM_CLOSURE_BYTES {
+        true -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
+        false -> {
+            transition current_byte != 92u8 {
+                true ->
+                    match current_byte == 34u8 {
+                        true -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
+                        false -> DecodedByteStep {
+                                ok: true,
+                                byte_value: current_byte,
+                                next_position: position + 1u64
+                            }
+                    },
+                false -> {
+                    transition position + 1u64 < end_offset {
+                        false -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
+                        true -> {
+                            let escape_byte: u8 = bytes[position + 1u64];
+                            transition {
+                                escape_byte == 34u8 -> DecodedByteStep { ok: true, byte_value: 34u8, next_position: position + 2u64 },
+                                escape_byte == 92u8 -> DecodedByteStep { ok: true, byte_value: 92u8, next_position: position + 2u64 },
+                                escape_byte == 120u8 -> {
+                                    transition position + 3u64 < end_offset {
+                                        false -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
+                                        true -> {
+                                            let high_nibble: u8 = parse_lowercase_hex_nibble(bytes[position + 2u64]);
+                                            let low_nibble: u8 = parse_lowercase_hex_nibble(bytes[position + 3u64]);
+                                            transition high_nibble >= 16u8 || low_nibble >= 16u8 {
+                                                true -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset },
+                                                false ->
+                                                    DecodedByteStep {
+                                                        ok: true,
+                                                        byte_value: (high_nibble << 4u8) | low_nibble,
+                                                        next_position: position + 4u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> DecodedByteStep { ok: false, byte_value: 0u8, next_position: end_offset }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_quoted_token_end_loop(
+    line: @[u8],
+    position: u64,
+    remaining_steps: u64
+) -> TextSpan
+    requires position <= line.length
+    terminates by remaining_steps
+{
+    transition position < line.length && remaining_steps > 0u64 {
+        false -> empty_text_span(),
+        true -> {
+            let current_byte: u8 = line[position];
+            transition current_byte == 34u8 {
+                true -> TextSpan { valid: true, start: position, length: 0u64 },
+                false -> {
+                    let step: DecodedByteStep = decode_quoted_step(line, position, line.length);
+                    let next_pos: u64 = step.next_position;
+                    transition step.ok && next_pos > position && next_pos <= line.length {
+                        true -> scan_quoted_token_end_loop(line, next_pos, remaining_steps - 1u64),
+                        false -> empty_text_span()
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Parses a single space-separated quoted token `"..."` starting at `cursor.position`.
+// Returns the inner byte span between the quotes and advances `cursor.position` past the closing `"`.
+machine read_quoted_token(
+    line: @[u8],
+    cursor: @mutable LineCursor
+) -> TextSpan {
+    let start_pos: u64 = cursor.position;
+    transition start_pos < line.length && line[start_pos] == 32u8 {
+        false -> empty_text_span(),
+        true -> {
+            let open_quote: u64 = start_pos + 1u64;
+            transition open_quote < line.length && line[open_quote] == 34u8 {
+                false -> empty_text_span(),
+                true -> {
+                    let inner_start: u64 = open_quote + 1u64;
+                    let end_marker: TextSpan = scan_quoted_token_end_loop(line, inner_start, line.length - inner_start);
+                    let close_quote: u64 = end_marker.start;
+                    transition end_marker.valid && close_quote >= inner_start && close_quote < line.length {
+                        false -> empty_text_span(),
+                        true -> {
+                            cursor.position = close_quote + 1u64;
+                            TextSpan {
+                                valid: true,
+                                start: inner_start,
+                                length: close_quote - inner_start
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine quoted_equals_raw_loop(
+    section: @[u8],
+    position: u64,
+    end_offset: u64,
+    raw_bytes: @[u8],
+    raw_index: u64,
+    remaining_steps: u64
+) -> bool
+    requires position <= end_offset && end_offset <= section.length
+    requires raw_index <= raw_bytes.length
+    terminates by remaining_steps
+{
+    transition position < end_offset {
+        false -> raw_index == raw_bytes.length,
+        true -> {
+            transition raw_index < raw_bytes.length && remaining_steps > 0u64 {
+                false -> false,
+                true -> {
+                    let step: DecodedByteStep = decode_quoted_step(section, position, end_offset);
+                    let next_pos: u64 = step.next_position;
+                    transition step.ok && next_pos > position && next_pos <= end_offset && step.byte_value == raw_bytes[raw_index] {
+                        true -> quoted_equals_raw_loop(section, next_pos, end_offset, raw_bytes, raw_index + 1u64, remaining_steps - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine quoted_unescaped_length_loop(
+    bytes: @[u8],
+    position: u64,
+    end_offset: u64,
+    accumulated: u64,
+    remaining_steps: u64
+) -> UnescapedLengthOutcome
+    requires position <= end_offset && end_offset <= bytes.length
+    requires accumulated <= MAXIMUM_CLOSURE_BYTES
+    terminates by remaining_steps
+{
+    transition position < end_offset {
+        false -> UnescapedLengthOutcome { ok: true, length: accumulated },
+        true -> {
+            transition remaining_steps > 0u64 {
+                false -> UnescapedLengthOutcome { ok: false, length: 0u64 },
+                true -> {
+                    let step: DecodedByteStep = decode_quoted_step(bytes, position, end_offset);
+                    let next_pos: u64 = step.next_position;
+                    transition step.ok && next_pos > position && next_pos <= end_offset && accumulated < MAXIMUM_CLOSURE_BYTES {
+                        true -> quoted_unescaped_length_loop(bytes, next_pos, end_offset, accumulated + 1u64, remaining_steps - 1u64),
+                        false -> UnescapedLengthOutcome { ok: false, length: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_quoted_bytes_loop(
+    hasher: @mutable |blake3|::Hasher,
+    bytes: @[u8],
+    position: u64,
+    end_offset: u64,
+    remaining_steps: u64
+) -> bool
+    requires position <= end_offset && end_offset <= bytes.length
+    terminates by remaining_steps
+{
+    transition position < end_offset {
+        false -> true,
+        true -> {
+            transition remaining_steps > 0u64 {
+                false -> false,
+                true -> {
+                    let step: DecodedByteStep = decode_quoted_step(bytes, position, end_offset);
+                    let next_pos: u64 = step.next_position;
+                    transition step.ok && next_pos > position && next_pos <= end_offset {
+                        false -> false,
+                        true -> {
+                            |blake3|::update_byte(hasher, step.byte_value);
+                            hash_quoted_bytes_loop(hasher, bytes, next_pos, end_offset, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_quoted_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    bytes: @[u8],
+    token: TextSpan
+) -> bool {
+    let inner_start: u64 = token.start;
+    let inner_length: u64 = token.length;
+    transition token.valid && inner_start <= bytes.length && inner_length <= bytes.length - inner_start && bytes.length <= MAXIMUM_CLOSURE_BYTES {
+        false -> false,
+        true -> {
+            let end_offset: u64 = inner_start + inner_length;
+            let length_outcome: UnescapedLengthOutcome = quoted_unescaped_length_loop(bytes, inner_start, end_offset, 0u64, inner_length);
+            transition length_outcome.ok {
+                false -> false,
+                true -> {
+                    let length_be: [u8; 8] = u64_to_big_endian_bytes(length_outcome.length);
+                    |blake3|::update_slice(hasher, @length_be[..]);
+                    hash_quoted_bytes_loop(hasher, bytes, inner_start, end_offset, inner_length)
+                }
+            }
+        }
+    }
+}
+
+machine hash_optional_quoted_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    bytes: @[u8],
+    token: TextSpan
+) -> bool {
+    transition !token.valid {
+        true -> false,
+        false -> {
+            transition token.length == 0u64 {
+                true -> {
+                    |blake3|::update_byte(hasher, 0u8);
+                    true
+                },
+                false -> {
+                    |blake3|::update_byte(hasher, 1u8);
+                    hash_quoted_field_be(hasher, bytes, token)
+                }
+            }
+        }
+    }
+}
+
+machine hash_quoted_hex32_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    bytes: @[u8],
+    token: TextSpan
+) -> bool {
+    let inner_start: u64 = token.start;
+    let inner_length: u64 = token.length;
+    transition token.valid && inner_length == HEX_DIGEST_BYTES && inner_start <= bytes.length && inner_length <= bytes.length - inner_start {
+        false -> false,
+        true -> {
+            mutable raw_digest: [u8; 32];
+            let decoded: bool = |lock_hex|::decode_hex_digest(@bytes[inner_start..inner_start + inner_length], @mutable raw_digest[..]);
+            transition decoded {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, @raw_digest[..]);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine hash_lineage_line_canonical(
+    hasher: @mutable |blake3|::Hasher,
+    lineage_line: @[u8]
+) -> bool {
+    transition {
+        starts_with_bytes(lineage_line, "lineage github ") -> {
+            mutable cursor: LineCursor = LineCursor { position: 14u64 };
+            let owner_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            let repo_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            transition owner_token.valid && repo_token.valid && cursor.position == lineage_line.length {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, "github");
+                    hash_quoted_field_be(hasher, lineage_line, owner_token) && hash_quoted_field_be(hasher, lineage_line, repo_token)
+                }
+            }
+        },
+        starts_with_bytes(lineage_line, "lineage gitlab ") -> {
+            mutable cursor: LineCursor = LineCursor { position: 14u64 };
+            let repo_path_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            transition repo_path_token.valid && cursor.position == lineage_line.length {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, "gitlab");
+                    hash_quoted_field_be(hasher, lineage_line, repo_path_token)
+                }
+            }
+        },
+        starts_with_bytes(lineage_line, "lineage git https ") -> hash_generic_git_lineage(hasher, lineage_line, 17u64, "https"),
+        starts_with_bytes(lineage_line, "lineage git ssh ") -> hash_generic_git_lineage(hasher, lineage_line, 15u64, "ssh-url"),
+        starts_with_bytes(lineage_line, "lineage git scp ") -> hash_generic_git_lineage(hasher, lineage_line, 15u64, "scp-like"),
+        starts_with_bytes(lineage_line, "lineage bundled ") -> {
+            mutable cursor: LineCursor = LineCursor { position: 15u64 };
+            let library_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            let directory_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            transition library_token.valid && directory_token.valid && cursor.position == lineage_line.length {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, "bundled");
+                    hash_quoted_hex32_field_be(hasher, lineage_line, library_token) && hash_quoted_field_be(hasher, lineage_line, directory_token)
+                }
+            }
+        },
+        starts_with_bytes(lineage_line, "lineage workspace ") -> {
+            mutable cursor: LineCursor = LineCursor { position: 17u64 };
+            let workspace_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            let member_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            transition workspace_token.valid && member_token.valid && cursor.position == lineage_line.length {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, "workspace");
+                    hash_quoted_hex32_field_be(hasher, lineage_line, workspace_token) && hash_quoted_field_be(hasher, lineage_line, member_token)
+                }
+            }
+        },
+        starts_with_bytes(lineage_line, "lineage external-local ") -> {
+            mutable cursor: LineCursor = LineCursor { position: 22u64 };
+            let context_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            let path_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+            transition context_token.valid && path_token.valid && cursor.position == lineage_line.length {
+                false -> false,
+                true -> {
+                    |identity|::hash_field_be(hasher, "external-local");
+                    hash_quoted_hex32_field_be(hasher, lineage_line, context_token) && hash_quoted_field_be(hasher, lineage_line, path_token)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine hash_generic_git_lineage(
+    hasher: @mutable |blake3|::Hasher,
+    lineage_line: @[u8],
+    cursor_start: u64,
+    transport_tag: @[u8]
+) -> bool {
+    mutable cursor: LineCursor = LineCursor { position: cursor_start };
+    let user_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+    let host_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+    let port_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+    let path_token: TextSpan = read_quoted_token(lineage_line, @mutable cursor);
+    transition user_token.valid && host_token.valid && port_token.valid && path_token.valid && cursor.position == lineage_line.length {
+        false -> false,
+        true -> {
+            |identity|::hash_field_be(hasher, "git");
+            |identity|::hash_field_be(hasher, transport_tag);
+            hash_optional_quoted_field_be(hasher, lineage_line, user_token) && hash_quoted_field_be(hasher, lineage_line, host_token) && hash_optional_quoted_field_be(
+                hasher,
+                lineage_line,
+                port_token
+            ) && hash_quoted_field_be(hasher, lineage_line, path_token)
+        }
+    }
+}
+
+machine copy_digest32_loop(
+    source_digest: @[u8; 32],
+    destination_digest: @mutable [u8; 32],
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> {},
+        true -> {
+            destination_digest[byte_index] = source_digest[byte_index];
+            copy_digest32_loop(source_digest, destination_digest, byte_index + 1u64)
+        }
+    }
+}
+
+// Computes the exact domain-separated BLAKE3 `PackageKey::identity()` digest from a
+// `name "..."` line and its following `lineage ...` line in an `omega-source-closure 8` record.
+public machine compute_package_key_identity(
+    name_line: @[u8],
+    lineage_line: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> bool {
+    transition starts_with_bytes(name_line, "name ") {
+        false -> false,
+        true -> {
+            mutable name_cursor: LineCursor = LineCursor { position: 4u64 };
+            let name_token: TextSpan = read_quoted_token(name_line, @mutable name_cursor);
+            transition name_token.valid && name_cursor.position == name_line.length {
+                false -> false,
+                true -> {
+                    mutable hasher: |blake3|::Hasher;
+                    |blake3|::reset(@mutable hasher);
+                    |identity|::hash_field_be(@mutable hasher, @DOMAIN_PACKAGE_KEY_V1[..]);
+                    let hashed_name: bool = hash_quoted_field_be(@mutable hasher, name_line, name_token);
+                    transition !hashed_name {
+                        true -> false,
+                        false -> {
+                            let hashed_lineage: bool = hash_lineage_line_canonical(@mutable hasher, lineage_line);
+                            transition !hashed_lineage {
+                                true -> false,
+                                false -> {
+                                    let finalized: [u8; 32] = |blake3|::finalize(@mutable hasher);
+                                    copy_digest32_loop(@finalized, digest_out, 0u64);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_key_lines(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> KeyScanOutcome {
+    let name_line: TextSpan = read_line_span(section, cursor);
+    let lineage_line: TextSpan = read_line_span(section, cursor);
+    let name_start: u64 = name_line.start;
+    let name_length: u64 = name_line.length;
+    let lineage_start: u64 = lineage_line.start;
+    let lineage_length: u64 = lineage_line.length;
+    transition name_line.valid && lineage_line.valid && name_start <= section.length && name_length <= section.length - name_start && lineage_start <= section.length
+            && lineage_length <= section.length - lineage_start {
+        false -> KeyScanOutcome { valid: false, key: empty_package_key() },
+        true -> {
+            let name_ok: bool = starts_with_bytes(@section[name_start..name_start + name_length], "name ");
+            let lineage_ok: bool = starts_with_bytes(@section[lineage_start..lineage_start + lineage_length], "lineage ");
+            match name_ok && lineage_ok {
+                false -> KeyScanOutcome { valid: false, key: empty_package_key() },
+                true ->
+                    KeyScanOutcome {
+                        valid: true,
+                        key: PackageKeySpan {
+                            name_start: name_start,
+                            name_length: name_length,
+                            lineage_start: lineage_start,
+                            lineage_length: lineage_length
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine read_source_block(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> KeyScanOutcome {
+    transition !expect_exact_line(section, cursor, "source") {
+        true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+        false -> {
+            let key_outcome: KeyScanOutcome = read_key_lines(section, cursor);
+            transition !key_outcome.valid {
+                true -> key_outcome,
+                false -> {
+                    let resolution_line: TextSpan = read_line_span(section, cursor);
+                    let res_start: u64 = resolution_line.start;
+                    let res_length: u64 = resolution_line.length;
+                    transition resolution_line.valid && res_start <= section.length && res_length <= section.length - res_start && starts_with_bytes(
+                            @section[res_start..res_start + res_length],
+                            "resolution "
+                        ) {
+                        true -> key_outcome,
+                        false -> KeyScanOutcome { valid: false, key: empty_package_key() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_dependency_request(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> bool {
+    let request_line: TextSpan = read_line_span(section, cursor);
+    let req_start: u64 = request_line.start;
+    let req_length: u64 = request_line.length;
+    transition request_line.valid && req_start <= section.length && req_length <= section.length - req_start {
+        false -> false,
+        true -> {
+            let req_slice: @[u8] = @section[req_start..req_start + req_length];
+            let selection_ok: bool = match {
+                starts_with_bytes(req_slice, "request git ") -> {
+                    let selection_line: TextSpan = read_line_span(section, cursor);
+                    let sel_start: u64 = selection_line.start;
+                    let sel_length: u64 = selection_line.length;
+                    selection_line.valid && sel_start <= section.length && sel_length <= section.length - sel_start && starts_with_bytes(
+                        @section[sel_start..sel_start + sel_length],
+                        "selection "
+                    )
+                },
+                starts_with_bytes(req_slice, "request bundled ") || starts_with_bytes(req_slice, "request path ") -> true,
+                _ -> false
+            };
+            transition !selection_ok {
+                true -> false,
+                false -> {
+                    let alias_line: TextSpan = read_line_span(section, cursor);
+                    let alias_start: u64 = alias_line.start;
+                    let alias_length: u64 = alias_line.length;
+                    alias_line.valid && alias_start <= section.length && alias_length <= section.length - alias_start && starts_with_bytes(
+                        @section[alias_start..alias_start + alias_length],
+                        "alias "
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine skip_service_lines_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_services: u64
+) -> bool
+    terminates by remaining_services
+{
+    transition remaining_services == 0u64 {
+        true -> true,
+        false -> {
+            let service_line: TextSpan = read_line_span(section, cursor);
+            let svc_start: u64 = service_line.start;
+            let svc_length: u64 = service_line.length;
+            transition service_line.valid && svc_start <= section.length && svc_length <= section.length - svc_start && starts_with_bytes(
+                    @section[svc_start..svc_start + svc_length],
+                    "service "
+                ) {
+                true -> skip_service_lines_loop(section, cursor, remaining_services - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine skip_authored_entries_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_authored: u64
+) -> bool
+    terminates by remaining_authored
+{
+    transition remaining_authored == 0u64 {
+        true -> true,
+        false -> {
+            transition !skip_dependency_request(section, cursor) {
+                true -> false,
+                false -> {
+                    let reach_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, cursor, "max-reach ", MAXIMUM_CLOSURE_BYTES);
+                    transition !reach_count.ok {
+                        true -> false,
+                        false -> {
+                            transition skip_service_lines_loop(section, cursor, reach_count.value) {
+                                true -> skip_authored_entries_loop(section, cursor, remaining_authored - 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_authored_scope(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    prefix: @[u8]
+) -> bool {
+    let authored_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(section, cursor, prefix, MAXIMUM_EDGES);
+    transition authored_count.ok {
+        false -> false,
+        true -> skip_authored_entries_loop(section, cursor, authored_count.value)
+    }
+}
+
+machine read_package_entry_key(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> KeyScanOutcome {
+    transition !expect_exact_line(section, cursor, "package") {
+        true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+        false -> {
+            let source_outcome: KeyScanOutcome = read_source_block(section, cursor);
+            transition !source_outcome.valid {
+                true -> source_outcome,
+                false -> {
+                    let nav_line: TextSpan = read_line_span(section, cursor);
+                    let nav_start: u64 = nav_line.start;
+                    let nav_length: u64 = nav_line.length;
+                    transition nav_line.valid && nav_start <= section.length && nav_length <= section.length - nav_start && starts_with_bytes(
+                            @section[nav_start..nav_start + nav_length],
+                            "navigation "
+                        ) {
+                        false -> KeyScanOutcome { valid: false, key: empty_package_key() },
+                        true -> {
+                            transition skip_authored_scope(section, cursor, "authored ") && skip_authored_scope(section, cursor, "authored-build ") {
+                                true -> source_outcome,
+                                false -> KeyScanOutcome { valid: false, key: empty_package_key() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine skip_packages_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_packages: u64
+) -> bool
+    terminates by remaining_packages
+{
+    transition remaining_packages == 0u64 {
+        true -> true,
+        false -> {
+            let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
+            transition package_outcome.valid {
+                true -> skip_packages_loop(section, cursor, remaining_packages - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine parse_root_block(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> KeyScanOutcome {
+    transition !expect_exact_line(section, cursor, "root") {
+        true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+        false -> {
+            let role_line: TextSpan = read_line_span(section, cursor);
+            let role_start: u64 = role_line.start;
+            let role_length: u64 = role_line.length;
+            transition !role_line.valid || role_start > section.length || role_length > section.length - role_start || !starts_with_bytes(
+                    @section[role_start..role_start + role_length],
+                    "role "
+                ) {
+                true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+                false -> {
+                    let req_line: TextSpan = read_line_span(section, cursor);
+                    let req_start: u64 = req_line.start;
+                    let req_length: u64 = req_line.length;
+                    transition !req_line.valid || req_start > section.length || req_length > section.length - req_start {
+                        true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+                        false -> {
+                            let req_slice: @[u8] = @section[req_start..req_start + req_length];
+                            let extra_ok: bool = match {
+                                starts_with_bytes(req_slice, "request git ") -> {
+                                    let sel_line: TextSpan = read_line_span(section, cursor);
+                                    let sel_start: u64 = sel_line.start;
+                                    let sel_length: u64 = sel_line.length;
+                                    sel_line.valid && sel_start <= section.length && sel_length <= section.length - sel_start && starts_with_bytes(
+                                        @section[sel_start..sel_start + sel_length],
+                                        "selection "
+                                    )
+                                },
+                                starts_with_bytes(req_slice, "request workspace-member ") -> {
+                                    let lin_line: TextSpan = read_line_span(section, cursor);
+                                    let lin_start: u64 = lin_line.start;
+                                    let lin_length: u64 = lin_line.length;
+                                    lin_line.valid && lin_start <= section.length && lin_length <= section.length - lin_start && starts_with_bytes(
+                                        @section[lin_start..lin_start + lin_length],
+                                        "lineage "
+                                    )
+                                },
+                                starts_with_bytes(req_slice, "request bundled ") || starts_with_bytes(req_slice, "request external-local ") -> true,
+                                _ -> false
+                            };
+                            transition !extra_ok || !expect_exact_line(section, cursor, "selected") {
+                                true -> KeyScanOutcome { valid: false, key: empty_package_key() },
+                                false -> read_source_block(section, cursor)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_closure_header(
+    section: @[u8],
+    parse_edges: bool
+) -> ClosureHeader {
+    transition section.length > MAXIMUM_CLOSURE_BYTES {
+        true -> ClosureHeader {
+                valid: false,
+                root_key: empty_package_key(),
+                packages_start: 0u64,
+                package_count: 0u64,
+                edges_start: 0u64,
+                edge_count: 0u64
+            },
+        false -> {
+            mutable cursor: LineCursor = LineCursor { position: 0u64 };
+            transition !expect_exact_line(section, @mutable cursor, "omega-source-closure 8") {
+                true ->
+                    ClosureHeader {
+                        valid: false,
+                        root_key: empty_package_key(),
+                        packages_start: 0u64,
+                        package_count: 0u64,
+                        edges_start: 0u64,
+                        edge_count: 0u64
+                    },
+                false -> {
+                    let target_line: TextSpan = read_line_span(section, @mutable cursor);
+                    let target_start: u64 = target_line.start;
+                    let target_length: u64 = target_line.length;
+                    transition !target_line.valid || target_start > section.length || target_length > section.length - target_start || !starts_with_bytes(
+                            @section[target_start..target_start + target_length],
+                            "target "
+                        ) {
+                        true ->
+                            ClosureHeader {
+                                valid: false,
+                                root_key: empty_package_key(),
+                                packages_start: 0u64,
+                                package_count: 0u64,
+                                edges_start: 0u64,
+                                edge_count: 0u64
+                            },
+                        false -> {
+                            let root_outcome: KeyScanOutcome = parse_root_block(section, @mutable cursor);
+                            transition !root_outcome.valid {
+                                true ->
+                                    ClosureHeader {
+                                        valid: false,
+                                        root_key: empty_package_key(),
+                                        packages_start: 0u64,
+                                        package_count: 0u64,
+                                        edges_start: 0u64,
+                                        edge_count: 0u64
+                                    },
+                                false -> {
+                                    let pkg_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(
+                                        section,
+                                        @mutable cursor,
+                                        "packages ",
+                                        MAXIMUM_PACKAGES
+                                    );
+                                    transition !pkg_count.ok {
+                                        true ->
+                                            ClosureHeader {
+                                                valid: false,
+                                                root_key: empty_package_key(),
+                                                packages_start: 0u64,
+                                                package_count: 0u64,
+                                                edges_start: 0u64,
+                                                edge_count: 0u64
+                                            },
+                                        false -> {
+                                            let packages_start: u64 = cursor.position;
+                                            transition !parse_edges {
+                                                true ->
+                                                    ClosureHeader {
+                                                        valid: true,
+                                                        root_key: root_outcome.key,
+                                                        packages_start: packages_start,
+                                                        package_count: pkg_count.value,
+                                                        edges_start: 0u64,
+                                                        edge_count: 0u64
+                                                    },
+                                                false -> {
+                                                    transition !skip_packages_loop(section, @mutable cursor, pkg_count.value) {
+                                                        true ->
+                                                            ClosureHeader {
+                                                                valid: false,
+                                                                root_key: empty_package_key(),
+                                                                packages_start: 0u64,
+                                                                package_count: 0u64,
+                                                                edges_start: 0u64,
+                                                                edge_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            let edge_count: |lock_hex|::CanonicalU64Result = read_prefixed_u64_line(
+                                                                section,
+                                                                @mutable cursor,
+                                                                "edges ",
+                                                                MAXIMUM_EDGES
+                                                            );
+                                                            transition !edge_count.ok {
+                                                                true ->
+                                                                    ClosureHeader {
+                                                                        valid: false,
+                                                                        root_key: empty_package_key(),
+                                                                        packages_start: 0u64,
+                                                                        package_count: 0u64,
+                                                                        edges_start: 0u64,
+                                                                        edge_count: 0u64
+                                                                    },
+                                                                false ->
+                                                                    ClosureHeader {
+                                                                        valid: true,
+                                                                        root_key: root_outcome.key,
+                                                                        packages_start: packages_start,
+                                                                        package_count: pkg_count.value,
+                                                                        edges_start: cursor.position,
+                                                                        edge_count: edge_count.value
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slices_equal_at(
+    section: @[u8],
+    left_start: u64,
+    left_length: u64,
+    right_start: u64,
+    right_length: u64
+) -> bool {
+    transition left_length == right_length && left_start <= section.length && left_length <= section.length - left_start && right_start <= section.length
+            && right_length <= section.length - right_start {
+        false -> false,
+        true -> |review_render|::bytes_eq(@section[left_start..left_start + left_length], @section[right_start..right_start + right_length])
+    }
+}
+
+machine package_keys_equal(
+    section: @[u8],
+    left_key: PackageKeySpan,
+    right_key: PackageKeySpan
+) -> bool {
+    slices_equal_at(section, left_key.name_start, left_key.name_length, right_key.name_start, right_key.name_length) && slices_equal_at(
+        section,
+        left_key.lineage_start,
+        left_key.lineage_length,
+        right_key.lineage_start,
+        right_key.lineage_length
+    )
+}
+
+machine bitset_is_set(
+    bits: @[u64; 64],
+    bit_index: u64
+) -> bool {
+    transition bit_index < MAXIMUM_PACKAGES {
+        false -> false,
+        true -> (bits[bit_index / 64u64] & (1u64 << (bit_index % 64u64))) != 0u64
+    }
+}
+
+machine bitset_set(
+    bits: @mutable [u64; 64],
+    bit_index: u64
+) -> bool {
+    transition bit_index < MAXIMUM_PACKAGES {
+        false -> false,
+        true -> {
+            let word_index: u64 = bit_index / 64u64;
+            let bit_mask: u64 = 1u64 << (bit_index % 64u64);
+            let previous_word: u64 = bits[word_index];
+            bits[word_index] = previous_word | bit_mask;
+            (previous_word & bit_mask) == 0u64
+        }
+    }
+}
+
+machine bitsets_overlap_loop(
+    left_bits: @[u64; 64],
+    right_bits: @[u64; 64],
+    word_index: u64
+) -> bool
+    requires word_index <= BITSET_WORDS
+    terminates by BITSET_WORDS - word_index
+{
+    transition word_index < BITSET_WORDS {
+        false -> false,
+        true ->
+            match (left_bits[word_index] & right_bits[word_index]) != 0u64 {
+                true -> true,
+                false -> bitsets_overlap_loop(left_bits, right_bits, word_index + 1u64)
+            }
+    }
+}
+
+machine bitset_or_into_loop(
+    target_bits: @mutable [u64; 64],
+    source_bits: @[u64; 64],
+    word_index: u64
+)
+    requires word_index <= BITSET_WORDS
+    terminates by BITSET_WORDS - word_index
+{
+    transition word_index < BITSET_WORDS {
+        false -> {},
+        true -> {
+            target_bits[word_index] = target_bits[word_index] | source_bits[word_index];
+            bitset_or_into_loop(target_bits, source_bits, word_index + 1u64)
+        }
+    }
+}
+
+machine find_package_index_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_packages: u64,
+    current_index: u64,
+    target_key: PackageKeySpan
+) -> PackageIndexOutcome
+    terminates by remaining_packages
+{
+    transition remaining_packages == 0u64 {
+        true -> PackageIndexOutcome { found: false, index: 0u64 },
+        false -> {
+            let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
+            transition !package_outcome.valid {
+                true -> PackageIndexOutcome { found: false, index: 0u64 },
+                false -> {
+                    transition package_keys_equal(section, package_outcome.key, target_key) && current_index < MAXIMUM_PACKAGES {
+                        true -> PackageIndexOutcome { found: true, index: current_index },
+                        false ->
+                            match current_index < MAXIMUM_PACKAGES {
+                                true -> find_package_index_loop(section, cursor, remaining_packages - 1u64, current_index + 1u64, target_key),
+                                false -> PackageIndexOutcome { found: false, index: 0u64 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine line_quoted_value_equals(
+    section: @[u8],
+    line_start: u64,
+    line_length: u64,
+    prefix: @[u8],
+    raw_expected: @[u8]
+) -> bool {
+    transition prefix.length >= 1u64 && line_start <= section.length && line_length <= section.length - line_start && line_length > prefix.length
+            && line_length <= MAXIMUM_CLOSURE_BYTES {
+        false -> false,
+        true -> {
+            let line_slice: @[u8] = @section[line_start..line_start + line_length];
+            transition starts_with_bytes(line_slice, prefix) && line_slice.length <= MAXIMUM_CLOSURE_BYTES {
+                false -> false,
+                true -> {
+                    mutable token_cursor: LineCursor = LineCursor { position: prefix.length - 1u64 };
+                    let token: TextSpan = read_quoted_token(line_slice, @mutable token_cursor);
+                    let token_start: u64 = token.start;
+                    let token_length: u64 = token.length;
+                    transition token.valid && token_cursor.position == line_slice.length && token_start <= line_slice.length && token_length <= line_slice.length - token_start
+                            && token_start <= MAXIMUM_CLOSURE_BYTES && token_length <= MAXIMUM_CLOSURE_BYTES {
+                        false -> false,
+                        true -> quoted_equals_raw_loop(line_slice, token_start, token_start + token_length, raw_expected, 0u64, token_length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_aliased_root_edges_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    cursor: @mutable LineCursor,
+    remaining_edges: u64,
+    requested_name: @[u8],
+    aliased_bits: @mutable [u64; 64],
+    aliased_count: u64,
+    first_key: PackageKeySpan
+) -> AliasedScanOutcome
+    requires aliased_count <= MAXIMUM_PACKAGES
+    terminates by remaining_edges
+{
+    transition remaining_edges == 0u64 {
+        true -> AliasedScanOutcome { valid: true, count: aliased_count, first_key: first_key },
+        false -> {
+            transition !expect_exact_line(section, cursor, "edge") || !expect_exact_line(section, cursor, "requester") {
+                true -> AliasedScanOutcome { valid: false, count: 0u64, first_key: empty_package_key() },
+                false -> {
+                    let requester_outcome: KeyScanOutcome = read_key_lines(section, cursor);
+                    transition !requester_outcome.valid {
+                        true -> AliasedScanOutcome { valid: false, count: 0u64, first_key: empty_package_key() },
+                        false -> {
+                            let purpose_line: TextSpan = read_line_span(section, cursor);
+                            let ordinal_line: TextSpan = read_line_span(section, cursor);
+                            let req_ok: bool = skip_dependency_request(section, cursor);
+                            let resolved_alias_line: TextSpan = read_line_span(section, cursor);
+                            let selected_header_ok: bool = expect_exact_line(section, cursor, "selected");
+                            let selected_outcome: KeyScanOutcome = read_source_block(section, cursor);
+                            transition !purpose_line.valid || !ordinal_line.valid || !req_ok || !resolved_alias_line.valid || !selected_header_ok
+                                    || !selected_outcome.valid {
+                                true -> AliasedScanOutcome { valid: false, count: 0u64, first_key: empty_package_key() },
+                                false -> {
+                                    let is_root_alias_match: bool = package_keys_equal(section, requester_outcome.key, header.root_key) && line_quoted_value_equals(
+                                        section,
+                                        resolved_alias_line.start,
+                                        resolved_alias_line.length,
+                                        "resolved-alias ",
+                                        requested_name
+                                    );
+                                    transition !is_root_alias_match {
+                                        true ->
+                                            collect_aliased_root_edges_loop(
+                                                section,
+                                                header,
+                                                cursor,
+                                                remaining_edges - 1u64,
+                                                requested_name,
+                                                aliased_bits,
+                                                aliased_count,
+                                                first_key
+                                            ),
+                                        false -> {
+                                            mutable pkg_cursor: LineCursor = LineCursor { position: header.packages_start };
+                                            let index_outcome: PackageIndexOutcome = find_package_index_loop(
+                                                section,
+                                                @mutable pkg_cursor,
+                                                header.package_count,
+                                                0u64,
+                                                selected_outcome.key
+                                            );
+                                            transition !index_outcome.found || index_outcome.index >= MAXIMUM_PACKAGES {
+                                                true -> AliasedScanOutcome { valid: false, count: 0u64, first_key: empty_package_key() },
+                                                false -> {
+                                                    let newly_added: bool = bitset_set(aliased_bits, index_outcome.index);
+                                                    let next_count: u64 = match newly_added && aliased_count < MAXIMUM_PACKAGES {
+                                                        true -> aliased_count + 1u64,
+                                                        false -> aliased_count
+                                                    };
+                                                    let next_first: PackageKeySpan = match aliased_count == 0u64 {
+                                                        true -> selected_outcome.key,
+                                                        false -> first_key
+                                                    };
+                                                    collect_aliased_root_edges_loop(
+                                                        section,
+                                                        header,
+                                                        cursor,
+                                                        remaining_edges - 1u64,
+                                                        requested_name,
+                                                        aliased_bits,
+                                                        next_count,
+                                                        next_first
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_non_root_packages_by_name_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_packages: u64,
+    current_index: u64,
+    root_key: PackageKeySpan,
+    requested_name: @[u8],
+    match_count: u64,
+    first_index: u64,
+    first_match: PackageKeySpan
+) -> NameMatchOutcome
+    terminates by remaining_packages
+{
+    transition remaining_packages == 0u64 {
+        true -> NameMatchOutcome {
+                valid: true,
+                match_count: match_count,
+                matched_index: first_index,
+                matched_key: first_match
+            },
+        false -> {
+            let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
+            transition !package_outcome.valid || current_index >= MAXIMUM_PACKAGES {
+                true -> NameMatchOutcome {
+                        valid: false,
+                        match_count: 0u64,
+                        matched_index: 0u64,
+                        matched_key: empty_package_key()
+                    },
+                false -> {
+                    let is_match: bool = !package_keys_equal(section, package_outcome.key, root_key) && line_quoted_value_equals(
+                        section,
+                        package_outcome.key.name_start,
+                        package_outcome.key.name_length,
+                        "name ",
+                        requested_name
+                    );
+                    transition is_match {
+                        false ->
+                            find_non_root_packages_by_name_loop(
+                                section,
+                                cursor,
+                                remaining_packages - 1u64,
+                                current_index + 1u64,
+                                root_key,
+                                requested_name,
+                                match_count,
+                                first_index,
+                                first_match
+                            ),
+                        true -> {
+                            let next_count: u64 = match match_count < 2u64 {
+                                true -> match_count + 1u64,
+                                false -> match_count
+                            };
+                            let next_index: u64 = match match_count == 0u64 {
+                                true -> current_index,
+                                false -> first_index
+                            };
+                            let next_first: PackageKeySpan = match match_count == 0u64 {
+                                true -> package_outcome.key,
+                                false -> first_match
+                            };
+                            find_non_root_packages_by_name_loop(
+                                section,
+                                cursor,
+                                remaining_packages - 1u64,
+                                current_index + 1u64,
+                                root_key,
+                                requested_name,
+                                next_count,
+                                next_index,
+                                next_first
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_root_git_edge_for_lineage_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_edges: u64,
+    root_key: PackageKeySpan,
+    target_lineage_start: u64,
+    target_lineage_length: u64,
+    found_git_edge: bool
+) -> RootGitCheckOutcome
+    terminates by remaining_edges
+{
+    transition remaining_edges == 0u64 {
+        true -> RootGitCheckOutcome { valid: true, found_git_edge: found_git_edge },
+        false -> {
+            transition !expect_exact_line(section, cursor, "edge") || !expect_exact_line(section, cursor, "requester") {
+                true -> RootGitCheckOutcome { valid: false, found_git_edge: false },
+                false -> {
+                    let requester_outcome: KeyScanOutcome = read_key_lines(section, cursor);
+                    transition !requester_outcome.valid {
+                        true -> RootGitCheckOutcome { valid: false, found_git_edge: false },
+                        false -> {
+                            let purpose_line: TextSpan = read_line_span(section, cursor);
+                            let ordinal_line: TextSpan = read_line_span(section, cursor);
+                            let request_line: TextSpan = read_line_span(section, cursor);
+                            let req_start: u64 = request_line.start;
+                            let req_length: u64 = request_line.length;
+                            transition !purpose_line.valid || !ordinal_line.valid || !request_line.valid || req_start > section.length || req_length > section.length - req_start {
+                                true -> RootGitCheckOutcome { valid: false, found_git_edge: false },
+                                false -> {
+                                    let req_slice: @[u8] = @section[req_start..req_start + req_length];
+                                    let is_git_request: bool = starts_with_bytes(req_slice, "request git ");
+                                    let selection_ok: bool = match {
+                                        is_git_request -> {
+                                            let sel_line: TextSpan = read_line_span(section, cursor);
+                                            let sel_start: u64 = sel_line.start;
+                                            let sel_length: u64 = sel_line.length;
+                                            sel_line.valid && sel_start <= section.length && sel_length <= section.length - sel_start && starts_with_bytes(
+                                                @section[sel_start..sel_start + sel_length],
+                                                "selection "
+                                            )
+                                        },
+                                        starts_with_bytes(req_slice, "request bundled ") || starts_with_bytes(req_slice, "request path ") -> true,
+                                        _ -> false
+                                    };
+                                    let alias_line: TextSpan = read_line_span(section, cursor);
+                                    let resolved_alias_line: TextSpan = read_line_span(section, cursor);
+                                    let selected_header_ok: bool = expect_exact_line(section, cursor, "selected");
+                                    let selected_outcome: KeyScanOutcome = read_source_block(section, cursor);
+                                    transition !selection_ok || !alias_line.valid || !resolved_alias_line.valid || !selected_header_ok || !selected_outcome.valid {
+                                        true -> RootGitCheckOutcome { valid: false, found_git_edge: false },
+                                        false -> {
+                                            let matches_git_lineage: bool = is_git_request && package_keys_equal(section, requester_outcome.key, root_key)
+                                                && slices_equal_at(
+                                                section,
+                                                selected_outcome.key.lineage_start,
+                                                selected_outcome.key.lineage_length,
+                                                target_lineage_start,
+                                                target_lineage_length
+                                            );
+                                            has_root_git_edge_for_lineage_loop(
+                                                section,
+                                                cursor,
+                                                remaining_edges - 1u64,
+                                                root_key,
+                                                target_lineage_start,
+                                                target_lineage_length,
+                                                found_git_edge || matches_git_lineage
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_arguments_loop(
+    section: @[u8],
+    header: @ClosureHeader,
+    positions: @[|views|::FieldSpan],
+    argument_count: u64,
+    argument_bytes: @[u8],
+    argument_index: u64,
+    selected_bits: @mutable [u64; 64],
+    selected_count: u64,
+    first_selected_key: @mutable PackageKeySpan
+) -> UpdateSelectionOutcome
+    requires argument_count <= positions.length && argument_index <= argument_count
+    requires selected_count <= MAXIMUM_PACKAGES
+    terminates by argument_count - argument_index
+{
+    transition argument_index < argument_count {
+        false -> UpdateSelectionOutcome {
+                status: UpdateSelectionStatus::Selected,
+                selected_count: selected_count,
+                offending_argument: empty_field_span()
+            },
+        true -> {
+            let argument_span: |views|::FieldSpan = positions[argument_index];
+            let arg_offset: u64 = argument_span.offset;
+            let arg_length: u64 = argument_span.length;
+            transition arg_offset <= argument_bytes.length && arg_length <= argument_bytes.length - arg_offset {
+                false ->
+                    UpdateSelectionOutcome {
+                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                        selected_count: 0u64,
+                        offending_argument: empty_field_span()
+                    },
+                true -> {
+                    let requested_name: @[u8] = @argument_bytes[arg_offset..arg_offset + arg_length];
+                    mutable aliased_bits: [u64; 64];
+                    mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
+                    let aliased_outcome: AliasedScanOutcome = collect_aliased_root_edges_loop(
+                        section,
+                        header,
+                        @mutable edge_cursor,
+                        header.edge_count,
+                        requested_name,
+                        @mutable aliased_bits,
+                        0u64,
+                        empty_package_key()
+                    );
+                    transition !aliased_outcome.valid {
+                        true ->
+                            UpdateSelectionOutcome {
+                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                selected_count: 0u64,
+                                offending_argument: empty_field_span()
+                            },
+                        false -> {
+                            transition aliased_outcome.count > 0u64 {
+                                true -> {
+                                    transition bitsets_overlap_loop(selected_bits, @aliased_bits, 0u64) {
+                                        true ->
+                                            UpdateSelectionOutcome {
+                                                status: UpdateSelectionStatus::DuplicateDependency,
+                                                selected_count: selected_count,
+                                                offending_argument: argument_span
+                                            },
+                                        false -> {
+                                            transition aliased_outcome.count <= MAXIMUM_PACKAGES - selected_count {
+                                                false ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                        selected_count: 0u64,
+                                                        offending_argument: empty_field_span()
+                                                    },
+                                                true -> {
+                                                    match selected_count == 0u64 {
+                                                        true -> {
+                                                            first_selected_key.name_start = aliased_outcome.first_key.name_start;
+                                                            first_selected_key.name_length = aliased_outcome.first_key.name_length;
+                                                            first_selected_key.lineage_start = aliased_outcome.first_key.lineage_start;
+                                                            first_selected_key.lineage_length = aliased_outcome.first_key.lineage_length;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    bitset_or_into_loop(selected_bits, @aliased_bits, 0u64);
+                                                    select_arguments_loop(
+                                                        section,
+                                                        header,
+                                                        positions,
+                                                        argument_count,
+                                                        argument_bytes,
+                                                        argument_index + 1u64,
+                                                        selected_bits,
+                                                        selected_count + aliased_outcome.count,
+                                                        first_selected_key
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    mutable pkg_cursor: LineCursor = LineCursor { position: header.packages_start };
+                                    let name_outcome: NameMatchOutcome = find_non_root_packages_by_name_loop(
+                                        section,
+                                        @mutable pkg_cursor,
+                                        header.package_count,
+                                        0u64,
+                                        header.root_key,
+                                        requested_name,
+                                        0u64,
+                                        0u64,
+                                        empty_package_key()
+                                    );
+                                    transition !name_outcome.valid {
+                                        true ->
+                                            UpdateSelectionOutcome {
+                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                selected_count: 0u64,
+                                                offending_argument: empty_field_span()
+                                            },
+                                        false -> {
+                                            transition {
+                                                name_outcome.match_count == 0u64 ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::UnknownDependency,
+                                                        selected_count: selected_count,
+                                                        offending_argument: argument_span
+                                                    },
+                                                name_outcome.match_count > 1u64 ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::AmbiguousPackageName,
+                                                        selected_count: selected_count,
+                                                        offending_argument: argument_span
+                                                    },
+                                                bitset_is_set(selected_bits, name_outcome.matched_index) ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::DuplicateDependency,
+                                                        selected_count: selected_count,
+                                                        offending_argument: argument_span
+                                                    },
+                                                selected_count < MAXIMUM_PACKAGES -> {
+                                                    match selected_count == 0u64 {
+                                                        true -> {
+                                                            first_selected_key.name_start = name_outcome.matched_key.name_start;
+                                                            first_selected_key.name_length = name_outcome.matched_key.name_length;
+                                                            first_selected_key.lineage_start = name_outcome.matched_key.lineage_start;
+                                                            first_selected_key.lineage_length = name_outcome.matched_key.lineage_length;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    _ = bitset_set(selected_bits, name_outcome.matched_index);
+                                                    select_arguments_loop(
+                                                        section,
+                                                        header,
+                                                        positions,
+                                                        argument_count,
+                                                        argument_bytes,
+                                                        argument_index + 1u64,
+                                                        selected_bits,
+                                                        selected_count + 1u64,
+                                                        first_selected_key
+                                                    )
+                                                },
+                                                _ ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                        selected_count: 0u64,
+                                                        offending_argument: empty_field_span()
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `transaction/planning.rs::select_packages` plus `--to` root-authored Git edge check.
+public machine select_update_packages(
+    lock_bytes: @[u8],
+    positions: @[|views|::FieldSpan],
+    argument_count: u64,
+    argument_bytes: @[u8],
+    has_revision: bool
+) -> UpdateSelectionOutcome {
+    transition argument_count == 0u64 || argument_count > positions.length {
+        true -> UpdateSelectionOutcome {
+                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                selected_count: 0u64,
+                offending_argument: empty_field_span()
+            },
+        false -> {
+            let closure_span: TextSpan = extract_first_source_closure(lock_bytes);
+            let closure_start: u64 = closure_span.start;
+            let closure_length: u64 = closure_span.length;
+            transition closure_span.valid && closure_start <= lock_bytes.length && closure_length <= lock_bytes.length - closure_start {
+                false ->
+                    UpdateSelectionOutcome {
+                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                        selected_count: 0u64,
+                        offending_argument: empty_field_span()
+                    },
+                true -> {
+                    let section: @[u8] = @lock_bytes[closure_start..closure_start + closure_length];
+                    let header: ClosureHeader = parse_closure_header(section, true);
+                    transition !header.valid {
+                        true ->
+                            UpdateSelectionOutcome {
+                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                selected_count: 0u64,
+                                offending_argument: empty_field_span()
+                            },
+                        false -> {
+                            mutable selected_bits: [u64; 64];
+                            mutable first_selected_key: PackageKeySpan = empty_package_key();
+                            let selected: UpdateSelectionOutcome = select_arguments_loop(
+                                section,
+                                @header,
+                                positions,
+                                argument_count,
+                                argument_bytes,
+                                0u64,
+                                @mutable selected_bits,
+                                0u64,
+                                @mutable first_selected_key
+                            );
+                            transition selected.status {
+                                UpdateSelectionStatus::Selected -> {
+                                    transition !has_revision {
+                                        true -> selected,
+                                        false -> {
+                                            transition selected.selected_count != 1u64 {
+                                                true ->
+                                                    UpdateSelectionOutcome {
+                                                        status: UpdateSelectionStatus::RevisionNeedsOneSelection,
+                                                        selected_count: selected.selected_count,
+                                                        offending_argument: empty_field_span()
+                                                    },
+                                                false -> {
+                                                    mutable check_cursor: LineCursor = LineCursor { position: header.edges_start };
+                                                    let git_check: RootGitCheckOutcome = has_root_git_edge_for_lineage_loop(
+                                                        section,
+                                                        @mutable check_cursor,
+                                                        header.edge_count,
+                                                        header.root_key,
+                                                        first_selected_key.lineage_start,
+                                                        first_selected_key.lineage_length,
+                                                        false
+                                                    );
+                                                    transition {
+                                                        !git_check.valid ->
+                                                            UpdateSelectionOutcome {
+                                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                selected_count: 0u64,
+                                                                offending_argument: empty_field_span()
+                                                            },
+                                                        !git_check.found_git_edge ->
+                                                            UpdateSelectionOutcome {
+                                                                status: UpdateSelectionStatus::RevisionNeedsRootGitDependency,
+                                                                selected_count: 1u64,
+                                                                offending_argument: empty_field_span()
+                                                            },
+                                                        _ -> selected
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> selected
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hex_nibble_char(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+machine encode_digest_hex_loop(
+    digest: @[u8; 32],
+    hex_out: @mutable [u8; 64],
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> {},
+        true -> {
+            let byte_value: u8 = digest[byte_index];
+            hex_out[byte_index * 2u64] = hex_nibble_char((byte_value >> 4u8) & 15u8);
+            hex_out[byte_index * 2u64 + 1u64] = hex_nibble_char(byte_value & 15u8);
+            encode_digest_hex_loop(digest, hex_out, byte_index + 1u64)
+        }
+    }
+}
+
+// Returns 0 if equal, 1 if target_hex < row_hex, 2 if target_hex > row_hex.
+machine compare_hex64_loop(
+    target_hex: @[u8; 64],
+    row_hex: @[u8],
+    byte_index: u64
+) -> u8
+    requires row_hex.length == HEX_DIGEST_BYTES
+    requires byte_index <= HEX_DIGEST_BYTES
+    terminates by HEX_DIGEST_BYTES - byte_index
+{
+    transition byte_index < HEX_DIGEST_BYTES {
+        false -> 0u8,
+        true -> {
+            let left_byte: u8 = target_hex[byte_index];
+            let right_byte: u8 = row_hex[byte_index];
+            transition {
+                left_byte < right_byte -> 1u8,
+                left_byte > right_byte -> 2u8,
+                _ -> compare_hex64_loop(target_hex, row_hex, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Binary searches the strictly sorted, contiguous 77-byte `refresh-key <64-hex>\n` rows in `proposal_bytes`.
+machine binary_search_refresh_keys_loop(
+    proposal_bytes: @[u8],
+    refresh_keys_offset: u64,
+    low_index: u64,
+    high_index: u64,
+    target_hex: @[u8; 64],
+    remaining_steps: u64
+) -> BinarySearchOutcome
+    requires low_index <= high_index && high_index <= MAXIMUM_PACKAGES
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0u64 {
+        false -> BinarySearchOutcome { found: false, index: 0u64 },
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index && proposal_bytes.length <= 134217728u64 {
+                false -> BinarySearchOutcome { found: false, index: 0u64 },
+                true -> {
+                    let row_offset: u64 = mid_index * REFRESH_KEY_ROW_BYTES;
+                    transition refresh_keys_offset <= proposal_bytes.length && row_offset <= proposal_bytes.length - refresh_keys_offset {
+                        false -> BinarySearchOutcome { found: false, index: 0u64 },
+                        true -> {
+                            let row_start: u64 = refresh_keys_offset + row_offset;
+                            transition REFRESH_KEY_ROW_BYTES <= proposal_bytes.length - row_start {
+                                false -> BinarySearchOutcome { found: false, index: 0u64 },
+                                true -> {
+                                    let row_hex_start: u64 = row_start + REFRESH_KEY_PREFIX_BYTES;
+                                    transition row_hex_start <= proposal_bytes.length && HEX_DIGEST_BYTES <= proposal_bytes.length - row_hex_start {
+                                        false -> BinarySearchOutcome { found: false, index: 0u64 },
+                                        true -> {
+                                            let row_hex: @[u8] = @proposal_bytes[row_hex_start..row_hex_start + HEX_DIGEST_BYTES];
+                                            let cmp: u8 = compare_hex64_loop(target_hex, row_hex, 0u64);
+                                            transition {
+                                                cmp == 0u8 -> BinarySearchOutcome { found: true, index: mid_index },
+                                                cmp == 1u8 ->
+                                                    binary_search_refresh_keys_loop(
+                                                        proposal_bytes,
+                                                        refresh_keys_offset,
+                                                        low_index,
+                                                        mid_index,
+                                                        target_hex,
+                                                        remaining_steps - 1u64
+                                                    ),
+                                                _ ->
+                                                    binary_search_refresh_keys_loop(
+                                                        proposal_bytes,
+                                                        refresh_keys_offset,
+                                                        mid_index + 1u64,
+                                                        high_index,
+                                                        target_hex,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mark_matched_refresh_key(
+    matched_bits: @mutable [u64; 64],
+    matched_count: u64,
+    found: bool,
+    key_index: u64
+) -> u64 {
+    transition found && key_index < MAXIMUM_PACKAGES {
+        false -> matched_count,
+        true -> {
+            let word_index: u64 = key_index / 64u64;
+            let bit_mask: u64 = 1u64 << (key_index % 64u64);
+            let previous_word: u64 = matched_bits[word_index];
+            match (previous_word & bit_mask) == 0u64 {
+                true -> {
+                    matched_bits[word_index] = previous_word | bit_mask;
+                    match matched_count < MAXIMUM_PACKAGES {
+                        true -> matched_count + 1u64,
+                        false -> matched_count
+                    }
+                },
+                false -> matched_count
+            }
+        }
+    }
+}
+
+machine verify_resume_packages_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_packages: u64,
+    proposal_bytes: @[u8],
+    refresh_keys_offset: u64,
+    refresh_count: u64,
+    matched_bits: @mutable [u64; 64],
+    matched_count: u64
+) -> bool
+    requires refresh_count <= MAXIMUM_PACKAGES
+    terminates by remaining_packages
+{
+    transition matched_count == refresh_count {
+        true -> true,
+        false -> {
+            transition remaining_packages == 0u64 {
+                true -> false,
+                false -> {
+                    let package_outcome: KeyScanOutcome = read_package_entry_key(section, cursor);
+                    transition !package_outcome.valid {
+                        true -> false,
+                        false -> {
+                            let name_start: u64 = package_outcome.key.name_start;
+                            let name_length: u64 = package_outcome.key.name_length;
+                            let lineage_start: u64 = package_outcome.key.lineage_start;
+                            let lineage_length: u64 = package_outcome.key.lineage_length;
+                            transition name_start <= section.length && name_length <= section.length - name_start && lineage_start <= section.length
+                                    && lineage_length <= section.length - lineage_start {
+                                false -> false,
+                                true -> {
+                                    mutable key_digest: [u8; 32];
+                                    let hashed: bool = compute_package_key_identity(
+                                        @section[name_start..name_start + name_length],
+                                        @section[lineage_start..lineage_start + lineage_length],
+                                        @mutable key_digest
+                                    );
+                                    transition !hashed {
+                                        true -> false,
+                                        false -> {
+                                            mutable key_hex: [u8; 64];
+                                            encode_digest_hex_loop(@key_digest, @mutable key_hex, 0u64);
+                                            let search: BinarySearchOutcome = binary_search_refresh_keys_loop(
+                                                proposal_bytes,
+                                                refresh_keys_offset,
+                                                0u64,
+                                                refresh_count,
+                                                @key_hex,
+                                                16u64
+                                            );
+                                            let next_matched: u64 = mark_matched_refresh_key(matched_bits, matched_count, search.found, search.index);
+                                            verify_resume_packages_loop(
+                                                section,
+                                                cursor,
+                                                remaining_packages - 1u64,
+                                                proposal_bytes,
+                                                refresh_keys_offset,
+                                                refresh_count,
+                                                matched_bits,
+                                                next_matched
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PendingPackageChange::resume_updates` (`transaction/proposal.rs`):
+// verifies that every `refresh-key` digest in a pending proposal matches a package in `omega.lock`.
+public machine verify_resume_refresh_keys(
+    lock_bytes: @[u8],
+    proposal_bytes: @[u8],
+    refresh_keys_offset: u64,
+    refresh_count: u64
+) -> bool {
+    transition refresh_count == 0u64 {
+        true -> true,
+        false -> {
+            transition refresh_count > MAXIMUM_PACKAGES {
+                true -> false,
+                false -> {
+                    let closure_span: TextSpan = extract_first_source_closure(lock_bytes);
+                    let closure_start: u64 = closure_span.start;
+                    let closure_length: u64 = closure_span.length;
+                    transition closure_span.valid && closure_start <= lock_bytes.length && closure_length <= lock_bytes.length - closure_start {
+                        false -> false,
+                        true -> {
+                            let section: @[u8] = @lock_bytes[closure_start..closure_start + closure_length];
+                            let header: ClosureHeader = parse_closure_header(section, false);
+                            transition !header.valid || refresh_count > header.package_count {
+                                true -> false,
+                                false -> {
+                                    mutable matched_bits: [u64; 64];
+                                    mutable pkg_cursor: LineCursor = LineCursor { position: header.packages_start };
+                                    verify_resume_packages_loop(
+                                        section,
+                                        @mutable pkg_cursor,
+                                        header.package_count,
+                                        proposal_bytes,
+                                        refresh_keys_offset,
+                                        refresh_count,
+                                        @mutable matched_bits,
+                                        0u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

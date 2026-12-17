@@ -670,7 +670,7 @@ machine inspect_review(
             match state {
                 |admission|::ReviewState::NeedsPlanning ->
                     Outcome::Planned {
-                        result: |planning|::plan(selection, @arguments.spans[..], @arguments.bytes[..], lock.present)
+                        result: |planning|::plan(selection, @arguments.spans[..], @arguments.bytes[..], lock.present, @work.lock[..lock.length])
                     },
                 _ -> Outcome::Review { state: state }
             }

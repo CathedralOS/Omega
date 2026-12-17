@@ -1,7 +1,10 @@
+use driver/accepted_graph.omg;
 use driver/proposal_recovery.omg as proposal_codec;
 use driver/publication_recovery.omg as recovery;
 use driver/review_admission.omg as admission;
 use driver/command_plan.omg as command;
+use {wire}/codec_bytes.omg as wire;
+use {wire}/hashes/blake3.omg;
 use {wire}/record_views.omg as views;
 use driver/cache_policy.omg;
 use driver/driver.omg as pm_driver;
@@ -1500,36 +1503,42 @@ public machine test_install_plans_preserve_alias_and_normalize_local_file_urls()
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "file:///work/lib"));
     require_condition(|views|::view_bytes_equal(@bytes[..], selected.alias, "my_lib"));
     require_condition(
-        match |command|::plan(@selected, @positions[..], @bytes[..], false) {
+        match |command|::plan(@selected, @positions[..], @bytes[..], false, "") {
             |command|::Plan::LocalRequest { location } -> |views|::view_bytes_equal(@bytes[..], location, "/work/lib"),
             _ -> false
         }
     );
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "branch"));
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::LocalRevision);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::LocalRevision);
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "member"));
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::LocalMember);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::LocalMember);
     bytes[0] = 65u8;
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::InvalidAlias);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::InvalidAlias);
+}
+
+machine accepted_graph_lock_text(
+) -> @[u8] {
+    "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 5398\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\nroot\nrole application\nrequest external-local \"/work/app\" \"0101010101010101010101010101010101010101010101010101010101010101\"\nselected\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\npackages 6\npackage\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"program\"\nlineage github \"example\" \"pkg\"\nresolution git \"1111111111111111111111111111111111111111\" \"2222222222222222222222222222222222222222\" \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"local_dep\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/local_dep\"\nresolution external-local \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"shared\"\nlineage github \"org_a\" \"shared\"\nresolution git \"3333333333333333333333333333333333333333\" \"4444444444444444444444444444444444444444\" \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"shared\"\nlineage github \"org_b\" \"shared\"\nresolution git \"5555555555555555555555555555555555555555\" \"6666666666666666666666666666666666666666\" \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"trans_git\"\nlineage github \"org_c\" \"trans_git\"\nresolution git \"7777777777777777777777777777777777777777\" \"8888888888888888888888888888888888888888\" \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"\nnavigation root\nauthored 0\nauthored-build 0\nedges 7\nedge\nrequester\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\npurpose \"product\"\nordinal 0\nrequest git \"https://github.com/example/pkg\" \"main\"\nselection root\nalias none\nresolved-alias \"lib\"\nselected\nsource\nname \"program\"\nlineage github \"example\" \"pkg\"\nresolution git \"1111111111111111111111111111111111111111\" \"2222222222222222222222222222222222222222\" \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\nedge\nrequester\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\npurpose \"product\"\nordinal 1\nrequest path \"../local_dep\"\nalias none\nresolved-alias \"local_dep\"\nselected\nsource\nname \"local_dep\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/local_dep\"\nresolution external-local \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"\nedge\nrequester\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\npurpose \"product\"\nordinal 2\nrequest git \"https://github.com/org_a/shared\" \"v1\"\nselection root\nalias named \"dup_a\"\nresolved-alias \"dup_a\"\nselected\nsource\nname \"shared\"\nlineage github \"org_a\" \"shared\"\nresolution git \"3333333333333333333333333333333333333333\" \"4444444444444444444444444444444444444444\" \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nedge\nrequester\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\npurpose \"product\"\nordinal 3\nrequest git \"https://github.com/example/pkg\" \"main\"\nselection root\nalias named \"dual_alias\"\nresolved-alias \"dual_alias\"\nselected\nsource\nname \"program\"\nlineage github \"example\" \"pkg\"\nresolution git \"1111111111111111111111111111111111111111\" \"2222222222222222222222222222222222222222\" \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\nedge\nrequester\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\npurpose \"build\"\nordinal 0\nrequest git \"https://github.com/org_a/shared\" \"v1\"\nselection root\nalias named \"dual_alias\"\nresolved-alias \"dual_alias\"\nselected\nsource\nname \"shared\"\nlineage github \"org_a\" \"shared\"\nresolution git \"3333333333333333333333333333333333333333\" \"4444444444444444444444444444444444444444\" \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nedge\nrequester\nname \"program\"\nlineage github \"example\" \"pkg\"\npurpose \"product\"\nordinal 0\nrequest git \"https://github.com/org_b/shared\" \"v1\"\nselection root\nalias none\nresolved-alias \"shared\"\nselected\nsource\nname \"shared\"\nlineage github \"org_b\" \"shared\"\nresolution git \"5555555555555555555555555555555555555555\" \"6666666666666666666666666666666666666666\" \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"\nedge\nrequester\nname \"program\"\nlineage github \"example\" \"pkg\"\npurpose \"product\"\nordinal 1\nrequest git \"https://github.com/org_c/trans_git\" \"v1\"\nselection root\nalias none\nresolved-alias \"trans_git\"\nselected\nsource\nname \"trans_git\"\nlineage github \"org_c\" \"trans_git\"\nresolution git \"7777777777777777777777777777777777777777\" \"8888888888888888888888888888888888888888\" \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"\ncatalog-dependencies 0\nend\noccurrences 6\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 1 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 2 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 3 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 4 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 5 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n"
 }
 
 public machine test_update_plan_requires_an_accepted_graph_for_explicit_selections()
     satisfies PublicationRecoveryTests::run
     crashes? Trap
 {
+    let lock: @[u8] = accepted_graph_lock_text();
     mutable positions: [|views|::FieldSpan; 2];
     mutable bytes: [u8; 16];
     mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::RefreshAll);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::RefreshAll);
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "rev"));
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::RevisionNeedsOneSelection);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::RevisionNeedsOneSelection);
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "lib"));
     require_condition(|command|::contains (@selected, @positions[..], @bytes[..], "lib"));
     require_condition(!|command|::contains (@selected, @positions[..], @bytes[..], "rev"));
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false) in |command|::Plan::MissingAcceptedGraph);
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true) in |command|::Plan::SelectUpdates);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], false, "") in |command|::Plan::MissingAcceptedGraph);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true, lock) in |command|::Plan::SelectUpdates);
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "second"));
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true) in |command|::Plan::RevisionNeedsOneSelection);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..], true, lock) in |command|::Plan::RevisionNeedsOneSelection);
     require_condition(!|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "more"));
     require_condition(selected.count == 2 && selected.used == 12);
 }
@@ -1545,15 +1554,15 @@ public machine test_install_selection_separates_network_and_local_paths()
     require_condition(selected.count == 0 && selected.used == 0);
     require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "../pkg"));
     require_condition(
-        match |command|::plan(@selected, @positions[..], @bytes[..], false) {
+        match |command|::plan(@selected, @positions[..], @bytes[..], false, "") {
             |command|::Plan::LocalRequest { location } -> |views|::view_bytes_equal(@bytes[..], location, "../pkg"),
             _ -> false
         }
     );
-    require_condition(|command|::plan(@selected, @positions[..], @bytes[..2], false) in |command|::Plan::InvalidArguments);
+    require_condition(|command|::plan(@selected, @positions[..], @bytes[..2], false, "") in |command|::Plan::InvalidArguments);
     mutable remote: |command|::Selection = |command|::Selection { .. };
     require_condition(|command|::retain(@mutable remote, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, "https://example.org/pkg"));
-    require_condition(|command|::plan(@remote, @positions[..], @bytes[..], false) in |command|::Plan::GitRequest);
+    require_condition(|command|::plan(@remote, @positions[..], @bytes[..], false, "") in |command|::Plan::GitRequest);
 }
 
 public machine test_git_install_plan_validates_package_locator_and_revision()
@@ -1574,7 +1583,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
     ));
     require_condition(|command|::retain(@mutable valid_https, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "my_pkg"));
     require_condition(|command|::retain(@mutable valid_https, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "refs/tags/v1.0.0"));
-    require_condition(|command|::plan(@valid_https, @positions[..], @bytes[..], false) in |command|::Plan::GitRequest);
+    require_condition(|command|::plan(@valid_https, @positions[..], @bytes[..], false, "") in |command|::Plan::GitRequest);
 
     // Invalid --package name (non-snake_case) rejected before Git locator checks.
     mutable bad_member: |command|::Selection = |command|::Selection { .. };
@@ -1586,7 +1595,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
         "http://insecure.example/repo"
     ));
     require_condition(|command|::retain(@mutable bad_member, @mutable positions[..], @mutable bytes[..], |command|::Field::Member, "BadPkg"));
-    require_condition(|command|::plan(@bad_member, @positions[..], @bytes[..], false) in |command|::Plan::InvalidPackageName);
+    require_condition(|command|::plan(@bad_member, @positions[..], @bytes[..], false, "") in |command|::Plan::InvalidPackageName);
 
     // Insecure http:// Git locator rejected.
     mutable insecure_http: |command|::Selection = |command|::Selection { .. };
@@ -1598,7 +1607,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
         "http://github.com/org/repo.git"
     ));
     require_condition(
-        match |command|::plan(@insecure_http, @positions[..], @bytes[..], false) {
+        match |command|::plan(@insecure_http, @positions[..], @bytes[..], false, "") {
             |command|::Plan::InvalidGitLocator { status } -> status == |source_policy|::GIT_LOCATOR_UNSUPPORTED_PROTOCOL,
             _ -> false
         }
@@ -1614,7 +1623,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
         "https://user:pass@github.com/org/repo.git"
     ));
     require_condition(
-        match |command|::plan(@creds_https, @positions[..], @bytes[..], false) {
+        match |command|::plan(@creds_https, @positions[..], @bytes[..], false, "") {
             |command|::Plan::InvalidGitLocator { status } -> status == |source_policy|::GIT_LOCATOR_CREDENTIALS_FORBIDDEN,
             _ -> false
         }
@@ -1630,7 +1639,7 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
         "https://github.com/org/repo.git"
     ));
     require_condition(|command|::retain(@mutable leading_dash_rev, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, "--upload-pack"));
-    require_condition(|command|::plan(@leading_dash_rev, @positions[..], @bytes[..], false) in |command|::Plan::InvalidGitRevision);
+    require_condition(|command|::plan(@leading_dash_rev, @positions[..], @bytes[..], false, "") in |command|::Plan::InvalidGitRevision);
 
     require_condition(|command|::is_valid_git_revision("HEAD"));
     require_condition(|command|::is_valid_git_revision("main"));
@@ -1642,6 +1651,177 @@ public machine test_git_install_plan_validates_package_locator_and_revision()
     require_condition(!|command|::is_valid_git_revision("a.lock/b"));
     require_condition(!|command|::is_valid_git_revision("a//b"));
     require_condition(!|command|::is_valid_git_revision("a:b"));
+}
+
+machine hex_nibble_byte(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+machine format_digest_hex_loop(
+    digest: @[u8; 32],
+    hex_out: @mutable [u8; 64],
+    byte_index: u64
+)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        false -> {},
+        true -> {
+            let value: u8 = digest[byte_index];
+            hex_out[byte_index * 2u64] = hex_nibble_byte((value >> 4u8) & 15u8);
+            hex_out[byte_index * 2u64 + 1u64] = hex_nibble_byte(value & 15u8);
+            format_digest_hex_loop(digest, hex_out, byte_index + 1u64)
+        }
+    }
+}
+
+machine build_selected_resume_proposal(
+    before_lock_hex: @[u8; 64],
+    refresh_key_hex: @[u8],
+    buffer: @mutable [u8; 1024]
+) -> u64
+    ensures result <= 1024u64
+    crashes? Trap
+{
+    let step1: |wire|::WriteResult = |wire|::write_bytes(
+        @mutable buffer[..],
+        0u64,
+        "omega-package-proposal 3\nkind update\nbefore-build 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85\nbefore-lock "
+    );
+    require_condition(step1.ok);
+    let step2: |wire|::WriteResult = |wire|::write_bytes(@mutable buffer[..], step1.next_pos, @before_lock_hex[..]);
+    require_condition(step2.ok);
+    let step3: |wire|::WriteResult = |wire|::write_bytes(
+        @mutable buffer[..],
+        step2.next_pos,
+        "\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh selected\nrefresh-count 1\nrefresh-key "
+    );
+    require_condition(step3.ok);
+    let step4: |wire|::WriteResult = |wire|::write_bytes(@mutable buffer[..], step3.next_pos, refresh_key_hex);
+    require_condition(step4.ok);
+    let step5: |wire|::WriteResult = |wire|::write_bytes(
+        @mutable buffer[..],
+        step4.next_pos,
+        "\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n"
+    );
+    let end_pos: u64 = step5.next_pos;
+    transition step5.ok && end_pos <= 1024u64 {
+        true -> end_pos,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine compact_resume_lock_text(
+) -> @[u8] {
+    "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 999\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\nroot\nrole application\nrequest external-local \"/work/app\" \"0101010101010101010101010101010101010101010101010101010101010101\"\nselected\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\npackages 2\npackage\nsource\nname \"app\"\nlineage external-local \"0101010101010101010101010101010101010101010101010101010101010101\" \"/work/app\"\nresolution external-local \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nnavigation root\nauthored 0\nauthored-build 0\npackage\nsource\nname \"program\"\nlineage github \"example\" \"pkg\"\nresolution git \"1111111111111111111111111111111111111111\" \"2222222222222222222222222222222222222222\" \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\nnavigation root\nauthored 0\nauthored-build 0\nedges 0\ncatalog-dependencies 0\nend\noccurrences 2\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\noccurrence 1 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 80\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n"
+}
+
+machine plan_single_update(
+    lock: @[u8],
+    name: @[u8],
+    revision: @[u8]
+) -> |command|::Plan
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 2];
+    mutable bytes: [u8; 64];
+    mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, name));
+    match revision.length > 0u64 {
+        true -> {
+            require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Revision, revision));
+        },
+        false -> {}
+    };
+    |command|::plan(@selected, @positions[..], @bytes[..], true, lock)
+}
+
+machine plan_two_updates(
+    lock: @[u8],
+    first_name: @[u8],
+    second_name: @[u8]
+) -> |command|::Plan
+    crashes? Trap
+{
+    mutable positions: [|views|::FieldSpan; 2];
+    mutable bytes: [u8; 64];
+    mutable selected: |command|::Selection = |command|::Selection { update: true, .. };
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, first_name));
+    require_condition(|command|::retain(@mutable selected, @mutable positions[..], @mutable bytes[..], |command|::Field::Positional, second_name));
+    |command|::plan(@selected, @positions[..], @bytes[..], true, lock)
+}
+
+public machine test_accepted_graph_update_selection_and_resume_keys()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    // Exact Rust BLAKE3 PackageKey::identity() test vectors from declarations/identity.rs.
+    mutable digest: [u8; 32];
+    mutable hex_buf: [u8; 64];
+    require_condition(|accepted_graph|::compute_package_key_identity("name \"program\"", "lineage github \"example\" \"pkg\"", @mutable digest));
+    format_digest_hex_loop(@digest, @mutable hex_buf, 0u64);
+    require_condition(|review_render|::bytes_eq(@hex_buf[..], "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2"));
+
+    require_condition(|accepted_graph|::compute_package_key_identity(
+        "name \"program\"",
+        "lineage git ssh \"git\" \"git.example\" \"2222\" \"org/pkg\"",
+        @mutable digest
+    ));
+    format_digest_hex_loop(@digest, @mutable hex_buf, 0u64);
+    require_condition(|review_render|::bytes_eq(@hex_buf[..], "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa"));
+
+    let lock: @[u8] = accepted_graph_lock_text();
+    let lock_summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(lock, |pm_driver|::default_lockfile_limits());
+    require_condition(|pm_driver|::is_lockfile_valid(lock_summary.status));
+
+    // Unique package name, disambiguating root alias, and transitive package without --to succeed.
+    require_condition(plan_single_update(lock, "program", "") in |command|::Plan::SelectUpdates);
+    require_condition(plan_single_update(lock, "dup_a", "") in |command|::Plan::SelectUpdates);
+    require_condition(plan_single_update(lock, "trans_git", "") in |command|::Plan::SelectUpdates);
+
+    // Unknown dependency, root self-selection, ambiguous package name, and duplicate selection fail.
+    require_condition(plan_single_update(lock, "missing_pkg", "") in |command|::Plan::UnknownDependency);
+    require_condition(plan_single_update(lock, "app", "") in |command|::Plan::UnknownDependency);
+    require_condition(plan_single_update(lock, "shared", "") in |command|::Plan::AmbiguousPackageName);
+    require_condition(plan_two_updates(lock, "lib", "program") in |command|::Plan::DuplicateDependency);
+
+    // `--to` validates revision on root-authored Git edges and refuses local, transitive, and multi-target aliases.
+    require_condition(plan_single_update(lock, "program", "v2.0.0") in |command|::Plan::SelectUpdates);
+    require_condition(plan_single_update(lock, "program", "--upload-pack") in |command|::Plan::InvalidGitRevision);
+    require_condition(plan_single_update(lock, "local_dep", "v2.0.0") in |command|::Plan::RevisionNeedsRootGitDependency);
+    require_condition(plan_single_update(lock, "trans_git", "v2.0.0") in |command|::Plan::RevisionNeedsRootGitDependency);
+    require_condition(plan_single_update(lock, "dual_alias", "v2.0.0") in |command|::Plan::RevisionNeedsOneSelection);
+
+    // Resume admission verifies every `refresh-key` digest matches a package in `omega.lock`.
+    let resume_lock: @[u8] = compact_resume_lock_text();
+    let lock_hash: |blake3|::Hash = |blake3|::hash(resume_lock);
+    mutable lock_hex_buf: [u8; 64];
+    format_digest_hex_loop(@lock_hash.bytes, @mutable lock_hex_buf, 0u64);
+
+    mutable proposal_buf: [u8; 1024];
+    let matching_len: u64 = build_selected_resume_proposal(
+        @lock_hex_buf,
+        "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2",
+        @mutable proposal_buf
+    );
+    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..matching_len]) in |admission|::ReviewState::ProposalReady);
+
+    let mismatched_len: u64 = build_selected_resume_proposal(
+        @lock_hex_buf,
+        "0707070707070707070707070707070707070707070707070707070707070707",
+        @mutable proposal_buf
+    );
+    require_condition(|admission|::inspect(true, true, true, "abc", true, resume_lock, true, @proposal_buf[..mismatched_len]) in |admission|::ReviewState::ProposalRefreshSelectionDiffers);
 }
 
 public machine test_review_state_distinguishes_new_and_pending_commands()

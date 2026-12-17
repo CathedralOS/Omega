@@ -1,5 +1,6 @@
 // Keep caller spellings in the command arena. A selection names work to
 // plan after the project pair is observed. It grants no source access.
+use driver/accepted_graph.omg;
 use driver/source_policy.omg as policy;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
@@ -130,7 +131,12 @@ public data Plan [copy] {
     case GitRevisionTooLong;
     case InvalidGitRevision;
     case RevisionNeedsOneSelection;
+    case RevisionNeedsRootGitDependency;
     case MissingAcceptedGraph;
+    case InvalidAcceptedGraph;
+    case UnknownDependency(argument: |views|::FieldSpan);
+    case AmbiguousPackageName(argument: |views|::FieldSpan);
+    case DuplicateDependency(argument: |views|::FieldSpan);
     case RefreshAll;
     case SelectUpdates;
     case GitRequest;
@@ -222,7 +228,8 @@ public machine plan(
     selection: @Selection,
     positions: @[|views|::FieldSpan],
     bytes: @[u8],
-    has_lock: bool
+    has_lock: bool,
+    lock_bytes: @[u8]
 ) -> Plan {
     let alias: |views|::FieldSpan = selection.alias;
     transition {
@@ -235,12 +242,55 @@ public machine plan(
                 selection.revision.length > 0 && selection.count != 1 -> Plan::RevisionNeedsOneSelection,
                 selection.count == 0 -> Plan::RefreshAll,
                 !has_lock -> Plan::MissingAcceptedGraph,
-                _ -> Plan::SelectUpdates
+                _ -> plan_selected_updates(selection, positions, @bytes[..selection.used], lock_bytes)
             },
         selection.count != 1 || positions.length == 0 -> Plan::InvalidArguments,
         alias.offset > bytes.length || alias.length > bytes.length - alias.offset -> Plan::InvalidArguments,
         alias.length > 0 && !|identity|::is_snake_case(@bytes[alias.offset..alias.offset + alias.length]) -> Plan::InvalidAlias,
         _ -> install(selection, positions[0], @bytes[..selection.used])
+    }
+}
+
+machine plan_selected_updates(
+    selection: @Selection,
+    positions: @[|views|::FieldSpan],
+    bytes: @[u8],
+    lock_bytes: @[u8]
+) -> Plan {
+    let has_revision: bool = selection.revision.length > 0u64;
+    let outcome: |accepted_graph|::UpdateSelectionOutcome = |accepted_graph|::select_update_packages(
+        lock_bytes,
+        positions,
+        selection.count,
+        bytes,
+        has_revision
+    );
+    match outcome.status {
+        |accepted_graph|::UpdateSelectionStatus::Selected -> {
+            transition !has_revision {
+                true -> Plan::SelectUpdates,
+                false -> {
+                    let rev_offset: u64 = selection.revision.offset;
+                    let rev_length: u64 = selection.revision.length;
+                    transition rev_offset <= bytes.length && rev_length <= bytes.length - rev_offset {
+                        false -> Plan::InvalidArguments,
+                        true -> {
+                            transition {
+                                rev_length > GIT_REVISION_BYTE_LIMIT -> Plan::GitRevisionTooLong,
+                                !is_valid_git_revision(@bytes[rev_offset..rev_offset + rev_length]) -> Plan::InvalidGitRevision,
+                                _ -> Plan::SelectUpdates
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        |accepted_graph|::UpdateSelectionStatus::UnknownDependency -> Plan::UnknownDependency { argument: outcome.offending_argument },
+        |accepted_graph|::UpdateSelectionStatus::AmbiguousPackageName -> Plan::AmbiguousPackageName { argument: outcome.offending_argument },
+        |accepted_graph|::UpdateSelectionStatus::DuplicateDependency -> Plan::DuplicateDependency { argument: outcome.offending_argument },
+        |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection -> Plan::RevisionNeedsOneSelection,
+        |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency -> Plan::RevisionNeedsRootGitDependency,
+        |accepted_graph|::UpdateSelectionStatus::InvalidAcceptedGraph -> Plan::InvalidAcceptedGraph
     }
 }
 

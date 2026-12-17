@@ -1301,8 +1301,27 @@ machine report_plan(
         |planning|::Plan::GitRevisionTooLong -> |err|::ErrorConsole::write_line("Git source revision exceeds 1024 bytes"),
         |planning|::Plan::InvalidGitRevision -> |err|::ErrorConsole::write_line("Git source revision must be one closed selector without refspec syntax"),
         |planning|::Plan::RevisionNeedsOneSelection -> |err|::ErrorConsole::write_line("--to requires exactly one package or root dependency alias"),
+        |planning|::Plan::RevisionNeedsRootGitDependency ->
+            |err|::ErrorConsole::write_line("--to requires a root-authored Git dependency; transitive requests belong to their declaring package and local paths have no Git revision"),
         |planning|::Plan::MissingAcceptedGraph ->
             |err|::ErrorConsole::write_line("omega.lock is missing; run omega packages update without package selections to review the complete graph first"),
+        |planning|::Plan::InvalidAcceptedGraph ->
+            |err|::ErrorConsole::write_line("cannot read accepted omega.lock: restore a compatible lock or explicitly remove it and run omega packages update for fresh review; no revision was refreshed"),
+        |planning|::Plan::UnknownDependency { argument } -> {
+            |err|::ErrorConsole::write("no accepted dependency matches ");
+            write_argument(arguments, argument, true);
+            |err|::ErrorConsole::write_line("");
+        },
+        |planning|::Plan::AmbiguousPackageName { argument } -> {
+            |err|::ErrorConsole::write("package name ");
+            write_argument(arguments, argument, true);
+            |err|::ErrorConsole::write_line(" occurs in multiple sources; use a root dependency alias");
+        },
+        |planning|::Plan::DuplicateDependency { argument } -> {
+            |err|::ErrorConsole::write("dependency ");
+            write_argument(arguments, argument, true);
+            |err|::ErrorConsole::write_line(" was selected more than once");
+        },
         |planning|::Plan::InvalidArguments -> |err|::ErrorConsole::write_line("omega packages: incomplete selection"),
         _ -> |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler")
     }
@@ -1327,6 +1346,7 @@ machine review_error(
         |admission|::ReviewState::ProposalChangedProjectFiles ->
             "build.omg or omega.lock changed since the proposal; use --discard-review and start a fresh command",
         |admission|::ReviewState::ProposalMissingAcceptedGraph -> "selected package update has no accepted source graph",
+        |admission|::ReviewState::ProposalRefreshSelectionDiffers -> "package update selection differs from the accepted source graph",
         |admission|::ReviewState::ProposalReady -> "omega packages: install/update transaction execution is not yet available in the hosted compiler",
         |admission|::ReviewState::NeedsPlanning -> "omega packages: install/update transaction execution is not yet available in the hosted compiler"
     }
