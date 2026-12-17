@@ -90,19 +90,32 @@ public machine select_requirement(
 ) -> Selection {
     |authored|::reset(output);
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
-    let start: u64 = operand.subject.written.start;
-    let end: u64 = operand.subject.written.end;
     transition {
-        !operand.subject.applied -> select_query(source, source_id, generation, items, members, operand, names, output),
-        call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= start || operand.provider.name != 0 -> Selection::Refused,
-        start >= end || end > source.length -> Selection::Refused,
+        call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
+        operand.provider.name != 0 -> Selection::Refused,
+        _ -> select_operand(source, source_id, generation, items, members, requirement_path(source, operand.subject, names), output)
+    }
+}
+
+// A native formation retains the entire written operand. Only its verified
+// declaration path addresses a member on the selected Product page.
+public machine requirement_path<'page>(
+    source: @'page[u8],
+    operand: |types|::ProductOperand,
+    names: @|symbols|::NamePool
+) -> @'page[u8] {
+    let start: u64 = operand.written.start;
+    let end: u64 = operand.written.end;
+    transition {
+        !operand.applied -> spelling(source, operand, names),
+        start >= end || end > source.length -> @source[..0],
         _ -> {
-            let path: @[u8] = |executed|::path(names, operand.subject.name);
+            let path: @[u8] = |executed|::path(names, operand.name);
             let text: @[u8] = @source[start..end];
             transition {
-                path.length == 0 || path.length >= text.length -> Selection::Refused,
-                !|bytes|::bytes_equal(path, @text[..path.length]) || !arguments(text, path.length) -> Selection::Refused,
-                _ -> select_operand(source, source_id, generation, items, members, path, output)
+                path.length == 0 || path.length >= text.length -> @source[..0],
+                !|bytes|::bytes_equal(path, @text[..path.length]) || !arguments(text, path.length) -> @source[..0],
+                _ -> @text[..path.length]
             }
         }
     }
