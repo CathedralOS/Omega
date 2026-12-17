@@ -598,34 +598,18 @@ impl<'a> Lowering<'a> {
         _bits: u16,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        let (root, path, exact, actual) = continuing!(self.capture_place(base));
-        self.name_contents(exact, actual)?;
+        let (at, temporary) = continuing!(self.byte_view_argument(
+            base,
+            language_core::ReferenceAccess::Mutable,
+            true
+        ));
         let selector = continuing!(self.scalar(index));
         let replacement = continuing!(self.scalar(value));
-        let count = ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .expect("u64 is valid"),
-        );
-        let measurement = self.operation_identity(source);
-        let measured_path =
-            self.storage_path(&path, ExecutionSite::Operation(measurement), source)?;
-        let Value::Scalar(length) = self.emit(
-            measurement,
-            Some(count),
-            OperationKind::ByteSequenceLength {
-                source: StructuralArgument {
-                    place: root,
-                    path: measured_path,
-                    access: StructuralAccess::SharedBorrow,
-                },
-            },
-        )?
-        else {
-            return Err(self.internal("a byte extent produced no scalar"));
-        };
+        let length = self.measured_byte_word_length(&at, source)?;
         let operation = self.operation_identity(source);
         let before = self.here()?;
-        let write_path = self.storage_path(&path, ExecutionSite::Operation(operation), source)?;
+        let write_path =
+            self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         let obligation = self.obligation(
             ObligationKind::OperationSafety {
                 site: ExecutionSite::Operation(operation),
@@ -638,7 +622,7 @@ impl<'a> Lowering<'a> {
             None,
             OperationKind::ByteSequenceWrite {
                 destination: StructuralArgument {
-                    place: root,
+                    place: at.root,
                     path: write_path,
                     access: StructuralAccess::MutableBorrow,
                 },
@@ -648,6 +632,9 @@ impl<'a> Lowering<'a> {
                 obligation,
             },
         )?;
+        if let Some(home) = temporary {
+            self.retire_homes(&[home], source)?;
+        }
         Ok(Reached::Value(Value::Unit))
     }
 

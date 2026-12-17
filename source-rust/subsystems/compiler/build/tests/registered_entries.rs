@@ -5,6 +5,41 @@ use target::TargetProfile;
 
 const BUILD: &str = include_str!("fixtures/registered_entries/run/observations/build.omg");
 const PRODUCT: &str = include_str!("fixtures/registered_entries/run/observations/main.omg");
+const WORD_BUILD: &str = include_str!("fixtures/registered_entries/run/byte_words/build.omg");
+const WORD_PRODUCT: &str = include_str!("fixtures/registered_entries/run/byte_words/main.omg");
+
+#[test]
+fn byte_words_use_the_lent_storage_in_little_endian_order() {
+    let rows = interpret(WORD_BUILD, WORD_PRODUCT).unwrap();
+    assert!(
+        rows.iter().any(
+            |row| row.contains("check_byte_words") && row.contains("passed on Psi interpreter")
+        ),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn byte_words_must_fit_the_view_even_when_the_backing_array_is_larger() {
+    for access in [
+        "store_u64_le(view, 4u64",
+        "load_u64_le(@buffer[1u64..13u64], 4u64",
+    ] {
+        let source = WORD_PRODUCT.replace(access, &access.replace("4u64", "5u64"));
+        let error = interpret(WORD_BUILD, &source).unwrap_err();
+        assert!(error.contains("cannot prove"), "{access}: {error}");
+    }
+}
+
+#[test]
+fn an_untrusted_word_load_still_requires_provider_admission() {
+    let source = format!(
+        "{}\npublic boundary machine load_u32_le(view: @[u8], offset: u64) -> u32 reaches none;\n",
+        WORD_PRODUCT.replace("|bytes|::load_u32_le", "load_u32_le")
+    );
+    let error = interpret(WORD_BUILD, &source).unwrap_err();
+    assert!(error.contains("no admitted host realization"), "{error}");
+}
 
 fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
