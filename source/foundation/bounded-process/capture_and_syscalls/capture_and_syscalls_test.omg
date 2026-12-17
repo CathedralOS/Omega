@@ -135,3 +135,91 @@ public machine test_seccomp_policy_and_descriptor_closure()
     require_true(|cas|::descriptor_survives_exec(5u32, @retained, 2u64));
     require_true(!|cas|::descriptor_survives_exec(7u32, @retained, 2u64));
 }
+
+public machine test_private_root_observations_validation_and_merge()
+    satisfies CaptureAndSyscallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Single-pass private relative path validation (mirrors observations.rs unit tests).
+    require_true(|cas|::is_valid_private_relative_path("a/b/c"));
+    require_true(|cas|::is_valid_private_relative_path("..."));
+    require_true(!|cas|::is_valid_private_relative_path("/result"));
+    require_true(!|cas|::is_valid_private_relative_path("../result"));
+    require_true(!|cas|::is_valid_private_relative_path("a//b"));
+    require_true(!|cas|::is_valid_private_relative_path("."));
+    require_true(!|cas|::is_valid_private_relative_path(""));
+    require_true(!|cas|::is_valid_private_relative_path("a/"));
+    require_true(!|cas|::is_valid_private_relative_path("a\0b"));
+
+    // 255-byte segment allowed; 256-byte segment rejected.
+    mutable seg255: [u8; 255];
+    mutable seg256: [u8; 256];
+    fill_a(@mutable seg255[..], 0u64);
+    fill_a(@mutable seg256[..], 0u64);
+    require_true(|cas|::is_valid_private_relative_path(@seg255[..]));
+    require_true(!|cas|::is_valid_private_relative_path(@seg256[..]));
+
+    // 2. Seed file cannot also be a parent directory ("a" + "a/b").
+    let collide_pool: @[u8] = "aa/b";
+    let collide_files: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 0u64, len: 1u64 },
+        |cas|::PrivateFileSlice { start: 1u64, len: 3u64 }
+    ];
+    let collide_lens: [u64; 2] = [0u64, 0u64];
+    require_true(|cas|::validate_sorted_initial_files_contents(collide_pool, @collide_files[..], @collide_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_FILE_IS_PARENT_DIR);
+
+    // Valid sorted files + 64 MiB capacity boundary.
+    // Pool: "dir/in.txt" (0..10), "dir/out.txt" (10..21), "dir/sub/extra.txt" (21..38)
+    let ok_pool: @[u8] = "dir/in.txtdir/out.txtdir/sub/extra.txt";
+    let ok_files: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 0u64, len: 10u64 },
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
+    ];
+    let ok_lens: [u64; 2] = [2u64, 4u64];
+    let over_lens: [u64; 2] = [|cas|::PRIVATE_FS_MAX_INITIAL_BYTES, 1u64];
+    require_true(|cas|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @ok_lens[..]) == |cas|::OBSERVATION_SETUP_OK);
+    require_true(|cas|::validate_sorted_initial_files_contents(ok_pool, @ok_files[..], @over_lens[..]) == |cas|::OBSERVATION_SETUP_ERR_CAPACITY_EXCEEDED);
+
+    // 3. Protected inputs O(F + O) sorted merge marks non-outputs read-only.
+    let ok_outputs: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
+        |cas|::PrivateFileSlice { start: 21u64, len: 17u64 }
+    ];
+    mutable ro_flags: [bool; 2] = [false, false];
+    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], true, @mutable ro_flags[..]));
+    require_true(ro_flags[0u64] && !ro_flags[1u64]);
+    require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], false, @mutable ro_flags[..]));
+    require_true(!ro_flags[0u64] && !ro_flags[1u64]);
+
+    // 4. Collect entry classification & SCM_RIGHTS receive_root validation.
+    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NOENT, false, 0u64, 0u64, 100u64).code == |cas|::COLLECT_ENTRY_ABSENT);
+    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NOTDIR, false, 0u64, 0u64, 100u64).code == |cas|::COLLECT_ENTRY_ABSENT);
+    require_true(|cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, false, 10u64, 10u64, 100u64).code == |cas|::COLLECT_ENTRY_ERR_NOT_REGULAR);
+    let c_ok: |cas|::CollectEntryResult = |cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, true, 40u64, 40u64, 100u64);
+    require_true(c_ok.code == |cas|::COLLECT_ENTRY_OK && c_ok.remaining_budget == 60u64);
+    let c_over: |cas|::CollectEntryResult = |cas|::classify_collected_output_entry(|cas|::OPENAT2_ERR_NONE, true, 61u64, 61u64, c_ok.remaining_budget);
+    require_true(c_over.code == |cas|::COLLECT_ENTRY_ERR_ALLOWANCE_EXCEEDED && c_over.remaining_budget == 60u64);
+
+    require_true(|cas|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 1u64));
+    require_true(!|cas|::validate_receive_root_message(1u64, 83u8, false, false, 0u64, 1u64));
+    require_true(!|cas|::validate_receive_root_message(1u64, 82u8, true, false, 0u64, 1u64));
+    require_true(!|cas|::validate_receive_root_message(1u64, 82u8, false, false, 0u64, 2u64));
+
+    machine fill_a(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+        reaches none
+    {
+        match idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = 97u8;
+                fill_a(buf, idx + 1u64)
+            }
+        }
+    }
+}
