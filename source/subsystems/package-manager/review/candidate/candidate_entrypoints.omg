@@ -4,6 +4,8 @@
 
 use {pm_candidate_errors_and_timings}/candidate_errors_and_timings.omg as cand_err;
 use {pm_candidate_review_and_roster}/candidate_review_and_roster.omg as cand_ros;
+use {wire}/hashes/sha256.omg as sha;
+use bundled_review_store.omg as brs;
 
 public machine cand_has_non_empty_accounting(
     receipt_count: u64
@@ -20,4 +22,57 @@ public machine cand_build_activation_admitted_status(
 {
     let res: |cand_ros|::AdmitResult = |cand_ros|::check_build_activation_admitted(has_execution_profile, masks, package_count);
     res.status
+}
+
+public machine cand_compute_bundled_review_key(
+    h: @mutable |sha|::Sha256,
+    inputs: @|brs|::ReviewKeyInputs,
+    toolchain_root: @[u8],
+    package_name: @[u8],
+    directory: @[u8],
+    checked_target_name: @[u8],
+    execution_profile_name: @[u8]
+) -> |brs|::ReviewKeyResult {
+    |brs|::compute_review_store_key(h, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
+}
+
+public machine cand_encode_bundled_review_entry(
+    h: @mutable |sha|::Sha256,
+    key: @[u8; 32],
+    meta_bytes: @[u8],
+    policy_canonical_bytes: @[u8],
+    recorded_policy_bytes: u64,
+    recorded_policy_commitment: @[u8; 32],
+    out: @mutable [u8]
+) -> |brs|::ReviewEncodeResult {
+    |brs|::encode_verified_review_entry(h, key, meta_bytes, policy_canonical_bytes, recorded_policy_bytes, recorded_policy_commitment, out)
+}
+
+public machine cand_decode_bundled_review_entry(
+    h: @mutable |sha|::Sha256,
+    expected_key: @[u8; 32],
+    expected_policy_commitment: @[u8; 32],
+    verify_policy_commitment: bool,
+    bytes: @[u8]
+) -> |brs|::ReviewDecodeResult {
+    |brs|::decode_verified_review_entry(h, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
+}
+
+public machine cand_verify_native_operation_authority(
+    name: @[u8],
+    atom_mask: u8
+) -> u8
+    reaches none
+{
+    |brs|::verify_native_operation_authority(name, atom_mask)
+}
+
+public machine cand_matches_bundled_review_occurrence(
+    input: @|brs|::BundledReviewOccurrenceMatchInput,
+    record_package_name: @[u8],
+    occurrence_package_name: @[u8]
+) -> bool
+    reaches none
+{
+    |brs|::matches_bundled_review_occurrence(input, record_package_name, occurrence_package_name)
 }
