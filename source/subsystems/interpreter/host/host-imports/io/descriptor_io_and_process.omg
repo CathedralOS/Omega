@@ -1414,3 +1414,168 @@ public machine evaluate_macos_procargs2_sysctl(
         }
     }
 }
+
+// Descriptor I/O contract admission, containment, and routing (mirrors `io/descriptor_io.rs`).
+public const DESCRIPTOR_OP_NONE: u8 = 0u8;
+public const DESCRIPTOR_OP_READ: u8 = 1u8;
+public const DESCRIPTOR_OP_WRITE: u8 = 2u8;
+
+public const DESCRIPTOR_BUF_OTHER: u8 = 0u8;
+public const DESCRIPTOR_BUF_SCALAR: u8 = 1u8;
+public const DESCRIPTOR_BUF_AGGREGATE: u8 = 2u8;
+public const DESCRIPTOR_BUF_BYTES: u8 = 3u8;
+
+public const DESCRIPTOR_ADMIT_UNMATCHED: u8 = 0u8;
+public const DESCRIPTOR_ADMIT_OK: u8 = 1u8;
+public const DESCRIPTOR_ADMIT_ERR_CONTRACT: u8 = 2u8;
+public const DESCRIPTOR_ADMIT_ERR_MISSING_STDIN: u8 = 3u8;
+
+public const DESCRIPTOR_ROUTE_PRIVATE_STREAM: u8 = 0u8;
+public const DESCRIPTOR_ROUTE_DELEGATED_FS: u8 = 1u8;
+public const DESCRIPTOR_ROUTE_WIN_CRT_MINUS_ONE: u8 = 2u8;
+public const DESCRIPTOR_ROUTE_REJECT_DESCRIPTOR: u8 = 3u8;
+
+public data DescriptorIoAdmitInput [copy] {
+    abi: u8;
+    operation: u8;
+    structural_param_count: u64;
+    buffer_kind: u8;
+    buffer_shape_valid: bool;
+    formal_access: u8;
+    formal_unrestricted_plain: bool;
+    result_is_unit: bool;
+    result_scalar: u8;
+    exact_foreign_call_valid: bool;
+    has_input_stream: bool;
+}
+
+public data DescriptorIoAdmitResult [copy] {
+    status: u8;
+    word_bits: u16;
+    needs_storage_arg0: bool;
+    supports_linux_fs_delegation: bool;
+}
+
+// Mirrors `descriptor_io.rs::admit_contract` + `DescriptorIoImport::for_filesystem` / `admit`.
+public machine admit_descriptor_io_contract(
+    input: DescriptorIoAdmitInput,
+    scalar_params: @[u8],
+    param_order: @[u8]
+) -> DescriptorIoAdmitResult {
+    let valid_abi: bool = input.abi == DESCRIPTOR_ABI_WINDOWS_CRT || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM || input.abi == DESCRIPTOR_ABI_LINUX_KERNEL
+        || input.abi == DESCRIPTOR_ABI_LINUX_LIBC;
+    match !valid_abi || (input.operation != DESCRIPTOR_OP_READ && input.operation != DESCRIPTOR_OP_WRITE) {
+        true -> DescriptorIoAdmitResult {
+                status: DESCRIPTOR_ADMIT_UNMATCHED,
+                word_bits: 0u16,
+                needs_storage_arg0: false,
+                supports_linux_fs_delegation: false
+            },
+        false -> {
+            let word_bits: u16 = match input.abi == DESCRIPTOR_ABI_WINDOWS_CRT {
+                true -> 32u16,
+                false -> 64u16
+            };
+            let expected_count_scalar: u8 = match word_bits == 32u16 {
+                true -> PROC_SCALAR_U32,
+                false -> PROC_SCALAR_U64
+            };
+            let expected_result_scalar: u8 = match word_bits == 32u16 {
+                true -> PROC_SCALAR_I32,
+                false -> PROC_SCALAR_I64
+            };
+            let buffer_allowed: bool = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
+                true -> input.abi != DESCRIPTOR_ABI_WINDOWS_CRT && input.buffer_shape_valid,
+                false -> (input.buffer_kind == DESCRIPTOR_BUF_SCALAR || input.buffer_kind == DESCRIPTOR_BUF_AGGREGATE) && input.buffer_shape_valid
+            };
+            let access_ok: bool = match input.operation == DESCRIPTOR_OP_READ {
+                true -> input.formal_access == PROC_ACCESS_MUTABLE,
+                false -> input.formal_access == PROC_ACCESS_SHARED || input.formal_access == PROC_ACCESS_MUTABLE
+            };
+            let params_ok: bool = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
+                true ->
+                    scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && param_order.length == 2u64 && param_order[0u64] == PROC_PARAM_SCALAR
+                        && param_order[1u64] == PROC_PARAM_STRUCTURAL,
+                false ->
+                    scalar_params.length == 2u64 && scalar_params[0u64] == PROC_SCALAR_I32 && scalar_params[1u64] == expected_count_scalar && param_order.length == 3u64
+                        && param_order[0u64] == PROC_PARAM_SCALAR && param_order[1u64] == PROC_PARAM_STRUCTURAL && param_order[2u64] == PROC_PARAM_SCALAR
+            };
+            let result_ok: bool = input.result_is_unit || input.result_scalar == expected_result_scalar;
+            let contract_ok: bool = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && params_ok
+                && result_ok && input.exact_foreign_call_valid;
+            match !contract_ok {
+                true ->
+                    DescriptorIoAdmitResult {
+                        status: DESCRIPTOR_ADMIT_ERR_CONTRACT,
+                        word_bits: 0u16,
+                        needs_storage_arg0: false,
+                        supports_linux_fs_delegation: false
+                    },
+                false ->
+                    match input.operation == DESCRIPTOR_OP_READ && !input.has_input_stream {
+                        true ->
+                            DescriptorIoAdmitResult {
+                                status: DESCRIPTOR_ADMIT_ERR_MISSING_STDIN,
+                                word_bits: word_bits,
+                                needs_storage_arg0: false,
+                                supports_linux_fs_delegation: false
+                            },
+                        false ->
+                            DescriptorIoAdmitResult {
+                                status: DESCRIPTOR_ADMIT_OK,
+                                word_bits: word_bits,
+                                needs_storage_arg0: input.buffer_kind == DESCRIPTOR_BUF_AGGREGATE,
+                                supports_linux_fs_delegation: input.abi == DESCRIPTOR_ABI_LINUX_KERNEL || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `DescriptorIoImport::serves_contained_execution` in `descriptor_io.rs`.
+public machine descriptor_io_serves_contained_execution(
+    has_linux_filesystem: bool,
+    linux_filesystem_confined: bool,
+    has_output_limits: bool
+) -> bool {
+    (!has_linux_filesystem || linux_filesystem_confined) && has_output_limits
+}
+
+// Mirrors `DescriptorIoImport::handle_effect_with_buffers` dispatch routing across
+// Windows CRT, delegated Linux/Darwin filesystem, and private buffered stdio.
+public machine route_descriptor_io_operation(
+    abi: u8,
+    operation: u8,
+    descriptor: i64,
+    has_linux_filesystem: bool,
+    filesystem_models_standard: bool
+) -> u8 {
+    match operation == DESCRIPTOR_OP_WRITE {
+        true ->
+            match abi == DESCRIPTOR_ABI_WINDOWS_CRT && descriptor != 1i64 && descriptor != 2i64 {
+                true -> DESCRIPTOR_ROUTE_WIN_CRT_MINUS_ONE,
+                false ->
+                    match has_linux_filesystem && !((descriptor == 1i64 || descriptor == 2i64) && filesystem_models_standard) {
+                        true -> DESCRIPTOR_ROUTE_DELEGATED_FS,
+                        false -> DESCRIPTOR_ROUTE_PRIVATE_STREAM
+                    }
+            },
+        false -> {
+            let linux_file: bool = (abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM) && has_linux_filesystem && (descriptor != 0i64
+                || !filesystem_models_standard);
+            match linux_file {
+                true -> DESCRIPTOR_ROUTE_DELEGATED_FS,
+                false ->
+                    match descriptor != 0i64 {
+                        true ->
+                            match abi == DESCRIPTOR_ABI_WINDOWS_CRT {
+                                true -> DESCRIPTOR_ROUTE_WIN_CRT_MINUS_ONE,
+                                false -> DESCRIPTOR_ROUTE_REJECT_DESCRIPTOR
+                            },
+                        false -> DESCRIPTOR_ROUTE_PRIVATE_STREAM
+                    }
+            }
+        }
+    }
+}

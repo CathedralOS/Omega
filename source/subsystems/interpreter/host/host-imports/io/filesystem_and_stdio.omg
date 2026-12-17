@@ -443,3 +443,241 @@ public machine windows_stdio_uses_host_descriptor(
             }
     }
 }
+
+public const WINDOWS_STDIO_OP_NONE: u8 = 255u8;
+
+public const WINDOWS_STDIO_ADMIT_UNMATCHED: u8 = 0u8;
+public const WINDOWS_STDIO_ADMIT_OK: u8 = 1u8;
+public const WINDOWS_STDIO_ADMIT_ERR_CONTRACT: u8 = 2u8;
+
+public const STDIO_REACH_BIT_STDIN: u8 = 1u8;
+public const STDIO_REACH_BIT_STDOUT: u8 = 2u8;
+public const STDIO_REACH_BIT_STDERR: u8 = 4u8;
+public const STDIO_REACH_BIT_OTHER: u8 = 8u8;
+
+public const STDIO_SCALAR_I32: u8 = 1u8;
+public const STDIO_SCALAR_U32: u8 = 2u8;
+public const STDIO_SCALAR_I64: u8 = 3u8;
+public const STDIO_SCALAR_U64: u8 = 4u8;
+
+public const STDIO_PARAM_SCALAR: u8 = 1u8;
+public const STDIO_PARAM_STRUCTURAL: u8 = 2u8;
+
+public data WindowsStdIoAdmitInput [copy] {
+    is_windows_target: bool;
+    is_pe_by_name: bool;
+    service_reach_mask: u8;
+    allow_get_last_error: bool;
+    fixed_service_reach_empty: bool;
+    structural_param_count: u64;
+    buf_is_borrowed_byte_view_matching_access: bool;
+    buf_access_is_mutable: bool;
+    buf_access_is_shared: bool;
+    buf_unrestricted_plain: bool;
+    count_is_u32_mut_unrestricted_plain: bool;
+    result_scalar: u8;
+    exact_foreign_call_valid: bool;
+    has_output_limits: bool;
+}
+
+public data WindowsStdIoAdmitResult [copy] {
+    status: u8;
+    operation: u8;
+    needs_storage_arg1: bool;
+    serves_contained_execution: bool;
+}
+
+machine stdio_bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    idx: u64
+) -> bool
+    requires left.length == right.length
+    requires idx <= left.length
+    terminates by left.length - idx
+{
+    match idx >= left.length {
+        true -> true,
+        false ->
+            match left[idx] == right[idx] {
+                true -> stdio_bytes_eq_loop(left, right, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine stdio_bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> stdio_bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+// Mirrors `WindowsStdIoOperation::from_binding` in `windows_stdio.rs`.
+public machine select_windows_stdio_operation(
+    is_windows_target: bool,
+    is_pe_by_name: bool,
+    library_name: @[u8],
+    export_name: @[u8]
+) -> u8 {
+    match !is_windows_target || !is_pe_by_name || !stdio_bytes_eq(library_name, "kernel32.dll") {
+        true -> WINDOWS_STDIO_OP_NONE,
+        false ->
+            match stdio_bytes_eq(export_name, "GetStdHandle") {
+                true -> WINDOWS_STDIO_OP_GET_STD_HANDLE,
+                false ->
+                    match stdio_bytes_eq(export_name, "GetLastError") {
+                        true -> WINDOWS_STDIO_OP_GET_LAST_ERROR,
+                        false ->
+                            match stdio_bytes_eq(export_name, "ReadFile") {
+                                true -> WINDOWS_STDIO_OP_READ_FILE,
+                                false ->
+                                    match stdio_bytes_eq(export_name, "WriteFile") {
+                                        true -> WINDOWS_STDIO_OP_WRITE_FILE,
+                                        false -> WINDOWS_STDIO_OP_NONE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `service_is_allowed_stdio` in `windows_stdio.rs`: admits only canonical
+// toolchain-owned Core `StandardInput`/`StandardOutput`/`StandardError` marker services.
+public machine classify_canonical_stdio_service(
+    service_identity: @[u8],
+    is_core_filesystem_service: bool
+) -> u8 {
+    match is_core_filesystem_service {
+        true -> STDIO_REACH_BIT_OTHER,
+        false ->
+            match stdio_bytes_eq(
+                    service_identity,
+                    "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardInput\\)\\)),arguments(),lifetimes())"
+                ) {
+                true -> STDIO_REACH_BIT_STDIN,
+                false ->
+                    match stdio_bytes_eq(
+                            service_identity,
+                            "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardOutput\\)\\)),arguments(),lifetimes())"
+                        ) {
+                        true -> STDIO_REACH_BIT_STDOUT,
+                        false ->
+                            match stdio_bytes_eq(
+                                    service_identity,
+                                    "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardError\\)\\)),arguments(),lifetimes())"
+                                ) {
+                                true -> STDIO_REACH_BIT_STDERR,
+                                false -> STDIO_REACH_BIT_OTHER
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `reaches_only_stdio` in `windows_stdio.rs`: requires non-empty reach
+// consisting solely of allowed canonical stdio services.
+public machine reaches_only_allowed_stdio(
+    service_reach_mask: u8,
+    allowed_mask: u8
+) -> bool {
+    service_reach_mask != 0u8 && (service_reach_mask & allowed_mask) == service_reach_mask
+}
+
+// Mirrors `WindowsStdIoImport::admit` in `windows_stdio.rs`.
+public machine admit_windows_stdio_import(
+    input: WindowsStdIoAdmitInput,
+    library_name: @[u8],
+    export_name: @[u8],
+    scalar_params: @[u8],
+    param_order: @[u8]
+) -> WindowsStdIoAdmitResult {
+    let op: u8 = select_windows_stdio_operation(input.is_windows_target, input.is_pe_by_name, library_name, export_name);
+    match op == WINDOWS_STDIO_OP_NONE {
+        true ->
+            WindowsStdIoAdmitResult {
+                status: WINDOWS_STDIO_ADMIT_UNMATCHED,
+                operation: WINDOWS_STDIO_OP_NONE,
+                needs_storage_arg1: false,
+                serves_contained_execution: false
+            },
+        false -> {
+            let reach_ok: bool = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+                true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN | STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
+                false ->
+                    match op == WINDOWS_STDIO_OP_READ_FILE {
+                        true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN),
+                        false ->
+                            match op == WINDOWS_STDIO_OP_WRITE_FILE {
+                                true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
+                                false -> input.allow_get_last_error && input.fixed_service_reach_empty
+                            }
+                    }
+            };
+            match !reach_ok {
+                true ->
+                    WindowsStdIoAdmitResult {
+                        status: WINDOWS_STDIO_ADMIT_UNMATCHED,
+                        operation: op,
+                        needs_storage_arg1: false,
+                        serves_contained_execution: false
+                    },
+                false -> {
+                    let sig_ok: bool = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+                        true ->
+                            scalar_params.length == 1u64 && scalar_params[0u64] == STDIO_SCALAR_I32 && input.structural_param_count == 0u64 && param_order.length == 1u64
+                                && param_order[0u64] == STDIO_PARAM_SCALAR && input.result_scalar == STDIO_SCALAR_I64,
+                        false ->
+                            match op == WINDOWS_STDIO_OP_GET_LAST_ERROR {
+                                true ->
+                                    scalar_params.length == 0u64 && input.structural_param_count == 0u64 && param_order.length == 0u64 && input.result_scalar == STDIO_SCALAR_U32,
+                                false -> {
+                                    let buf_access_ok: bool = match op == WINDOWS_STDIO_OP_READ_FILE {
+                                        true -> input.buf_access_is_mutable,
+                                        false -> input.buf_access_is_shared
+                                    };
+                                    input.structural_param_count == 2u64 && input.buf_is_borrowed_byte_view_matching_access && buf_access_ok && input.buf_unrestricted_plain
+                                        && input.count_is_u32_mut_unrestricted_plain && scalar_params.length == 2u64 && scalar_params[0u64] == STDIO_SCALAR_I64
+                                        && scalar_params[1u64] == STDIO_SCALAR_U64 && param_order.length == 4u64 && param_order[0u64] == STDIO_PARAM_SCALAR
+                                        && param_order[1u64] == STDIO_PARAM_STRUCTURAL && param_order[2u64] == STDIO_PARAM_STRUCTURAL && param_order[3u64] == STDIO_PARAM_SCALAR
+                                        && input.result_scalar == STDIO_SCALAR_I32
+                                }
+                            }
+                    };
+                    match !sig_ok || !input.exact_foreign_call_valid {
+                        true ->
+                            WindowsStdIoAdmitResult {
+                                status: WINDOWS_STDIO_ADMIT_ERR_CONTRACT,
+                                operation: op,
+                                needs_storage_arg1: false,
+                                serves_contained_execution: false
+                            },
+                        false ->
+                            WindowsStdIoAdmitResult {
+                                status: WINDOWS_STDIO_ADMIT_OK,
+                                operation: op,
+                                needs_storage_arg1: op == WINDOWS_STDIO_OP_READ_FILE || op == WINDOWS_STDIO_OP_WRITE_FILE,
+                                serves_contained_execution: input.has_output_limits
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `stage_u32` byte encoding in `windows_stdio.rs`.
+public machine encode_windows_staged_u32_le(
+    value: u32,
+    out_bytes: @mutable [u8]
+)
+    requires out_bytes.length >= 4u64
+{
+    out_bytes[0u64] = (value & 255u32) as u8;
+    out_bytes[1u64] = ((value >> 8u32) & 255u32) as u8;
+    out_bytes[2u64] = ((value >> 16u32) & 255u32) as u8;
+    out_bytes[3u64] = ((value >> 24u32) & 255u32) as u8;
+}

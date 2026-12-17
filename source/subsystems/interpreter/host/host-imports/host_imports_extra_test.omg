@@ -2367,3 +2367,128 @@ public machine test_process_identity_and_cmdline_admission_and_codecs()
     let mib_bad: [u8; 12] = [1u8, 0u8, 0u8, 0u8, 50u8, 0u8, 0u8, 0u8, 232u8, 3u8, 0u8, 0u8];
     require_true(|proc|::evaluate_macos_procargs2_sysctl(3u64, 0u64, 0u64, @mib_bad[..], @mutable oldlenp[..], 64u64, 48u64).status_code == -1i32);
 }
+
+public machine test_windows_stdio_and_descriptor_io_admission()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Canonical Core stdio service identity classification (mirrors windows_stdio.rs unit test).
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardInput\\)\\)),arguments(),lifetimes())",
+        false
+    ) == |fs_stdio|::STDIO_REACH_BIT_STDIN);
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardOutput\\)\\)),arguments(),lifetimes())",
+        false
+    ) == |fs_stdio|::STDIO_REACH_BIT_STDOUT);
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardError\\)\\)),arguments(),lifetimes())",
+        false
+    ) == |fs_stdio|::STDIO_REACH_BIT_STDERR);
+    // Spoofed package-owned StandardOutput and non-stdio ProcessArguments are refused.
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(package-owner\\(32:00\\)\\,path\\(StandardOutput\\)\\)),arguments(),lifetimes())",
+        false
+    ) == |fs_stdio|::STDIO_REACH_BIT_OTHER);
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(ProcessArguments\\)\\)),arguments(),lifetimes())",
+        false
+    ) == |fs_stdio|::STDIO_REACH_BIT_OTHER);
+    require_true(|fs_stdio|::classify_canonical_stdio_service(
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardInput\\)\\)),arguments(),lifetimes())",
+        true
+    ) == |fs_stdio|::STDIO_REACH_BIT_OTHER);
+
+    // 2. WindowsStdIoImport admission for WriteFile, ReadFile, GetLastError.
+    let wf_scalars: [u8; 2] = [|fs_stdio|::STDIO_SCALAR_I64, |fs_stdio|::STDIO_SCALAR_U64];
+    let wf_order: [u8; 4] = [
+        |fs_stdio|::STDIO_PARAM_SCALAR,
+        |fs_stdio|::STDIO_PARAM_STRUCTURAL,
+        |fs_stdio|::STDIO_PARAM_STRUCTURAL,
+        |fs_stdio|::STDIO_PARAM_SCALAR
+    ];
+    let wf_in: |fs_stdio|::WindowsStdIoAdmitInput = |fs_stdio|::WindowsStdIoAdmitInput {
+        is_windows_target: true,
+        is_pe_by_name: true,
+        service_reach_mask: |fs_stdio|::STDIO_REACH_BIT_STDOUT,
+        allow_get_last_error: false,
+        fixed_service_reach_empty: false,
+        structural_param_count: 2u64,
+        buf_is_borrowed_byte_view_matching_access: true,
+        buf_access_is_mutable: false,
+        buf_access_is_shared: true,
+        buf_unrestricted_plain: true,
+        count_is_u32_mut_unrestricted_plain: true,
+        result_scalar: |fs_stdio|::STDIO_SCALAR_I32,
+        exact_foreign_call_valid: true,
+        has_output_limits: true
+    };
+    let wf_res: |fs_stdio|::WindowsStdIoAdmitResult = |fs_stdio|::admit_windows_stdio_import(wf_in, "kernel32.dll", "WriteFile", @wf_scalars[..], @wf_order[..]);
+    require_true(wf_res.status == |fs_stdio|::WINDOWS_STDIO_ADMIT_OK && wf_res.operation == |fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE && wf_res.needs_storage_arg1
+        && wf_res.serves_contained_execution);
+    // ReadFile with only StandardOutput reach is unmatched.
+    require_true(|fs_stdio|::admit_windows_stdio_import(wf_in, "kernel32.dll", "ReadFile", @wf_scalars[..], @wf_order[..]).status == |fs_stdio|::WINDOWS_STDIO_ADMIT_UNMATCHED);
+
+    mutable staged_u32: [u8; 4];
+    |fs_stdio|::encode_windows_staged_u32_le(305419896u32, @mutable staged_u32[..]);
+    require_true(staged_u32[0u64] == 120u8 && staged_u32[1u64] == 86u8 && staged_u32[2u64] == 52u8 && staged_u32[3u64] == 18u8);
+
+    // 3. DescriptorIoImport contract admission, containment, and routing.
+    let bytes_scalars: [u8; 1] = [|proc|::PROC_SCALAR_I32];
+    let bytes_order: [u8; 2] = [|proc|::PROC_PARAM_SCALAR, |proc|::PROC_PARAM_STRUCTURAL];
+    let linux_bytes_read: |proc|::DescriptorIoAdmitInput = |proc|::DescriptorIoAdmitInput {
+        abi: |proc|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        operation: |proc|::DESCRIPTOR_OP_READ,
+        structural_param_count: 1u64,
+        buffer_kind: |proc|::DESCRIPTOR_BUF_BYTES,
+        buffer_shape_valid: true,
+        formal_access: |proc|::PROC_ACCESS_MUTABLE,
+        formal_unrestricted_plain: true,
+        result_is_unit: false,
+        result_scalar: |proc|::PROC_SCALAR_I64,
+        exact_foreign_call_valid: true,
+        has_input_stream: true
+    };
+    let lin_ok: |proc|::DescriptorIoAdmitResult = |proc|::admit_descriptor_io_contract(linux_bytes_read, @bytes_scalars[..], @bytes_order[..]);
+    require_true(lin_ok.status == |proc|::DESCRIPTOR_ADMIT_OK && lin_ok.word_bits == 64u16 && !lin_ok.needs_storage_arg0 && lin_ok.supports_linux_fs_delegation);
+
+    // Missing replay stream on Read fails with DESCRIPTOR_ADMIT_ERR_MISSING_STDIN.
+    let no_stdin: |proc|::DescriptorIoAdmitInput = |proc|::DescriptorIoAdmitInput {
+        abi: |proc|::DESCRIPTOR_ABI_LINUX_KERNEL,
+        operation: |proc|::DESCRIPTOR_OP_READ,
+        structural_param_count: 1u64,
+        buffer_kind: |proc|::DESCRIPTOR_BUF_BYTES,
+        buffer_shape_valid: true,
+        formal_access: |proc|::PROC_ACCESS_MUTABLE,
+        formal_unrestricted_plain: true,
+        result_is_unit: false,
+        result_scalar: |proc|::PROC_SCALAR_I64,
+        exact_foreign_call_valid: true,
+        has_input_stream: false
+    };
+    require_true(|proc|::admit_descriptor_io_contract(no_stdin, @bytes_scalars[..], @bytes_order[..]).status == |proc|::DESCRIPTOR_ADMIT_ERR_MISSING_STDIN);
+
+    // Windows CRT forbids BorrowedView byte sequences and requires 32-bit count/result.
+    let win_bytes_bad: |proc|::DescriptorIoAdmitInput = |proc|::DescriptorIoAdmitInput {
+        abi: |proc|::DESCRIPTOR_ABI_WINDOWS_CRT,
+        operation: |proc|::DESCRIPTOR_OP_WRITE,
+        structural_param_count: 1u64,
+        buffer_kind: |proc|::DESCRIPTOR_BUF_BYTES,
+        buffer_shape_valid: true,
+        formal_access: |proc|::PROC_ACCESS_SHARED,
+        formal_unrestricted_plain: true,
+        result_is_unit: false,
+        result_scalar: |proc|::PROC_SCALAR_I32,
+        exact_foreign_call_valid: true,
+        has_input_stream: false
+    };
+    require_true(|proc|::admit_descriptor_io_contract(win_bytes_bad, @bytes_scalars[..], @bytes_order[..]).status == |proc|::DESCRIPTOR_ADMIT_ERR_CONTRACT);
+
+    require_true(|proc|::descriptor_io_serves_contained_execution(true, true, true));
+    require_true(!|proc|::descriptor_io_serves_contained_execution(true, false, true));
+    require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_WINDOWS_CRT, |proc|::DESCRIPTOR_OP_WRITE, 5i64, false, false) == |proc|::DESCRIPTOR_ROUTE_WIN_CRT_MINUS_ONE);
+    require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_WRITE, 1i64, true, true) == |proc|::DESCRIPTOR_ROUTE_PRIVATE_STREAM);
+    require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_WRITE, 1i64, true, false) == |proc|::DESCRIPTOR_ROUTE_DELEGATED_FS);
+    require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_READ, 3i64, true, true) == |proc|::DESCRIPTOR_ROUTE_DELEGATED_FS);
+    require_true(|proc|::route_descriptor_io_operation(|proc|::DESCRIPTOR_ABI_LINUX_KERNEL, |proc|::DESCRIPTOR_OP_READ, 3i64, false, true) == |proc|::DESCRIPTOR_ROUTE_REJECT_DESCRIPTOR);
+}
