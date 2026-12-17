@@ -1,0 +1,55 @@
+use finish.omg as fin;
+use rankings.omg as rank;
+
+public machine empty_closure_state(
+    initial_symbols: u64
+) -> |fin|::ClosureState {
+    |fin|::empty_closure_state(initial_symbols)
+}
+
+public machine run_finish_closure(
+    state: @mutable |fin|::ClosureState,
+    allow_retry_without_stubs: bool
+) -> bool {
+    |fin|::run_finish_closure(state, allow_retry_without_stubs)
+}
+
+public machine contains_sorted_u64(
+    arr: @[u64],
+    len: u64,
+    target: u64
+) -> bool {
+    |fin|::contains_sorted_u64(arr, len, target)
+}
+
+public machine needs_scalar_activation_identities(
+    caller_entry_count: u64,
+    plans: @[|fin|::SuspensionPlanScalarCounts]
+) -> bool {
+    |fin|::needs_scalar_activation_identities(caller_entry_count, plans)
+}
+
+public machine empty_signature(
+) -> |rank|::RankSignature {
+    |rank|::empty_signature()
+}
+
+public machine same_shape(
+    left: u64,
+    right: u64
+) -> bool {
+    |rank|::same_shape(left, right)
+}
+
+public machine empty_arena(
+) -> |rank|::RankExprArena {
+    |rank|::empty_arena()
+}
+
+public machine carry_rankings(
+    graph: @|rank|::RankCarryGraph,
+    signatures: @mutable [|rank|::RankSignature],
+    arena: @mutable |rank|::RankExprArena
+) -> u64 {
+    |rank|::carry_rankings(graph, signatures, arena)
+}

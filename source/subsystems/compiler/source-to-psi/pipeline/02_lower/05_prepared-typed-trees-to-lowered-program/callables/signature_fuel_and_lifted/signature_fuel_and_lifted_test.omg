@@ -1,5 +1,6 @@
 use recursion_fuel.omg as rf;
 use lifted_operations.omg as lo;
+use signature_fuel_and_lifted_entrypoints.omg as entry;
 
 public trait Stage05SignatureFuelAndLiftedTests {
     machine run()
@@ -242,4 +243,21 @@ public machine test_lifted_transport_and_define_obligations()
     assert_true(owe_res.status == |lo|::lift_ok());
     assert_true(owe_res.sealed_laws == 1u64);
     assert_true(owe_res.owed_laws == 3u64);
+}
+
+public machine test_signature_fuel_and_lifted_entrypoints_wiring()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+{
+    let nat_shape: |rf|::FuelDataShape = make_nat_shape();
+    let fchk: |rf|::FuelShapeCheck = |entry|::validate_fuel_shape(@nat_shape);
+    assert_true(fchk.status == |rf|::fuel_ok());
+
+    mutable bad_shape: |rf|::FuelDataShape = nat_shape;
+    bad_shape.is_data = false;
+    assert_true(|entry|::validate_fuel_shape(@bad_shape).status == |rf|::fuel_err_not_data());
+
+    mutable empty_lifted: |lo|::LiftFunctionInput;
+    let lres: |lo|::LiftFunctionResult = |entry|::plan_lifted_function(@empty_lifted);
+    assert_true(lres.status != |lo|::lift_ok());
 }

@@ -1,6 +1,7 @@
 use resident_index.omg as ridx;
 use resident_storage.omg as rstor;
 use activation_claims.omg as act;
+use resident_and_activation_primitives_entrypoints.omg as entry;
 
 public trait Stage05ResidentAndActivationPrimitivesTests {
     machine run()
@@ -229,4 +230,20 @@ public machine test_activation_claim_operations_and_refusals()
     mutable bytes_bad_lent: |act|::ActivationCallSpec = bytes_ok;
     bytes_bad_lent.lent_actuals_ok = false;
     assert_true(|act|::activation_claim(@mutable cache, bytes_bad_lent).status == 4u64);
+}
+
+public machine test_resident_and_activation_primitives_entrypoints_wiring()
+    satisfies Stage05ResidentAndActivationPrimitivesTests::run
+    crashes? Trap
+{
+    let call_spec: |act|::ActivationCallSpec = |entry|::default_activation_call(1u64);
+    assert_true(call_spec.operation == 1u64);
+
+    let tbl: |ridx|::TypeRefTable = |entry|::empty_type_ref_table();
+    let idx_res: |ridx|::ResidentIndexResult = |entry|::resident_index(@tbl, 1u64, 2u64);
+    assert_true(idx_res.status != 0u64);
+
+    let rcall: |rstor|::ResidentStorageCall = |entry|::default_resident_call();
+    let rstatus: u64 = |entry|::check_resident_storage(rcall, @tbl);
+    assert_true(rstatus != 0u64);
 }

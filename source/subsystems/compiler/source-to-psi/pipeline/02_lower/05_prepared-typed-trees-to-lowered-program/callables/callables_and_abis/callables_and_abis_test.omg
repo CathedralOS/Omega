@@ -1,5 +1,6 @@
 use callables.omg as cb;
 use calling_abis.omg as abi;
+use callables_and_abis_entrypoints.omg as entry;
 
 public trait Stage05CallablesAndAbisTests {
     machine run()
@@ -345,4 +346,17 @@ public machine test_calling_policy_retention_and_boundary_publish()
     // Unknown boundary -> ForeignIdentity.
     let incoming_unknown: [|abi|::BoundaryCallingRow; 1] = [|abi|::BoundaryCallingRow { boundary_id: 99u64, abi_id: 100u64 }];
     assert_true(|abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_unknown[..], @mutable published[..], p_ok.published_count).status == |abi|::ABI_FOREIGN);
+}
+
+public machine test_callables_and_abis_entrypoints_wiring()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_OK);
+    assert_true(|entry|::require_closed_callable(false, true, |cb|::CRASH_AXIS_OPEN, false) != |cb|::CB_OK);
+
+    mutable bodies: [u64; 4];
+    let n: u64 = |entry|::retain_calling_policy_body(@mutable bodies[..], 0u64, 42u64);
+    assert_true((n == 1u64) && |entry|::keeps_witness_body(@bodies[..], n, 42u64));
+    assert_true(!|entry|::keeps_witness_body(@bodies[..], n, 99u64));
 }

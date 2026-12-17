@@ -1,5 +1,6 @@
 use expressions.omg as e;
 use records.omg as r;
+use signature_expressions_and_place_records_entrypoints.omg as entry;
 
 public trait Stage05SignatureExpressionsAndRecordsTests {
     machine run()
@@ -236,6 +237,27 @@ public machine test_applied_definition_head_validation()
     match (ok.status == |e|::sig_ok()) && ok.applies_named_definition && (ok.applied_arity == 2u64) && (with_machines.status == |e|::sig_reject())
             && (with_machines.error_code == 20u64) && (missing_def.status == |e|::sig_foreign()) && (missing_def.error_code == 21u64) && (other_head.status == |e|::sig_ok())
             && !other_head.applies_named_definition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_signature_expressions_and_place_records_entrypoints_wiring()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap
+{
+    let applied: |e|::AppliedDefinitionResult = |entry|::validate_applied_definition_head(|e|::AppliedDefinitionInput {
+        head_kind: |e|::applied_head_definition(),
+        machine_arg_count: 0u64,
+        has_named_definition: true,
+        argument_count: 1u64
+    });
+    let merged: |r|::OwnerMergeResult = |entry|::merge_constant_owner(true, 5u64, true, 5u64);
+    let conflict: |r|::OwnerMergeResult = |entry|::merge_constant_owner(true, 5u64, true, 6u64);
+    match (applied.status == |e|::sig_ok()) && applied.applies_named_definition && (merged.status == |r|::rec_ok()) && merged.has_owner && (merged.owner == 5u64)
+            && (conflict.status != |r|::rec_ok()) {
         true -> {},
         false -> {
             crash Trap;

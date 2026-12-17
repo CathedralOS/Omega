@@ -1,5 +1,6 @@
 use rankings.omg as rank;
 use finish.omg as fin;
+use components_rankings_and_finish_entrypoints.omg as entry;
 
 public trait Stage05ComponentsRankingsAndFinishTests {
     machine run()
@@ -311,4 +312,18 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
     assert_true(!|fin|::needs_scalar_activation_identities(2u64, @plans_no_scalar[0u64..0u64]));
     assert_true(!|fin|::needs_scalar_activation_identities(2u64, @plans_no_scalar[..]));
     assert_true(|fin|::needs_scalar_activation_identities(2u64, @plans_with_scalar[..]));
+}
+
+public machine test_components_rankings_and_finish_entrypoints_wiring()
+    satisfies Stage05ComponentsRankingsAndFinishTests::run
+    crashes? Trap
+{
+    let arr: [u64; 2] = [4u64, 12u64];
+    assert_true(|entry|::contains_sorted_u64(@arr[..], 2u64, 12u64));
+    assert_true(!|entry|::contains_sorted_u64(@arr[..], 2u64, 5u64));
+
+    let sig: |rank|::RankSignature = |entry|::empty_signature();
+    let arena: |rank|::RankExprArena = |entry|::empty_arena();
+    assert_true((sig.param_count == 0u64) && (arena.count == 0u64));
+    assert_true(|entry|::same_shape(|rank|::vt_bool(), |rank|::vt_bool()));
 }

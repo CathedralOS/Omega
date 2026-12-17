@@ -1,0 +1,56 @@
+use body.omg as b;
+use signatures.omg as s;
+
+public machine domain_set_empty(
+) -> |b|::DomainSet {
+    |b|::domain_set_empty()
+}
+
+public machine domain_set_with(
+    set: |b|::DomainSet,
+    key: |b|::DomainKey
+) -> |b|::DomainSetUpdate {
+    |b|::domain_set_with(set, key)
+}
+
+public machine domain_set_contains(
+    set: |b|::DomainSet,
+    key: |b|::DomainKey
+) -> bool {
+    |b|::domain_set_contains(set, key)
+}
+
+public machine shape_length_op(
+    shape_kind: u64,
+    access_kind: u64
+) -> u64 {
+    |b|::shape_length_op(shape_kind, access_kind)
+}
+
+public machine operational_published(
+    ceilings: |s|::OperationalCeilings,
+    contrib_suspends: bool,
+    contrib_blocks: bool
+) -> |s|::OperationalPair {
+    |s|::operational_published(ceilings, contrib_suspends, contrib_blocks)
+}
+
+public machine formal_is_place(
+    is_record: bool,
+    is_borrowed: bool,
+    is_erased: bool
+) -> bool {
+    |s|::formal_is_place(is_record, is_borrowed, is_erased)
+}
+
+public machine relax_crash_routes(
+    causes: @[u64],
+    route_count: u64,
+    has_relax: bool,
+    relax_trap: bool,
+    relax_abort: bool,
+    reached_trap: bool,
+    reached_abort: bool
+) -> |s|::CrashRelaxResult {
+    |s|::relax_crash_routes(causes, route_count, has_relax, relax_trap, relax_abort, reached_trap, reached_abort)
+}

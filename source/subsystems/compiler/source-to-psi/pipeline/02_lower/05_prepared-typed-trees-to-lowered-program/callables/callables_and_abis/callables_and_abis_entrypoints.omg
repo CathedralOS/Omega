@@ -1,0 +1,48 @@
+use callables.omg as cb;
+use calling_abis.omg as abi;
+
+public machine require_closed_callable(
+    axes_closed: bool,
+    has_authored_reach_ceiling: bool,
+    crash_axis: u64,
+    has_crash_routes: bool
+) -> u64 {
+    |cb|::require_closed_callable(axes_closed, has_authored_reach_ceiling, crash_axis, has_crash_routes)
+}
+
+public machine resolve_callable_type(
+    input: |cb|::CallableTypeInput,
+    contracts: @mutable [|cb|::CallableContractRow],
+    contract_count: u64
+) -> |cb|::CallableTypeResult
+    requires contract_count <= contracts.length
+{
+    |cb|::resolve_callable_type(input, contracts, contract_count)
+}
+
+public machine classify_calling_abi_parameter(
+    input: |abi|::AbiParamInput
+) -> |abi|::AbiParamResult {
+    |abi|::classify_calling_abi_parameter(input)
+}
+
+public machine retain_calling_policy_body(
+    bodies: @mutable [u64],
+    count: u64,
+    body_id: u64
+) -> u64
+    requires count <= bodies.length
+    ensures result <= bodies.length
+{
+    |abi|::retain_calling_policy_body(bodies, count, body_id)
+}
+
+public machine keeps_witness_body(
+    bodies: @[u64],
+    count: u64,
+    body_id: u64
+) -> bool
+    requires count <= bodies.length
+{
+    |abi|::keeps_witness_body(bodies, count, body_id)
+}
