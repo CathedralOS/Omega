@@ -39,6 +39,37 @@ impl RowBlockLocation {
 
 const _: () = assert!(std::mem::size_of::<RowBlockLocation>() == 8);
 
+const EMPTY_ENTRY_NODE: u32 = u32::MAX;
+
+#[inline]
+fn push_block_entry_node(
+    block_count: usize,
+    block_entry_head: &mut Vec<u32>,
+    block_entry_tail: &mut Vec<u32>,
+    block_entry_nodes: &mut Vec<(u32, u32)>,
+    slot: usize,
+    row_idx: u32,
+) {
+    if block_entry_head.is_empty() {
+        block_entry_head.resize(block_count, EMPTY_ENTRY_NODE);
+        block_entry_tail.resize(block_count, EMPTY_ENTRY_NODE);
+    }
+    let node_idx = u32::try_from(block_entry_nodes.len())
+        .expect("block-entry knowledge node count exceeds u32");
+    assert!(
+        node_idx != EMPTY_ENTRY_NODE,
+        "block-entry knowledge node count exceeds u32 sentinel"
+    );
+    block_entry_nodes.push((row_idx, EMPTY_ENTRY_NODE));
+    let tail = block_entry_tail[slot];
+    if tail == EMPTY_ENTRY_NODE {
+        block_entry_head[slot] = node_idx;
+    } else {
+        block_entry_nodes[tail as usize].1 = node_idx;
+    }
+    block_entry_tail[slot] = node_idx;
+}
+
 /// Lightweight dominator-tree index of knowledge rows for `joins::describe`.
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
@@ -47,8 +78,13 @@ pub(super) struct DominanceRowIndex {
     row_points: Vec<ProgramPoint>,
     row_block: Vec<RowBlockLocation>,
     edge_target: Vec<u32>,
-    /// Block-entry (`pos == 0`) knowledge rows per block; append-only O(1).
-    block_entry_rows: Vec<Vec<u32>>,
+    /// Per-block head index into `block_entry_nodes` (`EMPTY_ENTRY_NODE` when empty);
+    /// lazily allocated to `block_count` on first block-entry row push.
+    block_entry_head: Vec<u32>,
+    /// Per-block tail index into `block_entry_nodes` for O(1) FIFO append.
+    block_entry_tail: Vec<u32>,
+    /// Flat intrusive `(row_idx, next_node)` storage for block-entry (`pos == 0`) rows.
+    block_entry_nodes: Vec<(u32, u32)>,
     /// Flat CSR offsets for operation-level (`pos > 0`) knowledge rows per block.
     block_row_offsets: Vec<u32>,
     /// Operation-level (`pos > 0`) knowledge rows per block, sorted by `(pos, row_idx)` per bucket.
@@ -70,7 +106,9 @@ impl DominanceRowIndex {
         let mut row_points = Vec::with_capacity(row_count);
         let mut row_block = Vec::with_capacity(row_count);
         let mut edge_target = Vec::with_capacity(row_count);
-        let mut block_entry_rows = vec![Vec::new(); block_count];
+        let mut block_entry_head = Vec::new();
+        let mut block_entry_tail = Vec::new();
+        let mut block_entry_nodes = Vec::new();
         let mut block_row_offsets = vec![0u32; block_count + 1];
         let mut edge_target_row_offsets = vec![0u32; block_count + 1];
         let mut exact_edge_rows = Vec::new();
@@ -86,7 +124,14 @@ impl DominanceRowIndex {
                     let pos_u32 = u32::try_from(pos).expect("operation position exceeds u32");
                     let block_raw = u32::try_from(block.get()).expect("block identity exceeds u32");
                     if pos == 0 {
-                        block_entry_rows[slot].push(row_idx);
+                        push_block_entry_node(
+                            block_count,
+                            &mut block_entry_head,
+                            &mut block_entry_tail,
+                            &mut block_entry_nodes,
+                            slot,
+                            row_idx,
+                        );
                     } else {
                         block_row_offsets[slot + 1] += 1;
                     }
@@ -170,7 +215,9 @@ impl DominanceRowIndex {
             row_points,
             row_block,
             edge_target,
-            block_entry_rows,
+            block_entry_head,
+            block_entry_tail,
+            block_entry_nodes,
             block_row_offsets,
             block_row_entries,
             edge_target_row_offsets,
@@ -191,7 +238,15 @@ impl DominanceRowIndex {
         });
         self.edge_target.push(0);
         let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-        self.block_entry_rows[slot].push(row_idx);
+        let block_count = self.block_row_offsets.len() - 1;
+        push_block_entry_node(
+            block_count,
+            &mut self.block_entry_head,
+            &mut self.block_entry_tail,
+            &mut self.block_entry_nodes,
+            slot,
+            row_idx,
+        );
     }
 
     pub(super) fn dominating_rows(
@@ -206,7 +261,14 @@ impl DominanceRowIndex {
         let mut cur = Some(used_block);
         while let Some(block) = cur {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-            self.kept.extend_from_slice(&self.block_entry_rows[slot]);
+            if !self.block_entry_head.is_empty() {
+                let mut node = self.block_entry_head[slot];
+                while node != EMPTY_ENTRY_NODE {
+                    let (row_idx, next) = self.block_entry_nodes[node as usize];
+                    self.kept.push(row_idx);
+                    node = next;
+                }
+            }
             let row_start = self.block_row_offsets[slot] as usize;
             let row_end = self.block_row_offsets[slot + 1] as usize;
             let rows = &self.block_row_entries[row_start..row_end];
@@ -766,11 +828,24 @@ mod dominance_row_index_tests {
 
         let graph = Graph::new(machine_id, &machine, &tables).expect("valid machine graph");
         let mut index = DominanceRowIndex::new(&graph, &tables).expect("dominance row index");
-        assert_eq!(index.block_entry_rows[0].len(), 1);
-        assert_eq!(index.block_rows[0].len(), 2);
+        let count_entry_rows = |idx: &DominanceRowIndex, slot: usize| -> usize {
+            if idx.block_entry_head.is_empty() {
+                return 0;
+            }
+            let mut count = 0;
+            let mut node = idx.block_entry_head[slot];
+            while node != EMPTY_ENTRY_NODE {
+                count += 1;
+                node = idx.block_entry_nodes[node as usize].1;
+            }
+            count
+        };
+        assert_eq!(count_entry_rows(&index, 0), 1);
+        assert_eq!(count_entry_rows(&index, 1), 0);
+        assert_eq!(index.block_row_offsets[1] - index.block_row_offsets[0], 2);
 
-        // Appending a new block-entry invariant goes straight to `block_entry_rows`
-        // without shifting `block_rows`.
+        // Appending a new block-entry invariant goes straight to the intrusive
+        // `block_entry_*` list without shifting `block_row_entries`.
         let k_entry1 = tables.knowledge.push(KnowledgeRow {
             proposition: truth_fact,
             available_from: ProgramPoint::BlockEntry(b1),
@@ -778,8 +853,8 @@ mod dominance_row_index_tests {
             premises: Vec::new(),
         });
         index.push_block_entry(b1, k_entry1);
-        assert_eq!(index.block_entry_rows[0].len(), 2);
-        assert_eq!(index.block_rows[0].len(), 2);
+        assert_eq!(count_entry_rows(&index, 0), 2);
+        assert_eq!(index.block_row_offsets[1] - index.block_row_offsets[0], 2);
 
         // At `AfterOperation(op1)` (pos=1), both entry rows and `k_op1` dominate,
         // while `k_op2` (pos=2) does not.

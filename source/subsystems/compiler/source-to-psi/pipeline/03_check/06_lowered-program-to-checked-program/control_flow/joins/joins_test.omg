@@ -578,3 +578,189 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
     let many_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @many_parts[..], false, @mutable flat[..]);
     assert_true(many_res.kind == |sc|::PROP_TRUTH && many_res.child_count == 0u64);
 }
+
+// 9. Multi-block intrusive u32 DominanceRowIndex + CSR walk and fail-closed twin checks.
+public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    // 3-block dominator chain: 0 -> 1 -> 2 (idom: [NONE, 0, 1]).
+    let idom: [u32; 3] = [|inf|::NO_DOMINATOR_U32, 0u32, 1u32];
+    mutable head: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable tail: [u32; 3] = [0u32, 0u32, 0u32];
+    assert_true(|inf|::init_block_entry_heads(3u64, @mutable head[..], @mutable tail[..]));
+
+    mutable nodes: [|inf|::BlockEntryRowNode; 6] = [
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 },
+        |inf|::BlockEntryRowNode { row_index: 0u32, next_node: |inf|::EMPTY_ENTRY_NODE_U32 }
+    ];
+    let p0: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(3u64, 0u64, 1u32, @mutable head[..], @mutable tail[..], @mutable nodes[..], 0u64);
+    assert_true(p0.ok && p0.count == 1u64);
+    let p1: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+        3u64,
+        2u64,
+        20u32,
+        @mutable head[..],
+        @mutable tail[..],
+        @mutable nodes[..],
+        p0.count
+    );
+    assert_true(p1.ok && p1.count == 2u64);
+    let p2: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+        3u64,
+        0u64,
+        30u32,
+        @mutable head[..],
+        @mutable tail[..],
+        @mutable nodes[..],
+        p1.count
+    );
+    assert_true(p2.ok && p2.count == 3u64);
+    let p3: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+        3u64,
+        2u64,
+        40u32,
+        @mutable head[..],
+        @mutable tail[..],
+        @mutable nodes[..],
+        p2.count
+    );
+    assert_true(p3.ok && p3.count == 4u64);
+
+    // Block 0 op rows: pos 1 -> row 2, pos 2 -> row 3; Block 1: none; Block 2: pos 1 -> row 21, pos 3 -> row 22.
+    let block_row_offsets: [u32; 4] = [0u32, 2u32, 2u32, 4u32];
+    let block_row_entries: [|inf|::BlockOpRowU32; 4] = [
+        |inf|::BlockOpRowU32 { op_position: 1u32, row_index: 2u32 },
+        |inf|::BlockOpRowU32 { op_position: 2u32, row_index: 3u32 },
+        |inf|::BlockOpRowU32 { op_position: 1u32, row_index: 21u32 },
+        |inf|::BlockOpRowU32 { op_position: 3u32, row_index: 22u32 }
+    ];
+    // Edge-dominator row 15 targets block 1.
+    let edge_offsets: [u32; 4] = [0u32, 0u32, 1u32, 1u32];
+    let edge_entries: [u32; 1] = [15u32];
+
+    // Query at block 2, position 2:
+    // - block 2: entry [20, 40], op [21] (pos 3 > 2 excluded)
+    // - block 1: edge [15]
+    // - block 0: entry [1, 30], op [2, 3]
+    mutable out: [u32; 12] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    let res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+        2u32,
+        2u32,
+        3u64,
+        @idom[..],
+        @head[..],
+        @nodes[..],
+        p3.count,
+        @block_row_offsets[..],
+        @block_row_entries[..],
+        @edge_offsets[..],
+        @edge_entries[..],
+        @mutable out[..]
+    );
+    assert_true(res.ok && res.count == 8u64);
+    assert_true(out[0u64] == 20u32 && out[1u64] == 40u32 && out[2u64] == 21u32 && out[3u64] == 15u32 && out[4u64] == 1u32 && out[5u64] == 30u32
+        && out[6u64] == 2u32 && out[7u64] == 3u32);
+
+    // Lazy empty block_entry_head (zero entry rows) still collects op and edge rows.
+    let empty_head: [u32; 0] = [];
+    let lazy_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+        2u32,
+        2u32,
+        3u64,
+        @idom[..],
+        @empty_head[..],
+        @nodes[..],
+        0u64,
+        @block_row_offsets[..],
+        @block_row_entries[..],
+        @edge_offsets[..],
+        @edge_entries[..],
+        @mutable out[..]
+    );
+    assert_true(lazy_res.ok && lazy_res.count == 4u64);
+    assert_true(out[0u64] == 21u32 && out[1u64] == 15u32 && out[2u64] == 2u32 && out[3u64] == 3u32);
+
+    // Negative twin 1: output buffer overflow fails closed.
+    mutable tiny_out: [u32; 3] = [0u32, 0u32, 0u32];
+    let ovf_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+        2u32,
+        2u32,
+        3u64,
+        @idom[..],
+        @head[..],
+        @nodes[..],
+        p3.count,
+        @block_row_offsets[..],
+        @block_row_entries[..],
+        @edge_offsets[..],
+        @edge_entries[..],
+        @mutable tiny_out[..]
+    );
+    assert_true(!ovf_res.ok);
+
+    // Negative twin 2: cycle in idom fails closed instead of looping.
+    let cyclic_idom: [u32; 3] = [1u32, 2u32, 0u32];
+    let cyc_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+        2u32,
+        2u32,
+        3u64,
+        @cyclic_idom[..],
+        @head[..],
+        @nodes[..],
+        p3.count,
+        @block_row_offsets[..],
+        @block_row_entries[..],
+        @edge_offsets[..],
+        @edge_entries[..],
+        @mutable out[..]
+    );
+    assert_true(!cyc_res.ok);
+
+    // Negative twin 3: non-monotonic CSR offsets fail closed.
+    let bad_offsets: [u32; 4] = [0u32, 3u32, 2u32, 4u32];
+    let bad_off_res: |inf|::DominanceCollectResult = |inf|::collect_dominating_rows_intrusive_csr(
+        2u32,
+        2u32,
+        3u64,
+        @idom[..],
+        @head[..],
+        @nodes[..],
+        p3.count,
+        @bad_offsets[..],
+        @block_row_entries[..],
+        @edge_offsets[..],
+        @edge_entries[..],
+        @mutable out[..]
+    );
+    assert_true(!bad_off_res.ok);
+
+    // Negative twin 4: push with out-of-range block slot fails closed.
+    let bad_push: |inf|::DominanceCollectResult = |inf|::push_block_entry_intrusive(
+        3u64,
+        9u64,
+        99u32,
+        @mutable head[..],
+        @mutable tail[..],
+        @mutable nodes[..],
+        p3.count
+    );
+    assert_true(!bad_push.ok && bad_push.count == p3.count);
+}
