@@ -961,8 +961,8 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     let u16_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 16).unwrap());
     let f32_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
-    let u32_ty =
-        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     // Positive twins: bool -> u8, bool -> i8, u8 -> bool, i8 -> bool.
     for (from, to) in [
@@ -978,7 +978,7 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
         }
     }
 
-    // Negative twins: mismatched width (bool -> u16) and unsupported float bits (f32 -> u32).
+    // Negative twins: mismatched widths (bool -> u16, f32 -> u64).
     assert!(
         selector()
             .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, dst, src)
@@ -986,7 +986,7 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     );
     assert!(
         selector()
-            .scalar_representation_view(f32_ty, u32_ty, dst, src)
+            .scalar_representation_view(f32_ty, u64_ty, dst, src)
             .is_err()
     );
 }
@@ -8424,4 +8424,56 @@ fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn scalar_representation_view_handles_float_bitcasts() {
+    use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType, IeeeFloatFormat};
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let u32_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let i32_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let u64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+    let run = |src_ty, dst_ty, input: u64| -> u64 {
+        let mut s = selector();
+        s.value_types = vec![(v(1), src_ty), (v(2), dst_ty)];
+        s.scalar_representation_view(src_ty, dst_ty, v(2), v(1))
+            .unwrap();
+        eval_selected(&s.code, &[(v(1), input)], v(2)).unwrap()
+    };
+
+    // f32 -> u32 masks away any junk upper bits; f32 -> i32 sign-extends bit 31.
+    let neg_one_f32 = u64::from((-1.0f32).to_bits());
+    assert_eq!(
+        run(f32_ty, u32_ty, 0xdead_beef_0000_0000 | neg_one_f32),
+        neg_one_f32
+    );
+    assert_eq!(
+        run(f32_ty, i32_ty, neg_one_f32),
+        (-1.0f32).to_bits() as i32 as i64 as u64
+    );
+    assert_eq!(
+        run(f32_ty, i32_ty, u64::from(1.5f32.to_bits())),
+        u64::from(1.5f32.to_bits())
+    );
+
+    // i32 -> f32 masks sign-extended upper 32 bits to canonical low-32 IEEE bits.
+    let neg_one_i32_sext = (-1.0f32).to_bits() as i32 as i64 as u64;
+    assert_eq!(run(i32_ty, f32_ty, neg_one_i32_sext), neg_one_f32);
+    assert_eq!(run(u32_ty, f32_ty, neg_one_f32), neg_one_f32);
+
+    // f64 <-> u64 / i64 preserves all 64 bits verbatim.
+    let neg_pi_f64 = (-std::f64::consts::PI).to_bits();
+    assert_eq!(run(f64_ty, u64_ty, neg_pi_f64), neg_pi_f64);
+    assert_eq!(run(f64_ty, i64_ty, neg_pi_f64), neg_pi_f64);
+    assert_eq!(run(u64_ty, f64_ty, neg_pi_f64), neg_pi_f64);
+    assert_eq!(run(i64_ty, f64_ty, neg_pi_f64), neg_pi_f64);
 }

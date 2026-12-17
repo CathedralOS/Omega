@@ -171,12 +171,80 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
 }
 
 #[test]
-fn float_argument_rejects_only_alpha_without_publishing_a_tape() {
+fn alpha_matches_psi_and_native_for_ieee_float() {
     let Some(host) = TargetProfile::host_if_supported() else {
         return;
     };
-    let case = "alpha-float-abi";
-    let directory = project::stage(case, &[("main.omg", FLOAT_ARGUMENT)]);
+    let case = "alpha-ieee-float";
+    let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_ARITHMETIC)]);
+    let root = directory.path();
+    let psi = project::omega(
+        root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "{case}: {psi:?}"
+    );
+
+    let build = build_pair(root, host);
+    assert!(build.status.success(), "{case}: {build:?}");
+    check_native(case, root, host, false);
+    check_tape(case, root, false);
+}
+
+#[test]
+fn alpha_matches_psi_for_ieee_float_fma() {
+    let case = "alpha-ieee-float-fma";
+    let directory = project::stage(case, &[("main.omg", IEEE_FLOAT_FMA)]);
+    let root = directory.path();
+    let psi = project::omega(
+        root,
+        &[
+            "run",
+            "--target",
+            "alpha_bootstrap",
+            "--psi-work-budget",
+            "100000",
+            "main.omg",
+        ],
+    );
+    assert_eq!(psi.status.code(), Some(0), "{case}: {psi:?}");
+    assert!(
+        psi.stdout.is_empty() && psi.stderr.is_empty(),
+        "{case}: {psi:?}"
+    );
+
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out/alpha_bootstrap",
+            "main.omg",
+        ],
+    );
+    assert!(build.status.success(), "{case}: {build:?}");
+    check_tape(case, root, false);
+}
+
+#[test]
+fn wide_u128_rejects_only_alpha_without_publishing_a_tape() {
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let case = "alpha-u128-unsupported";
+    let directory = project::stage(case, &[("main.omg", WIDE_U128_ARGUMENT)]);
     let root = directory.path();
     let result = build_pair(root, host);
     assert_eq!(result.status.code(), Some(1), "{result:?}");
@@ -295,14 +363,148 @@ machine main() crashes? Trap {
 }
 "#;
 
-const FLOAT_ARGUMENT: &str = r#"
-machine double_float(x: f64) -> f64 {
+const IEEE_FLOAT_ARITHMETIC: &str = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg as fop;
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine double_f64(x: f64) -> f64 {
     x + x
 }
 
+machine sum_ten_floats(
+    a0: f32,
+    a1: f64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+    a7: u64,
+    a8: f64,
+    a9: f32
+) -> f64 {
+    let base: f64 = |fop|::F64::from_f32(a0) + a1 + a8 + |fop|::F64::from_f32(a9);
+    let ints: u64 = a2 +% a3 +% a4 +% a5 +% a6 +% a7;
+    base + |fop|::F64::from_u64(ints)
+}
+
 machine main() crashes? Trap {
-    let value: f64 = double_float(1.5f64);
-    transition value == 3.0f64 {
+    // Float parameters, returns, and stack-spilled float arguments beyond 8 registers.
+    expect(double_f64(1.5f64) == 3.0f64);
+    expect(sum_ten_floats(0.5f32, 1.25f64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 2.0f64, 0.25f32) == 25.0f64);
+
+    // Nearest arithmetic, sqrt, min/max, negate on f32 and f64.
+    let a32: f32 = 3.5f32;
+    let b32: f32 = 1.25f32;
+    expect((a32 + b32) == 4.75f32);
+    expect((a32 - b32) == 2.25f32);
+    expect((a32 * b32) == 4.375f32);
+    expect((7.0f32 / 2.0f32) == 3.5f32);
+    expect(|fop|::F32::square_root(9.0f32) == 3.0f32);
+    expect(|fop|::FloatSoftware::multiply_then_add_f32(2.0f32, 3.5f32, 0.5f32) == 7.5f32);
+    expect(|fop|::F32::minimum(a32, b32) == b32);
+    expect(|fop|::F32::maximum(a32, b32) == a32);
+    expect(|fop|::F32::negate(b32) == -1.25f32);
+
+    let a64: f64 = 10.5f64;
+    let b64: f64 = 2.25f64;
+    expect((a64 + b64) == 12.75f64);
+    expect((a64 - b64) == 8.25f64);
+    expect((a64 * b64) == 23.625f64);
+    expect((9.0f64 / 4.0f64) == 2.25f64);
+    expect(|fop|::F64::square_root(2.25f64) == 1.5f64);
+    expect(|fop|::FloatSoftware::multiply_then_add_f64(3.0f64, 2.5f64, -1.5f64) == 6.0f64);
+
+    // Directed rounding on inexact 1 / 3 and sqrt(2) (both f32 and f64).
+    let d32_neg: f32 = |fop|::F32::divide_toward_negative(1.0f32, 3.0f32);
+    let d32_pos: f32 = |fop|::F32::divide_toward_positive(1.0f32, 3.0f32);
+    expect(|flt|::to_bits(d32_neg) == 0x3eaaaaabu32 -% 1u32);
+    expect(|flt|::to_bits(d32_pos) == 0x3eaaaaabu32);
+    let s64_zero: f64 = |fop|::F64::square_root_toward_zero(2.0f64);
+    let s64_pos: f64 = |fop|::F64::square_root_toward_positive(2.0f64);
+    expect(|flt|::to_bits(s64_pos) == |flt|::to_bits(s64_zero) +% 1u64);
+
+    // Bitcast views, signed zero, infinity, NaN, classification, and conversions.
+    let neg_zero: f64 = |flt|::from_bits(0x8000000000000000u64);
+    expect(neg_zero == 0.0f64);
+    expect(|flt|::to_bits(|fop|::F64::square_root(neg_zero)) == 0x8000000000000000u64);
+    let nan32: f32 = |flt|::from_bits(0x7fc00000u32);
+    expect(|fop|::F32::is_nan(nan32));
+    expect(!(nan32 == nan32));
+    expect(|fop|::F32::is_subnormal(|flt|::from_bits(0x00000001u32)));
+    expect(|fop|::F64::is_infinite(1.0f64 / 0.0f64));
+    expect(|fop|::F32::from_f64(1.5f64) == 1.5f32);
+    let trunc_i8: i8 = |fop|::I8::from_f64(-42.9f64);
+    let trunc_i32: i32 = |fop|::I32::from_f32(123.75f32);
+    let trunc_u64: u64 = |fop|::U64::from_f64(42.5f64);
+    expect(trunc_i8 == -42i8 && trunc_i32 == 123i32 && trunc_u64 == 42u64);
+}
+"#;
+
+const IEEE_FLOAT_FMA: &str = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/float/float_operations.omg as fop;
+
+machine expect(value: bool) crashes? Trap {
+    transition value {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine main() crashes? Trap {
+    // Single-rounding FMA preserves the 2^-103 tail of
+    // (1 + 2^-52) * (1 + 2^-51) - 1 = 1.5 * 2^-51 + 2^-103,
+    // which double-rounded multiply-then-add discards to 1.5 * 2^-51.
+    let a64: f64 = |flt|::from_bits(0x3ff0000000000001u64);
+    let b64: f64 = |flt|::from_bits(0x3ff0000000000002u64);
+    let fma64: f64 = |fop|::F64::fused_multiply_add(a64, b64, -1.0f64);
+    let mta64: f64 = (a64 * b64) + (-1.0f64);
+    expect(|flt|::to_bits(fma64) == 0x3cc8000000000001u64);
+    expect(|flt|::to_bits(mta64) == 0x3cc8000000000000u64);
+
+    // Same single-rounding FMA proof for binary32:
+    // (1 + 2^-23) * (1 + 2^-22) - 1 = 1.5 * 2^-22 + 2^-45.
+    let a32: f32 = |flt|::from_bits(0x3f800001u32);
+    let b32: f32 = |flt|::from_bits(0x3f800002u32);
+    let fma32: f32 = |fop|::F32::fused_multiply_add(a32, b32, -1.0f32);
+    let mta32: f32 = (a32 * b32) + (-1.0f32);
+    expect(|flt|::to_bits(fma32) == 0x34c00001u32);
+    expect(|flt|::to_bits(mta32) == 0x34c00000u32);
+
+    // Directed FMA distinguishes exact intermediate cancellation and rounding direction.
+    let dfma64_neg: f64 = |fop|::F64::fused_multiply_add_toward_negative(1.0f64, 1.0f64, -1.0f64);
+    expect(|flt|::to_bits(dfma64_neg) == 0x8000000000000000u64);
+    let dfma32_pos: f32 = |fop|::F32::fused_multiply_add_toward_positive(
+        1.0f32,
+        |flt|::from_bits(0x00000001u32),
+        1.0f32
+    );
+    expect(|flt|::to_bits(dfma32_pos) == 0x3f800001u32);
+    let dfma32_zero: f32 = |fop|::F32::fused_multiply_add_toward_zero(
+        1.0f32,
+        |flt|::from_bits(0x00000001u32),
+        1.0f32
+    );
+    expect(|flt|::to_bits(dfma32_zero) == 0x3f800000u32);
+}
+"#;
+
+const WIDE_U128_ARGUMENT: &str = r#"
+machine add_wide(a: u128, b: u128) -> u128 {
+    a +% b
+}
+
+machine main() crashes? Trap {
+    let value: u128 = add_wide(10u128, 32u128);
+    transition value == 42u128 {
         true -> {},
         false -> { crash Trap; }
     }
