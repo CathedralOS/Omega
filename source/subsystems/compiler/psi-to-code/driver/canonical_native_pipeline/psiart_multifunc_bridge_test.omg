@@ -421,8 +421,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 2);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[1] == |abstract_ir|::SCALAR_TYPE_U8);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 3);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
 
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(!compile_helper(bufs));
@@ -461,7 +461,8 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 16);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 16);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 16);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 16);
     require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64));
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[15] == |abstract_ir|::SCALAR_TYPE_U64);
     bufs.publish_input.struct_ops[2].id_b = 23;
@@ -474,7 +475,10 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     helper_first(@mutable bufs.publish_input);
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].arguments.count == 2);
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].terminator_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+    require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 2);
 
     // Model a preceding declaration span large enough to fill a machine.
     // The caller still needs just one home. A stale operand must fail.
@@ -656,7 +660,8 @@ public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 4);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[2] == |abstract_ir|::SCALAR_TYPE_U8);
     require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[3] == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 5);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 0);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].terminator_value_id == 1);
     // CallUnit has the same input lists. Neither caller nor callee
     // produces a value here, but the record still passes through the ABI.
     let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
@@ -4665,7 +4670,7 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
 {
     mutable params: [|scalar_body|::ScalarValue; 1];
     mutable args: [u64; 5] = [33, 44, 55, 66, 77];
-    mutable ops: [|scalar_body|::ScalarOperation; 5];
+    mutable ops: [|scalar_body|::ScalarOperation; 6];
     // The span starts after another machine's parameter. Place 1 is
     // owned and place 2 occupies the remaining 63 scalar positions.
     bufs.publish_input.blocks.records.count = 3;
@@ -4697,14 +4702,23 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
     ops[4] = ops[0];
     ops[4].result.id = 77;
     ops[4].obligation = 1;
+    // A write to the owned field must preserve its read. The source
+    // of the store is itself an alias of the last incoming register.
+    ops[5] = |scalar_body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 33,
+        ..
+    };
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
-        op_count: 5,
+        op_count: 6,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 33 },
         ..
     };
     require_ok(|dense|::compact(@mutable bufs.publish_input.blocks, 0, 1, span, @mutable params[..0], @mutable ops[..], @mutable args[..]));
-    require_ok(bufs.publish_input.blocks.rows[0].op_count == 3);
+    require_ok(bufs.publish_input.blocks.rows[0].op_count == 4);
     require_ok(args[0] == 64 && args[1] == 2 && args[2] == 65 && args[3] == 66 && args[4] == 67);
     require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);
+    require_ok(ops[3].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[3].left == 1 && ops[3].right == 64);
 }
