@@ -804,7 +804,7 @@ machine result_layout(
             let plan: |record|::Layout = |record|::layout(@row.result_fields.types[..fields]);
             match program.entry {
                 |publication|::AdmittedEntry::Published { entry } ->
-                    match |abi|::single_integer_result(entry.target_profile, plan.bytes) {
+                    match |abi|::integer_result_words(entry.target_profile, plan.bytes) != 0 {
                         true -> plan,
                         false -> missing
                     },
@@ -815,7 +815,7 @@ machine result_layout(
 }
 
 machine call_result(
-    program: @|abstract_ir|::AbstractOperationProgram,
+    plan: @|record|::Layout,
     operation: |abstract_ir|::AbstractOperationEntry,
     state: @mutable BlockSelectionState,
     out: @mutable |selected_ir|::SelectedInstructionProgram,
@@ -825,9 +825,15 @@ machine call_result(
     let base: u64 = operation.result_value_id;
     transition {
         count <= 1 -> note_vreg_defined(state, base, false, false, 0),
+        plan.count != count || !|record|::unpack(plan, out, raw, base) -> false,
         _ -> {
-            let plan: |record|::Layout = result_layout(program, operation.call_target_id, count);
-            plan.count == count && |record|::unpack(@plan, out, raw, base) && define_fields(state, base, count)
+            match plan.low_count < count && out.vreg_count <= raw + 1 {
+                true -> {
+                    out.vreg_count = raw + 2;
+                },
+                false -> {}
+            };
+            define_fields(state, base, count)
         }
     }
 
@@ -846,27 +852,40 @@ machine call_result(
     }
 }
 
+data ReturnWords [copy] {
+    low: u64;
+    high: u64;
+}
+
 machine packed_return(
     program: @|abstract_ir|::AbstractOperationProgram,
     span: |abstract_ir|::CallArgumentSpan,
     block: u64,
     state: @mutable BlockSelectionState,
     out: @mutable |selected_ir|::SelectedInstructionProgram
-) -> u64 {
+) -> ReturnWords {
+    let invalid: ReturnWords = ReturnWords { low: MAX_TRACKED_VREGS, high: 0 };
     let start: u64 = span.start;
     let count: u64 = span.count;
     let plan: |record|::Layout = result_layout(program, state.machine_id, count);
     transition count > 1 && plan.count == count && |abstract_ir|::contains_arguments(@program.arguments, span) {
-        false -> MAX_TRACKED_VREGS,
+        false -> invalid,
         true -> {
             let fields: @[u64] = @program.arguments.values[start..start + count];
             transition use_fields(fields, block, out.instruction_count, state, 0) {
-                false -> MAX_TRACKED_VREGS,
+                false -> invalid,
                 true -> {
-                    let value: u64 = |record|::pack(@plan, fields, out, state.highest_vreg);
-                    match note_vreg_defined(state, value, false, false, 0) {
-                        true -> value,
-                        false -> MAX_TRACKED_VREGS
+                    let low: u64 = |record|::pack_word(@plan, fields, out, false, state.highest_vreg);
+                    transition {
+                        !note_vreg_defined(state, low, false, false, 0) -> invalid,
+                        plan.low_count == count -> ReturnWords { low: low, high: 0 },
+                        _ -> {
+                            let high: u64 = |record|::pack_word(@plan, fields, out, true, state.highest_vreg);
+                            match note_vreg_defined(state, high, false, false, 0) {
+                                true -> ReturnWords { low: low, high: high },
+                                false -> invalid
+                            }
+                        }
                     }
                 }
             }
@@ -1310,6 +1329,15 @@ machine select_single_operation(
                                                                                                         true -> |selected_ir|::SEL_OP_CALL_DIRECT,
                                                                                                         false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
                                                                                                     };
+                                                                                                    let plan: |record|::Layout = match operation.result_field_count > 1 {
+                                                                                                        true ->
+                                                                                                            result_layout(
+                                                                                                                abstract_program,
+                                                                                                                operation.call_target_id,
+                                                                                                                operation.result_field_count
+                                                                                                            ),
+                                                                                                        false -> |record|::Layout { .. }
+                                                                                                    };
                                                                                                     let raw: u64 = match operation.result_field_count > 1 {
                                                                                                         true -> state.highest_vreg,
                                                                                                         false -> operation.result_value_id
@@ -1320,6 +1348,10 @@ machine select_single_operation(
                                                                                                             opcode: call_opcode,
                                                                                                             register_class: operation.register_class,
                                                                                                             destination_vreg: raw,
+                                                                                                            high_result_vreg: match plan.low_count < plan.count {
+                                                                                                                true -> raw + 1,
+                                                                                                                false -> 0
+                                                                                                            },
                                                                                                             call_target_id: operation.call_target_id,
                                                                                                             arguments: |selected_ir|::CallArgumentSpan {
                                                                                                                 start: first,
@@ -1330,7 +1362,7 @@ machine select_single_operation(
                                                                                                         }
                                                                                                     );
                                                                                                     match emitted && call_result(
-                                                                                                            abstract_program,
+                                                                                                            @plan,
                                                                                                             operation,
                                                                                                             state,
                                                                                                             out_selected,
@@ -1695,6 +1727,7 @@ machine map_mat_bool_to_fuse_node(
 }
 
 machine select_block_terminator(
+    high: u64,
     term: |abstract_ir|::AbstractTerminatorEntry,
     block_index: u64,
     block_start: u64,
@@ -1718,9 +1751,14 @@ machine select_block_terminator(
                     },
                 true -> {
                     |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], term.value_id, block_index);
+                    match high != 0 {
+                        true -> |branch_plan|::record_terminator_use(@mutable state.use_summaries[..], high, block_index),
+                        false -> {}
+                    };
                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                         condition_vreg: term.value_id,
+                        high_result_vreg: high,
                         ..
                     };
                     TerminatorSelectOutcome { status: |selected_ir|::SELECT_OK, final_len: block_len }
@@ -1781,6 +1819,7 @@ machine select_block_terminator(
                                                             && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
                                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                high_result_vreg: 0,
                                                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                 condition_vreg: term.value_id,
                                                                 branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
@@ -1839,6 +1878,7 @@ machine select_block_terminator(
                                                                     out_selected.branch_fusions = saturating_inc_u64(out_selected.branch_fusions);
                                                                     out_selected.instruction_count = block_start + fused.new_len;
                                                                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                        high_result_vreg: 0,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
                                                                         condition_vreg: 0u64,
                                                                         branch_condition_kind: fused.new_term_kind,
@@ -1850,6 +1890,7 @@ machine select_block_terminator(
                                                                 },
                                                                 false -> {
                                                                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
+                                                                        high_result_vreg: 0,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                         condition_vreg: term.value_id,
                                                                         branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
@@ -2156,15 +2197,18 @@ machine select_function_blocks_loop(
                         true -> ops_status,
                         false -> {
                             mutable term_entry: |abstract_ir|::AbstractTerminatorEntry = abstract_program.terminators[block_cursor];
+                            mutable high: u64 = 0;
                             match term_entry.returned_fields.count != 0 {
                                 true -> {
-                                    term_entry.value_id = packed_return(
+                                    let words: ReturnWords = packed_return(
                                         abstract_program,
                                         term_entry.returned_fields,
                                         block_entry.row.block_id,
                                         state,
                                         out_selected
                                     );
+                                    term_entry.value_id = words.low;
+                                    high = words.high;
                                 },
                                 false -> {}
                             };
@@ -2196,6 +2240,7 @@ machine select_function_blocks_loop(
                                             };
                                             let targets: |abstract_ir|::AbstractTerminatorEntry = |transfers|::branch_targets(term_entry, dest);
                                             let term_outcome: TerminatorSelectOutcome = select_block_terminator(
+                                                high,
                                                 targets,
                                                 dest,
                                                 inst_start,

@@ -985,7 +985,10 @@ machine scan_reverse(
         true -> {
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start + (remaining - 1u64)];
             let destination: u64 = inst.destination_vreg;
-            let written: u64 = domain_bit(state, destination, word);
+            let high: u64 = inst.high_result_vreg;
+            let low_bit: u64 = domain_bit(state, destination, word);
+            let high_bit: u64 = domain_bit(state, high, word);
+            let written: u64 = low_bit | high_bit;
             let through: u64 = live & (~written);
             let call: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
@@ -1039,6 +1042,21 @@ machine scan_reverse(
                 },
                 false -> {}
             };
+            // Both definitions kill incoming liveness. They must also
+            // interfere with each other even when one field is dead.
+            match emit && high > 0 && high < MAX_TRACKED_VREGS {
+                true -> {
+                    let other: u64 = state.domain_of[high];
+                    match other < 128 {
+                        true -> {
+                            let row: u64 = other * 2 + word;
+                            state.graph.conflicts[row] = state.graph.conflicts[row] | through | reads | low_bit;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
             match emit && destination > 0u64 && destination < MAX_TRACKED_VREGS {
                 true -> {
                     let domain: u64 = state.domain_of[destination];
@@ -1073,7 +1091,7 @@ machine scan_reverse(
                                 true -> through,
                                 false -> through | reads
                             };
-                            state.graph.conflicts[row] = state.graph.conflicts[row] | blocked;
+                            state.graph.conflicts[row] = state.graph.conflicts[row] | blocked | high_bit;
                         },
                         false -> {}
                     };
@@ -1104,7 +1122,7 @@ machine scan_blocks(
             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + block];
             let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                 true -> 0u64,
-                false -> domain_bit(state, term.condition_vreg, word)
+                false -> domain_bit(state, term.condition_vreg, word) | domain_bit(state, term.high_result_vreg, word)
             };
             let exit_mask: u64 = match emit {
                 true -> state.graph.live[block].virtual_exit,
@@ -1726,6 +1744,10 @@ public machine allocate_selected_instructions(
                     let islot: u64 = istart + ioffset;
                     let inst: |selected_ir|::SelectedInstructionEntry = src_prog.instructions[islot];
                     record_definition(vstate, inst.destination_vreg, false);
+                    match inst.high_result_vreg != 0 {
+                        true -> record_definition(vstate, inst.high_result_vreg, false),
+                        false -> {}
+                    };
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
@@ -1793,7 +1815,10 @@ public machine allocate_selected_instructions(
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);
-                                        transition !dst_bind.ok {
+                                        let high: OperandBinding = resolve_operand_vreg(state, inst.high_result_vreg);
+                                        let invalid_pair: bool = inst.high_result_vreg != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
+                                            || inst.destination_vreg == 0 || inst.high_result_vreg == inst.destination_vreg);
+                                        transition !dst_bind.ok || !high.ok || invalid_pair {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
                                                 out_prog.arguments.count = first + count;
@@ -1808,6 +1833,11 @@ public machine allocate_selected_instructions(
                                                     },
                                                     register_class: inst.register_class,
                                                     destination_preg: dst_bind.preg,
+                                                    high_result: |bound_ir|::ResultHome {
+                                                        present: inst.high_result_vreg != 0,
+                                                        preg: high.preg,
+                                                        spill_slot: high.spill_slot
+                                                    },
                                                     source_left_preg: left_bind.preg,
                                                     source_right_preg: right_bind.preg,
                                                     destination_spill_slot: dst_bind.spill_slot,
@@ -1874,7 +1904,9 @@ public machine allocate_selected_instructions(
                                         },
                                     false -> resolve_operand_vreg(state, term.condition_vreg)
                                 };
-                                transition !cond_bind.ok {
+                                let high: OperandBinding = resolve_operand_vreg(state, term.high_result_vreg);
+                                transition !cond_bind.ok || !high.ok || (term.high_result_vreg != 0 && (term.terminator_kind != |selected_ir|::SEL_TERM_RETURN_VALUE
+                                        || term.condition_vreg == 0)) {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
                                     false -> {
                                         let output_slot: u64 = bstart + entry_first_offset(blen, boffset, state.graph.entry);
@@ -1886,6 +1918,11 @@ public machine allocate_selected_instructions(
                                         out_prog.terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
                                             terminator_kind: term.terminator_kind,
                                             condition_preg: cond_bind.preg,
+                                            high_result: |bound_ir|::ResultHome {
+                                                present: term.high_result_vreg != 0,
+                                                preg: high.preg,
+                                                spill_slot: high.spill_slot
+                                            },
                                             condition_spill_slot: cond_bind.spill_slot,
                                             branch_condition_kind: term.branch_condition_kind,
                                             taken_target_block: term.taken_target_block,

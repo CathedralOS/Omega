@@ -866,17 +866,22 @@ public machine is_scalar_int_width(
     byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32
 }
 
-// Integer records with a nonstandard byte size require an indirect
-// result on Microsoft x64. AAPCS64 and System V use the whole register.
-public machine single_integer_result(
+// Zero denotes an indirect or unsupported integer record result.
+public machine integer_result_words(
     profile: u8,
     byte_size: u64
-) -> bool {
+) -> u8 {
     let unresolved: |tp|::NativeTarget = |tp|::native_target(255, 255, 0, 0);
     let policy: u8 = policy_native_for_target(|tp|::profile_native_target(profile, unresolved));
-    transition byte_size > 0 && byte_size <= 8 {
-        false -> false,
-        true -> policy == POLICY_SYSTEM_V_AMD64 || policy_is_aapcs64(policy) || (policy == POLICY_MICROSOFT_X64 && is_scalar_int_width(byte_size as u32))
+    transition {
+        byte_size == 0 || byte_size > 16 -> 0,
+        policy == POLICY_SYSTEM_V_AMD64 || policy_is_aapcs64(policy) ->
+            match byte_size <= 8 {
+                true -> 1,
+                false -> 2
+            },
+        policy == POLICY_MICROSOFT_X64 && is_scalar_int_width(byte_size as u32) -> 1,
+        _ -> 0
     }
 }
 

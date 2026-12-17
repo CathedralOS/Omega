@@ -1247,7 +1247,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(fields.offsets[0] == 0 && fields.offsets[1] == 1 && fields.offsets[2] == 4);
     let regs: [u64; 3] = [3, 1, 2];
     let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
-    let value: u64 = |record|::pack(@fields, @regs[..], out, 4);
+    let value: u64 = |record|::pack_word(@fields, @regs[..], out, false, 4);
     require_ok(value == 10 && out.instruction_count == 7);
     require_ok(out.instructions[0].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && out.instructions[0].source_left_vreg == 3);
     require_ok(out.instructions[2].opcode == |selected_ir|::SEL_OP_SHL_RI && out.instructions[2].shift_amount == 8);
@@ -1260,8 +1260,20 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     require_ok(out.instructions[9].word_extension.bits == 1 && out.instructions[9].destination_vreg == 6);
     require_ok(out.instructions[10].shift_amount == 32 && out.instructions[11].destination_vreg == 7);
     require_ok(!|record|::unpack(@fields, out, value, 9));
-    require_ok(|record|::pack(@fields, @regs[..2], out, 4) == |selected_ir|::MAX_SELECTED_VREGS);
+    require_ok(|record|::pack_word(@fields, @regs[..2], out, false, 4) == |selected_ir|::MAX_SELECTED_VREGS);
     let large: [u8; 2] = [|abstract_ir|::SCALAR_TYPE_U8, |abstract_ir|::SCALAR_TYPE_U64];
-    let overflow: |record|::Layout = |record|::layout(@large[..]);
+    let pair: |record|::Layout = |record|::layout(@large[..]);
+    require_ok(pair.low_count == 1 && pair.bytes == 16 && pair.offsets[1] == 8);
+    require_ok(|record|::pack_word(@pair, @regs[..2], out, true, 20) == regs[1]);
+    require_ok(!|record|::unpack(@pair, out, |selected_ir|::MAX_SELECTED_VREGS - 1, 5));
+    let before: u64 = out.instruction_count;
+    require_ok(|record|::unpack(@pair, out, 20, 5));
+    require_ok(before + 1 < out.instructions.length && out.instructions[before + 1].source_left_vreg == 21);
+    let too_large: [u8; 3] = [
+        |abstract_ir|::SCALAR_TYPE_U8,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        |abstract_ir|::SCALAR_TYPE_U8
+    ];
+    let overflow: |record|::Layout = |record|::layout(@too_large[..]);
     require_ok(overflow.count == 0);
 }

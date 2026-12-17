@@ -1217,6 +1217,16 @@ machine resolve_copy_alias(
     }
 }
 
+machine invalidate_definition(
+    constants: @mutable ConstantTrackTable,
+    written: u64
+) {
+    invalidate_copy_aliases_of(constants, written);
+    invalidate_lvn_for_vreg(constants, written);
+    invalidate_imm_defs_for_vreg(constants, written);
+    invalidate_mem_for_vreg(constants, written)
+}
+
 machine invalidate_copy_aliases_of(
     constants: @mutable ConstantTrackTable,
     written_vreg: u64
@@ -3688,10 +3698,20 @@ machine rewrite_block_instructions_loop(
                             let final_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                             match opcode_writes_destination(final_inst.opcode) {
                                 true -> {
-                                    invalidate_copy_aliases_of(constants, final_inst.destination_vreg);
-                                    invalidate_lvn_for_vreg(constants, final_inst.destination_vreg);
-                                    invalidate_imm_defs_for_vreg(constants, final_inst.destination_vreg);
-                                    invalidate_mem_for_vreg(constants, final_inst.destination_vreg);
+                                    invalidate_definition(constants, final_inst.destination_vreg);
+                                    let high: u64 = final_inst.high_result_vreg;
+                                    match high != 0 && high < MAX_REWRITE_VREGS {
+                                        true -> {
+                                            invalidate_definition(constants, high);
+                                            constants.known[high] = false;
+                                            constants.clean_bits[high] = 64;
+                                            constants.signed_bits[high] = 64;
+                                            constants.has_copy_of[high] = false;
+                                            constants.has_imm_def[high] = false;
+                                            constants.has_rr_def[high] = false;
+                                        },
+                                        false -> {}
+                                    };
                                     match opcode_is_imm_def_trackable(final_inst.opcode, final_inst.auxiliary_kind) && final_inst.destination_vreg < MAX_REWRITE_VREGS
                                             && final_inst.destination_vreg != final_inst.source_left_vreg {
                                         true -> {
@@ -4086,6 +4106,12 @@ machine rewrite_blocks_loop(
                                     || raw_term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH {
                                 true -> {
                                     program.terminators[block_cursor].condition_vreg = resolve_copy_alias(constants, raw_term.condition_vreg);
+                                    match raw_term.high_result_vreg != 0 {
+                                        true -> {
+                                            program.terminators[block_cursor].high_result_vreg = resolve_copy_alias(constants, raw_term.high_result_vreg);
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
@@ -4114,6 +4140,7 @@ machine rewrite_blocks_loop(
                                                 false -> term.fallthrough_target_block
                                             };
                                             program.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                high_result_vreg: 0,
                                                 terminator_kind: |selected_ir|::SEL_TERM_JUMP,
                                                 condition_vreg: 0u64,
                                                 branch_condition_kind: 0u64,
@@ -4134,6 +4161,7 @@ machine rewrite_blocks_loop(
                                                 false -> term.fallthrough_target_block
                                             };
                                             program.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                high_result_vreg: 0,
                                                 terminator_kind: |selected_ir|::SEL_TERM_JUMP,
                                                 condition_vreg: 0u64,
                                                 branch_condition_kind: 0u64,
@@ -4154,6 +4182,7 @@ machine rewrite_blocks_loop(
                                                 false -> term.fallthrough_target_block
                                             };
                                             program.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                high_result_vreg: 0,
                                                 terminator_kind: |selected_ir|::SEL_TERM_JUMP,
                                                 condition_vreg: 0u64,
                                                 branch_condition_kind: 0u64,
@@ -4369,6 +4398,12 @@ machine mark_range_vreg_uses(
                     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                     let term_reads_vreg: bool = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
                         || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                    match term.high_result_vreg > 0 && term.high_result_vreg < MAX_REWRITE_VREGS {
+                        true -> {
+                            uses.used[term.high_result_vreg] = true;
+                        },
+                        false -> {}
+                    };
                     match term_reads_vreg && term.condition_vreg < MAX_REWRITE_VREGS {
                         true -> {
                             uses.used[term.condition_vreg] = true;
@@ -4545,7 +4580,7 @@ machine range_has_other_vreg_use(
                     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                     let term_reads_vreg: bool = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
                         || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                    let term_hit: bool = block_cursor != own_block && term_reads_vreg && term.condition_vreg == target_vreg;
+                    let term_hit: bool = block_cursor != own_block && term_reads_vreg && (term.condition_vreg == target_vreg || term.high_result_vreg == target_vreg);
                     transition inst_hit || term_hit {
                         true -> true,
                         false -> range_has_other_vreg_use(program, block_cursor + 1u64, block_end, own_block, target_vreg)
@@ -4990,6 +5025,7 @@ machine prune_unreachable_blocks_in_range(
                         let had_work: bool = target.blocks[cursor].instructions_len > 0u64 || target.terminators[cursor].terminator_kind != |selected_ir|::SEL_TERM_RETURN_UNIT;
                         target.blocks[cursor].instructions_len = 0u64;
                         target.terminators[cursor] = |selected_ir|::SelectedTerminatorEntry {
+                            high_result_vreg: 0,
                             terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT,
                             condition_vreg: 0u64,
                             branch_condition_kind: 0u64,
@@ -5144,6 +5180,7 @@ machine thread_empty_jump_trampolines_in_range(
                                 match resolved_taken == resolved_fallthrough {
                                     true -> {
                                         target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                            high_result_vreg: 0,
                                             terminator_kind: |selected_ir|::SEL_TERM_JUMP,
                                             condition_vreg: 0u64,
                                             branch_condition_kind: 0u64,
@@ -5246,7 +5283,10 @@ machine max_vreg_in_block_range(
             false -> acc,
             true -> {
                 let inst: |selected_ir|::SelectedInstructionEntry = prog.instructions[cursor];
-                let next_acc: u64 = max_u64(max_u64(acc, inst.destination_vreg), max_u64(inst.source_left_vreg, inst.source_right_vreg));
+                let next_acc: u64 = max_u64(
+                    max_u64(acc, max_u64(inst.destination_vreg, inst.high_result_vreg)),
+                    max_u64(inst.source_left_vreg, inst.source_right_vreg)
+                );
                 scan_insts(prog, cursor + 1u64, limit, next_acc)
             }
         }
@@ -5266,7 +5306,7 @@ machine max_vreg_in_block_range(
             true -> {
                 let blk: |selected_ir|::SelectedBlockEntry = prog.blocks[cursor];
                 let term: |selected_ir|::SelectedTerminatorEntry = prog.terminators[cursor];
-                let with_term: u64 = max_u64(acc, term.condition_vreg);
+                let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
@@ -5453,7 +5493,7 @@ machine try_if_convert_arm64_unary_return_diamond(
     let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
     let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
     let arms_return: bool = target.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && (is_fused_cmp || is_cond_branch) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
-        && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
+        && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && taken_term.high_result_vreg == 0 && fall_term.high_result_vreg == 0;
     match arms_return {
         false -> {},
         true -> {
@@ -5548,6 +5588,7 @@ machine try_if_convert_arm64_unary_return_diamond(
                             match ok_csel {
                                 true -> {
                                     target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                        high_result_vreg: 0,
                                         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                                         condition_vreg: res_vreg,
                                         branch_condition_kind: 0u64,
@@ -5616,7 +5657,7 @@ machine if_convert_return_branches_in_range(
                             false -> 0u64
                         };
                         transition (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
-                                && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                                && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && taken_term.high_result_vreg == 0 && fall_term.high_result_vreg == 0 {
                             false ->
                                 try_if_convert_arm64_unary_return_diamond(
                                     target,
@@ -5637,6 +5678,7 @@ machine if_convert_return_branches_in_range(
                                 transition same_empty {
                                     true -> {
                                         target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                            high_result_vreg: 0,
                                             terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                                             condition_vreg: taken_term.condition_vreg,
                                             branch_condition_kind: 0u64,
@@ -5664,6 +5706,7 @@ machine if_convert_return_branches_in_range(
                                                         match insert_instruction_at_block_end(target, block_cursor, istart + ilen, mov_inst) {
                                                             true -> {
                                                                 target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                    high_result_vreg: 0,
                                                                     terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                                                                     condition_vreg: fresh_vreg,
                                                                     branch_condition_kind: 0u64,
@@ -5808,6 +5851,7 @@ machine if_convert_return_branches_in_range(
                                                                 match ok_csel {
                                                                     true -> {
                                                                         target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                            high_result_vreg: 0,
                                                                             terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
                                                                             condition_vreg: res_vreg,
                                                                             branch_condition_kind: 0u64,
