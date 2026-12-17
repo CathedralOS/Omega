@@ -1266,6 +1266,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     crashes? Trap
 {
     mutable table: |value_types|::ValueTypeTable;
+    mutable fields: [|scalar_body|::ScalarType; 1];
     mutable params: [|scalar_body|::ScalarValue; 1];
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
     let count_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16);
@@ -1276,6 +1277,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs.publish_input.ops[2].result = |scalar_body|::ScalarValue { id: 3, scalar_type: bool_ty };
     require_ok(|value_types|::index(
         @mutable table,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[1..2],
         @bufs.publish_input.blocks.params[..],
@@ -1289,6 +1291,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     params[0].scalar_type = count_ty;
     require_ok(|value_types|::index(
         @mutable table,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],
@@ -1296,9 +1299,23 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     ));
     require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), count_ty));
     require_ok(|value_types|::get(@table, 2).tag == 0 && |value_types|::get(@table, 3).tag == 0);
+    fields[0] = signed;
+    params[0].id = 2;
+    require_ok(|value_types|::index(
+        @mutable table,
+        @fields[..],
+        @params[..],
+        @bufs.publish_input.blocks.rows[..0],
+        @bufs.publish_input.blocks.params[..0],
+        @bufs.publish_input.ops[..0]
+    ));
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed));
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty));
+    params[0].id = 1;
     bufs.publish_input.ops[2].result.id = 1;
     require_ok(!|value_types|::index(
         @mutable table,
+        @fields[..0],
         @params[..],
         @bufs.publish_input.blocks.rows[..0],
         @bufs.publish_input.blocks.params[..0],

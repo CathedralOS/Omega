@@ -4,6 +4,8 @@
 // different namespaces even when their integer encodings coincide.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
 data Binding [copy] {
@@ -11,7 +13,13 @@ data Binding [copy] {
     reg: u64;
 }
 
+data FieldRange [copy] {
+    first: u64;
+    count: u64;
+}
+
 data Registers {
+    shared: [FieldRange; 64];
     // A saved program can name the same literal with a different ID
     // at every operation. Only distinct definitions consume registers.
     slots: [Binding; |ir|::MAX_ABSTRACT_OPERATIONS];
@@ -79,6 +87,57 @@ machine bind(
                     };
                     reg
                 }
+            }
+        }
+    }
+}
+
+// A shared formal cannot be stored through or moved. Its checked
+// fields keep their incoming values across every block of the function.
+// Locals may share a layout with a formal, never its register range.
+machine record_parameters(
+    map: @mutable Registers,
+    rows: @|inputs|::Table,
+    slot: u64,
+    remaining: u64,
+    first: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> first == map.count,
+        slot >= rows.count || slot >= rows.rows.length -> false,
+        _ -> {
+            let row: |inputs|::Input = rows.rows[slot];
+            let end: u64 = first +| row.count;
+            transition {
+                row.place == 0 || row.place > map.shared.length || end > map.count -> false,
+                _ -> {
+                    match row.access == |tags|::ACCESS_SHARED_BORROW {
+                        true -> {
+                            map.shared[row.place - 1] = FieldRange { first: first, count: row.count };
+                        },
+                        false -> {}
+                    };
+                    record_parameters(map, rows, slot + 1, remaining - 1, end)
+                }
+            }
+        }
+    }
+}
+
+machine shared_register(
+    map: @Registers,
+    op: |body|::ScalarOperation
+) -> u64 {
+    // Narrow carriers still need the field load's sign/zero extension.
+    transition {
+        op.result.scalar_type.width != 64 || op.left == 0 || op.left > map.shared.length -> 0,
+        _ -> {
+            let range: FieldRange = map.shared[op.left - 1];
+            match op.constant < range.count {
+                true -> range.first +| op.constant +| 1,
+                false -> 0
             }
         }
     }
@@ -168,9 +227,11 @@ machine block_results(
         false -> kept,
         true -> {
             mutable op: |body|::ScalarOperation = ops[index];
-            let previous: u64 = match op.kind == |body|::INTEGER_CONSTANT && op.obligation == 0 && op.result.id != 0 {
-                true -> prior_integer(@ops[..kept], op, 0),
-                false -> 0
+            let previous: u64 = match {
+                op.obligation != 0 || op.result.id == 0 -> 0,
+                op.kind == |body|::INTEGER_CONSTANT -> prior_integer(@ops[..kept], op, 0),
+                op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> shared_register(map, op),
+                _ -> 0
             };
             let wire: u64 = op.result.id;
             let reg: u64 = match wire == 0 {
@@ -326,15 +387,16 @@ public machine compact(
     blocks: @mutable |body|::ScalarBlocks,
     first: u64,
     count: u64,
-    record_fields: u64,
+    records: |inputs|::Span,
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
 ) -> bool {
     // Incoming record fields have registers but no wire ValueIds.
-    mutable map: Registers = Registers { count: record_fields, .. };
+    mutable map: Registers = Registers { count: records.fields as u64, .. };
     transition {
-        record_fields >= |ir|::MAX_ABSTRACT_VREGS -> false,
+        map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> false,
+        !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> false,
         first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> false,
         _ -> {
             transition {

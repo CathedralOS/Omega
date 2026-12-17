@@ -811,7 +811,6 @@ machine translate_blocks(
 // Compaction numbers the incoming registers first, in declaration order.
 machine parameter_types(
     types: @|value_types|::ValueTypeTable,
-    layout: @|scalar_body|::FieldLayout,
     output: @mutable [u8],
     index: u64
 )
@@ -820,12 +819,8 @@ machine parameter_types(
 {
     transition index < output.length {
         true -> {
-            // Packed record fields precede the scalar parameters.
-            output[index] = match index < (layout.parameters.span.fields as u64) && index < layout.fields.length {
-                true -> map_scalar_type(layout.fields[index]),
-                false -> map_scalar_type(|value_types|::get(types, index + 1))
-            };
-            parameter_types(types, layout, output, index + 1)
+            output[index] = map_scalar_type(|value_types|::get(types, index + 1));
+            parameter_types(types, output, index + 1)
         },
         false -> {}
     }
@@ -898,7 +893,7 @@ machine translate_machines(
                         @mutable summary.blocks,
                         first_block,
                         block_count,
-                        fields,
+                        machine_summary.body.layout.parameters.span,
                         @mutable params[machine_param_base..machine_param_base + param_count],
                         @mutable ops[machine_op_base..machine_op_base + machine_op_count],
                         @mutable arguments[first_argument..argument_end]
@@ -906,8 +901,10 @@ machine translate_machines(
                     mutable types: |value_types|::ValueTypeTable;
                     mutable locals: |record_fields|::LocalFields;
                     locals.layout = machine_summary.body.layout;
-                    transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || !|value_types|::index(
+                    transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
+                            || !|value_types|::index(
                             @mutable types,
+                            @locals.layout.fields[..fields],
                             @params[machine_param_base..machine_param_base + param_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
                             @summary.blocks.params[..],
@@ -950,7 +947,7 @@ machine translate_machines(
                                     };
                                     let result_scalar_type: u8 = map_scalar_type(machine_summary.body.result.scalar_type);
                                     mutable parameters: [u8; |abstract_ir|::MAX_ABSTRACT_CALL_ARGS];
-                                    parameter_types(@types, @machine_summary.body.layout, @mutable parameters[..arity], 0);
+                                    parameter_types(@types, @mutable parameters[..arity], 0);
                                     out_input.functions[machine_index] = |abstract_ir|::AdmittedFunctionInput {
                                         machine_id: machine_summary.id,
                                         entry_block_id: machine_summary.body.entry_block,
