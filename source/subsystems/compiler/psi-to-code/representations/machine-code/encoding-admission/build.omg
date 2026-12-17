@@ -7,5 +7,13 @@ machine build(
     builder.product = BuildProduct::Package { name: "native_encoding_admission" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "exit_requirements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fragment_origins" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "frame_protocol" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "jump_threading" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "layout_relaxation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "layout_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "row_validation" }));
     _ = builder.tests.group::<|eatest|::EncodingAdmissionTests::run, |eatest|::with_ea_bufs>();
 }

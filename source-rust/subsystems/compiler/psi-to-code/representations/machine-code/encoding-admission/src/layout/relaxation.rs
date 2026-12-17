@@ -221,7 +221,7 @@ pub(super) fn validate_transition(
         if before.machine != after.machine || before.blocks.len() != after.blocks.len() {
             return Err(mismatch);
         }
-        let offsets = BlockOffsets::from_blocks(&after.blocks);
+        let mut offsets: Option<BlockOffsets<'_>> = None;
         let mut output_byte_offset = 0_u64;
         for (block_index, (original, block)) in before.blocks.iter().zip(&after.blocks).enumerate()
         {
@@ -247,6 +247,8 @@ pub(super) fn validate_transition(
                     (None, None)
                         if row.bytes == source.bytes && row.alternative == source.alternative => {}
                     (Some(previous), Some(current)) => {
+                        let offsets =
+                            offsets.get_or_insert_with(|| BlockOffsets::from_blocks(&after.blocks));
                         if source.bytes.is_empty() {
                             let (
                                 machine_code::ResolvedBranchEvidence::Jump(before),
@@ -278,7 +280,7 @@ pub(super) fn validate_transition(
                                 .last()
                                 .is_some_and(|last| last.instruction == source.instruction)
                         {
-                            if !super::x86_fallthrough::preserves_jump(source, row, &offsets, forms)
+                            if !super::x86_fallthrough::preserves_jump(source, row, offsets, forms)
                             {
                                 return Err(mismatch);
                             }
@@ -310,7 +312,7 @@ pub(super) fn validate_transition(
                                 form,
                                 row,
                                 instruction_end_offset,
-                                &offsets,
+                                offsets,
                             )
                         {
                             return Err(mismatch);

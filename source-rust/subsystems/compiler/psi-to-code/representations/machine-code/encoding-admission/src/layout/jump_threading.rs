@@ -11,21 +11,26 @@ use target::Architecture;
 enum BlockPositions<'a> {
     Empty,
     Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
-    Sorted(Vec<(SelectedBlockId, usize)>),
+    Sorted(&'a [(SelectedBlockId, usize)]),
 }
 
 impl<'a> BlockPositions<'a> {
-    fn from_blocks(blocks: &'a [machine_code::ResolvedSelectedBlockLayout]) -> Self {
+    fn from_blocks(
+        blocks: &'a [machine_code::ResolvedSelectedBlockLayout],
+        scratch: &'a mut Vec<(SelectedBlockId, usize)>,
+    ) -> Self {
         if blocks.is_sorted_by_key(|block| block.block) {
             return Self::Direct(blocks);
         }
-        let mut positions: Vec<(SelectedBlockId, usize)> = blocks
-            .iter()
-            .enumerate()
-            .map(|(block_index, block)| (block.block, block_index))
-            .collect();
-        positions.sort_unstable_by_key(|(id, _)| *id);
-        Self::Sorted(positions)
+        scratch.clear();
+        scratch.extend(
+            blocks
+                .iter()
+                .enumerate()
+                .map(|(block_index, block)| (block.block, block_index)),
+        );
+        scratch.sort_unstable_by_key(|(id, _)| *id);
+        Self::Sorted(scratch.as_slice())
     }
 
     #[inline]
@@ -57,12 +62,27 @@ impl<'a> BlockPositions<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum TrampolineState {
+    Forward(usize),
+    Visiting,
+    Cycle,
+    End(SelectedBlockId, u64),
+}
+
+#[derive(Default)]
+struct TrampolineScratch {
+    positions: Vec<(SelectedBlockId, usize)>,
+    states: Vec<TrampolineState>,
+    path: Vec<usize>,
+}
+
 /// Resolve terminal destinations across trampoline chains via O(B) path
 /// compression without trusting any rewritten intermediate branch.
 /// Cycles and their predecessors have no terminal destination.
 struct TrampolineExits<'a> {
     positions: BlockPositions<'a>,
-    destinations: Vec<Option<(SelectedBlockId, u64)>>,
+    states: &'a [TrampolineState],
 }
 
 fn trampoline_target(block: &machine_code::ResolvedSelectedBlockLayout) -> Option<SelectedBlockId> {
@@ -77,7 +97,10 @@ fn trampoline_target(block: &machine_code::ResolvedSelectedBlockLayout) -> Optio
 }
 
 impl<'a> TrampolineExits<'a> {
-    fn from_function(function: &'a ResolvedSelectedFunctionLayout) -> Self {
+    fn from_function(
+        function: &'a ResolvedSelectedFunctionLayout,
+        scratch: &'a mut TrampolineScratch,
+    ) -> Self {
         if !function
             .blocks
             .iter()
@@ -85,74 +108,64 @@ impl<'a> TrampolineExits<'a> {
         {
             return Self {
                 positions: BlockPositions::Empty,
-                destinations: Vec::new(),
+                states: &[],
             };
         }
         let count = function.blocks.len();
-        let positions = BlockPositions::from_blocks(&function.blocks);
+        let positions = BlockPositions::from_blocks(&function.blocks, &mut scratch.positions);
 
-        #[derive(Clone, Copy)]
-        enum State {
-            Forward(usize),
-            Visiting,
-            Cycle,
-            End(SelectedBlockId, u64),
-        }
-
-        let mut states: Vec<State> = function
-            .blocks
-            .iter()
-            .map(|block| {
-                if let Some(target_block) = trampoline_target(block) {
-                    match positions.find(target_block) {
-                        Some(next_block_index) => State::Forward(next_block_index),
-                        None => State::Cycle,
-                    }
-                } else {
-                    State::End(block.block, block.offset)
+        scratch.states.clear();
+        scratch.states.extend(function.blocks.iter().map(|block| {
+            if let Some(target_block) = trampoline_target(block) {
+                match positions.find(target_block) {
+                    Some(next_block_index) => TrampolineState::Forward(next_block_index),
+                    None => TrampolineState::Cycle,
                 }
-            })
-            .collect();
+            } else {
+                TrampolineState::End(block.block, block.offset)
+            }
+        }));
 
-        let mut path = Vec::new();
+        scratch.path.clear();
         for start_block_index in 0..count {
-            if !matches!(states[start_block_index], State::Forward(_)) {
+            if !matches!(
+                scratch.states[start_block_index],
+                TrampolineState::Forward(_)
+            ) {
                 continue;
             }
             let mut current_block_index = start_block_index;
             let exit = loop {
-                match states[current_block_index] {
-                    State::Forward(next_block_index) => {
-                        path.push(current_block_index);
-                        states[current_block_index] = State::Visiting;
+                match scratch.states[current_block_index] {
+                    TrampolineState::Forward(next_block_index) => {
+                        scratch.path.push(current_block_index);
+                        scratch.states[current_block_index] = TrampolineState::Visiting;
                         current_block_index = next_block_index;
                     }
-                    State::Visiting => break State::Cycle,
+                    TrampolineState::Visiting => break TrampolineState::Cycle,
                     known => break known,
                 }
             };
-            for visited_block_index in path.drain(..) {
-                states[visited_block_index] = exit;
+            for visited_block_index in scratch.path.drain(..) {
+                scratch.states[visited_block_index] = exit;
             }
         }
 
-        let destinations = states
-            .into_iter()
-            .map(|state| match state {
-                State::End(block, offset) => Some((block, offset)),
-                State::Forward(_) | State::Visiting | State::Cycle => None,
-            })
-            .collect();
-
         Self {
             positions,
-            destinations,
+            states: scratch.states.as_slice(),
         }
     }
 
+    #[inline]
     fn get(&self, id: SelectedBlockId) -> Option<(SelectedBlockId, u64)> {
         let index = self.positions.find(id)?;
-        self.destinations[index]
+        match self.states[index] {
+            TrampolineState::End(block, offset) => Some((block, offset)),
+            TrampolineState::Forward(_) | TrampolineState::Visiting | TrampolineState::Cycle => {
+                None
+            }
+        }
     }
 }
 
@@ -178,6 +191,7 @@ pub fn validate(
         iterations: 1,
         ..Default::default()
     };
+    let mut trampoline_scratch = TrampolineScratch::default();
     for ((old, new), forms) in before.functions.iter().zip(&after.functions).zip(controls) {
         if old.machine != new.machine
             || old.byte_count != new.byte_count
@@ -185,7 +199,7 @@ pub fn validate(
         {
             return Err(Error::ArtifactMismatch);
         }
-        let exits = TrampolineExits::from_function(old);
+        let exits = TrampolineExits::from_function(old, &mut trampoline_scratch);
         for (original, block) in old.blocks.iter().zip(&new.blocks) {
             if original.block != block.block
                 || original.offset != block.offset
