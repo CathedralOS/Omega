@@ -1659,6 +1659,8 @@ fn is_pure_aegraph_inst(
 /// emission for a single maximal pure region. Returns `Some(new_insts)` iff
 /// the region was improved.
 #[allow(clippy::too_many_arguments)]
+const NO_REGION_POS: u32 = u32::MAX;
+
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
 /// only the `touched_vregs` indices in O(|region|) instead of O(vreg_cap) per region.
 struct RegionScratch {
@@ -1666,12 +1668,12 @@ struct RegionScratch {
     decision: Option<trial::Decision>,
     internal_uses: Vec<u32>,
     defined_in_region: Vec<bool>,
-    vreg_to_class: Vec<Option<EClassId>>,
-    orig_last_ext_use: Vec<Option<usize>>,
-    new_last_ext_use: Vec<Option<usize>>,
-    peak_rem_uses: Vec<usize>,
+    vreg_to_class: Vec<u32>,
+    orig_last_ext_use: Vec<u32>,
+    new_last_ext_use: Vec<u32>,
+    peak_rem_uses: Vec<u32>,
     peak_live: Vec<bool>,
-    touched_vregs: Vec<usize>,
+    touched_vregs: Vec<u32>,
     live_out_vregs: Vec<(VirtualRegisterId, usize)>,
     used_ext_vregs: Vec<VirtualRegisterId>,
     root_classes: Vec<EClassId>,
@@ -1685,10 +1687,10 @@ impl RegionScratch {
             decision: None,
             internal_uses: vec![0u32; vreg_cap],
             defined_in_region: vec![false; vreg_cap],
-            vreg_to_class: vec![None; vreg_cap],
-            orig_last_ext_use: vec![None; vreg_cap],
-            new_last_ext_use: vec![None; vreg_cap],
-            peak_rem_uses: vec![0usize; vreg_cap],
+            vreg_to_class: vec![NO_REGION_POS; vreg_cap],
+            orig_last_ext_use: vec![NO_REGION_POS; vreg_cap],
+            new_last_ext_use: vec![NO_REGION_POS; vreg_cap],
+            peak_rem_uses: vec![0u32; vreg_cap],
             peak_live: vec![false; vreg_cap],
             touched_vregs: Vec::new(),
             live_out_vregs: Vec::new(),
@@ -1698,13 +1700,41 @@ impl RegionScratch {
         }
     }
 
+    #[inline]
+    fn vreg_class_at(&self, index: usize) -> Option<EClassId> {
+        self.vreg_to_class
+            .get(index)
+            .copied()
+            .filter(|&id| id != NO_REGION_POS)
+            .map(EClassId)
+    }
+
+    #[inline]
+    fn orig_last_ext_use_at(&self, index: usize) -> Option<usize> {
+        self.orig_last_ext_use
+            .get(index)
+            .copied()
+            .filter(|&pos| pos != NO_REGION_POS)
+            .map(|pos| pos as usize)
+    }
+
+    #[inline]
+    fn new_last_ext_use_at(&self, index: usize) -> Option<usize> {
+        self.new_last_ext_use
+            .get(index)
+            .copied()
+            .filter(|&pos| pos != NO_REGION_POS)
+            .map(|pos| pos as usize)
+    }
+
     fn reset_touched(&mut self) {
-        for idx in self.touched_vregs.drain(..) {
+        for raw in self.touched_vregs.drain(..) {
+            let idx = raw as usize;
             self.internal_uses[idx] = 0;
             self.defined_in_region[idx] = false;
-            self.vreg_to_class[idx] = None;
-            self.orig_last_ext_use[idx] = None;
-            self.new_last_ext_use[idx] = None;
+            self.vreg_to_class[idx] = NO_REGION_POS;
+            self.orig_last_ext_use[idx] = NO_REGION_POS;
+            self.new_last_ext_use[idx] = NO_REGION_POS;
             self.peak_rem_uses[idx] = 0;
             self.peak_live[idx] = false;
         }
@@ -1733,6 +1763,9 @@ fn optimize_pure_region(
     #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
     #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
 ) -> Option<(Vec<SelectedInstruction>, i64)> {
+    if region.len() >= NO_REGION_POS as usize {
+        return None;
+    }
     scratch.reset_touched();
 
     // Count uses internal to this region so we know which defs are live-out.
@@ -1740,13 +1773,13 @@ fn optimize_pure_region(
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
         let dst_idx = dst.0 as usize;
         if dst_idx < vreg_cap {
-            scratch.touched_vregs.push(dst_idx);
+            scratch.touched_vregs.push(dst.0);
             scratch.defined_in_region[dst_idx] = true;
         }
         for op in &inst.operands[..inst.operands.len() - 1] {
             let idx = op.virtual_register.0 as usize;
             if idx < vreg_cap {
-                scratch.touched_vregs.push(idx);
+                scratch.touched_vregs.push(op.virtual_register.0);
                 scratch.internal_uses[idx] = scratch.internal_uses[idx].saturating_add(1);
             }
         }
@@ -1791,32 +1824,30 @@ fn optimize_pure_region(
     let mut eg = AeGraph::with_capacity(region.len().saturating_mul(2).max(16));
     let vreg_to_class = &mut scratch.vreg_to_class;
 
-    let get_or_external = |eg: &mut AeGraph,
-                           vreg_to_class: &mut [Option<EClassId>],
-                           v: VirtualRegisterId|
-     -> EClassId {
-        let idx = v.0 as usize;
-        if let Some(c) = vreg_to_class[idx] {
-            return eg.find(c);
-        }
-        let leaf = if is_vec128[idx] {
-            ENode::ExternalVec(v)
-        } else {
-            ENode::External(v)
+    let get_or_external =
+        |eg: &mut AeGraph, vreg_to_class: &mut [u32], v: VirtualRegisterId| -> EClassId {
+            let idx = v.0 as usize;
+            if vreg_to_class[idx] != NO_REGION_POS {
+                return eg.find(EClassId(vreg_to_class[idx]));
+            }
+            let leaf = if is_vec128[idx] {
+                ENode::ExternalVec(v)
+            } else {
+                ENode::External(v)
+            };
+            let c = eg.add(leaf);
+            if !is_vec128[idx]
+                && let Some(val) = known_consts[idx]
+            {
+                eg.add_equivalent(c, ENode::Const(val));
+            }
+            if let Some(range) = entry_ranges[idx] {
+                eg.refine_value_range(c, range);
+            }
+            let canon = eg.find(c);
+            vreg_to_class[idx] = canon.0;
+            canon
         };
-        let c = eg.add(leaf);
-        if !is_vec128[idx]
-            && let Some(val) = known_consts[idx]
-        {
-            eg.add_equivalent(c, ENode::Const(val));
-        }
-        if let Some(range) = entry_ranges[idx] {
-            eg.refine_value_range(c, range);
-        }
-        let canon = eg.find(c);
-        vreg_to_class[idx] = Some(canon);
-        canon
-    };
 
     // Baseline cost of the unoptimized region (sum of latencies of instructions
     // currently in the region).
@@ -2338,7 +2369,7 @@ fn optimize_pure_region(
         {
             eg.refine_value_range(class, range);
         }
-        vreg_to_class[dst_idx] = Some(class);
+        vreg_to_class[dst_idx] = class.0;
     }
 
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
@@ -2354,11 +2385,13 @@ fn optimize_pure_region(
     }
     checked_arithmetic.sort_unstable_by_key(|&(result, orig_pos, ..)| (result.0, orig_pos));
 
-    scratch.root_classes.extend(
-        scratch.live_out_vregs.iter().map(|&(v, _)| {
-            eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
-        }),
-    );
+    scratch
+        .root_classes
+        .extend(scratch.live_out_vregs.iter().map(|&(v, _)| {
+            let raw = scratch.vreg_to_class[v.0 as usize];
+            debug_assert_ne!(raw, NO_REGION_POS, "root defined");
+            eg.find_const(EClassId(raw))
+        }));
     let dp = DpExtraction::solve_legal_roots_with_exact_preference(
         &eg,
         model,
@@ -2395,6 +2428,9 @@ fn optimize_pure_region(
     // Track original last use of external virtual registers so we never define a
     // live-out root early in the schedule while an external register that
     // originally died at or before that root's definition is still live.
+    if schedule.len() >= NO_REGION_POS as usize {
+        return None;
+    }
     for (orig_pos, inst) in region.iter().enumerate() {
         for op in &inst.operands {
             if op.access == RegisterOperandAccess::Def {
@@ -2402,10 +2438,10 @@ fn optimize_pure_region(
             }
             let idx = op.virtual_register.0 as usize;
             if idx < vreg_cap && !scratch.defined_in_region[idx] {
-                if scratch.orig_last_ext_use[idx].is_none() {
+                if scratch.orig_last_ext_use[idx] == NO_REGION_POS {
                     scratch.used_ext_vregs.push(op.virtual_register);
                 }
-                scratch.orig_last_ext_use[idx] = Some(orig_pos);
+                scratch.orig_last_ext_use[idx] = orig_pos as u32;
             }
         }
     }
@@ -2420,10 +2456,10 @@ fn optimize_pure_region(
             scratch,
         );
     }
-    let mut class_sched_pos: Vec<Option<usize>> = vec![None; eg.class_count()];
+    let mut class_sched_pos: Vec<u32> = vec![NO_REGION_POS; eg.class_count()];
     for (sched_idx, &c) in schedule.iter().enumerate() {
         let root = eg.find_const(c);
-        class_sched_pos[root.0 as usize] = Some(sched_idx);
+        class_sched_pos[root.0 as usize] = sched_idx as u32;
         let cost = dp.class_cost(&eg, root)?;
         let node = eg.node(cost.best_node);
         let (children, child_count) = node.children();
@@ -2433,17 +2469,17 @@ fn optimize_pure_region(
                 && let ENode::External(v) | ENode::ExternalVec(v) = eg.node(child_cost.best_node)
                 && (v.0 as usize) < vreg_cap
             {
-                scratch.new_last_ext_use[v.0 as usize] = Some(sched_idx);
+                scratch.new_last_ext_use[v.0 as usize] = sched_idx as u32;
             }
         }
     }
     for &(dst_vreg, _) in &scratch.live_out_vregs {
-        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
+        let rc = eg.find_const(scratch.vreg_class_at(dst_vreg.0 as usize)?);
         let cost = dp.class_cost(&eg, rc)?;
         if let ENode::External(v) | ENode::ExternalVec(v) = eg.node(cost.best_node)
             && (v.0 as usize) < vreg_cap
         {
-            scratch.new_last_ext_use[v.0 as usize] = Some(schedule.len());
+            scratch.new_last_ext_use[v.0 as usize] = schedule.len() as u32;
         }
     }
 
@@ -2454,7 +2490,7 @@ fn optimize_pure_region(
     let mut external_copies = Vec::new();
     let mut internal_outputs = Vec::new();
     for &(dst_vreg, orig_pos) in &scratch.live_out_vregs {
-        let rc = eg.find_const(scratch.vreg_to_class[dst_vreg.0 as usize]?);
+        let rc = eg.find_const(scratch.vreg_class_at(dst_vreg.0 as usize)?);
         let cost = dp.class_cost(&eg, rc)?;
         if let ENode::External(source) | ENode::ExternalVec(source) = eg.node(cost.best_node) {
             if is_vec128[dst_vreg.0 as usize] && emit_rows.vec.copy_128.is_none() {
@@ -2464,12 +2500,19 @@ fn optimize_pure_region(
                 external_copies.push((source, dst_vreg, orig_pos));
             }
         } else if primary_root_for_class[rc.0 as usize].is_none()
-            && let Some(sched_idx) = class_sched_pos[rc.0 as usize]
-            && !scratch.used_ext_vregs.iter().any(|&v| {
-                let vi = v.0 as usize;
-                scratch.orig_last_ext_use[vi].is_some_and(|u| u <= orig_pos)
-                    && scratch.new_last_ext_use[vi].is_some_and(|u| u > sched_idx)
-            })
+            && class_sched_pos[rc.0 as usize] != NO_REGION_POS
+            && {
+                let sched_idx = class_sched_pos[rc.0 as usize] as usize;
+                !scratch.used_ext_vregs.iter().any(|&v| {
+                    let vi = v.0 as usize;
+                    scratch
+                        .orig_last_ext_use_at(vi)
+                        .is_some_and(|u| u <= orig_pos)
+                        && scratch
+                            .new_last_ext_use_at(vi)
+                            .is_some_and(|u| u > sched_idx)
+                })
+            }
         {
             primary_root_for_class[rc.0 as usize] = Some((dst_vreg, orig_pos));
         } else {
@@ -2488,7 +2531,9 @@ fn optimize_pure_region(
         .enumerate()
         .any(|(index, &(_, _, position))| {
             external_copies[index + 1..].iter().any(|&(source, _, _)| {
-                scratch.orig_last_ext_use[source.0 as usize].is_some_and(|last| last <= position)
+                scratch
+                    .orig_last_ext_use_at(source.0 as usize)
+                    .is_some_and(|last| last <= position)
             })
         });
     let mut preserved = Vec::new();
@@ -2525,8 +2570,7 @@ fn optimize_pure_region(
                 byte_cost::node_bytes(&eg, emit_rows, node)
             },
             |class, source| {
-                let index = source.0 as usize;
-                let last_use = (*scratch.orig_last_ext_use.get(index)?)?;
+                let last_use = scratch.orig_last_ext_use_at(source.0 as usize)?;
                 // The class also carries singleton ranges and folded facts
                 // proved during saturation, beyond literal producers.
                 let literal = eg.const_val(class).filter(|&value| {
@@ -2945,7 +2989,7 @@ fn region_peak_live_regs(
     vreg_cap: usize,
     defined_in_region: &[bool],
     live_out_vregs: &[(VirtualRegisterId, usize)],
-    rem_uses: &mut [usize],
+    rem_uses: &mut [u32],
     live: &mut [bool],
 ) -> usize {
     for inst in region {
