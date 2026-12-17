@@ -1089,7 +1089,14 @@ public machine index_domain_declaration(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let module_scope: u32 = resolved.active_module;
-    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    let fixed: u32 = match declaration.generics.type_parameters.count == 0 && declaration.index_arguments.count == 0 {
+        true -> |declarations|::array_domain_name(source, tables, declaration.target_type, declaration.name, true, resolved),
+        false -> SYMBOL_NONE
+    };
+    let name_id: u32 = match fixed == SYMBOL_NONE {
+        true -> intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved),
+        false -> fixed
+    };
     let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
     transition name_id != 0u32 && is_ok(resolved) {
         false -> SYMBOL_NONE,
@@ -1872,15 +1879,12 @@ machine index_single_machine(
                 true -> |lookup|::KIND_STATE,
                 false -> |lookup|::KIND_MACHINE
             };
-            let ret: u64 = declaration.return_type.arena_index as u64;
-            let constrained: bool = ret > 0 && ret <= tables.type_references.nodes.length && tables.type_references.nodes[ret - 1] in |types|::TypeReferenceNode::Constrained;
             // The key is the complete machine path within this source
             // and module. A qualified spelling is still a free machine.
             // A fixed token also binds expression syntax to the same named
             // machine. It does not distinguish named signatures.
             // Data ownership is checked after all pages have been indexed.
-            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.generics.type_parameters.count == 0 && !constrained
-                && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.generics.type_parameters.count == 0 && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
             let peer: bool = match {
                 prior == SYMBOL_NONE || (prior as u64) > MAX_SYMBOLS -> false,
@@ -2704,7 +2708,7 @@ machine resolve_requirement_call(
         receiver == 0 || receiver > tables.expressions.count || receiver > tables.expressions.nodes.length || receiver > MAX_EXPR_SYMS -> false,
         call.receiver.generation != generation -> false,
         callee == 0 ->
-            match call.machine_arguments.count == 0 && call.lifetime_arguments.count == 0 && call.evidence_arguments.count == 0 {
+            match call.lifetime_arguments.count == 0 && call.evidence_arguments.count == 0 {
                 true ->
                     match tables.expressions.nodes[receiver - 1] {
                         |exprs|::ExpressionNode::TypeExpression { type_reference } -> {
@@ -2824,8 +2828,8 @@ machine resolve_requirement_call(
 }
 
 // build_applied_requirement retains Trait::<T> as a type expression.
-// The call has no callee expression. Select only a direct requirement of
-// that trait and resolve its arguments in the caller's lexical scope.
+// A provider application has the same shape. Select its implementation or
+// default and resolve both argument lists in the caller's lexical scope.
 machine resolve_applied_requirement(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -2847,7 +2851,7 @@ machine resolve_applied_requirement(
         _ ->
             match tables.type_references.nodes[at - 1] {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
-                    let owner: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope, NS_TYPE, resolved);
+                    let owner: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope, NS_TYPE | |rside|::NS_CONFORMANCE, resolved);
                     let id: u64 = owner as u64;
                     let start: u64 = arguments.start.arena_index as u64;
                     let count: u64 = arguments.count as u64;
@@ -2858,26 +2862,50 @@ machine resolve_applied_requirement(
                     };
                     transition {
                         !is_ok(resolved) -> {},
-                        id == 0 || id > MAX_SYMBOLS || id >(resolved.symbol_count as u64) || resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1] ->
+                        id == 0 || id > MAX_SYMBOLS || id >(resolved.symbol_count as u64) ->
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
+                        resolved.symbol_kind[id - 1] != |rside|::KIND_CONFORMANCE && (resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1] || call.machine_arguments.count != 0) ->
                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
                         start == 0 || arguments.start.generation != reference.generation || used > tables.type_references.arguments.length || base > used || count > used - base ->
                             record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
-                        base_name.path.count != 1 || lifetime_arguments.count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 || !resolved.generic_binders[id - 1].plain_types || count == 0 || resolved.type_parameters[id - 1].count != arguments.count ->
+                        base_name.path.count != 1 || lifetime_arguments.count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 || (resolved.symbol_kind[id - 1] == |rside|::KIND_TRAIT && !resolved.generic_binders[id - 1].plain_types) || count == 0 || resolved.type_parameters[id - 1].count != arguments.count ->
                             record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, owner, 0),
                         _ -> {
                             let leaf: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
-                            let member: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_STATE);
+                            let member: u32 = match resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE {
+                                true -> {
+                                    let direct: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_MACHINE);
+                                    match direct != SYMBOL_NONE {
+                                        true -> direct,
+                                        false -> supplied_requirement(resolved, owner, leaf)
+                                    }
+                                },
+                                false -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_STATE)
+                            };
                             let target: u64 = member as u64;
                             transition {
                                 target == 0 || target > MAX_SYMBOLS || |rside|::overloaded(resolved, member) ->
                                     record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
-                                resolved.type_parameters[target -1].count != 0 || resolved.generic_binders[target -1].lifetimes != 0 ->
+                                resolved.type_parameters[target -1].count != call.machine_arguments.count || resolved.generic_binders[target -1].lifetimes != 0 ->
                                     record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, member, 0),
                                 _ -> {
                                     resolved.type_syms[at - 1] = owner;
                                     resolved.expr_syms[receiver - 1] = owner;
                                     record_call(resolved, slot, Candidate { symbol: member,.. }, call.arguments.count);
-                                    enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved);
+                                    enqueue_application(source, tables, owner, arguments, scope, stack, resolved);
+                                    match call.machine_arguments.count > 0 {
+                                        true -> {
+                                            let work: u8 = match resolved.generic_binders[target -1].plain_types {
+                                                true -> WORK_STATIC_TYPE,
+                                                false -> WORK_STATIC_ARGUMENT
+                                            };
+                                            match call.machine_arguments.start.generation == reference.generation {
+                                                true -> enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, work, scope, resolved),
+                                                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, member, 0)
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                 }
                             }
                         }
@@ -3215,7 +3243,7 @@ machine resolve_name_expression(
         transition leaf == 0 {
             true -> SYMBOL_NONE,
             false -> {
-                let owner: u32 = lookup_lexical(resolved, scope, head, NS_TYPE);
+                let owner: u32 = |declarations|::lexical_static(resolved, scope, head, NS_TYPE);
                 let data_variant: u32 = match {
                     owner == SYMBOL_NONE || (owner as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
                     resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_DATA -> {
@@ -3351,6 +3379,8 @@ machine resolve_name_expression(
                         let child_sym: u32 = match {
                             direct_child != SYMBOL_NONE -> direct_child,
                             current_symbol == 0 || (current_symbol as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
+                            resolved.symbol_kind[(current_symbol - 1) as u64] == KIND_TYPE_ALIAS ->
+                                |declarations|::membership_variant(resolved, current_symbol, member_name, |rside|::MAX_WALK_DEPTH),
                             resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_CONFORMANCE ->
                                 supplied_requirement(resolved, current_symbol, member_name),
                             resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_DATA || resolved.symbol_kind[(current_symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE ->
@@ -4031,9 +4061,8 @@ machine process_dispatch_arm(
     }
 }
 
-// Select one unindexed domain on a shared byte slice. Other constraint
-// shapes continue through the ordinary resolver, including explicit paths.
-machine resolve_byte_view(
+// A closed structural carrier can select a bare domain without a nominal owner.
+machine resolve_structural_domain(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     base: |rel|::PageHandle,
@@ -4041,20 +4070,25 @@ machine resolve_byte_view(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let at: u64 = span.start.arena_index as u64;
-    transition span.count == 1 && at > 0 && at <= tables.type_references.constraint_count && at <= tables.type_references.constraints.length && |declarations|::is_byte_slice(
-            source,
-            tables,
-            base,
-            resolved
-        ) {
+    transition span.count == 1 && at > 0 && at <= tables.type_references.constraint_count && at <= tables.type_references.constraints.length {
         false -> SYMBOL_NONE,
         true -> {
             let constraint: |types|::DomainConstraint = tables.type_references.constraints[at - 1];
-            transition constraint.arguments.count == 0 {
-                false -> SYMBOL_NONE,
-                true -> {
-                    let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
+            let name: |types|::StaticName = constraint.name;
+            let first: u64 = name.path.start.arena_index as u64;
+            transition {
+                constraint.arguments.count != 0 || name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
+                    SYMBOL_NONE,
+                |declarations|::is_byte_slice(source, tables, base, resolved) -> {
+                    let leaf: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
                     |declarations|::byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, SYMBOL_NONE)
+                },
+                _ -> {
+                    let id: u32 = |declarations|::array_domain_name(source, tables, base, tables.type_references.names[first - 1], false, resolved);
+                    match id == SYMBOL_NONE {
+                        true -> SYMBOL_NONE,
+                        false -> |rside|::find_direct_child_in_namespace(resolved, resolved.active_module, id, NS_DOMAIN)
+                    }
                 }
             }
         }
@@ -4522,8 +4556,9 @@ machine drain_worklist(
                                 };
                             },
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
-                                let domain: u32 = match shared_referee {
-                                    true -> resolve_byte_view(source, tables, base_type, constraints, resolved),
+                                let base_slot: u64 = base_type.arena_index as u64;
+                                let domain: u32 = match shared_referee || (base_slot > 0 && base_slot <= tables.type_references.nodes.length && tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::FixedArray) {
+                                    true -> resolve_structural_domain(source, tables, base_type, constraints, resolved),
                                     false -> SYMBOL_NONE
                                 };
                                 match domain != SYMBOL_NONE {

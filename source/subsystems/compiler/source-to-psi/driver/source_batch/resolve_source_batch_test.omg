@@ -930,6 +930,15 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     // Negative twin 3: ambiguous relative `use helper.omg as h;` refuses when both `a/helper.omg` and `b/helper.omg` exist.
     pages[1].file.path = |custody|::TextSpan { start: o_a_helper, len: p_a_helper.length };
     pages[2].file.path = |custody|::TextSpan { start: o_b_helper, len: p_b_helper.length };
+    // A toolchain page cannot satisfy a sibling import, even when its
+    // filename matches. Give both candidates the entry's origin for the tie.
+    match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[2..3], @mutable imports[..]) {
+        |resolve_batch|::ImportBindResult::Unmatched { import_ordinal } -> check(import_ordinal == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    pages[2].file.origin = |custody|::SOURCE_ORIGIN_USER;
     match |resolve_batch|::bind_parsed_imports(entry_src, 0, @pages[0].parsed.roots, bytes, @pages[1..3], @mutable imports[..]) {
         |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal } -> {
             check(import_ordinal == 0);
@@ -1006,4 +1015,129 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             crash Trap;
         }
     };
+}
+
+// Capturing a dependency must not put its private names in the entry scope.
+// The local Word also checks that the qualifier selects the supplier's Word.
+public machine test_resolve_selected_package_pages()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "use {leaf}/types.omg as api; data Word {} machine read(value: |api|::Word) {}";
+    let declaration: @[u8] = "public data Word {}";
+    let bytes: @[u8] = "app/main.omgleaf/types.omgleaf/types/mod.omguse {leaf}/types.omg as api; data Word {} machine read(value: |api|::Word) {}public data Word {}";
+    let paths: @[u8] = "app/main.omgleaf/types.omgleaf/types/mod.omg";
+    let start: u64 = paths.length;
+    mutable files: [|custody|::SourceFile; 2] = [
+        file(0, start, entry.length),
+        file(1, start + entry.length, declaration.length)
+    ];
+    files[0].path = |custody|::TextSpan { start: 0, len: 12 };
+    files[0].package_root = |custody|::TextSpan { start: 0, len: 3 };
+    files[1].path = |custody|::TextSpan { start: 12, len: 14 };
+    files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(bindings[1].module_scope > |side|::ROOT_SYMBOL);
+    check(bindings[1].root_syms[0] != 0 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+
+    // A directory with an index file cannot stand in for the requested filename.
+    pages[1].file.path = |custody|::TextSpan { start: 26, len: 18 };
+    pages[1].file.package_root = |custody|::TextSpan { start: 26, len: 4 };
+    mutable imports: [|sources|::SourceImportBinding; 1];
+    check(|resolve_batch|::bind_all_parsed_imports_from_entry(entry, files[0], @pages[0].parsed.roots, bytes, @pages[1..], @mutable imports[..]) in |resolve_batch|::ImportBindResult::Unmatched);
+
+    // Drop only the public modifier. Neither the local declaration nor a
+    // previous successful resolution can satisfy the qualified reference.
+    files[1].source = |custody|::TextSpan { start: start + entry.length + 7, len: 12 };
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+// Keep the importer and supplier in distinct packages, including when the
+// caller defines a name that would otherwise hide a bad file selection.
+machine package_case(
+    bytes: @[u8],
+    entry_size: u64,
+    expected: u8
+)
+    requires bytes.length >= 26 && entry_size <= bytes.length - 26
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 2] = [
+        file(0, 26, entry_size),
+        file(1, 26 + entry_size, bytes.length - 26 - entry_size)
+    ];
+    files[0].path = |custody|::TextSpan { start: 0, len: 12 };
+    files[0].package_root = |custody|::TextSpan { start: 0, len: 3 };
+    files[1].path = |custody|::TextSpan { start: 12, len: 14 };
+    files[1].package_root = |custody|::TextSpan { start: 12, len: 4 };
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Complete -> check(expected == 0),
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(expected != 0 && source_id == 0 && refusal.kind == expected),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_selected_owners_require_visible_declarations_and_real_members()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty {} }public data Choice<T> { case Some(value: T); case Empty; } public data Chosen<T> = Choice<T>;",
+        94,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty {} }public data Choice<T> { case Some(value: T); case Empty; } data Chosen<T> = Choice<T>;",
+        94,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty {} }public data Choice<T> { case Some(value: T); case Other; } public data Chosen<T> = Choice<T>;",
+        94,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() -> u64 { |api|::Selected::<3u64>::forward::<17u64>(42u64) }public trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } public Selected<const Count: u64> satisfies Forward<u64> {}",
+        103,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() -> u64 { |api|::Selected::<3u64>::forward::<17u64>(42u64) }public trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<u64> {}",
+        103,
+        |side|::REFUSAL_UNDECLARED_TYPE
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() -> u64 { |api|::Selected::<3u64>::forward::<17u64>(42u64) }public trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value; } public Selected<const Count: u64> satisfies Forward<u64> {}",
+        103,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty }public data Choice<T> { case Some(value: T); case Empty; } public data Chosen<T> = Choice<T>;",
+        91,
+        0
+    );
+    package_case(
+        "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty }public data Choice<T> { case Some(value: T); case Other; } public data Chosen<T> = Choice<T>;",
+        91,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read(value: Nat) {}public data Nat {}", 56, |side|::REFUSAL_UNDECLARED_TYPE);
 }

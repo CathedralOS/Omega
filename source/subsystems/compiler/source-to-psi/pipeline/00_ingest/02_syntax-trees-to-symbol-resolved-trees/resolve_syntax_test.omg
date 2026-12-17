@@ -1852,3 +1852,41 @@ public machine test_const_generic_conformance_receiver_requirement_calls()
     let non_trait_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(5u64), apply_sym, @mutable resolved);
     require_ok(non_trait_sym != combine_sym);
 }
+
+public machine test_fixed_array_domain_identity_uses_literal_extent()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "u8 Visible";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.type_references.names[0] = make_ident(0, 2);
+    tables.type_references.used = 1;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 16 }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0),
+        length: |types|::FixedArrayLength::Literal { value: 4 }
+    };
+    tables.type_references.count = 3;
+    let member: |ids|::Identifier = make_ident(3, 10);
+    mutable domain: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        target_type: make_handle(1),
+        name: |ids|::ident_new_owned(@mutable tables.type_references.generated_names, "[u8; N]::Visible", member.source_span),
+        ..
+    };
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let long: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 0, @mutable resolved);
+    domain.target_type = make_handle(2);
+    let short: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 1, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && long != 0 && short != 0 && long != short);
+    let name: u32 = |declarations|::array_domain_name(source, @tables, make_handle(1), member, false, @mutable resolved);
+    require_ok(|rside|::find_direct_child_in_namespace(@resolved, |rside|::ROOT_SYMBOL, name, |rside|::NS_DOMAIN) == long);
+    _ = |resolver|::index_domain_declaration(source, @tables, domain, 2, @mutable resolved);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_DUPLICATE_DECLARATION);
+}

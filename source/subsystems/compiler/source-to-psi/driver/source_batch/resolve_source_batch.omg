@@ -297,8 +297,9 @@ machine index_roots(
                         false -> {}
                     };
                     let installed: bool = match origin {
-                        PageOrigin::NaturalRankings { source_id } ->
-                            machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
+                        PageOrigin::Bundled { source_id, file } ->
+                            file == |core_files|::BF_CORE_NAT && machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length
+                                && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
                         _ -> false
                     };
                     |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
@@ -630,9 +631,9 @@ public data ModuleResult [copy] {
     case Refused(source_id: u64, refusal: |rside|::ResolveRefusal);
 }
 
-// Supply the complete parsed prefix belonging to one module, in capture
-// order. Namespace selection belongs to the caller. Only Complete publishes
-// the symbol table and the corresponding prefix of bindings.
+// A captured Product starts with its entry file. Keep each imported file in
+// its own scope. Anonymous pages of a single module still share declarations.
+// Only Complete publishes the symbol table and the prefix of bindings.
 public machine resolve_module_pages(
     bytes: @[u8],
     pages: @[|batch|::ParsedSource],
@@ -640,15 +641,73 @@ public machine resolve_module_pages(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
     |stage02_resolve|::init_side_table(resolved);
-    transition pages.length <= bindings.length {
-        false -> ModuleResult::Capacity,
-        true -> {
+    transition {
+        pages.length > bindings.length -> ModuleResult::Capacity,
+        pages.length > 0 && bindings.length > 0 && (pages[0].parsed.roots.import_count > 0 || pages[0].file.path.len > 0) -> {
+            let file: |custody|::SourceFile = pages[0].file;
+            let start: u64 = file.source.start;
+            let size: u64 = file.source.len;
+            transition start <= bytes.length && size <= bytes.length - start {
+                false -> ModuleResult::InvalidPage { index: 0 },
+                true -> {
+                    mutable first: ResolvedPage;
+                    let result: ModuleResult = resolve_captured_entry(
+                        @bytes[start..start + size],
+                        file,
+                        @pages[0].parsed.roots,
+                        bytes,
+                        @pages[1..],
+                        @mutable first,
+                        @mutable bindings[1..],
+                        resolved
+                    );
+                    bindings[0] = first;
+                    result
+                }
+            }
+        },
+        _ -> {
             let indexed: ModuleResult = visit(bytes, pages, bindings, resolved, true, false, 0);
             transition indexed in ModuleResult::Complete {
                 true -> visit(bytes, pages, bindings, resolved, false, false, 0),
                 false -> indexed
             }
         }
+    }
+}
+
+machine resolve_captured_entry(
+    entry: @[u8],
+    file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ModuleResult {
+    mutable imports: [|selected|::SourceImportBinding; 128];
+    transition bind_all_parsed_imports_from_entry(entry, file, roots, bytes, additional, @mutable imports[..]) {
+        ImportBindResult::Complete { count } -> {
+            transition count <= imports.length {
+                false -> ModuleResult::Capacity,
+                true ->
+                    resolve_imported_with_entry(
+                        entry,
+                        file,
+                        roots,
+                        bytes,
+                        additional,
+                        |selected|::SourceRoots { demand_imported_bodies: true, .. },
+                        @imports[..count],
+                        entry_binding,
+                        bindings,
+                        resolved
+                    )
+            }
+        },
+        ImportBindResult::Capacity -> ModuleResult::Capacity,
+        _ -> ModuleResult::InvalidPage { index: 0 }
     }
 }
 
@@ -667,6 +726,11 @@ public machine resolve_with_entry(
     |stage02_resolve|::init_side_table(resolved);
     transition {
         additional.length > bindings.length -> ModuleResult::Capacity,
+        roots.import_count > 0 -> {
+            mutable file: |custody|::SourceFile;
+            file.source_id.index = entry_id;
+            resolve_captured_entry(entry, file, roots, bytes, additional, entry_binding, bindings, resolved)
+        },
         !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, true, false, false) -> ModuleResult::InvalidPage { index: 0 },
         !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
         additional.length > 0 && (additional[0].file.source_id.index <= entry_id || additional[0].parsed.roots.tables.text.sources[0].generation <= entry_binding.generation) ->
@@ -741,7 +805,6 @@ machine visit(
 data PageOrigin [copy] {
     case User;
     case Toolchain;
-    case NaturalRankings(source_id: u64);
     case Bundled(source_id: u64, file: u8);
     case BuildPrelude;
     case PreludeModule;
@@ -798,7 +861,10 @@ machine page_origin(
                 source_id: file.source_id.index,
                 file: |core_files|::BF_CORE_UNSAFE
             },
-        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
+        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::Bundled {
+                source_id: file.source_id.index,
+                file: |core_files|::BF_CORE_NAT
+            },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
@@ -1915,7 +1981,7 @@ machine bind_page_imports(
                     true -> {
                         transition {
                             match_components_backward(path, base_end, source, comps, comps.length, exact, root_bytes) -> true,
-                            base_end >= 4 && (path[base_end - 4] == 47u8 || path[base_end - 4] == 92u8) && path[base_end - 3] == 109u8 && path[base_end - 2] == 111u8 && path[base_end - 1] == 100u8 ->
+                            !exact && root_bytes.length > 0 && base_end >= 4 && (path[base_end - 4] == 47u8 || path[base_end - 4] == 92u8) && path[base_end - 3] == 109u8 && path[base_end - 2] == 111u8 && path[base_end - 1] == 100u8 ->
                                 match_components_backward(path, base_end - 4, source, comps, comps.length, exact, root_bytes),
                             _ -> false
                         }
