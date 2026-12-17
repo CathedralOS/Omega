@@ -2009,3 +2009,186 @@ public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_rou
     require_true(bad_lock_rec.status == |lfw|::LOCK_WIRE_OK && bad_lock_rec.target_count == 2u64);
     require_true(|lf|::lockfile_verify_targets_same_source_graph(@bad_lock_wire[0u64..bad_lock_enc.written], @targets_out[..], 2u64) == |lfw|::LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH);
 }
+
+machine init_pkg_keys_step(
+    idx: u64,
+    count: u64,
+    keys: @mutable [u64]
+)
+    requires count <= keys.length && idx <= count && count <= 1000u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            keys[idx] = 100u64 + idx;
+            init_pkg_keys_step(idx + 1u64, count, keys)
+        }
+    }
+}
+
+machine init_chain_requests_step(
+    idx: u64,
+    limit: u64,
+    requests: @mutable [|oros|::DependencyRequestEdge]
+)
+    requires limit <= requests.length && idx <= limit && limit <= 1000u64
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            // Package idx -> idx + 1 as Product for 0..38; package 0 also has a Build edge to 20 below.
+            requests[idx] = |oros|::DependencyRequestEdge {
+                requester_key_id: 100u64 + idx,
+                purpose: |oros|::PURPOSE_PRODUCT,
+                selected_key_id: 100u64 + idx + 1u64
+            };
+            init_chain_requests_step(idx + 1u64, limit, requests)
+        }
+    }
+}
+
+machine check_masks_range_step(
+    idx: u64,
+    end: u64,
+    masks: @[u8],
+    expected: u8
+) -> bool
+    requires end <= masks.length && idx <= end
+    terminates by end - idx
+{
+    transition idx == end {
+        true -> true,
+        false ->
+            match masks[idx] == expected {
+                false -> false,
+                true -> check_masks_range_step(idx + 1u64, end, masks, expected)
+            }
+    }
+}
+
+public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // 40 packages (exceeding MAX_LOCK_PACKAGES=16) and 40 requests (exceeding MAX_LOCK_REQUESTS=32):
+    // - Packages 0..38 form a Product chain: 0 -> 1 -> ... -> 38.
+    // - Package 0 also has a Build edge to package 20, so packages 20..38 become Product | Build
+    //   (because Product edges propagate both Product and Build from requester 20 onward!).
+    // - Package 38 has a Build edge to package 39, so package 39 is Build-only.
+    mutable pkg_keys: [u64; 40];
+    init_pkg_keys_step(0u64, 40u64, @mutable pkg_keys[..]);
+
+    mutable reqs: [|oros|::DependencyRequestEdge; 40];
+    // Requests must be sorted by requester_key_id:
+    // Slot 0: 100 -> 101 (Product), Slot 1: 100 -> 120 (Build)
+    reqs[0u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 100u64,
+        purpose: |oros|::PURPOSE_PRODUCT,
+        selected_key_id: 101u64
+    };
+    reqs[1u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 100u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        selected_key_id: 120u64
+    };
+    // Slots 2..39: requester (100 + i - 1) -> (100 + i) (Product) for i = 2..38
+    init_chain_requests_step(1u64, 38u64, @mutable reqs[1u64..40u64]);
+    // Slot 39: requester 138 -> 139 (Build only)
+    reqs[39u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 138u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        selected_key_id: 139u64
+    };
+
+    mutable edge_starts: [u32; 40];
+    mutable edge_ends: [u32; 40];
+    mutable edge_targets: [u32; 40];
+    mutable pending: [u32; 40];
+    mutable purpose_masks: [u8; 40];
+
+    let verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
+        @pkg_keys[..],
+        40u64,
+        100u64,
+        @reqs[..],
+        40u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    let is_ok: bool = match verdict {
+        |oros|::OccurrenceRosterVerdict::Ok -> true,
+        _ -> false
+    };
+    require_true(is_ok);
+    require_true(check_masks_range_step(0u64, 20u64, @purpose_masks[..], |oros|::PURPOSE_PRODUCT_MASK));
+    require_true(check_masks_range_step(20u64, 39u64, @purpose_masks[..], |oros|::PURPOSE_PRODUCT_AND_BUILD_MASK));
+    require_true(purpose_masks[39u64] == |oros|::PURPOSE_BUILD_MASK);
+
+    // Negative twin 1: dropping the edge to package 39 leaves it unreachable.
+    let unreach_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
+        @pkg_keys[..],
+        40u64,
+        100u64,
+        @reqs[..],
+        39u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    let is_unreach: bool = match unreach_verdict {
+        |oros|::OccurrenceRosterVerdict::UnreachablePackage -> true,
+        _ -> false
+    };
+    require_true(is_unreach);
+
+    // Negative twin 2: unknown selected package key fails closed with UnknownPackage.
+    reqs[39u64] = |oros|::DependencyRequestEdge {
+        requester_key_id: 138u64,
+        purpose: |oros|::PURPOSE_BUILD,
+        selected_key_id: 9999u64
+    };
+    let unk_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
+        @pkg_keys[..],
+        40u64,
+        100u64,
+        @reqs[..],
+        40u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable purpose_masks[..]
+    );
+    let is_unk: bool = match unk_verdict {
+        |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+        _ -> false
+    };
+    require_true(is_unk);
+
+    // Negative twin 3: undersized scratch buffer fails closed with UnknownPackage.
+    mutable tiny_pending: [u32; 8];
+    let cap_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
+        @pkg_keys[..],
+        40u64,
+        100u64,
+        @reqs[..],
+        39u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable tiny_pending[..],
+        @mutable purpose_masks[..]
+    );
+    let is_cap_unk: bool = match cap_verdict {
+        |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+        _ -> false
+    };
+    require_true(is_cap_unk);
+}

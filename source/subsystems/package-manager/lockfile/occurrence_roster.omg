@@ -847,3 +847,358 @@ public machine validate_lock_target_occurrences(
             }
     }
 }
+
+// -----------------------------------------------------------------------------
+// Unbounded slice-backed flat-u32 `derive_purpose_masks` (1:1 with
+// `source-rust/subsystems/package-manager/lockfile/occurrences.rs`, lifting
+// the `MAX_LOCK_PACKAGES = 16` and `MAX_LOCK_REQUESTS = 32` fixed caps).
+// -----------------------------------------------------------------------------
+
+public const UNRESOLVED_TARGET_U32: u32 = 4294967295u32;
+
+data CsrPropagateStep [copy] {
+    ok: bool;
+    pending_count: u64;
+}
+
+machine csr_zero_u8_step(
+    cursor: u64,
+    limit: u64,
+    buf: @mutable [u8]
+)
+    requires limit <= buf.length && cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> {},
+        false -> {
+            buf[cursor] = 0u8;
+            csr_zero_u8_step(cursor + 1u64, limit, buf)
+        }
+    }
+}
+
+machine csr_fill_unresolved_targets_step(
+    cursor: u64,
+    limit: u64,
+    edge_targets: @mutable [u32]
+)
+    requires limit <= edge_targets.length && cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> {},
+        false -> {
+            edge_targets[cursor] = UNRESOLVED_TARGET_U32;
+            csr_fill_unresolved_targets_step(cursor + 1u64, limit, edge_targets)
+        }
+    }
+}
+
+machine csr_build_edge_ranges_step(
+    package_index: u64,
+    package_count: u64,
+    package_key_ids: @[u64],
+    requests: @[DependencyRequestEdge],
+    request_count: u64,
+    request_cursor: u64,
+    edge_starts: @mutable [u32],
+    edge_ends: @mutable [u32]
+) -> bool
+    requires package_count <= package_key_ids.length
+    requires package_count <= edge_starts.length && package_count <= edge_ends.length
+    requires request_count <= requests.length && request_count < 4294967295u64
+    requires package_index <= package_count && request_cursor <= request_count
+    terminates by package_count - package_index
+{
+    transition package_index == package_count {
+        true -> true,
+        false -> {
+            let pkg_key: u64 = package_key_ids[package_index];
+            let start_cursor: u64 = advance_requests_before_key_loop(requests, request_count, request_cursor, pkg_key);
+            match start_cursor <= request_count {
+                false -> false,
+                true -> {
+                    let end_cursor: u64 = advance_requests_matching_key_loop(requests, request_count, start_cursor, pkg_key);
+                    match start_cursor <= end_cursor && end_cursor <= request_count {
+                        false -> false,
+                        true -> {
+                            edge_starts[package_index] = start_cursor as u32;
+                            edge_ends[package_index] = end_cursor as u32;
+                            csr_build_edge_ranges_step(
+                                package_index + 1u64,
+                                package_count,
+                                package_key_ids,
+                                requests,
+                                request_count,
+                                end_cursor,
+                                edge_starts,
+                                edge_ends
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_propagate_requester_edges_step(
+    edge_index: u64,
+    edge_end: u64,
+    requester_mask: u8,
+    package_key_ids: @[u64],
+    package_count: u64,
+    requests: @[DependencyRequestEdge],
+    request_count: u64,
+    edge_targets: @mutable [u32],
+    purpose_masks: @mutable [u8],
+    pending: @mutable [u32],
+    pending_count: u64
+) -> CsrPropagateStep
+    requires package_count <= package_key_ids.length && package_count < 4294967295u64
+    requires package_count <= purpose_masks.length && package_count <= pending.length
+    requires request_count <= requests.length && request_count <= edge_targets.length
+    requires edge_index <= edge_end && edge_end <= request_count
+    requires pending_count <= package_count
+    ensures result.pending_count <= package_count
+    terminates by edge_end - edge_index
+{
+    transition edge_index == edge_end {
+        true -> CsrPropagateStep { ok: true, pending_count: pending_count },
+        false -> {
+            let req: DependencyRequestEdge = requests[edge_index];
+            let contribution: u8 = match req.purpose == PURPOSE_PRODUCT {
+                true -> requester_mask,
+                false -> PURPOSE_BUILD_MASK
+            };
+            let cached_target: u32 = edge_targets[edge_index];
+            let selected_u64: u64 = match cached_target == UNRESOLVED_TARGET_U32 {
+                true -> binary_search_u64_loop(package_key_ids, req.selected_key_id, 0u64, package_count),
+                false -> cached_target as u64
+            };
+            match selected_u64 < package_count {
+                false -> CsrPropagateStep { ok: false, pending_count: pending_count },
+                true -> {
+                    edge_targets[edge_index] = selected_u64 as u32;
+                    let existing_mask: u8 = purpose_masks[selected_u64];
+                    match (existing_mask & contribution) != contribution {
+                        false ->
+                            csr_propagate_requester_edges_step(
+                                edge_index + 1u64,
+                                edge_end,
+                                requester_mask,
+                                package_key_ids,
+                                package_count,
+                                requests,
+                                request_count,
+                                edge_targets,
+                                purpose_masks,
+                                pending,
+                                pending_count
+                            ),
+                        true -> {
+                            let updated_mask: u8 = existing_mask | contribution;
+                            purpose_masks[selected_u64] = updated_mask;
+                            match (updated_mask & IN_PENDING_MASK) == 0u8 {
+                                false ->
+                                    csr_propagate_requester_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        requester_mask,
+                                        package_key_ids,
+                                        package_count,
+                                        requests,
+                                        request_count,
+                                        edge_targets,
+                                        purpose_masks,
+                                        pending,
+                                        pending_count
+                                    ),
+                                true ->
+                                    match pending_count < package_count {
+                                        false -> CsrPropagateStep { ok: false, pending_count: pending_count },
+                                        true -> {
+                                            purpose_masks[selected_u64] = updated_mask | IN_PENDING_MASK;
+                                            pending[pending_count] = selected_u64 as u32;
+                                            csr_propagate_requester_edges_step(
+                                                edge_index + 1u64,
+                                                edge_end,
+                                                requester_mask,
+                                                package_key_ids,
+                                                package_count,
+                                                requests,
+                                                request_count,
+                                                edge_targets,
+                                                purpose_masks,
+                                                pending,
+                                                pending_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine csr_drain_pending_step(
+    steps_remaining: u64,
+    package_key_ids: @[u64],
+    package_count: u64,
+    requests: @[DependencyRequestEdge],
+    request_count: u64,
+    edge_starts: @[u32],
+    edge_ends: @[u32],
+    edge_targets: @mutable [u32],
+    purpose_masks: @mutable [u8],
+    pending: @mutable [u32],
+    pending_count: u64
+) -> bool
+    requires package_count <= package_key_ids.length && package_count < 4294967295u64
+    requires package_count <= edge_starts.length && package_count <= edge_ends.length
+    requires package_count <= purpose_masks.length && package_count <= pending.length
+    requires request_count <= requests.length && request_count <= edge_targets.length
+    requires pending_count <= package_count
+    terminates by steps_remaining
+{
+    transition pending_count == 0u64 {
+        true -> true,
+        false ->
+            match steps_remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let next_pending: u64 = pending_count - 1u64;
+                    let requester: u64 = pending[next_pending] as u64;
+                    match requester < package_count {
+                        false -> false,
+                        true -> {
+                            let cleared_mask: u8 = purpose_masks[requester] & CLEAR_PENDING_MASK;
+                            purpose_masks[requester] = cleared_mask;
+                            let e_start: u64 = edge_starts[requester] as u64;
+                            let e_end: u64 = edge_ends[requester] as u64;
+                            match e_start <= e_end && e_end <= request_count {
+                                false -> false,
+                                true -> {
+                                    let step: CsrPropagateStep = csr_propagate_requester_edges_step(
+                                        e_start,
+                                        e_end,
+                                        cleared_mask,
+                                        package_key_ids,
+                                        package_count,
+                                        requests,
+                                        request_count,
+                                        edge_targets,
+                                        purpose_masks,
+                                        pending,
+                                        next_pending
+                                    );
+                                    match step.ok {
+                                        false -> false,
+                                        true ->
+                                            csr_drain_pending_step(
+                                                steps_remaining - 1u64,
+                                                package_key_ids,
+                                                package_count,
+                                                requests,
+                                                request_count,
+                                                edge_starts,
+                                                edge_ends,
+                                                edge_targets,
+                                                purpose_masks,
+                                                pending,
+                                                step.pending_count
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine csr_any_zero_mask_step(
+    cursor: u64,
+    package_count: u64,
+    purpose_masks: @[u8]
+) -> bool
+    requires package_count <= purpose_masks.length && cursor <= package_count
+    terminates by package_count - cursor
+{
+    transition cursor == package_count {
+        true -> false,
+        false ->
+            match purpose_masks[cursor] == 0u8 {
+                true -> true,
+                false -> csr_any_zero_mask_step(cursor + 1u64, package_count, purpose_masks)
+            }
+    }
+}
+
+public machine derive_occurrence_purpose_masks_csr(
+    package_key_ids: @[u64],
+    package_count: u64,
+    root_key_id: u64,
+    requests: @[DependencyRequestEdge],
+    request_count: u64,
+    edge_starts: @mutable [u32],
+    edge_ends: @mutable [u32],
+    edge_targets: @mutable [u32],
+    pending: @mutable [u32],
+    purpose_masks: @mutable [u8]
+) -> OccurrenceRosterVerdict {
+    match package_count < 4294967295u64 && request_count < 4294967295u64 && package_count <= package_key_ids.length && package_count <= edge_starts.length
+            && package_count <= edge_ends.length && package_count <= pending.length && package_count <= purpose_masks.length && request_count <= requests.length
+            && request_count <= edge_targets.length {
+        false -> OccurrenceRosterVerdict::UnknownPackage,
+        true -> {
+            csr_zero_u8_step(0u64, package_count, purpose_masks);
+            let root_index: u64 = binary_search_u64_loop(package_key_ids, root_key_id, 0u64, package_count);
+            match root_index < package_count {
+                false -> OccurrenceRosterVerdict::UnknownPackage,
+                true -> {
+                    purpose_masks[root_index] = PURPOSE_PRODUCT_MASK;
+                    let drained: bool = match request_count == 0u64 {
+                        true -> true,
+                        false ->
+                            match csr_build_edge_ranges_step(0u64, package_count, package_key_ids, requests, request_count, 0u64, edge_starts, edge_ends) {
+                                false -> false,
+                                true -> {
+                                    csr_fill_unresolved_targets_step(0u64, request_count, edge_targets);
+                                    purpose_masks[root_index] = PURPOSE_PRODUCT_MASK | IN_PENDING_MASK;
+                                    pending[0u64] = root_index as u32;
+                                    let max_pops: u64 = package_count + package_count + 1u64;
+                                    csr_drain_pending_step(
+                                        max_pops,
+                                        package_key_ids,
+                                        package_count,
+                                        requests,
+                                        request_count,
+                                        edge_starts,
+                                        edge_ends,
+                                        edge_targets,
+                                        purpose_masks,
+                                        pending,
+                                        1u64
+                                    )
+                                }
+                            }
+                    };
+                    match drained {
+                        false -> OccurrenceRosterVerdict::UnknownPackage,
+                        true ->
+                            match csr_any_zero_mask_step(0u64, package_count, purpose_masks) {
+                                true -> OccurrenceRosterVerdict::UnreachablePackage,
+                                false -> OccurrenceRosterVerdict::Ok
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
