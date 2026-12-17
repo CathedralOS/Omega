@@ -4,6 +4,9 @@
 
 use scalars/default_integer_layouts.omg as dil;
 use psi_semantics_verifiers.omg as verifiers;
+use psi_semantics_envelope_part2.omg as env2;
+use {control_graph}/control_graph.omg as cg;
+use {sync_model}/sync_model.omg as sm;
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use {psi_dataflow_and_cells_verifier}/descriptor_dataflow_verifier.omg as dfv;
 use {psi_dataflow_and_cells_verifier}/private_cells_verifier.omg as pcv;
@@ -239,4 +242,31 @@ machine test_wired_dataflow_cells_and_spin_verifier()
     bad_spin.spin.orbit_step = 0u64;
     let spin_refused: |dcv|::DataflowCellsSpinVerdict = |verifiers|::verify_psi_dataflow_private_cells_and_spin(@bad_spin);
     require_true(!spin_refused.admitted && spin_refused.failing_stage == |dcv|::VERIFIER_STAGE_SPIN_TERMINATION && spin_refused.refusal_code == |stv|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
+}
+
+machine test_wired_control_graph_module_analyses_and_sync_model()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+{
+    let env_ok: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(true);
+    let env_off: |env2|::PsiSemanticsEnvelopePart2Result = |env2|::validate_psi_semantics_part2(false);
+    require_true(env_ok.status == |env2|::SEM_P2_OK && env_ok.checked_subpackages == 106u64);
+    require_true(env_off.status != |env2|::SEM_P2_OK && env_off.checked_subpackages == 0u64);
+
+    // 1. control_graph: connected 2-block graph admits; missing entry refuses.
+    let block_ids: [u64; 2] = [10u64, 20u64];
+    let succ_masks: [u64; 2] = [2u64, 0u64];
+    require_true(|env2|::semantics_validate_control_graph(@block_ids[..], 10u64, @succ_masks[..], 2u64) == |cg|::ERR_OK);
+    require_true(|env2|::semantics_validate_control_graph(@block_ids[..], 99u64, @succ_masks[..], 2u64) == |cg|::ERR_MISSING_ENTRY);
+
+    // 2. psi_semantics_module_analyses: matching dimensions reuse; mismatching refuse.
+    require_true(|env2|::semantics_reusable_analyses_compatible(8u64, 8u64, 16u64, 16u64));
+    require_true(!|env2|::semantics_reusable_analyses_compatible(8u64, 9u64, 16u64, 16u64));
+
+    // 3. sync_model: store-const 7 implies EQ 7, fails closed on unknown predicate kind.
+    let eff: |sm|::WriteEffectRow = |sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 7u64 };
+    let pred_ok: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_EQ, mask: 0u64, value: 7u64 };
+    let pred_bad: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_UNKNOWN, mask: 0u64, value: 7u64 };
+    require_true(|env2|::semantics_sync_write_effect_implies(eff, pred_ok));
+    require_true(!|env2|::semantics_sync_write_effect_implies(eff, pred_bad));
 }
