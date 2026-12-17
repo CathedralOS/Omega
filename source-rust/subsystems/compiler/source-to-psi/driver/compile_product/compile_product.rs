@@ -1524,9 +1524,9 @@ fn compile_product(
                 continue;
             }
             let span = definition.name.source_span();
-            let file = files.file_at(span).ok_or_else(|| {
-                vec![Diagnostic::error("service declaration lost its source")]
-            })?;
+            let file = files
+                .file_at(span)
+                .ok_or_else(|| vec![Diagnostic::error("service declaration lost its source")])?;
             if file.package_identity.is_none() && !file.origin.is_toolchain() {
                 // An anonymous Product file cannot supply a package's retained declaration.
                 continue;
@@ -1537,7 +1537,9 @@ fn compile_product(
         }
     }
     let reach_policy = resolve_deferred_services(
-        Arc::clone(&source.product.reach_policy), &descriptions, &dependency_applications,
+        Arc::clone(&source.product.reach_policy),
+        &descriptions,
+        &dependency_applications,
     )?;
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
@@ -2285,43 +2287,46 @@ fn resolve_deferred_services(
     let root = policy.root;
     let policy_data = Arc::make_mut(&mut policy);
     for edge in &mut policy_data.edges[first_edge..] {
-        let Some(_) = edge.max_reach.deferred_service_paths().next() else {
+        if edge.max_reach.deferred_service_paths().next().is_none() {
             continue;
-        };
+        }
         let unresolved = |path: &str| {
             format!(
                 "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
                 edge.alias
             )
         };
-        edge.max_reach = edge
-            .max_reach
-            .resolve_deferred(|path| {
-                if edge.requester == root {
-                    return resolved.iter()
-                        .find(|(authored, _)| authored == path)
-                        .map(|(_, identities)| identities.clone())
-                        .ok_or_else(|| unresolved(path));
-                }
-                let mut selections = policy_data.service_descriptions.iter()
-                    .filter(|entry| Some(entry.requester) == edge.requester && entry.path == path);
-                let selected = selections.next().ok_or_else(|| unresolved(path))?;
-                if selections.any(|other| other.declaration != selected.declaration) {
-                    return Err(unresolved(path));
-                }
-                // A retained boundary can be unused. Only emitted applications
-                // of that exact declaration contribute authority in this Product.
-                Ok(applications.iter()
-                    .filter(|(declaration, _)| declaration == &selected.declaration)
-                    .flat_map(|(_, identities)| identities.iter().cloned())
-                    .collect())
-            })
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
-                ]
-            })?;
+        edge.max_reach =
+            edge.max_reach
+                .resolve_deferred(|path| {
+                    if edge.requester == root {
+                        return resolved
+                            .iter()
+                            .find(|(authored, _)| authored == path)
+                            .map(|(_, identities)| identities.clone())
+                            .ok_or_else(|| unresolved(path));
+                    }
+                    let mut selections = policy_data.service_descriptions.iter().filter(|entry| {
+                        Some(entry.requester) == edge.requester && entry.path == path
+                    });
+                    let selected = selections.next().ok_or_else(|| unresolved(path))?;
+                    if selections.any(|other| other.declaration != selected.declaration) {
+                        return Err(unresolved(path));
+                    }
+                    // A retained boundary can be unused. Only emitted applications
+                    // of that exact declaration contribute authority in this Product.
+                    Ok(applications
+                        .iter()
+                        .filter(|(declaration, _)| declaration == &selected.declaration)
+                        .flat_map(|(_, identities)| identities.iter().cloned())
+                        .collect())
+                })
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                    ]
+                })?;
     }
     Ok(policy)
 }
@@ -2659,15 +2664,24 @@ mod tests {
     #[test]
     fn deferred_services_rejoin_only_the_requesters_own_declaration() {
         use semantic_vocabulary::dependency_reach::{
-            DependencyReach, DependencyServiceDescription, DependencyServiceEdge, ExecutionReachPolicy,
+            DependencyReach, DependencyServiceDescription, DependencyServiceEdge,
+            ExecutionReachPolicy,
         };
         let requester = PackageKeyIdentity::from_digest([2; 32]).unwrap();
         let supplier = PackageKeyIdentity::from_digest([3; 32]).unwrap();
         let path = "dep::Log".to_owned();
         let mut policy = ExecutionReachPolicy {
             service_descriptions: vec![
-                DependencyServiceDescription { requester: supplier, path: path.clone(), declaration: [3; 32] },
-                DependencyServiceDescription { requester, path: path.clone(), declaration: [2; 32] },
+                DependencyServiceDescription {
+                    requester: supplier,
+                    path: path.clone(),
+                    declaration: [3; 32],
+                },
+                DependencyServiceDescription {
+                    requester,
+                    path: path.clone(),
+                    declaration: [2; 32],
+                },
             ],
             edges: vec![DependencyServiceEdge {
                 requester: Some(requester),
@@ -2683,7 +2697,8 @@ mod tests {
         ];
         let admitted = resolve_deferred_services(Arc::new(policy.clone()), &[], &emitted).unwrap();
         assert!(admitted.edges[0].max_reach.services().eq(["service#2"]));
-        let unused = resolve_deferred_services(Arc::new(policy.clone()), &[], &emitted[1..]).unwrap();
+        let unused =
+            resolve_deferred_services(Arc::new(policy.clone()), &[], &emitted[1..]).unwrap();
         assert_eq!(unused.edges[0].max_reach, DependencyReach::default());
         policy.service_descriptions[0].requester = requester;
         assert!(resolve_deferred_services(Arc::new(policy), &[], &emitted).is_err());

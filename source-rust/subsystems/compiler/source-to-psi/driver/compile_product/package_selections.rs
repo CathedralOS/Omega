@@ -117,26 +117,47 @@ impl PackageHandoffDeclarations {
         };
         // ServiceDescription is a declaration request. The Build returns a
         // deferred reference and does not execute a provider selection for it.
-        for request in policy.declared.iter().filter(|request| {
-            request.operation == BuildOperation::ServiceDescription
-        }) {
+        for request in policy
+            .declared
+            .iter()
+            .filter(|request| request.operation == BuildOperation::ServiceDescription)
+        {
             request.validate_shape().map_err(invalid)?;
             let [operand] = request.operands.as_ref() else {
                 return Err(invalid("service description requires one boundary trait"));
             };
-            let owner = authors.file_at(operand.source_span).and_then(rejoin)
+            let owner = authors
+                .file_at(operand.source_span)
+                .and_then(rejoin)
                 .ok_or_else(|| invalid(format!("missing service author for {}", operand.path)))?;
             let occurrence = SourceSpan::new(owner, operand.source_span.span);
-            let (_, span) = super::declarations::find_unique_boundary_trait_in_syntax(
+            let (_, definition) = super::declarations::find_unique_boundary_trait_in_syntax(
                 syntax, dense, resolved, files, occurrence, &operand.path,
             ).ok_or_else(|| invalid(format!(
                 "service description operand `{}` must name one visible boundary trait declaration", operand.path
             )))?;
-            let file = files.file_at(span).ok_or_else(|| invalid("missing service source"))?;
+            // A declaration alone cannot distinguish applications of a generic service.
+            if !definition.type_parameters.is_empty() || !definition.lifetime_parameters.is_empty()
+            {
+                return Err(invalid(format!(
+                    "dependency service `{}` requires an exact application identity",
+                    operand.path
+                )));
+            }
+            let span = definition.name.source_span();
+            let file = files
+                .file_at(span)
+                .ok_or_else(|| invalid("missing service source"))?;
             let key = super::declarations::boundary_key(file, span).map_err(invalid)?;
-            if let Some((_, previous)) = result.deferred_services.iter().find(|(path, _)| path == &operand.path) {
+            if let Some((_, previous)) = result
+                .deferred_services
+                .iter()
+                .find(|(path, _)| path == &operand.path)
+            {
                 if *previous != key {
-                    return Err(invalid("one deferred service path denotes distinct declarations"));
+                    return Err(invalid(
+                        "one deferred service path denotes distinct declarations",
+                    ));
                 }
             } else {
                 result.deferred_services.push((operand.path.clone(), key));

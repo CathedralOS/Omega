@@ -32,14 +32,14 @@ pub(in super::super) fn boundary_key(
     Ok(source_provenance::source_content_digest(&entry))
 }
 
-pub(in super::super) fn find_unique_boundary_trait_in_syntax(
-    syntax: &SyntaxTrees,
+pub(in super::super) fn find_unique_boundary_trait_in_syntax<'syntax>(
+    syntax: &'syntax SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
     occurrence: source_text::SourceSpan,
     path: &str,
-) -> Option<(SymbolId, source_text::SourceSpan)> {
+) -> Option<(SymbolId, &'syntax syntax_trees::item::TraitDefinition)> {
     let scope =
         super::declaration_lookup::SideTableProductScope::new(sources, resolved, occurrence, path);
     let mut matches = syntax
@@ -63,7 +63,7 @@ pub(in super::super) fn find_unique_boundary_trait_in_syntax(
                 return None;
             }
             let symbol = resolved.item_symbol(dense_index, handle)?;
-            Some((symbol, span))
+            Some((symbol, definition))
         });
     match (matches.next(), matches.next()) {
         (Some(found), None) => Some(found),

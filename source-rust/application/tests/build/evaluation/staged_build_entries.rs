@@ -239,6 +239,29 @@ public machine number() -> u64 { |nested|::number() }"#,
     project::write(scratch.path(), &[("kit/build.omg", &invalid)]);
     let (accepted, report) = check();
     assert!(!accepted && report.contains("WaitOutcome"), "{report}");
+
+    // A declaration without the application arguments cannot authorize an instance.
+    let generic = kit
+        .replace(
+            "{omega}/language/core/concurrency/wait_wake.omg",
+            "value.omg",
+        )
+        .replace("::WaitWake", "::Reading<17u64>");
+    project::write(
+        scratch.path(),
+        &[
+            ("kit/build.omg", &generic),
+            (
+                "kit/value.omg",
+                "public boundary trait Reading<const Tag: u64> {}\npublic machine number() -> u64 { 7 }",
+            ),
+        ],
+    );
+    let (accepted, report) = check();
+    assert!(
+        !accepted && report.contains("exact application identity"),
+        "{report}"
+    );
 }
 
 #[test]

@@ -151,7 +151,9 @@ impl BuildProviderScope {
                 .execution_reach_policy(DependencyPurpose::Product);
             reach_policy.extend_package_names(child.package_names);
             reach_policy.edges.extend(child.edges);
-            reach_policy.service_descriptions.extend(child.service_descriptions);
+            reach_policy
+                .service_descriptions
+                .extend(child.service_descriptions);
             reach_policy.extend_enabled_unsafe(child.enabled_unsafe);
             if let Some(handoff) = &dependency.generated {
                 reach_policy.insert_enabled_unsafe(
