@@ -1,3 +1,4 @@
+use driver/proposal_recovery.omg as proposal_codec;
 use driver/publication_recovery.omg as recovery;
 use driver/review_admission.omg as admission;
 use driver/command_plan.omg as command;
@@ -1560,10 +1561,15 @@ public machine test_review_state_distinguishes_new_and_pending_commands()
     crashes? Trap
 {
     let lock: @[u8] = valid_single_target_lock_text();
-    require_condition(|admission|::inspect(false, true, "build", false, "", false, "") in |admission|::ReviewState::NeedsPlanning);
-    require_condition(|admission|::inspect(false, true, "build", true, lock, true, "") in |admission|::ReviewState::PendingReview);
-    require_condition(|admission|::inspect(true, true, "build", false, "", false, "") in |admission|::ReviewState::NoPendingReview);
-    require_condition(|admission|::inspect(true, true, "build", true, lock, true, "text") in |admission|::ReviewState::NeedsProposalValidation);
+    require_condition(|admission|::inspect(false, false, true, "build", false, "", false, "") in |admission|::ReviewState::NeedsPlanning);
+    require_condition(|admission|::inspect(false, false, true, "build", true, lock, true, "") in |admission|::ReviewState::PendingReview);
+    require_condition(|admission|::inspect(true, false, true, "build", false, "", false, "") in |admission|::ReviewState::NoPendingReview);
+    require_condition(
+        match |admission|::inspect(true, false, true, "build", true, lock, true, "text") {
+            |admission|::ReviewState::InvalidProposal { error } -> error in |proposal_codec|::ProposalError::InvalidHeader,
+            _ -> false
+        }
+    );
 }
 
 public machine test_review_state_checks_pair_before_selection()
@@ -1571,12 +1577,66 @@ public machine test_review_state_checks_pair_before_selection()
     crashes? Trap
 {
     let invalid: [u8; 1] = [255u8];
-    require_condition(|admission|::inspect(false, false, "", false, "", false, "") in |admission|::ReviewState::MissingBuild);
-    require_condition(|admission|::inspect(true, false, "", true, "lock", false, "") in |admission|::ReviewState::MissingBuildForLock);
-    require_condition(|admission|::inspect(false, true, @invalid[..], false, "", true, "proposal") in |admission|::ReviewState::InvalidBuildText);
-    require_condition(|admission|::inspect(true, true, "build", true, @invalid[..], false, "") in |admission|::ReviewState::InvalidLockText);
-    require_condition(|admission|::inspect(true, true, "build", true, "", false, "") in |admission|::ReviewState::InvalidLock);
-    require_condition(|admission|::inspect(true, true, "build", false, "", true, @invalid[..]) in |admission|::ReviewState::InvalidProposalText);
+    require_condition(|admission|::inspect(false, false, false, "", false, "", false, "") in |admission|::ReviewState::MissingBuild);
+    require_condition(|admission|::inspect(true, true, false, "", true, "lock", false, "") in |admission|::ReviewState::MissingBuildForLock);
+    require_condition(|admission|::inspect(false, false, true, @invalid[..], false, "", true, "proposal") in |admission|::ReviewState::InvalidBuildText);
+    require_condition(|admission|::inspect(true, true, true, "build", true, @invalid[..], false, "") in |admission|::ReviewState::InvalidLockText);
+    require_condition(|admission|::inspect(true, true, true, "build", true, "", false, "") in |admission|::ReviewState::InvalidLock);
+    require_condition(|admission|::inspect(true, true, true, "build", false, "", true, @invalid[..]) in |admission|::ReviewState::InvalidProposalText);
+}
+
+public machine test_proposal_recovery_matches_rust_canonical_format_and_refusals()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    let canonical_update: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 0\nbuild-inputs present\nbuild-input-count 2\nbuild-input required\nbuild-input-path 8\nassets/a\nbuild-input optional\nbuild-input-path 9\nbuild.omg\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
+    let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(canonical_update);
+    require_condition(recovered.ok);
+    require_condition(recovered.command_kind == |proposal_codec|::COMMAND_UPDATE);
+    require_condition(!recovered.has_before_lock);
+    require_condition(recovered.target_count == 1u64);
+    require_condition(recovered.first_target_id == |pm_driver|::TARGET_ID_CROSS_PLATFORM_CLI);
+    require_condition(recovered.has_refresh_selection && recovered.refresh_count == 0u64);
+    require_condition(recovered.has_build_inputs && recovered.build_input_count == 2u64);
+    require_condition(recovered.proposed_build_length == 41u64);
+    require_condition(recovered.build_request_count == 1u64);
+    require_condition(!recovered.has_source_closure);
+
+    // Resume admission verifies command kind, BLAKE3("abc") digest, and lock presence.
+    require_condition(|admission|::inspect(true, true, true, "abc", false, "", true, canonical_update) in |admission|::ReviewState::ProposalReady);
+    require_condition(|admission|::inspect(true, false, true, "abc", false, "", true, canonical_update) in |admission|::ReviewState::ProposalOtherCommand);
+    require_condition(|admission|::inspect(true, true, true, "changed", false, "", true, canonical_update) in |admission|::ReviewState::ProposalChangedProjectFiles);
+    require_condition(|admission|::inspect(true, true, true, "abc", true, valid_single_target_lock_text(), true, canonical_update) in |admission|::ReviewState::ProposalChangedProjectFiles);
+
+    // Selected refresh with keys requires an accepted omega.lock.
+    let selected_without_lock: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh selected\nrefresh-count 1\nrefresh-key 0707070707070707070707070707070707070707070707070707070707070707\nbuild-inputs absent\nproposed-build 41\nmachine build(builder: @mutable Build) {}\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 27\none restricted Build action\nsource 0\n\nend\n";
+    require_condition(|admission|::inspect(true, true, true, "abc", false, "", true, selected_without_lock) in |admission|::ReviewState::ProposalMissingAcceptedGraph);
+
+    // Negative twins for framing and semantic invariants.
+    let noncanonical_targets: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 01\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh all\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 1\na\nsource 0\n\nend\n";
+    require_condition(|proposal_codec|::recover(noncanonical_targets).error in |proposal_codec|::ProposalError::NoncanonicalCount);
+
+    let missing_section_lf: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh all\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 1\na\nsource 0\nend\n";
+    require_condition(|proposal_codec|::recover(missing_section_lf).error in |proposal_codec|::ProposalError::MissingSectionTerminator);
+
+    let trailing_bytes: @[u8] = "omega-package-proposal 3\nkind update\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:cross_platform_cli\nrefresh all\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 1\na\nsource 0\n\nend\nx";
+    require_condition(|proposal_codec|::recover(trailing_bytes).error in |proposal_codec|::ProposalError::TrailingBytes);
+
+    let empty_proposal: @[u8] = "omega-package-proposal 3\nkind install\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh all\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 0\nsource 0\n\nend\n";
+    require_condition(|proposal_codec|::recover(empty_proposal).error in |proposal_codec|::ProposalError::EmptyProposal);
+
+    let nested_build_inputs: @[u8] = "omega-package-proposal 3\nkind install\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh all\nbuild-inputs present\nbuild-input-count 3\nbuild-input required\nbuild-input-path 1\na\nbuild-input required\nbuild-input-path 3\na-b\nbuild-input optional\nbuild-input-path 3\na/c\nproposed-build 0\n\nbuild-requests 1\nbuild-request 0303030303030303030303030303030303030303030303030303030303030303\ndescription 1\na\nsource 0\n\nend\n";
+    require_condition(|proposal_codec|::recover(nested_build_inputs).error in |proposal_codec|::ProposalError::NestedBuildInputPath);
+
+    let resolved_with_source: @[u8] = "omega-package-proposal 3\nkind install\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh selected\nrefresh-count 0\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 0\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\n\nend\n";
+    let recovered_resolved: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(resolved_with_source);
+    require_condition(recovered_resolved.ok && recovered_resolved.has_source_closure && recovered_resolved.source_length == 84u64);
+
+    let mismatched_source_target: @[u8] = "omega-package-proposal 3\nkind install\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:windows_x86_64\nrefresh selected\nrefresh-count 0\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 0\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\n\nend\n";
+    require_condition(|proposal_codec|::recover(mismatched_source_target).error in |proposal_codec|::ProposalError::SourceTargetMismatch);
+
+    let resolved_wrong_refresh: @[u8] = "omega-package-proposal 3\nkind install\nbefore-build 0101010101010101010101010101010101010101010101010101010101010101\nbefore-lock absent\noriginal-content 0202020202020202020202020202020202020202020202020202020202020202\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nrefresh all\nbuild-inputs absent\nproposed-build 0\n\nbuild-requests 0\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\n\nend\n";
+    require_condition(|proposal_codec|::recover(resolved_wrong_refresh).error in |proposal_codec|::ProposalError::ResolvedRefreshMismatch);
 }
 
 // Independent BLAKE3("abc") reference, as recorded by the Rust publisher.

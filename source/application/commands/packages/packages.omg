@@ -22,6 +22,7 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
+use {omega_package_manager}/driver/proposal_recovery.omg as proposal_codec;
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {omega_package_manager}/driver/review_admission.omg as admission;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
@@ -1308,7 +1309,12 @@ machine review_error(
             "a package review is pending; use --resume, or --discard-review to abandon that proposal before starting another command",
         |admission|::ReviewState::NoPendingReview -> "no pending package review; start an install or update first",
         |admission|::ReviewState::InvalidProposalText -> "package command state is not UTF-8",
-        |admission|::ReviewState::NeedsProposalValidation -> "omega packages: pending proposal validation is not yet available in the hosted compiler",
+        |admission|::ReviewState::InvalidProposal { error } -> |proposal_codec|::error_message(error),
+        |admission|::ReviewState::ProposalOtherCommand -> "pending proposal belongs to the other package command",
+        |admission|::ReviewState::ProposalChangedProjectFiles ->
+            "build.omg or omega.lock changed since the proposal; use --discard-review and start a fresh command",
+        |admission|::ReviewState::ProposalMissingAcceptedGraph -> "selected package update has no accepted source graph",
+        |admission|::ReviewState::ProposalReady -> "omega packages: install/update transaction execution is not yet available in the hosted compiler",
         |admission|::ReviewState::NeedsPlanning -> "omega packages: install/update transaction execution is not yet available in the hosted compiler"
     }
 }
