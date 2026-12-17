@@ -2,6 +2,7 @@ use services.omg as svc;
 use non_observation.omg as nonobs;
 use service_schemas.omg as sch;
 use reach_applications.omg as reach;
+use service_contracts_entrypoints.omg as sce;
 
 public trait PsiInterfacesServiceContractsTests {
     machine run()
@@ -361,4 +362,20 @@ public machine reach_argument_identity_test()
     require_true(|reach|::reach_arg_same_identity(conformance, conformance));
     require_true(!|reach|::reach_arg_same_identity(machine_argument, conformance));
     require_true(!|reach|::reach_arg_same_identity(bad_kind, bad_kind));
+}
+
+public machine test_wired_service_contracts_entrypoints()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+{
+    let empty_svcs: [|svc|::ServiceDeclaration; 0] = [];
+    require_true(!|sce|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
+    require_true(!|sce|::sc_write_only_bytes(0u8, false, 0u8));
+    let empty_rows: [|sch|::ServiceSchemaRow; 0] = [];
+    let join_res: |sch|::JoinSchemasResult = |sce|::sc_join_service_schemas(@empty_rows[..], 0u64, @empty_rows[..], 0u64);
+    require_true(join_res.len == 0u64);
+    let slot_res: |reach|::ReachParameterSlot = |sce|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
+    require_true(slot_res.valid);
+    let arg_z: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
+    require_true(!|sce|::sc_reach_arg_same_identity(arg_z, arg_z));
 }

@@ -1,0 +1,42 @@
+// Unified entrypoints for all 4 `psi_proofs_evidence` modules:
+// `declarations`, `contracts`, `content_and_recursion`, and `values_and_outputs`.
+
+use declarations.omg as decl;
+use contracts.omg as ct;
+use content_and_recursion.omg as cr;
+use values_and_outputs.omg as vo;
+
+// 1. declarations.omg
+public machine pe_proof_declaration_slot(
+    raw_id: u32,
+    decl_len: u64
+) -> u64 {
+    |decl|::proof_declaration_slot(raw_id, decl_len)
+}
+
+// 2. contracts.omg
+public machine pe_resolve_write_formal(
+    structural_len: u64,
+    scalar_types: @[u8],
+    scalar_len: u64,
+    ordinal: u64
+) -> |ct|::WriteFormalResult
+    requires scalar_len <= scalar_types.length
+{
+    |ct|::resolve_write_formal(structural_len, scalar_types, scalar_len, ordinal)
+}
+
+// 3. content_and_recursion.omg
+public machine pe_claim_projection_cmp(
+    a: |cr|::ContentClaimProjection,
+    b: |cr|::ContentClaimProjection
+) -> i8 {
+    |cr|::claim_projection_cmp(a, b)
+}
+
+// 4. values_and_outputs.omg
+public machine pe_target_has_machine(
+    t: |vo|::EvidenceCallableTarget
+) -> bool {
+    |vo|::target_has_machine(t)
+}

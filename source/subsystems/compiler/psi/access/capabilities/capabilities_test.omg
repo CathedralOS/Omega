@@ -2,6 +2,7 @@ use capabilities.omg as caps;
 use borrows.omg;
 use claims.omg;
 use cleanup.omg;
+use capabilities_entrypoints.omg as cep;
 
 public trait PsiAccessCapabilitiesTests {
     machine run()
@@ -268,4 +269,28 @@ public machine borrows_and_claims_test()
     ) && |borrows|::retained_root_eq(custody.result_root, |borrows|::RetainedBorrowPlaceRoot::Result) && |borrows|::retained_custody_lifetime_in_bounds(custody)
         && |claims|::find_claim_transfer(@transfers[..], 2u64, 200u64) == 1u64 && |claims|::find_claim_transfer(@transfers[..], 2u64, 999u64) == 2u64
         && |claims|::find_completion_receipt(@receipts[..], 2u64, 200u64, 2u32) == 1u64 && |claims|::find_completion_receipt(@receipts[..], 2u64, 200u64, 1u32) == 2u64);
+}
+
+public machine test_wired_capabilities_entrypoints()
+    satisfies PsiAccessCapabilitiesTests::run
+    crashes? Trap
+{
+    require_true(|cep|::cap_access_eq(|caps|::StructuralAccess::SharedBorrow, |caps|::StructuralAccess::SharedBorrow));
+    require_true(!|cep|::cap_access_eq(|caps|::StructuralAccess::SharedBorrow, |caps|::StructuralAccess::MutableBorrow));
+    require_true(|cep|::cap_is_reading_borrow(|caps|::StructuralAccess::SharedBorrow));
+    require_true(!|cep|::cap_is_reading_borrow(|caps|::StructuralAccess::Owned));
+    require_true(|cep|::cap_restoration_class_is_exclusive(|borrows|::TerminalReborrowRestorationClass::ExclusiveReactivation));
+    require_true(!|cep|::cap_restoration_class_is_exclusive(|borrows|::TerminalReborrowRestorationClass::SharedFreezeRestoration));
+    let b_call: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Call {
+        statement_index: 4u64,
+        call_ordinal: 1u64,
+        target_identity: 9u32
+    };
+    let b_stmt: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
+    require_true(|cep|::cap_boundary_is_call(b_call) && !|cep|::cap_boundary_is_call(b_stmt));
+    let empty_tr: [|claims|::ClaimTransfer; 0] = [];
+    require_true(|cep|::cap_find_claim_transfer(@empty_tr[..], 0u64, 1u64) == 0u64);
+    let cln_inv: |cleanup|::OwnedCleanupInvocation = zero_value::<|cleanup|::OwnedCleanupInvocation>();
+    let cln_sum: |cleanup|::CleanupModuleInvocationSummary = |cep|::cap_owned_cleanup_module_invocation(cln_inv);
+    require_true(cln_sum.callee == 0u64);
 }

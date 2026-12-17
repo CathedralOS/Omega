@@ -1,0 +1,52 @@
+// Unified entrypoints for all 4 `psi_access_capabilities` modules:
+// `capabilities`, `borrows`, `claims`, and `cleanup`.
+
+use capabilities.omg as caps;
+use borrows.omg as bor;
+use claims.omg as clm;
+use cleanup.omg as cln;
+
+// 1. capabilities.omg
+public machine cap_access_eq(
+    a: |caps|::StructuralAccess,
+    b: |caps|::StructuralAccess
+) -> bool {
+    |caps|::access_eq(a, b)
+}
+
+public machine cap_is_reading_borrow(
+    access: |caps|::StructuralAccess
+) -> bool {
+    |caps|::is_reading_borrow(access)
+}
+
+// 2. borrows.omg
+public machine cap_restoration_class_is_exclusive(
+    cls: |bor|::TerminalReborrowRestorationClass
+) -> bool {
+    |bor|::restoration_class_is_exclusive(cls)
+}
+
+public machine cap_boundary_is_call(
+    src: |bor|::TerminalBorrowBoundarySource
+) -> bool {
+    |bor|::boundary_is_call(src)
+}
+
+// 3. claims.omg
+public machine cap_find_claim_transfer(
+    transfers: @[|clm|::ClaimTransfer],
+    len: u64,
+    claim: u64
+) -> u64
+    requires len <= transfers.length
+{
+    |clm|::find_claim_transfer(transfers, len, claim)
+}
+
+// 4. cleanup.omg
+public machine cap_owned_cleanup_module_invocation(
+    cleanup: |cln|::OwnedCleanupInvocation
+) -> |cln|::CleanupModuleInvocationSummary {
+    |cln|::owned_cleanup_module_invocation(cleanup)
+}
