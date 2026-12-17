@@ -1,0 +1,48 @@
+// Unified entrypoints for all 4 `stage02_assembly` modules:
+// `clobbers`, `control_flow_and_exits`, `flags_and_scratch`, and
+// `instruction_contracts`.
+
+use clobbers.omg as cs;
+use control_flow_and_exits.omg as cf;
+use flags_and_scratch.omg as fs;
+use instruction_contracts.omg as ic;
+
+// 1. clobbers.omg
+public machine asm_clobber_reset(
+    set: @mutable |cs|::ClobberSet
+) {
+    |cs|::clobber_reset(set);
+}
+
+// 2. control_flow_and_exits.omg
+public machine asm_validate_flags_and_scratch_policy(
+    target_is_aarch64: bool,
+    flags_observes: bool,
+    uses_scratch: bool,
+    flags_restores: bool
+) -> u8 {
+    |cf|::validate_asm_flags_and_scratch_policy(target_is_aarch64, flags_observes, uses_scratch, flags_restores)
+}
+
+// 3. flags_and_scratch.omg
+public machine asm_classify_scratch_slot_type(
+    slot_index: u32,
+    zero_flag_slot: u32
+) -> u8 {
+    |fs|::classify_scratch_slot_type(slot_index, zero_flag_slot)
+}
+
+// 4. instruction_contracts.omg
+public machine asm_classify_register_move_operands(
+    dst_reg: u8,
+    src_reg: u8
+) -> u8 {
+    |ic|::classify_register_move_operands(dst_reg, src_reg)
+}
+
+public machine asm_intersect_target(
+    lhs: u8,
+    rhs: u8
+) -> u8 {
+    |ic|::intersect_asm_target(lhs, rhs)
+}

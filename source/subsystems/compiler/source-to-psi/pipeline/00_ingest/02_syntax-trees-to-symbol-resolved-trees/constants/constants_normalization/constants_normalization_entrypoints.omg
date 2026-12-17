@@ -1,0 +1,68 @@
+// Unified entrypoints for all 6 `stage02_constants_normalization` modules:
+// `closed_application_arguments`, `custody_reconciliation_and_payload`,
+// `dependency_traversal_and_classification`, `initializer_destination_and_literals`,
+// `initializer_leaves_and_normalized_arguments`, and `scalar_fold_shared_custody`.
+
+use closed_application_arguments.omg as caa;
+use custody_reconciliation_and_payload.omg as crp;
+use dependency_traversal_and_classification.omg as dtc;
+use initializer_destination_and_literals.omg as idl;
+use initializer_leaves_and_normalized_arguments.omg as ilna;
+use scalar_fold_shared_custody.omg as sfsc;
+
+// 1. closed_application_arguments.omg
+public machine cn_classify_closed_application_precheck(
+    is_generic: bool,
+    has_base_info: bool,
+    arg_count: u64,
+    param_count: u64,
+    has_type_equations: bool,
+    has_pending_const_op: bool
+) -> u8 {
+    |caa|::classify_closed_application_precheck(is_generic, has_base_info, arg_count, param_count, has_type_equations, has_pending_const_op)
+}
+
+// 2. custody_reconciliation_and_payload.omg
+public machine cn_resolve_bound_operand(
+    type_nodes: @[|crp|::PayloadTypeRefNode],
+    bindings: @[|crp|::PayloadBindingEntry],
+    operand: |crp|::PayloadOperand
+) -> |crp|::PayloadUnwrapResult {
+    |crp|::resolve_bound_operand(type_nodes, bindings, operand)
+}
+
+// 3. dependency_traversal_and_classification.omg
+public machine cn_classify_constant_call_query(
+    builtin_kind: u8,
+    has_receiver: bool,
+    is_layout_spelling: bool,
+    deferred_mode: bool
+) -> u8 {
+    |dtc|::classify_constant_call_query(builtin_kind, has_receiver, is_layout_spelling, deferred_mode)
+}
+
+// 4. initializer_destination_and_literals.omg
+public machine cn_validate_literal_initializer_tree(
+    nodes: @[|idl|::LiteralInitializerNode],
+    child_indices: @[u32],
+    root_node: u32,
+    work_stack: @mutable [u32]
+) -> bool {
+    |idl|::validate_literal_initializer_tree(nodes, child_indices, root_node, work_stack)
+}
+
+// 5. initializer_leaves_and_normalized_arguments.omg
+public machine cn_scalar_leaf_requires_evaluation(
+    builtin_atom: u32,
+    expression_kind: u32
+) -> bool {
+    |ilna|::scalar_leaf_requires_evaluation(builtin_atom, expression_kind)
+}
+
+// 6. scalar_fold_shared_custody.omg
+public machine cn_classify_closed_scalar_root(
+    is_integer_carrier: bool,
+    root_node_kind: u8
+) -> u8 {
+    |sfsc|::classify_closed_scalar_root(is_integer_carrier, root_node_kind)
+}

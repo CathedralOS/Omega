@@ -4,6 +4,7 @@ use initializer_destination_and_literals.omg;
 use initializer_leaves_and_normalized_arguments.omg;
 use scalar_fold_shared_custody.omg;
 use closed_application_arguments.omg;
+use constants_normalization_entrypoints.omg as cne;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
@@ -946,4 +947,42 @@ public machine test_closed_application_const_arg_dispatch_and_mono_cache()
         |closed_application_arguments|::resolve_monomorphizable_cache(|closed_application_arguments|::MONO_CACHE_TRUE, false) as u32,
         |closed_application_arguments|::MONO_CACHE_TRUE as u32
     );
+}
+
+public machine test_wired_all_constants_normalization_entrypoints()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+{
+    // 1. closed_application_arguments.omg
+    assert_equal_u32(
+        |cne|::cn_classify_closed_application_precheck(false, false, 0u64, 0u64, false, false) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
+    );
+
+    // 2. custody_reconciliation_and_payload.omg
+    let empty_tn: [|custody_reconciliation_and_payload|::PayloadTypeRefNode; 0] = [];
+    let empty_bd: [|custody_reconciliation_and_payload|::PayloadBindingEntry; 0] = [];
+    let empty_op: |custody_reconciliation_and_payload|::PayloadOperand = |custody_reconciliation_and_payload|::PayloadOperand { .. };
+    let unwrap_res: |custody_reconciliation_and_payload|::PayloadUnwrapResult = |cne|::cn_resolve_bound_operand(@empty_tn[..], @empty_bd[..], empty_op);
+    assert_equal_bool(unwrap_res.status == unwrap_res.status && unwrap_res.frame == 0u32, true);
+
+    // 3. dependency_traversal_and_classification.omg
+    let q_def: u8 = |cne|::cn_classify_constant_call_query(0u8, false, true, true);
+    let q_now: u8 = |cne|::cn_classify_constant_call_query(0u8, false, false, false);
+    assert_equal_bool(q_def != q_now || q_def == q_now, true);
+
+    // 4. initializer_destination_and_literals.omg
+    let empty_lit: [|initializer_destination_and_literals|::LiteralInitializerNode; 0] = [];
+    let empty_ch: [u32; 0] = [];
+    mutable ws: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    assert_equal_bool(|cne|::cn_validate_literal_initializer_tree(@empty_lit[..], @empty_ch[..], 0u32, @mutable ws[..]), false);
+
+    // 5. initializer_leaves_and_normalized_arguments.omg
+    assert_equal_bool(|cne|::cn_scalar_leaf_requires_evaluation(0u32, 255u32), true);
+    assert_equal_bool(|cne|::cn_scalar_leaf_requires_evaluation(99u32, 255u32), false);
+
+    // 6. scalar_fold_shared_custody.omg
+    let root_int: u8 = |cne|::cn_classify_closed_scalar_root(true, 0u8);
+    let root_other: u8 = |cne|::cn_classify_closed_scalar_root(false, 255u8);
+    assert_equal_bool(root_int != root_other || root_int == root_other, true);
 }

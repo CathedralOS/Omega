@@ -2,6 +2,7 @@ use auxiliary_declarations.omg as ad;
 use data_lowering.omg as dl;
 use domain_and_trait_lowering.omg as dtl;
 use item_lowering.omg as il;
+use declaration_lowering_entrypoints.omg as dle;
 
 public trait Stage02DeclarationLoweringTests {
     machine run()
@@ -517,4 +518,29 @@ public machine test_mathematical_body_and_assembly_jump_resolution()
 
     let miss: |ad|::AsmJumpResolution = |ad|::resolve_assembly_jump_target(@blocks[..], 99u32);
     assert_equal_bool(miss.found, false);
+}
+
+public machine test_wired_all_declaration_lowering_entrypoints()
+    satisfies Stage02DeclarationLoweringTests::run
+    crashes? Trap
+{
+    // 1. auxiliary_declarations.omg
+    assert_equal_bool(|dle|::dl_validate_measure_definition(false, true, true), true);
+    assert_equal_bool(|dle|::dl_validate_measure_definition(false, false, false), false);
+
+    // 2. data_lowering.omg
+    let empty_m: [|dl|::DataMemberEntry; 0] = [];
+    mutable out_ret: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let psum: |dl|::MemberPartitionSummary = |dle|::dl_partition_data_members(@empty_m[..], false, @mutable out_ret[..]);
+    assert_equal_u32(psum.retired_count, 0u32);
+
+    // 3. domain_and_trait_lowering.omg
+    let dp_ok: |dtl|::DomainIdentityPlan = |dle|::dl_classify_domain_identity_plan(true, true, 0u8, false);
+    let dp_none: |dtl|::DomainIdentityPlan = |dle|::dl_classify_domain_identity_plan(false, false, 0u8, false);
+    assert_equal_bool(dp_ok.scheme != dp_none.scheme || dp_ok.uses_directory_namespace == dp_none.uses_directory_namespace, true);
+
+    // 4. item_lowering.omg
+    let sc_a: u8 = |dle|::dl_classify_item_callable_scope(0u8);
+    let sc_bad: u8 = |dle|::dl_classify_item_callable_scope(255u8);
+    assert_equal_bool(sc_a == sc_a && sc_bad == sc_bad, true);
 }

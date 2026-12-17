@@ -1,0 +1,60 @@
+// Unified entrypoints for all 4 `stage02_generic_data_substitution` modules:
+// `const_fact_and_initializer_fold`, `constructor_and_pattern_uses`,
+// `generic_data_substitution`, and `synthesis_and_arguments`.
+
+use const_fact_and_initializer_fold.omg as gdc;
+use constructor_and_pattern_uses.omg as constructors;
+use generic_data_substitution.omg as gds;
+use synthesis_and_arguments.omg as gdsa;
+
+// 1. const_fact_and_initializer_fold.omg
+public machine gds_is_integer_carrier(
+    c: |gdc|::ConstCarrier
+) -> bool {
+    |gdc|::is_integer_carrier(c)
+}
+
+// 2. constructor_and_pattern_uses.omg
+public machine gds_classify_constructor_relabel_action(
+    expr_kind: u8,
+    has_path_application: bool,
+    captured_by_frontier: bool,
+    expected_is_fixed_array: bool,
+    has_instance: bool,
+    has_alias: bool,
+    has_case: bool,
+    struct_field_count: u32
+) -> u8 {
+    |constructors|::classify_constructor_relabel_action(
+        expr_kind,
+        has_path_application,
+        captured_by_frontier,
+        expected_is_fixed_array,
+        has_instance,
+        has_alias,
+        has_case,
+        struct_field_count
+    )
+}
+
+// 3. generic_data_substitution.omg
+public machine gds_verdict_not(
+    verdict: |gds|::VariantFactVerdict
+) -> |gds|::VariantFactVerdict {
+    |gds|::verdict_not(verdict)
+}
+
+public machine gds_verdict_and_short_circuits(
+    left: |gds|::VariantFactVerdict
+) -> bool {
+    |gds|::verdict_and_short_circuits(left)
+}
+
+// 4. synthesis_and_arguments.omg
+public machine gds_is_synthesizable_generic_data(
+    params: @[|gdsa|::DataParamKind],
+    has_conformance_bounds: bool,
+    is_core_content_builtin_algebra: bool
+) -> bool {
+    |gdsa|::is_synthesizable_generic_data(params, has_conformance_bounds, is_core_content_builtin_algebra)
+}

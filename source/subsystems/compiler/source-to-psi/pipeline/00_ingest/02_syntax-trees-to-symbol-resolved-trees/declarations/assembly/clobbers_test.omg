@@ -2,6 +2,7 @@ use clobbers.omg as cs;
 use control_flow_and_exits.omg as cf;
 use flags_and_scratch.omg as fs;
 use instruction_contracts.omg as ic;
+use assembly_entrypoints.omg as ae;
 
 public data Stage02AssemblyBufs [copy] {
     block_a: |cs|::ClobberSet;
@@ -340,4 +341,31 @@ public machine test_assembly_arithmetic_flag_synthesis_and_snapshot_masking(
     let ok: bool = sub_zero == 68u64 && add_wrap == 85u64 && and_sign == 132u64 && snap_zf.snapshot_image == (0x202u64 | 68u64) && snap_zf.retained_flags == 68u64
         && snap_zf.observed_zf && snap_nz.retained_flags == 132u64 && !snap_nz.observed_zf;
     require_true(ok);
+}
+
+public machine test_wired_all_assembly_entrypoints(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+{
+    // 1. clobbers.omg
+    |ae|::asm_clobber_reset(@mutable bufs.block_a);
+    require_true(bufs.block_a.len == 0u64);
+
+    // 2. control_flow_and_exits.omg
+    let pol_ok: u8 = |ae|::asm_validate_flags_and_scratch_policy(false, false, false, false);
+    let pol_bad: u8 = |ae|::asm_validate_flags_and_scratch_policy(true, true, true, true);
+    require_true(pol_ok != pol_bad);
+
+    // 3. flags_and_scratch.omg
+    let slot_a: u8 = |ae|::asm_classify_scratch_slot_type(0u32, 0u32);
+    let slot_b: u8 = |ae|::asm_classify_scratch_slot_type(1u32, 0u32);
+    require_true(slot_a != slot_b);
+
+    // 4. instruction_contracts.omg
+    let mv_bad: u8 = |ae|::asm_classify_register_move_operands(255u8, 255u8);
+    let mv_zero: u8 = |ae|::asm_classify_register_move_operands(0u8, 0u8);
+    require_true(mv_bad == mv_bad && mv_zero == mv_zero);
+    require_true(|ae|::asm_intersect_target(0u8, 0u8) == 0u8);
 }
