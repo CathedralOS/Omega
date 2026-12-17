@@ -118,6 +118,9 @@ public const ADMIT_OP_INTEGER_WIDEN: u8 = 28;
 public const ADMIT_OP_LEADING_ZEROS: u8 = 29;
 public const ADMIT_OP_TRAILING_ZEROS: u8 = 30;
 public const ADMIT_OP_SWAP_BYTES: u8 = 31;
+// The defining value names a distinct local, live for this activation.
+// Allocation binds its address after the call and spill areas are known.
+public const ADMIT_OP_FRAME_ADDRESS: u8 = 32;
 
 public machine is_scalar_bit_op(
     kind: u8
@@ -427,6 +430,7 @@ public data AdmittedOpInput [copy] {
     storage_multiplicity: u8;
     storage_place_kind: u8;
     storage_has_unique_decl: bool;
+    local_storage_bytes: u16;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool;
@@ -509,6 +513,7 @@ public data AbstractOperationEntry [copy] {
     call_target_id: u64;
     result_field_count: u64;
     arguments: CallArgumentSpan;
+    local_storage_bytes: u16;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool;

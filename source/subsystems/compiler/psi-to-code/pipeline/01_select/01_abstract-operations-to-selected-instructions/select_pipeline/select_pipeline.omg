@@ -943,6 +943,16 @@ machine select_single_operation(
         operation.result_value_id >= MAX_TRACKED_VREGS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
+        operation.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS -> {
+            let supported: bool = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            transition {
+                !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                !note_vreg_defined(state, operation.result_value_id, false, false, 0) || !|word|::append(out_selected, |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS, register_class: |selected_ir|::SEL_REG_CLASS_GPR64, destination_vreg: operation.result_value_id, local_storage_bytes: operation.local_storage_bytes,.. }) ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
+                _ -> |selected_ir|::SELECT_OK
+            }
+        },
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
             select_trapping_integer(@operation, target_arch, block_id, operation_index, state, out_selected),
         _ -> {
