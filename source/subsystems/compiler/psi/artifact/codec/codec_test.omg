@@ -1730,6 +1730,34 @@ public machine test_unit_call_sites(
     bufs.input.ops[1].result = arg;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 
+    // The calls pass 7 and 9 to the same bounded formal. Bind each
+    // requirement to the actual argument at that site.
+    bufs.input.ops[1].result = unit;
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1,
+            right_literal: 9,
+            carrier: arg.scalar_type,
+            ..
+        }
+    ));
+    bufs.input.machines[1].contract_require_count = 1;
+    bufs.input.ops[1].requirements.first = 1;
+    bufs.input.ops[1].requirements.count = 1;
+    bufs.input.ops[3].requirements.first = 2;
+    bufs.input.ops[3].requirements.count = 1;
+    check_calls(bufs, true);
+    bufs.input.ops[2].constant = 10;
+    check_calls(bufs, false);
+    bufs.input.ops[2].constant = 9;
+    bufs.input.ops[3].requirements.first = 1;
+    check_calls(bufs, false);
+    bufs.input.ops[3].requirements.first = 2;
+    bufs.input.ops[3].requirements.count = 0;
+    check_calls(bufs, false);
+
     machine check_calls(
         bufs: @mutable PublishTestBufs,
         accepted: bool

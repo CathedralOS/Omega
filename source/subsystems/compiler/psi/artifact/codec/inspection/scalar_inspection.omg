@@ -248,7 +248,7 @@ machine close_scalar(
                 !|report|::synchronization_free(bytes, module, @scratch.tables) -> InspectionStatus::UnsupportedShape,
                 !bodies(bytes, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
-                !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(@scratch.graph, @reach, @scratch.summary, parameters, operations, arguments, 0) ->
+                !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
                 _ -> InspectionStatus::Program
             }
@@ -263,23 +263,6 @@ machine matches_entry(
     match entry {
         |prefix|::CallableEntry::Machine { id } -> id == root,
         _ -> false
-    }
-}
-
-// A direct call owes CrashCoverage for each possible cause, even
-// if its caller contains no explicit crash or primitive. linked checks
-// the exact route mask against the callee and caller before admission.
-machine has_crashing_call(
-    operations: @[|scalar|::ScalarOperation],
-    first: u64,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
-    transition {
-        remaining == 0 || first >= operations.length -> false,
-        |scalar|::direct_call(operations[first].kind) && operations[first].constant != 0 -> true,
-        _ -> has_crashing_call(operations, first + 1, remaining - 1)
     }
 }
 
@@ -336,8 +319,11 @@ machine bodies(
                         @mutable summary.blocks,
                         heads
                     );
-                    let crashing_call: bool = body.ok && has_crashing_call(operations, first_operation, body.operation_count);
+                    let arrival_only: bool = machine_row.owns_obligations && !body.result_bound.present && !body.has_safety_obligations && body.tail_count == 0
+                        && body.crash_exit_count == 0 && !body.has_trapping_integer && body.call_obligation_count == 0;
+                    let mixed_arrival: bool = body.first_call_obligation != 0 && invariant_offsets[owner - 1] != 0;
                     transition {
+                        machine_row.entry_requires != (body.requirements.count != 0) -> false,
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
                         (native_admission && !|scalar|::supports_native_output(@body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
@@ -347,9 +333,9 @@ machine bodies(
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
-                        (body.tail_count != 0 || crashing_call || body.result_bound.present) && !machine_row.owns_obligations -> false,
+                        (body.tail_count != 0 || body.call_obligation_count != 0 || body.result_bound.present) && !machine_row.owns_obligations -> false,
                         body.result_bound.present && invariant_offsets[owner - 1] != 0 -> false,
-                        machine_row.owns_obligations && !body.result_bound.present && !body.has_safety_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                        (arrival_only || mixed_arrival) && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
@@ -489,6 +475,7 @@ public machine validate_attached_publication(
 }
 
 machine linked(
+    bytes: @[u8],
     graph: @|scope|::ScalarGraph,
     reach: @Reachability,
     summary: @ScalarProgram,
@@ -505,14 +492,9 @@ machine linked(
         machine_index >= summary.machines.length -> false,
         _ -> {
             let row: MachineSummary = summary.machines[machine_index];
-            transition row.first_operation <= ops.length && row.first_parameter <= params.length && (row.body.tail_count == 0 || linked_heads(
-                    graph,
-                    reach,
-                    summary,
-                    params,
-                    machine_index,
-                    row.body.block_count
-                )) && check_calls(
+            transition (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.first_parameter <= params.length
+                    && (row.body.tail_count == 0 || linked_heads(graph, reach, summary, params, machine_index, row.body.block_count)) && check_calls(
+                    bytes,
                     graph,
                     reach,
                     summary,
@@ -524,7 +506,7 @@ machine linked(
                     0,
                     0
                 ) {
-                true -> linked(graph, reach, summary, params, ops, arguments, machine_index + 1),
+                true -> linked(bytes, graph, reach, summary, params, ops, arguments, machine_index + 1),
                 _ -> false
             }
         }
@@ -564,7 +546,7 @@ machine linked_heads(
                             let callee: MachineSummary = summary.machines[index];
                             let first: u64 = callee.first_parameter;
                             transition {
-                                callee.body.layout.parameter.place != 0 -> false,
+                                callee.body.layout.parameter.place != 0 || callee.body.requirements.count != 0 -> false,
                                 first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask -> false,
                                 !|scalar|::same_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
@@ -582,6 +564,7 @@ machine linked_heads(
 // Scan each caller's executable operations once. read_sites already matched
 // every call with the scope, retained behavior and authored formation records.
 machine check_calls(
+    bytes: @[u8],
     graph: @|scope|::ScalarGraph,
     reach: @Reachability,
     summary: @ScalarProgram,
@@ -603,7 +586,7 @@ machine check_calls(
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
         (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
-            check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal),
+            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
@@ -621,6 +604,7 @@ machine check_calls(
                     let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;
                     transition crashes_covered && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
                             && |scalar|::call_at(
+                            bytes,
                             caller.body,
                             callee.body,
                             @summary.blocks,
@@ -631,7 +615,8 @@ machine check_calls(
                             operation_index,
                             recursive
                         ) {
-                        true -> check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal +| 1),
+                        true ->
+                            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal +| 1),
                         _ -> false
                     }
                 }

@@ -372,12 +372,11 @@ public machine bind_requirements(
                     id == 0 -> operations(input, slot + 1, end, next),
                     id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
                     _ -> {
-                        let target: |codec|::PublishedMachineSpec = input.machines[id - 1];
-                        let count: u64 = target.contract_require_count as u64;
+                        let count: u64 = input.machines[id - 1].contract_require_count as u64;
                         transition {
                             count == 0 -> operations(input, slot + 1, end, next),
                             count > 18446744073709551615u64 - next -> false,
-                            !attach(input, slot, op, target, next, count) -> false,
+                            !attach(input, slot, op, next, count) -> false,
                             _ -> operations(input, slot + 1, end, next + count)
                         }
                     }
@@ -386,51 +385,30 @@ public machine bind_requirements(
         }
     }
 
-    // The full call form already has a counted lane for requirement IDs.
-    // Promote compact scalar calls only when that lane is needed.
+    // Direct scalar calls keep the same run of IDs on both sides of the
+    // wire. Structural calls share the counted lane with their other lists.
     machine attach(
         input: @mutable |codec|::CanonicalPublishInput,
         slot: u64,
         op: |scalar|::ScalarOperation,
-        target: |codec|::PublishedMachineSpec,
         next: u64,
         count: u64
     ) -> bool
         requires slot < input.ops.length, count <= 18446744073709551615u64 - next
     {
+        let row: u64 = op.constant;
         let first: u64 = input.struct_id_count;
-        let compact: bool = |scalar|::direct_call(op.kind);
-        let row: u64 = match compact {
-            true -> input.struct_op_count,
-            false -> op.constant
-        };
         transition {
-            row >= input.struct_ops.length || first > input.struct_ids.length || count > input.struct_ids.length - first -> false,
-            !compact && (row >= input.struct_op_count || input.struct_ops[row].count_b != 0) -> false,
+            op.requirements.count != 0 || slot >= input.ops.length -> false,
+            |scalar|::direct_call(op.kind) -> {
+                input.ops[slot].requirements.first = next;
+                input.ops[slot].requirements.count = count;
+                true
+            },
+            row >= input.struct_ops.length -> false,
+            row >= input.struct_op_count || input.struct_ops[row].count_b != 0 -> false,
+            first > input.struct_ids.length || count > input.struct_ids.length - first -> false,
             _ -> {
-                match compact {
-                    true -> {
-                        let unit: bool = op.kind == |scalar|::UNIT_CALL;
-                        input.struct_ops[row] = |codec|::PublishedStructOp {
-                            op_tag: match unit {
-                                true -> |wire|::OP_CALL_UNIT,
-                                false -> |wire|::OP_CALL_SCALAR
-                            },
-                            result_kind: match unit {
-                                true -> |tags|::CALL_RESULT_UNIT,
-                                false -> |tags|::CALL_RESULT_SCALAR
-                            },
-                            sub_tag: target.promises.crash_mask,
-                            id_a: target.id,
-                            ..
-                        };
-                        input.struct_op_count = row + 1;
-                        input.ops[slot].kind = |codec|::OP_STRUCTURAL_DISPATCH;
-                        input.ops[slot].constant = row;
-                        input.ops[slot].callee = 0;
-                    },
-                    false -> {}
-                };
                 input.struct_ops[row].first_b = first as u32;
                 input.struct_ops[row].count_b = count as u32;
                 input.struct_id_count = first + count;

@@ -272,7 +272,8 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     mutable operations: [|body|::ScalarOperation; 3];
     mutable table: |body|::ScalarBlocks;
     let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations[..], @mutable table);
-    require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_integer && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
+    require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_integer && row.crash_exit_count == 0
+        && row.crash_mask == |body|::CRASH_MASK_TRAP);
     require_true(!row.has_empty_write_frame && !|body|::supports_scalar_output(@row));
     require_true(|body|::supports_native_output(@row, false));
     mutable mixed: |body|::ScalarBodyResult = row;
@@ -1249,7 +1250,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     mutable table: |body|::ScalarBlocks;
     require_true(!read(@encoded[..], @mutable table, false).ok);
     let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable table, true);
-    require_true(row.ok && row.next_offset == encoded.length && row.has_crash_exit && row.block_count == 4);
+    require_true(row.ok && row.next_offset == encoded.length && row.crash_exit_count == 1 && row.block_count == 4);
     let guards: |body|::CrashGuards = table.guards[3];
     require_true(guards.first.value == 5 && !guards.first.expected && guards.second.value == 7 && guards.second.expected);
     require_true(
@@ -1608,6 +1609,20 @@ public machine test_dispatch_arrival()
         ..
     };
     require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    // A checked call and a Trap exit precede the same dispatch arrival.
+    mutable mixed: |body|::ScalarBodyResult = checked;
+    mixed.first_call_obligation = 1;
+    mixed.last_call_obligation = 1;
+    mixed.call_obligation_count = 1;
+    mixed.crash_exit_count = 1;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    proof[57] = 2;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    proof[57] = 3;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    mixed.last_call_obligation = 3;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @mixed, @ops[..], @arguments[..]));
+    proof[57] = 1;
     // A direct Boolean selector produces a second literal at dispatch.
     // Keep the branch and arrival distinct and vary just the copied value.
     mutable repeated: [|body|::ScalarOperation; 4];
