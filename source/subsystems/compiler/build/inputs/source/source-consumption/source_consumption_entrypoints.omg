@@ -1,0 +1,15 @@
+// Unified package entrypoints for compiler build source consumption and provenance.
+use source_consumption.omg;
+use source_provenance.omg;
+
+public machine checked_source_owner_is_source_free(
+    owner: |source_consumption|::CheckedSourceOwner
+) -> bool {
+    |source_consumption|::checked_source_owner_is_source_free(owner)
+}
+
+public machine is_valid_unit_kind(
+    kind: u8
+) -> bool {
+    |source_provenance|::is_valid_unit_kind(kind)
+}

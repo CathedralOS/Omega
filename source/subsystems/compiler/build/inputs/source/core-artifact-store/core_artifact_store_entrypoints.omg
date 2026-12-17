@@ -1,0 +1,20 @@
+// Unified package entrypoints for compiler build core artifact store.
+use {wire}/hashes/digest_encoder.omg as dde;
+use core_artifact_store.omg;
+use declaration_queries.omg;
+
+public machine blake3_hash_domain_chunked(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    domain: @[u8],
+    pool: @[u8],
+    segments: @[|core_artifact_store|::ByteSegment],
+    chunk_bytes: u64
+) -> |core_artifact_store|::DomainHashResult {
+    |core_artifact_store|::blake3_hash_domain_chunked(enc, domain, pool, segments, chunk_bytes)
+}
+
+public machine extract_qualified_alias(
+    name: @[u8]
+) -> |declaration_queries|::AliasSpanResult {
+    |declaration_queries|::extract_qualified_alias(name)
+}

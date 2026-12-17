@@ -1,6 +1,7 @@
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
 use anonymous_owner.omg as ao;
+use anonymous_owner_entrypoints.omg as entrypoints;
 use selected_files.omg as selected;
 use canonical_fs.omg as cfs;
 
@@ -212,4 +213,30 @@ public machine test_selected_files_share_parents_and_keep_source_modes()
     require_true(!|selected|::retain_file(pool, conflict, @mutable capture));
     conflict.path_len = 21;
     require_true(!|selected|::retain_file(pool, conflict, @mutable capture));
+}
+
+public machine test_wired_anonymous_owner_entrypoints()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable inputs: |ao|::SemanticInputs;
+    mutable rev: [u8; 32];
+    rev[0u64] = 7u8;
+    require_true(|entrypoints|::retain_revision(@mutable inputs, rev));
+    require_true(inputs.count == 1u64);
+
+    require_true(|entrypoints|::require_canonical_mode(292u32, 292u32));
+    require_true(!|entrypoints|::require_canonical_mode(511u32, 292u32));
+
+    let pool: [u8; 5] = [97u8, 46u8, 111u8, 109u8, 103u8];
+    mutable cap: |selected|::Selection;
+    let bad_file: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+        kind: |tree|::ENTRY_FILE,
+        path_start: 0u64,
+        path_len: 0u64,
+        payload_start: 0u64,
+        payload_len: 0u64,
+        executable: false
+    };
+    require_true(!|entrypoints|::retain_file(@pool[..], bad_file, @mutable cap));
 }

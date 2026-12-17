@@ -1,8 +1,9 @@
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
-use source_provenance.omg as sp;
 use source_consumption.omg as sc;
+use source_consumption_entrypoints.omg as entrypoints;
+use source_provenance.omg as sp;
 
 public trait SourceConsumptionTests {
     machine run()
@@ -484,4 +485,19 @@ public machine test_source_free_custody_seal_binds_owner_and_fails_closed_across
     require_true(!|sc|::checked_source_owner_has_legacy_identity(bad_owner));
     require_true(|sc|::require_source_free_custody_owner(bad_owner, token) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
     require_true(|sc|::require_legacy_custody_owner(bad_owner, 7u64) == |sc|::CUSTODY_CHECK_ERR_MODE_MISMATCH);
+}
+
+public machine test_wired_source_consumption_entrypoints()
+    satisfies SourceConsumptionTests::run
+    crashes? Trap
+{
+    mutable sf_owner: |sc|::CheckedSourceOwner;
+    sf_owner.mode = |sc|::CUSTODY_OWNER_SOURCE_FREE;
+    mutable leg_owner: |sc|::CheckedSourceOwner;
+    leg_owner.mode = |sc|::CUSTODY_OWNER_LEGACY;
+    require_true(|entrypoints|::checked_source_owner_is_source_free(sf_owner));
+    require_true(!|entrypoints|::checked_source_owner_is_source_free(leg_owner));
+
+    require_true(|entrypoints|::is_valid_unit_kind(|sp|::UNIT_KIND_PACKAGE_AUTHORED));
+    require_true(!|entrypoints|::is_valid_unit_kind(99u8));
 }

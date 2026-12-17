@@ -1,4 +1,5 @@
 use native_bindings.omg as nb;
+use provider_and_native_bindings_entrypoints.omg as entrypoints;
 use provider_selections.omg as ps;
 
 public trait ProviderAndNativeBindingsTests {
@@ -391,4 +392,19 @@ public machine test_reached_source_seeds_sorted_unsorted_and_non_base_cases()
     let empty_entries: [|ps|::ProviderSeedEntry; 0] = [];
     let empty_count: u64 = |ps|::collect_reached_source_seeds(@empty_entries[..], true, @sorted_selected[..], @mutable output_seeds[..]);
     require_true(empty_count == 0u64);
+}
+
+public machine test_wired_provider_and_native_bindings_entrypoints()
+    satisfies ProviderAndNativeBindingsTests::run
+    crashes? Trap
+{
+    let empty_decls: [|nb|::NativeDeclarationRecord; 0] = [];
+    let empty_intents: [|nb|::NativeIntentRecord; 0] = [];
+    require_true(|entrypoints|::validate_native_build_outputs(1u32, @empty_decls[..], @empty_intents[..], false, false) == 0u8);
+    require_true(|entrypoints|::validate_native_build_outputs(1u32, @empty_decls[..], @empty_intents[..], true, false) == 3u8);
+
+    let empty_entries: [|ps|::ProviderSeedEntry; 0] = [];
+    let sel: [u32; 1] = [1u32];
+    mutable seeds: [u32; 4];
+    require_true(|entrypoints|::collect_reached_source_seeds(@empty_entries[..], true, @sel[..], @mutable seeds[..]) == 0u64);
 }

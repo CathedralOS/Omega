@@ -1,0 +1,20 @@
+// Unified package entrypoints for compiler build source frontier and file read drift.
+use file_read_drift.omg;
+use source_frontier.omg;
+
+public machine metadata_is_unchanged(
+    expected: |file_read_drift|::CanonicalFileMetadata,
+    observed: |file_read_drift|::CanonicalFileMetadata
+) -> bool {
+    |file_read_drift|::metadata_is_unchanged(expected, observed)
+}
+
+public machine registered_root_contains_build_file(
+    build_files_sorted: @[u64],
+    len: u64,
+    file_id: u64
+) -> bool
+    requires len <= build_files_sorted.length
+{
+    |source_frontier|::registered_root_contains_build_file(build_files_sorted, len, file_id)
+}

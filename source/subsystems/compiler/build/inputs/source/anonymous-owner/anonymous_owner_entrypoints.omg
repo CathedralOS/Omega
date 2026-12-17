@@ -1,0 +1,27 @@
+// Unified package entrypoints for compiler build anonymous source owner.
+use {build_input_trees}/staged_output_tree.omg as tree;
+use anonymous_owner.omg;
+use canonical_fs.omg;
+use selected_files.omg;
+
+public machine retain_revision(
+    inputs: @mutable |anonymous_owner|::SemanticInputs,
+    revision: [u8; 32]
+) -> bool {
+    |anonymous_owner|::retain_revision(inputs, revision)
+}
+
+public machine require_canonical_mode(
+    raw_mode: u32,
+    expected_mode: u32
+) -> bool {
+    |canonical_fs|::require_canonical_mode(raw_mode, expected_mode)
+}
+
+public machine retain_file(
+    pool: @[u8],
+    file: |tree|::TreeEntryRef,
+    capture: @mutable |selected_files|::Selection
+) -> bool {
+    |selected_files|::retain_file(pool, file, capture)
+}

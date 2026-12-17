@@ -1,6 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as dde;
 use file_read_drift.omg as fr;
 use source_frontier.omg as sf;
+use source_frontier_and_file_read_entrypoints.omg as entrypoints;
 
 public trait SourceFrontierAndFileReadTests {
     machine run()
@@ -376,4 +377,21 @@ public machine test_shared_build_library_admission_and_refusals()
     // Negative twin: unknown cache state tag fails closed.
     mutable bad_tag_cache: |sf|::SharedBuildLibraryCache = |sf|::SharedBuildLibraryCache { state: 99u8, captured_root_id: 42u64 };
     require_true(|sf|::admit_shared_build_library_step(@mutable bad_tag_cache, first_ok_req) == |sf|::SHARED_BUILD_LIB_ERR_AUTHENTICATE);
+}
+
+public machine test_wired_source_frontier_and_file_read_entrypoints()
+    satisfies SourceFrontierAndFileReadTests::run
+    crashes? Trap
+{
+    mutable meta_a: |fr|::CanonicalFileMetadata;
+    meta_a.is_file = true;
+    meta_a.byte_length = 32u64;
+    mutable meta_b: |fr|::CanonicalFileMetadata = meta_a;
+    meta_b.byte_length = 64u64;
+    require_true(|entrypoints|::metadata_is_unchanged(meta_a, meta_a));
+    require_true(!|entrypoints|::metadata_is_unchanged(meta_a, meta_b));
+
+    let files: [u64; 3] = [5u64, 12u64, 20u64];
+    require_true(|entrypoints|::registered_root_contains_build_file(@files[..], 3u64, 12u64));
+    require_true(!|entrypoints|::registered_root_contains_build_file(@files[..], 3u64, 13u64));
 }
