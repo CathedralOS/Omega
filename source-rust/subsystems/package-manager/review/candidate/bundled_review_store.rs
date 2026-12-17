@@ -1413,7 +1413,7 @@ fn read_service_schema<Context>(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use crate::build_session::{PackageBuildSession, PackageSourceBindings};

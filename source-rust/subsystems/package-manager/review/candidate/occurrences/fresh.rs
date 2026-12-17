@@ -1,9 +1,10 @@
 //! Review the Product selected by this package Build.
 use super::{
-    BuildSnapshotRequest, CompileResolvedPackageReviewsError, CompilerIssuedPackageReview,
-    CompletedOccurrence, OccurrenceFacts, PackageCompilationInputs, PackageReviewOccurrence,
-    PackageReviewRound,
+    BuildSnapshotRequest, CompileResolvedPackageReviewsError, CompletedOccurrence,
+    PackageCompilationInputs, PackageReviewOccurrence, PackageReviewRound,
 };
+#[cfg(feature = "legacy-typed-trees")]
+use super::{CompilerIssuedPackageReview, OccurrenceFacts};
 
 impl PackageReviewRound<'_> {
     pub(super) fn retain_product(
@@ -25,6 +26,26 @@ impl PackageReviewRound<'_> {
         self.retain_occurrence(&occurrence, inputs, build_snapshot, checked)
     }
 
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    fn compile_occurrence(
+        &mut self,
+        occurrence: &PackageReviewOccurrence<'_>,
+        _product: &project_build::PlannedProduct,
+        _reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
+    ) -> Result<CompletedOccurrence, CompileResolvedPackageReviewsError> {
+        Err(occurrence.compilation_error(
+            self.execution_profile,
+            vec![
+                diagnostics::Diagnostic::error(
+                    "legacy TypedTrees package policy review requires the `legacy-typed-trees` feature",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
+            .into(),
+        ))
+    }
+
+    #[cfg(feature = "legacy-typed-trees")]
     fn compile_occurrence(
         &mut self,
         occurrence: &PackageReviewOccurrence<'_>,

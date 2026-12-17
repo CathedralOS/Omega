@@ -494,7 +494,7 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod parallel_local_dependency_tests {
     use crate::PackageBuildSession;
     use crate::operations::begin_local_project_preparation;

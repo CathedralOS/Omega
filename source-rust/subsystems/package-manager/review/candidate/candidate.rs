@@ -209,7 +209,7 @@ fn review_pass_with_roster(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 #[allow(clippy::too_many_arguments)]
 fn review_pass(
     target_closure: &ExactTargetPackageSourceClosure<'_>,
@@ -241,7 +241,7 @@ pub(crate) fn build_observation_commitment(
     summary.identity().digest()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use platform_custody::temporary_directory::TemporaryDirectory;

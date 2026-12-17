@@ -127,6 +127,7 @@ mod tests {
         assert!(!first.matches(&Default::default()));
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     #[test]
     fn sibling_build_reuses_already_settled_dependency_with_provider_selections() {
         use crate::PackageBuildSession;

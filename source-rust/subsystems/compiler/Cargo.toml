@@ -7,6 +7,13 @@ version.workspace = true
 [lib]
 path = "compiler.rs"
 
+[features]
+default = ["legacy-typed-trees"]
+legacy-typed-trees = [
+    "package-compilation/legacy-typed-trees",
+    "source-compiler/legacy-typed-trees",
+]
+
 [dependencies]
 artifacts = { path = "foundation/measurements" }
 language-core = { path = "foundation/language-core" }
@@ -20,10 +27,10 @@ psi-entry-memory = { path = "psi/execution-inputs/entry-memory" }
 diagnostics = { path = "../../foundation/diagnostics" }
 component-description = { path = "psi-to-code/verification/component-description" }
 native-compiler = { path = "psi-to-code" }
-package-compilation = { path = "build/inputs" }
+package-compilation = { path = "build/inputs", default-features = false }
 product-publication = { path = "build/publication" }
 semantic-vocabulary = { path = "foundation/semantic-records" }
-source-compiler = { path = "source-to-psi" }
+source-compiler = { path = "source-to-psi", default-features = false }
 target = { path = "psi-to-code/targets/target" }
 terminal-psi = { path = "psi" }
 psi-authorization = { path = "psi/artifact/authorization" }
@@ -38,8 +45,8 @@ abstract-operations = { path = "psi-to-code/representations/abstract-operations"
 optimization-core = { path = "psi-to-code/representations/optimization-records" }
 optimization = { path = "psi/artifact/optimization-selections" }
 published-object-verification = { path = "psi-to-code/verification/published-objects" }
-project-build = { path = "build" }
-package-manager = { path = "../package-manager" }
+project-build = { path = "build", default-features = false }
+package-manager = { path = "../package-manager", default-features = false }
 platform-custody = { path = "../../foundation/filesystem" }
 build-model = { path = "build/model" }
 native-artifact = { path = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
