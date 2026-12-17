@@ -146,3 +146,68 @@ machine operation_bounds_width_and_goals_test()
     assert_true(|ob|::classify_operation_safety_goal(|ob|::OP_ELEM_VIEW_FIXED_ARRAY, 0u64, true).kind == |ob|::GOAL_FIXED_ARRAY_LEN_EQ);
     assert_true(|ob|::classify_operation_safety_goal(|ob|::OP_BYTE_READ, 0u64, true).kind == |ob|::GOAL_ERR_SHAPE);
 }
+
+// Mirrors Rust `#19969` (`fixed_arrays::argument_predicates` + `consequences_at`):
+// enclosing record field-prefix invariants establish predicates only for matching
+// field prefixes and pure field suffixes.
+machine fixed_array_enclosing_field_prefix_consequences_test()
+    satisfies PsiSemanticsByteOperationsTests::run
+    crashes? Trap
+{
+    let ascii: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8;
+    let non_empty: u8 = |predicates|::BP_NON_EMPTY;
+    let steps: [|fa|::EnclosingFieldStep; 3] = [
+        |fa|::EnclosingFieldStep { is_field: false, canonical_field_id: 0u64 },
+        |fa|::EnclosingFieldStep { is_field: true, canonical_field_id: 10u64 },
+        |fa|::EnclosingFieldStep { is_field: true, canonical_field_id: 20u64 }
+    ];
+    // Suffix [1..3] is pure fields; suffix [0..3] contains a non-field step and fails closed.
+    assert_true(|fa|::enclosing_suffix_is_pure_fields(@steps[..], 1u64));
+    assert_true(!|fa|::enclosing_suffix_is_pure_fields(@steps[..], 0u64));
+    assert_true(!|fa|::enclosing_suffix_is_pure_fields(@steps[..], 4u64));
+
+    // Flat field-prefix pool:
+    // [0..2] = [10, 20] (matching nested field self.outer.inner)
+    // [2..4] = [10, 99] (sibling field self.outer.other)
+    // [4..5] = [10]     (shallower prefix)
+    let pool: [u64; 5] = [10u64, 20u64, 10u64, 99u64, 10u64];
+    let expected: [u64; 2] = [10u64, 20u64];
+    let sibling: [u64; 2] = [10u64, 99u64];
+    let bounds: [|fa|::PrefixedCellBoundRow; 4] = [
+        |fa|::PrefixedCellBoundRow {
+            prefix_start: 0u64,
+            prefix_len: 2u64,
+            index: 0u64,
+            low: 1u8,
+            high: 127u8
+        },
+        |fa|::PrefixedCellBoundRow {
+            prefix_start: 0u64,
+            prefix_len: 2u64,
+            index: 1u64,
+            low: 0u8,
+            high: 127u8
+        },
+        // Sibling field has stricter low=1 on index 1, must NOT leak into [10, 20].
+        |fa|::PrefixedCellBoundRow {
+            prefix_start: 2u64,
+            prefix_len: 2u64,
+            index: 1u64,
+            low: 1u8,
+            high: 127u8
+        },
+        // Shallower prefix [10] must NOT match [10, 20].
+        |fa|::PrefixedCellBoundRow {
+            prefix_start: 4u64,
+            prefix_len: 1u64,
+            index: 1u64,
+            low: 1u8,
+            high: 127u8
+        }
+    ];
+    mutable scratch: [u8; 4];
+    // Positive twin: [10, 20] gets non_empty | ascii (NOT no_nul because index 1 has low == 0).
+    assert_true(|fa|::fixed_array_consequences_at(2u64, @expected[..], @pool[..], @bounds[..], 0u8, @mutable scratch[..]) == (non_empty | ascii));
+    // Negative twin: sibling [10, 99] only has index 1 bounded, missing index 0 -> only non_empty.
+    assert_true(|fa|::fixed_array_consequences_at(2u64, @sibling[..], @pool[..], @bounds[..], 0u8, @mutable scratch[..]) == non_empty);
+}
