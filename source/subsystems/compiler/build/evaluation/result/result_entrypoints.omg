@@ -4,7 +4,6 @@
 
 use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use bundled_record_codec.omg as br;
 use compile_failure.omg as cf;
 use evaluation_config.omg as cfg;
@@ -37,8 +36,8 @@ public machine eval_result_computed_config_eq(
 
 // 4. executed_bindings.omg
 public machine eval_result_executed_binding_path(
-    names: @|symbols|::NamePool,
+    bindings: @|eb|::Executed,
     id: u32
 ) -> @[u8] {
-    |eb|::path(names, id)
+    |eb|::path(@bindings.names, id)
 }

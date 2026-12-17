@@ -1,7 +1,7 @@
 use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_record_storage}/reader.omg as rr;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use executed_bindings.omg as eb;
 use compile_failure.omg as cf;
 use evaluation_config.omg as cfg;
 use bundled_record_codec.omg as br;
@@ -580,8 +580,8 @@ public machine test_wired_all_evaluation_result_entrypoints()
     };
 
     // 4. executed_bindings.omg (fail-closed id == 0 returns empty slice)
-    mutable names: |symbols|::NamePool;
-    let p_empty: @[u8] = |rep|::eval_result_executed_binding_path(@names, 0u32);
+    mutable bindings: |eb|::Executed;
+    let p_empty: @[u8] = |rep|::eval_result_executed_binding_path(@bindings, 0u32);
     match p_empty.length == 0u64 {
         true -> {},
         false -> fail()
