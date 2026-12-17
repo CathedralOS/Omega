@@ -104,7 +104,7 @@ impl Trial<'_, '_> {
             cursor += 1;
             for edge in self.copies.get_domain_affinities(index) {
                 self.charge()?;
-                if let Some(peer) = edge.partner_domain
+                if let Some(peer) = edge.partner_domain_index()
                     && self.membership_epoch[peer] != group_epoch
                     && self.join(peer, target, group_epoch, &mut displaced, &mut gain)?
                 {
@@ -164,7 +164,7 @@ impl Trial<'_, '_> {
         for index in 0..self.domains.len() {
             for edge in self.copies.get_domain_affinities(index) {
                 self.charge()?;
-                let Some(peer) = edge.partner_domain else {
+                let Some(peer) = edge.partner_domain_index() else {
                     continue;
                 };
                 let original = self.colors[index];

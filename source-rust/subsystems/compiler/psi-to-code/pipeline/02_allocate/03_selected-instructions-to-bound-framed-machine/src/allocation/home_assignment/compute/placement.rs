@@ -627,7 +627,7 @@ fn partner_outlooks(
 ) -> Vec<(usize, PartnerOutlook)> {
     let mut outlooks: Vec<(usize, PartnerOutlook)> = Vec::new();
     for affinity in affinities.get_domain_affinities(domain_index) {
-        let Some(partner_domain) = affinity.partner_domain else {
+        let Some(partner_domain) = affinity.partner_domain_index() else {
             continue;
         };
         if partner_domain != domain_index
@@ -1044,7 +1044,7 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
         if !assigned_partner_mask.is_empty() {
             let bit = 1u128 << view.0;
             for affinity in affinities.get_domain_affinities(domain_index) {
-                if let Some(partner_domain) = affinity.partner_domain {
+                if let Some(partner_domain) = affinity.partner_domain_index() {
                     assigned_partner_mask[partner_domain] |= bit;
                 }
             }
@@ -1179,7 +1179,7 @@ fn preferred_view_mask(
                         best_guaranteed_mask |= bit;
                     }
                 }
-            } else if let Some(partner_domain) = affinity.partner_domain
+            } else if let Some(partner_domain) = affinity.partner_domain_index()
                 && partner_domain != domain_index
                 && active[partner_domain]
             {
@@ -1588,7 +1588,7 @@ fn narrow_by_partner_votes_mask(
     let mut inline_len = 0usize;
     let mut spill_partners = Vec::<(usize, usize)>::new();
     for affinity in domain_affinities {
-        let Some(partner_domain) = affinity.partner_domain else {
+        let Some(partner_domain) = affinity.partner_domain_index() else {
             continue;
         };
         if partner_domain != domain_index

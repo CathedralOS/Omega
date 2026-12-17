@@ -265,14 +265,14 @@ public machine test_prepared_affinities_csr_and_self_domain_dedup()
 {
     let domain_of: [u32; 5] = [0u32, 1u32, 0u32, 2u32, |pa|::DOMAIN_NONE];
     let affinities: [|pa|::CopyAffinityDesc; 4] = [
-        // d0 <-> d1 (2 entries)
-        |pa|::CopyAffinityDesc { source: 0u32, destination: 1u32 },
-        // d0 <-> d0 (same domain => 1 entry on d0 only!)
-        |pa|::CopyAffinityDesc { source: 0u32, destination: 2u32 },
-        // d1 -> non-domain 4 (1 entry on d1)
-        |pa|::CopyAffinityDesc { source: 1u32, destination: 4u32 },
-        // non-domain 4 -> d2 (1 entry on d2)
-        |pa|::CopyAffinityDesc { source: 4u32, destination: 3u32 }
+        // d0 <-> d1 in block 2 (depth 2 => weight 4)
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 1u32, block_index: 2u32 },
+        // d0 <-> d0 in block 4 (depth 7 clamped to 4 => weight 16; same domain => 1 entry on d0 only!)
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 2u32, block_index: 4u32 },
+        // d1 -> non-domain 4 in block 1 (depth 1 => weight 2; 1 entry on d1)
+        |pa|::CopyAffinityDesc { source: 1u32, destination: 4u32, block_index: 1u32 },
+        // non-domain 4 -> d2 in OOB block 99 (default depth 0 => weight 1; 1 entry on d2)
+        |pa|::CopyAffinityDesc { source: 4u32, destination: 3u32, block_index: 99u32 }
     ];
     mutable offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let z: |pa|::DomainAffinity = |pa|::empty_affinity();
@@ -282,10 +282,28 @@ public machine test_prepared_affinities_csr_and_self_domain_dedup()
     let r1: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 1u64);
     let r2: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 2u64);
     require_ok(total == 5u64 && r0.start == 0u64 && r0.end == 2u64 && r1.start == 2u64 && r1.end == 4u64 && r2.start == 4u64 && r2.end == 5u64
-        && entries[0u64].partner == 1u32 && entries[0u64].has_partner_domain && entries[0u64].partner_domain == 1u32 && entries[1u64].partner == 2u32
-        && entries[1u64].has_partner_domain && entries[1u64].partner_domain == 0u32 && entries[2u64].partner == 0u32 && entries[2u64].has_partner_domain
-        && entries[2u64].partner_domain == 0u32 && entries[3u64].partner == 4u32 && !entries[3u64].has_partner_domain && entries[4u64].partner == 4u32
-        && !entries[4u64].has_partner_domain);
+        && entries[0u64].partner == 1u32 && |pa|::affinity_has_partner_domain(entries[0u64]) && entries[0u64].partner_domain == 1u32 && entries[0u64].weight == 1u16
+        && entries[1u64].partner == 2u32 && |pa|::affinity_has_partner_domain(entries[1u64]) && entries[1u64].partner_domain == 0u32 && entries[1u64].weight == 1u16
+        && entries[2u64].partner == 0u32 && |pa|::affinity_has_partner_domain(entries[2u64]) && entries[2u64].partner_domain == 0u32 && entries[2u64].weight == 1u16
+        && entries[3u64].partner == 4u32 && !|pa|::affinity_has_partner_domain(entries[3u64]) && entries[3u64].partner_domain == |pa|::DOMAIN_NONE
+        && entries[3u64].weight == 1u16 && entries[4u64].partner == 4u32 && !|pa|::affinity_has_partner_domain(entries[4u64]) && entries[4u64].partner_domain == |pa|::DOMAIN_NONE
+        && entries[4u64].weight == 1u16);
+
+    // Weighted CSR: depths [0, 1, 2, 3, 7] => weights [1, 2, 4, 8, 16], OOB block => 1.
+    let block_depths: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 7u32];
+    let w_total: u64 = |pa|::build_prepared_affinities_weighted(
+        3u64,
+        @domain_of[..],
+        @affinities[..],
+        @block_depths[..],
+        @mutable offsets[..],
+        @mutable entries[..]
+    );
+    require_ok(w_total == 5u64 && entries[0u64].weight == 4u16 && entries[1u64].weight == 16u16 && entries[2u64].weight == 4u16 && entries[3u64].weight == 2u16
+        && entries[4u64].weight == 1u16 && |pa|::affinity_weight_for_block(@block_depths[..], 0u32) == 1u16 && |pa|::affinity_weight_for_block(
+        @block_depths[..],
+        3u32
+    ) == 8u16);
 }
 
 public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
@@ -603,7 +621,7 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     require_ok(tiny_total == 0u64 && tiny_offs[0u64] == 0u32 && tiny_offs[1u64] == 0u32 && tiny_offs[2u64] == 0u32);
 
     let dom_of_small: [u32; 2] = [0u32, 1u32];
-    let aff_pair: [|pa|::CopyAffinityDesc; 1] = [|pa|::CopyAffinityDesc { source: 0u32, destination: 1u32 }];
+    let aff_pair: [|pa|::CopyAffinityDesc; 1] = [|pa|::CopyAffinityDesc { source: 0u32, destination: 1u32, block_index: 0u32 }];
     let za: |pa|::DomainAffinity = |pa|::empty_affinity();
     mutable tiny_affs: [|pa|::DomainAffinity; 1] = [za];
     let tiny_aff_total: u64 = |pa|::build_prepared_affinities(2u64, @dom_of_small[..], @aff_pair[..], @mutable tiny_offs[..], @mutable tiny_affs[..]);
