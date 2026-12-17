@@ -145,13 +145,15 @@ public machine test_foreign_callback_composition_and_hosted_flags()
             callback_id: 100u32,
             ceiling_bytes: 96u64,
             requires_hosted: false,
-            has_compiler_import: false
+            has_compiler_import: false,
+            has_hosted_instruction: false
         },
         |sd|::PrivateDemandRow {
             callback_id: 200u32,
             ceiling_bytes: 144u64,
             requires_hosted: true,
-            has_compiler_import: false
+            has_compiler_import: false,
+            has_hosted_instruction: false
         }
     ];
     mutable states: [u8; 1] = [0u8];
@@ -434,13 +436,15 @@ public machine test_stack_demand_and_cohort_demand_fail_closed()
             callback_id: 20u32,
             ceiling_bytes: 16u64,
             requires_hosted: false,
-            has_compiler_import: false
+            has_compiler_import: false,
+            has_hosted_instruction: false
         },
         |sd|::PrivateDemandRow {
             callback_id: 10u32,
             ceiling_bytes: 16u64,
             requires_hosted: false,
-            has_compiler_import: false
+            has_compiler_import: false,
+            has_hosted_instruction: false
         }
     ];
     require_ok(|sd|::derive_physical_stack_demand(
@@ -544,4 +548,180 @@ public machine test_stack_demand_and_cohort_demand_fail_closed()
         @mutable d_contrib[..]
     );
     require_ok(r_bad_for.status == |dm|::ERR_CONFLICTING_EVIDENCE);
+}
+
+// Mirrors Rust `stack-demand/tests.rs::reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack`:
+// a reachable `LOCAL_HOSTED_INSTRUCTION` keeps its save-area frame bytes,
+// requires a host loader stack, and denies transferable same-stack supply; an
+// unreachable probe leaves the caller finite with same-stack supply; and a
+// callback with `has_hosted_instruction` propagates the host-stack requirement.
+public machine test_reachable_hosted_instructions_keep_frame_and_require_host_stack()
+    satisfies NativeStackDemandTests::run
+    crashes? Trap
+{
+    // 1. Cohort demand (`demand.omg`): entry(1, 32B) -> callee(2, HostedInstruction(688B)) with caller_live=48B.
+    mutable ps_fns: [|ps|::PhysicalStackFunction; 2] = [
+        |ps|::PhysicalStackFunction {
+            machine_id: 1u64,
+            local: |ps|::local_finite(32u64),
+            call_start: 0u64,
+            call_count: 1u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        },
+        |ps|::PhysicalStackFunction {
+            machine_id: 2u64,
+            local: |ps|::local_hosted_instruction(688u64),
+            call_start: 0u64,
+            call_count: 0u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        }
+    ];
+    let ps_calls: [|ps|::PhysicalStackCall; 1] = [|ps|::PhysicalStackCall { target: 2u64, owner_id: 10u64, caller_live_bytes: 48u32 }];
+    let ps_no_foreign: [|ps|::PhysicalForeignStackCall; 0] = [];
+    let ps_no_cbs: [u64; 0] = [];
+    let ps_no_privs: [|ps|::PrivateDemandEntry; 0] = [];
+    mutable d_nodes: [|dm|::VisitNode; 2];
+    mutable d_stack: [|dm|::DfsFrame; 2];
+    mutable d_peak_path: [u64; 2];
+    mutable d_contrib: [u64; 2];
+    let reachable: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
+        1u64,
+        1u64,
+        1u32,
+        @ps_fns[..],
+        @ps_calls[..],
+        @ps_no_foreign[..],
+        @ps_no_cbs[..],
+        @ps_no_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(reachable.status == |dm|::ERR_OK);
+    require_ok(reachable.known_stack_bytes == 48u64 + 688u64);
+    require_ok(!|dm|::stack_demand_has_finite_ceiling(reachable));
+    require_ok(|dm|::stack_demand_requires_host_stack(reachable));
+    require_ok(!|dm|::stack_demand_has_same_stack_supply(reachable));
+    require_ok(!reachable.has_hosted_bindings && !reachable.has_compiler_imports && reachable.has_hosted_instruction);
+
+    // Unreachable probe: clearing entry's call leaves entry finite (32B) with same-stack supply.
+    ps_fns[0u64].call_count = 0u64;
+    let unrelated: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
+        1u64,
+        1u64,
+        1u32,
+        @ps_fns[..],
+        @ps_calls[..],
+        @ps_no_foreign[..],
+        @ps_no_cbs[..],
+        @ps_no_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(unrelated.status == |dm|::ERR_OK);
+    require_ok(unrelated.known_stack_bytes == 32u64);
+    require_ok(|dm|::stack_demand_has_finite_ceiling(unrelated));
+    require_ok(!|dm|::stack_demand_requires_host_stack(unrelated));
+    require_ok(|dm|::stack_demand_has_same_stack_supply(unrelated));
+    require_ok(!unrelated.has_hosted_instruction);
+
+    // Callback with `has_hosted_instruction` propagates host-stack requirement across foreign call.
+    ps_fns[0u64].foreign_count = 1u64;
+    let ps_foreign: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 20u64, caller_live_bytes: 16u32, extent_kind: |ps|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 1u64 }];
+    let ps_cbs: [u64; 1] = [500u64];
+    let ps_privs: [|ps|::PrivateDemandEntry; 1] = [|ps|::PrivateDemandEntry { identity_id: 500u64, ceiling_bytes: 128u64, has_hosted_bindings: false, has_compiler_imports: false, has_hosted_instruction: true, compiler_import_target: 1u32 }];
+    let via_cb: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
+        1u64,
+        1u64,
+        1u32,
+        @ps_fns[..],
+        @ps_calls[..],
+        @ps_foreign[..],
+        @ps_cbs[..],
+        @ps_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(via_cb.status == |dm|::ERR_OK && via_cb.known_stack_bytes == 16u64 + 64u64 + 128u64);
+    require_ok(via_cb.has_hosted_instruction && |dm|::stack_demand_requires_host_stack(via_cb) && !|dm|::stack_demand_has_same_stack_supply(via_cb));
+
+    // 2. Flat summary demand (`stack_demand.omg`): mirrors the exact reachable vs unreachable probe behavior.
+    mutable sd_fns: [|sd|::StackFunctionRow; 2] = [
+        |sd|::StackFunctionRow {
+            machine_id: 1u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 32u64,
+            call_start: 0u64,
+            call_end: 1u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 2u32,
+            local_kind: |sd|::LOCAL_HOSTED_INSTRUCTION,
+            local_bytes: 688u64,
+            call_start: 1u64,
+            call_end: 1u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        }
+    ];
+    let sd_calls: [|sd|::InternalCallRow; 1] = [|sd|::InternalCallRow { target_machine_id: 2u32, caller_live_bytes: 48u64 }];
+    let sd_no_foreign: [|sd|::ForeignCallRow; 0] = [];
+    let sd_no_cbs: [u32; 0] = [];
+    let sd_no_privs: [|sd|::PrivateDemandRow; 0] = [];
+    mutable states: [u8; 2] = [0u8, 0u8];
+    mutable peaks: [u64; 2] = [0u64, 0u64];
+    mutable callees: [u64; 2] = [|sd|::NO_CALLEE, |sd|::NO_CALLEE];
+    let empty_frame: |sd|::DfsFrame = |sd|::DfsFrame {
+        func_idx: 0u64,
+        next_call: 0u64,
+        peak: 0u64,
+        peak_callee: |sd|::NO_CALLEE
+    };
+    mutable sd_stack: [|sd|::DfsFrame; 2] = [empty_frame, empty_frame];
+    mutable sd_peak_path: [u32; 2] = [0u32, 0u32];
+    let sd_reach: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @sd_fns[..],
+        @sd_calls[..],
+        @sd_no_foreign[..],
+        @sd_no_cbs[..],
+        @sd_no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
+        @mutable sd_stack[..],
+        @mutable sd_peak_path[..],
+        32u64
+    );
+    require_ok(sd_reach.verdict == |sd|::ERR_OK && sd_reach.ceiling_bytes == 48u64 + 688u64);
+    require_ok(sd_reach.has_hosted_instruction && |sd|::demand_requires_host_stack(sd_reach) && !|sd|::demand_has_same_stack_supply(sd_reach));
+
+    sd_fns[0u64].call_end = 0u64;
+    let sd_unreach: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @sd_fns[..],
+        @sd_calls[..],
+        @sd_no_foreign[..],
+        @sd_no_cbs[..],
+        @sd_no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
+        @mutable sd_stack[..],
+        @mutable sd_peak_path[..],
+        32u64
+    );
+    require_ok(sd_unreach.verdict == |sd|::ERR_OK && sd_unreach.ceiling_bytes == 32u64);
+    require_ok(!sd_unreach.has_hosted_instruction && !|sd|::demand_requires_host_stack(sd_unreach) && |sd|::demand_has_same_stack_supply(sd_unreach));
 }

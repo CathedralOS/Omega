@@ -52,6 +52,23 @@ public machine test_local_stack_extent_derivation()
     // Non-zero code_offset settlement -> unaccounted.
     let exit_bad_off: |sd|::LocalStackExtent = |sd|::derive_local_stack_extent(false, 0u64, false, 0u64, 20u64, 14u64, @settlements[..]);
     assert_true(exit_bad_off.kind == |sd|::EXTENT_UNACCOUNTED);
+
+    // Hosted CPU feature probe on AArch64 promotes Finite(688) -> HostedInstruction(688);
+    // x86-64, non-probe, and Conflicting/Unaccounted remain unchanged.
+    let a64_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(
+        |sd|::LocalStackExtent { kind: |sd|::EXTENT_FINITE, peak_bytes: 688u64 },
+        true,
+        true
+    );
+    assert_true(a64_probe.kind == |sd|::EXTENT_HOSTED_INSTRUCTION && a64_probe.peak_bytes == 688u64);
+    let x64_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(unit, false, true);
+    assert_true(x64_probe.kind == |sd|::EXTENT_FINITE && x64_probe.peak_bytes == 32u64);
+    let a64_no_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(unit, true, false);
+    assert_true(a64_no_probe.kind == |sd|::EXTENT_FINITE && a64_no_probe.peak_bytes == 32u64);
+    let conf_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(conf, true, true);
+    assert_true(conf_probe.kind == |sd|::EXTENT_CONFLICTING);
+    let unacc_probe: |sd|::LocalStackExtent = |sd|::promote_hosted_instruction_extent(exit_bad_off, true, true);
+    assert_true(unacc_probe.kind == |sd|::EXTENT_UNACCOUNTED);
 }
 
 public machine test_canonical_stack_program_check()
