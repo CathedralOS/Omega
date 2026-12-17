@@ -1260,3 +1260,29 @@ public machine test_wired_stage00_calling_policy_plan_computation()
     );
     require_ok(move_ok == |s0_bs|::OPAQUE_MOVE_OK);
 }
+
+public machine test_wired_stage00_direct_modules()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    let binds: [|adj|::ValueBinding; 1] = [|adj|::ValueBinding { parameter: 5u64, argument: 42u64 }];
+    require_ok(|ae|::stage00_incoming_value(@binds[..], 5u64) == 42u64);
+    require_ok(|ae|::stage00_incoming_value(@binds[..], 6u64) == 6u64);
+    let sups: [|cs|::SupplierRow; 2] = [
+        |cs|::SupplierRow { package_key: 10u64, component_id: 100u64 },
+        |cs|::SupplierRow { package_key: 20u64, component_id: 200u64 }
+    ];
+    let hit: |cs|::SupplierLookupResult = |ae|::stage00_find_sorted_supplier(@sups[..], 20u64);
+    require_ok(hit.found && hit.component_id == 200u64);
+    require_ok(!|ae|::stage00_find_sorted_supplier(@sups[..], 15u64).found);
+    let sorted_rows: [|lf|::FlatMapRow; 2] = [
+        |lf|::FlatMapRow { key: 1u64, value: 10u64 },
+        |lf|::FlatMapRow { key: 2u64, value: 20u64 }
+    ];
+    let unsorted_rows: [|lf|::FlatMapRow; 2] = [
+        |lf|::FlatMapRow { key: 2u64, value: 20u64 },
+        |lf|::FlatMapRow { key: 1u64, value: 10u64 }
+    ];
+    require_ok(|ae|::stage00_flat_map_is_strictly_sorted(@sorted_rows[..]));
+    require_ok(!|ae|::stage00_flat_map_is_strictly_sorted(@unsorted_rows[..]));
+}

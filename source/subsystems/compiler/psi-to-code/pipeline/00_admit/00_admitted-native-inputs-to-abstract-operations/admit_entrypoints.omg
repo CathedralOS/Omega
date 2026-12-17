@@ -19,6 +19,9 @@ use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as s
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as sil;
 use {admit_storage_lowering}/storage_lowering.omg as sl;
 use {admit_target_supply}/target_supply_rules.omg as ts;
+use assembly_adjacency.omg as adj;
+use component_suppliers.omg as cs;
+use loop_fusion.omg as lf;
 
 public machine stage00_collapse_residency_edge(
     observes_or_joins: bool,
@@ -237,4 +240,24 @@ public machine stage00_admit_native_inputs_to_abstract_operations(
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32 {
     |admit_pipe|::admit_native_inputs_to_abstract_operations(input, out_program)
+}
+
+public machine stage00_incoming_value(
+    bindings: @[|adj|::ValueBinding],
+    value: u64
+) -> u64 {
+    |adj|::incoming_value(bindings, value)
+}
+
+public machine stage00_find_sorted_supplier(
+    suppliers: @[|cs|::SupplierRow],
+    package_key: u64
+) -> |cs|::SupplierLookupResult {
+    |cs|::find_sorted_supplier(suppliers, package_key)
+}
+
+public machine stage00_flat_map_is_strictly_sorted(
+    rows: @[|lf|::FlatMapRow]
+) -> bool {
+    |lf|::flat_map_is_strictly_sorted(rows)
 }

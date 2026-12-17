@@ -13,6 +13,9 @@ use {backend_verified_optimization_input}/private_entries.omg as vpe;
 use {backend_verified_optimization_input}/verified_optimization_input.omg as voi;
 use {function_identity}/function_identity.omg as fi;
 use {native_optimization_unit}/dominance.omg as odom;
+use atomic_coherence.omg as ac;
+use quotients.omg as quot;
+use replay_requirements.omg as rreq;
 use {native_optimization_unit}/graph_queries.omg as ogq;
 use {native_optimization_unit}/identity_and_unoptimized.omg as oiu;
 use {native_optimization_unit}/operation_and_unit_identity.omg as ooui;
@@ -204,4 +207,36 @@ public machine select_verified_private_entry_roots(
     out_count: @mutable u64
 ) -> u8 {
     |vpe|::select_root_machines(machines, requested_ids, out_ids, out_indices, out_count)
+}
+
+// Wires direct `atomic_coherence`, `quotients`, and `replay_requirements`.
+public machine sort_dedup_atomic_writes(
+    buf: @mutable [|ac|::ReachingWrite],
+    count: u64
+) -> u64
+    requires count <= buf.length
+    ensures result <= count && result <= buf.length
+{
+    |ac|::sort_dedup_writes(buf, count)
+}
+
+public machine check_quotient_licensed_copy(
+    adaptations: @[|quot|::QuotientAdaptationRow],
+    representations: @[|quot|::QuotientRepresentationRow],
+    q_operations: @[|quot|::QuotientOperationRow],
+    machine_id: u64,
+    operation: u64,
+    source: u64,
+    source_type: u64,
+    res_summary: |quot|::QuotientResultSummary,
+    ops: @[|quot|::CallOpRow],
+    arg_pool: @[|quot|::CallArgRow]
+) -> bool {
+    |quot|::licensed_copy(adaptations, representations, q_operations, machine_id, operation, source, source_type, res_summary, ops, arg_pool)
+}
+
+public machine check_operation_requires_graph_storage_replay(
+    op: |rreq|::ReplayOpSummary
+) -> bool {
+    |rreq|::operation_requires_graph_storage_replay(op)
 }

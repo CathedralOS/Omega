@@ -1587,3 +1587,44 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     require_ok(out_count == 1u64 && out_ids[0u64] == 20u64 && out_indices[0u64] == 1u64);
     require_ok(|aoe|::select_verified_private_entry_roots(@mods[..], @req_miss[..], @mutable out_ids[..], @mutable out_indices[..], @mutable out_count) == |vpe|::PE_ERR_ABSENT_CALLER);
 }
+
+public machine test_wired_abstract_operations_direct_modules(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    mutable writes: [|ac|::ReachingWrite; 2] = [
+        |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 },
+        |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 }
+    ];
+    require_ok(|aoe|::sort_dedup_atomic_writes(@mutable writes[..], 2u64) == 1u64);
+    let empty_ad: [|quot|::QuotientAdaptationRow; 0] = [];
+    let empty_rep: [|quot|::QuotientRepresentationRow; 0] = [];
+    let empty_qop: [|quot|::QuotientOperationRow; 0] = [];
+    let empty_cop: [|quot|::CallOpRow; 0] = [];
+    let empty_arg: [|quot|::CallArgRow; 0] = [];
+    let qres: |quot|::QuotientResultSummary = |quot|::QuotientResultSummary {
+        place: 1u64,
+        structural_type: 1u64,
+        multiplicity: |quot|::MULT_UNRESTRICTED,
+        claim_count: 0u32,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        qualification_establishment_count: 0u32
+    };
+    require_ok(!|aoe|::check_quotient_licensed_copy(@empty_ad[..], @empty_rep[..], @empty_qop[..], 1u64, 1u64, 1u64, 1u64, qres, @empty_cop[..], @empty_arg[..]));
+    let op_pure: |rreq|::ReplayOpSummary = |rreq|::ReplayOpSummary {
+        kind: |rreq|::OP_PURE_SCALAR,
+        has_invoke_owned_cleanup: false,
+        has_owned_structural_arg: false
+    };
+    let op_eff: |rreq|::ReplayOpSummary = |rreq|::ReplayOpSummary {
+        kind: |rreq|::OP_STORAGE_OR_EFFECT,
+        has_invoke_owned_cleanup: false,
+        has_owned_structural_arg: false
+    };
+    require_ok(!|aoe|::check_operation_requires_graph_storage_replay(op_pure));
+    require_ok(|aoe|::check_operation_requires_graph_storage_replay(op_eff));
+    require_ok(bufs.ws.reached.length > 0u64);
+}

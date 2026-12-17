@@ -595,3 +595,38 @@ public machine test_wired_stage02_structural_progress_and_call_inlining_facades(
     require_ok(|sr|::stage02_ci_audit_private_stack_accounting(5u64, 2u64, 3u64) == |ci_cca|::AUDIT_OK);
     require_ok(|sr|::stage02_ci_audit_private_stack_accounting(6u64, 2u64, 3u64) == |ci_cca|::AUDIT_ERR_STACK_ACCOUNTING);
 }
+
+public machine test_wired_stage02_direct_modules()
+    satisfies SelectedRewritesTests::run
+    crashes? Trap
+{
+    let r: |ranges|::AeRange = |sr|::stage02_ae_range_new(1i64, 10i64);
+    require_ok(r.valid && r.min == 1i64 && r.max == 10i64);
+    let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
+    let empty_i: [|pm|::InstMeasureRow; 0] = [];
+    let empty_o: [|pm|::InstOperandRow; 0] = [];
+    mutable slots: [|pm|::RankSlot; 2];
+    let meas: |pm|::MeasureResult = |sr|::stage02_progress_function_contribution(0u64, 0u64, @empty_b[..], @empty_i[..], @empty_o[..], @mutable slots[..], 1u64);
+    require_ok(meas.ok && meas.total == 0u64);
+    require_ok(|sr|::stage02_resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
+    require_ok(!|sr|::stage02_resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
+    let acc: |ps|::MemoryAccessExtent = |ps|::MemoryAccessExtent {
+        origin: 0u64,
+        place: 1u64,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        role_kind: |ps|::ROLE_OTHER,
+        has_const_index: false,
+        const_index: 0u64,
+        stride: 0u32
+    };
+    require_ok(|sr|::stage02_extent_intersects(12u32, 4u32, false, acc));
+    require_ok(!|sr|::stage02_extent_intersects(16u32, 4u32, false, acc));
+    let hz: |wh|::InstructionHazardSummary = |wh|::InstructionHazardSummary {
+        is_private_spill_or_boundary_store: true,
+        is_call_or_barrier: false,
+        is_control_flow_terminator: false,
+        memory_effect: |wh|::MEM_EFFECT_WRITE
+    };
+    require_ok(|sr|::stage02_unrostered_reach(hz) == |wh|::REACH_PRIVATE);
+}
