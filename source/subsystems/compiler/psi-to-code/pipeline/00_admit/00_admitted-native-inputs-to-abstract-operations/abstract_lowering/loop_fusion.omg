@@ -1,0 +1,1655 @@
+// 1:1 Omega port of intra-function adjacent counted-loop fusion analysis and
+// legality rules from:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/abstract_lowering/operations/loop_fusion.rs`
+//
+// Covers:
+// 1. Pure header & allowed body operation classification (`is_pure_header_op`,
+//    `is_allowed_body_op`, `classify_memory_access`, `written_scalar_value`).
+// 2. 3-bit per-home cross-loop memory dependence tracking (`record_loop1_access_flags`,
+//    `loop2_access_has_dependence_conflict`).
+// 3. 8-hop scalar origin & structural root-home resolution (`resolve_scalar_origin`,
+//    `resolve_home_root`) and trip-bound equivalence (`same_trip_bound`).
+// 4. Counted-loop recognition (`recognize_counted_loop`).
+// 5. Full intra-function fusion legality, bridge hoisting checks, producer-dependency
+//    escape checks, and same-index SSA producer-consumer forwarding
+//    (`check_adjacent_loop_fusion_legality`).
+
+public const OP_INTEGER_CONSTANT: u8 = 0u8;
+public const OP_BOOLEAN_CONSTANT: u8 = 1u8;
+public const OP_IEEE_FLOAT_CONSTANT: u8 = 2u8;
+public const OP_BYTE_SEQUENCE_LENGTH: u8 = 3u8;
+public const OP_ELEMENT_VIEW_LENGTH: u8 = 4u8;
+public const OP_INTEGER_EQUAL: u8 = 5u8;
+public const OP_INTEGER_LESS_THAN: u8 = 6u8;
+public const OP_INTEGER_LESS_OR_EQUAL: u8 = 7u8;
+public const OP_BOOLEAN_NOT: u8 = 8u8;
+public const OP_BOOLEAN_EQUAL: u8 = 9u8;
+public const OP_INTEGER_WIDEN: u8 = 10u8;
+public const OP_INTEGER_BITWISE_NOT: u8 = 11u8;
+public const OP_INTEGER_BIT_OP: u8 = 12u8;
+public const OP_INTEGER_BITWISE_AND: u8 = 13u8;
+public const OP_INTEGER_BITWISE_OR: u8 = 14u8;
+public const OP_INTEGER_BITWISE_XOR: u8 = 15u8;
+public const OP_INTEGER_SHIFT: u8 = 16u8;
+public const OP_INTEGER_ARITHMETIC: u8 = 17u8;
+public const OP_BYTE_SEQUENCE_READ: u8 = 18u8;
+public const OP_BYTE_SEQUENCE_WRITE: u8 = 19u8;
+public const OP_ELEMENT_VIEW_READ: u8 = 20u8;
+public const OP_ELEMENT_VIEW_WRITE: u8 = 21u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 22u8;
+public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 23u8;
+public const OP_OTHER_EFFECTFUL: u8 = 24u8;
+
+public const ARITH_OP_OTHER: u8 = 0u8;
+public const ARITH_OP_ADD: u8 = 1u8;
+
+public const INDEX_KIND_IV: u8 = 0u8;
+public const INDEX_KIND_OTHER: u8 = 1u8;
+
+public const ACCESS_KIND_READ: u8 = 0u8;
+public const ACCESS_KIND_WRITE: u8 = 1u8;
+
+public const MEM_ACCESS_NONE: u8 = 0u8;
+public const MEM_ACCESS_OK: u8 = 1u8;
+public const MEM_ACCESS_DISALLOWED: u8 = 2u8;
+
+public const LOOP_ACCESS_FLAG_WRITE: u8 = 1u8;
+public const LOOP_ACCESS_FLAG_NON_IV_READ: u8 = 2u8;
+public const LOOP_ACCESS_FLAG_NON_IV_WRITE: u8 = 4u8;
+
+public const FUSION_OK: u8 = 0u8;
+public const FUSION_ERR_DISJOINT_OR_TYPE: u8 = 1u8;
+public const FUSION_ERR_ENTRY_CLAIM: u8 = 2u8;
+public const FUSION_ERR_BRIDGE: u8 = 3u8;
+public const FUSION_ERR_ALIASING: u8 = 4u8;
+public const FUSION_ERR_BOUND_MISMATCH: u8 = 5u8;
+public const FUSION_ERR_H2_ESCAPE: u8 = 6u8;
+public const FUSION_ERR_PRODUCER_DEP: u8 = 7u8;
+public const FUSION_ERR_BODY_OP_OR_DEP: u8 = 8u8;
+public const FUSION_ERR_UNAVAILABLE_USE: u8 = 9u8;
+
+public const NO_VAL_ID: u64 = 18446744073709551615u64;
+public const NO_BLOCK_ID: u64 = 18446744073709551615u64;
+public const NO_SCALAR_TYPE: u32 = 4294967295u32;
+
+public data LoopOpRow [copy] {
+    kind: u8;
+    arith_op: u8;
+    result_val: u64;
+    result_scalar_type: u32;
+    left_val: u64;
+    right_val: u64;
+    mem_home: u64;
+    mem_index_val: u64;
+    mem_written_val: u64;
+    mem_written_type: u32;
+    source_sub_empty: bool;
+    extra_sub_empty: bool;
+    single_runtime_index_sub: bool;
+    dest_is_parameter: bool;
+    has_range_obligation: bool;
+}
+
+public data MemoryAccessOutcome [copy] {
+    status: u8;
+    root_home: u64;
+    index_kind: u8;
+    access_kind: u8;
+}
+
+public data BindingPair [copy] {
+    param_id: u64;
+    arg_id: u64;
+}
+
+public data IntConstRow [copy] {
+    val_id: u64;
+    is_signed: bool;
+    bits: u64;
+}
+
+public data LengthSourceRow [copy] {
+    val_id: u64;
+    home_id: u64;
+}
+
+public data ValueDefBlockRow [copy] {
+    val_id: u64;
+    block_id: u64;
+}
+
+public data ScalarParamRow [copy] {
+    val_id: u64;
+    is_integer: bool;
+    iv_type: u32;
+}
+
+public data CountedLoopSummary [copy] {
+    recognized: bool;
+    preheader: u64;
+    header: u64;
+    body: u64;
+    exit_block: u64;
+    iv_header: u64;
+    iv_body: u64;
+    iv_next: u64;
+    iv_type: u32;
+    bound: u64;
+    cond: u64;
+}
+
+public data CountedLoopCandidate [copy] {
+    entry_block: u64;
+    header: u64;
+    header_pred_count: u64;
+    header_pred0: u64;
+    header_pred1: u64;
+    header_ends_conditional: bool;
+    header_cond_val: u64;
+    when_true_target: u64;
+    when_false_target: u64;
+    when_true_cleanup_empty: bool;
+    when_false_cleanup_empty: bool;
+    body_pred_count: u64;
+    body_pred0: u64;
+    body_ends_jump: bool;
+    body_jump_target: u64;
+    body_cleanup_empty: bool;
+    preheader_edge_valid: bool;
+    preheader_cleanup_empty: bool;
+    bound_def_block: u64;
+}
+
+public data FusionLegalityOutcome [copy] {
+    status: u8;
+    forwarded_read_count: u64;
+    skipped_b2_count: u64;
+    hoisted_bridge_count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Operation allowlists and memory-access classification
+// ---------------------------------------------------------------------------
+
+public machine is_pure_header_op_kind(
+    kind: u8
+) -> bool {
+    kind <= OP_INTEGER_ARITHMETIC
+}
+
+public machine is_allowed_body_op(
+    op: LoopOpRow
+) -> bool {
+    match {
+        is_pure_header_op_kind(op.kind) -> true,
+        op.kind == OP_BYTE_SEQUENCE_READ -> op.source_sub_empty,
+        op.kind == OP_BYTE_SEQUENCE_WRITE -> op.source_sub_empty,
+        op.kind == OP_ELEMENT_VIEW_READ -> op.source_sub_empty && op.extra_sub_empty,
+        op.kind == OP_ELEMENT_VIEW_WRITE -> op.source_sub_empty && op.extra_sub_empty,
+        op.kind == OP_PRIMITIVE_SCALAR_READ -> op.single_runtime_index_sub,
+        op.kind == OP_WRITE_ONLY_PRIMITIVE_STORE -> op.dest_is_parameter && !op.has_range_obligation && op.single_runtime_index_sub,
+        _ -> false
+    }
+}
+
+public machine classify_memory_access_op(
+    op: LoopOpRow,
+    iv_header: u64,
+    iv_body: u64,
+    resolved_root_home: u64
+) -> MemoryAccessOutcome {
+    let idx_kind: u8 = match op.mem_index_val == iv_body || op.mem_index_val == iv_header {
+        true -> INDEX_KIND_IV,
+        false -> INDEX_KIND_OTHER
+    };
+    match {
+        op.kind == OP_BYTE_SEQUENCE_READ ->
+            match op.source_sub_empty {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_READ
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_READ
+                    }
+            },
+        op.kind == OP_BYTE_SEQUENCE_WRITE ->
+            match op.source_sub_empty {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_WRITE
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_WRITE
+                    }
+            },
+        op.kind == OP_ELEMENT_VIEW_READ ->
+            match op.source_sub_empty && op.extra_sub_empty {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_READ
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_READ
+                    }
+            },
+        op.kind == OP_ELEMENT_VIEW_WRITE ->
+            match op.source_sub_empty && op.extra_sub_empty {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_WRITE
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_WRITE
+                    }
+            },
+        op.kind == OP_PRIMITIVE_SCALAR_READ ->
+            match op.single_runtime_index_sub {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_READ
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_READ
+                    }
+            },
+        op.kind == OP_WRITE_ONLY_PRIMITIVE_STORE ->
+            match op.dest_is_parameter && op.single_runtime_index_sub {
+                false -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_DISALLOWED,
+                        root_home: 0u64,
+                        index_kind: INDEX_KIND_OTHER,
+                        access_kind: ACCESS_KIND_WRITE
+                    },
+                true -> MemoryAccessOutcome {
+                        status: MEM_ACCESS_OK,
+                        root_home: resolved_root_home,
+                        index_kind: idx_kind,
+                        access_kind: ACCESS_KIND_WRITE
+                    }
+            },
+        _ -> MemoryAccessOutcome {
+                status: MEM_ACCESS_NONE,
+                root_home: 0u64,
+                index_kind: INDEX_KIND_OTHER,
+                access_kind: ACCESS_KIND_READ
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. 3-bit per-home cross-loop memory dependence tracking
+// ---------------------------------------------------------------------------
+
+public machine loop1_access_flag_bits(
+    index_kind: u8,
+    access_kind: u8
+) -> u8 {
+    match access_kind == ACCESS_KIND_WRITE {
+        true ->
+            match index_kind != INDEX_KIND_IV {
+                true -> LOOP_ACCESS_FLAG_WRITE | LOOP_ACCESS_FLAG_NON_IV_WRITE,
+                false -> LOOP_ACCESS_FLAG_WRITE
+            },
+        false ->
+            match index_kind != INDEX_KIND_IV {
+                true -> LOOP_ACCESS_FLAG_NON_IV_READ,
+                false -> 0u8
+            }
+    }
+}
+
+public machine loop2_flags_have_dependence_conflict(
+    loop1_flags: u8,
+    has_loop1_entry: bool,
+    index_kind: u8,
+    access_kind: u8
+) -> bool {
+    match !has_loop1_entry {
+        true -> false,
+        false ->
+            match access_kind == ACCESS_KIND_WRITE {
+                true -> index_kind != INDEX_KIND_IV || (loop1_flags & (LOOP_ACCESS_FLAG_NON_IV_READ | LOOP_ACCESS_FLAG_NON_IV_WRITE)) != 0u8,
+                false -> (loop1_flags & LOOP_ACCESS_FLAG_NON_IV_WRITE) != 0u8 || (index_kind != INDEX_KIND_IV && (loop1_flags & LOOP_ACCESS_FLAG_WRITE) != 0u8)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Binding lookup, 8-hop origin resolution, and trip-bound equivalence
+// ---------------------------------------------------------------------------
+
+machine lookup_binding(
+    pairs: @[BindingPair],
+    idx: u64,
+    param_id: u64
+) -> u64
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> NO_VAL_ID,
+        true ->
+            match pairs[idx].param_id == param_id {
+                true -> pairs[idx].arg_id,
+                false -> lookup_binding(pairs, idx + 1u64, param_id)
+            }
+    }
+}
+
+machine find_param_bound_to_arg(
+    pairs: @[BindingPair],
+    idx: u64,
+    arg_id: u64
+) -> u64
+    requires idx <= pairs.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> NO_VAL_ID,
+        true ->
+            match pairs[idx].arg_id == arg_id {
+                true -> pairs[idx].param_id,
+                false -> find_param_bound_to_arg(pairs, idx + 1u64, arg_id)
+            }
+    }
+}
+
+machine resolve_scalar_origin_step(
+    cur: u64,
+    l1_iv_header: u64,
+    l2_body_b: @[BindingPair],
+    l2_entry_b: @[BindingPair],
+    bridge_b: @[BindingPair],
+    l1_body_b: @[BindingPair],
+    l1_entry_b: @[BindingPair],
+    steps: u64
+) -> u64
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> cur,
+        false -> {
+            let p1: u64 = lookup_binding(l2_body_b, 0u64, cur);
+            match p1 != NO_VAL_ID {
+                true -> resolve_scalar_origin_step(p1, l1_iv_header, l2_body_b, l2_entry_b, bridge_b, l1_body_b, l1_entry_b, steps - 1u64),
+                false -> {
+                    let p2: u64 = lookup_binding(l2_entry_b, 0u64, cur);
+                    match p2 != NO_VAL_ID {
+                        true -> resolve_scalar_origin_step(p2, l1_iv_header, l2_body_b, l2_entry_b, bridge_b, l1_body_b, l1_entry_b, steps - 1u64),
+                        false -> {
+                            let p3: u64 = lookup_binding(bridge_b, 0u64, cur);
+                            match p3 != NO_VAL_ID {
+                                true -> resolve_scalar_origin_step(p3, l1_iv_header, l2_body_b, l2_entry_b, bridge_b, l1_body_b, l1_entry_b, steps - 1u64),
+                                false -> {
+                                    let p4: u64 = lookup_binding(l1_body_b, 0u64, cur);
+                                    match p4 != NO_VAL_ID {
+                                        true ->
+                                            resolve_scalar_origin_step(p4, l1_iv_header, l2_body_b, l2_entry_b, bridge_b, l1_body_b, l1_entry_b, steps - 1u64),
+                                        false ->
+                                            match cur == l1_iv_header {
+                                                true -> cur,
+                                                false -> {
+                                                    let p5: u64 = lookup_binding(l1_entry_b, 0u64, cur);
+                                                    match p5 != NO_VAL_ID {
+                                                        true ->
+                                                            resolve_scalar_origin_step(
+                                                                p5,
+                                                                l1_iv_header,
+                                                                l2_body_b,
+                                                                l2_entry_b,
+                                                                bridge_b,
+                                                                l1_body_b,
+                                                                l1_entry_b,
+                                                                steps - 1u64
+                                                            ),
+                                                        false -> cur
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_scalar_origin(
+    val_id: u64,
+    l1_iv_header: u64,
+    l2_body_b: @[BindingPair],
+    l2_entry_b: @[BindingPair],
+    bridge_b: @[BindingPair],
+    l1_body_b: @[BindingPair],
+    l1_entry_b: @[BindingPair]
+) -> u64 {
+    resolve_scalar_origin_step(val_id, l1_iv_header, l2_body_b, l2_entry_b, bridge_b, l1_body_b, l1_entry_b, 8u64)
+}
+
+machine resolve_home_root_step(
+    cur: u64,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair],
+    steps: u64
+) -> u64
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> cur,
+        false -> {
+            let p1: u64 = lookup_binding(l2_body_h, 0u64, cur);
+            match p1 != NO_VAL_ID {
+                true -> resolve_home_root_step(p1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, steps - 1u64),
+                false -> {
+                    let p2: u64 = lookup_binding(l2_entry_h, 0u64, cur);
+                    match p2 != NO_VAL_ID {
+                        true -> resolve_home_root_step(p2, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, steps - 1u64),
+                        false -> {
+                            let p3: u64 = lookup_binding(bridge_h, 0u64, cur);
+                            match p3 != NO_VAL_ID {
+                                true -> resolve_home_root_step(p3, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, steps - 1u64),
+                                false -> {
+                                    let p4: u64 = lookup_binding(l1_body_h, 0u64, cur);
+                                    match p4 != NO_VAL_ID {
+                                        true -> resolve_home_root_step(p4, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, steps - 1u64),
+                                        false -> {
+                                            let p5: u64 = lookup_binding(l1_entry_h, 0u64, cur);
+                                            match p5 != NO_VAL_ID {
+                                                true -> resolve_home_root_step(p5, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, steps - 1u64),
+                                                false -> cur
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_home_root(
+    home_id: u64,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair]
+) -> u64 {
+    resolve_home_root_step(home_id, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, 8u64)
+}
+
+data ConstHit [copy] {
+    found: bool;
+    is_signed: bool;
+    bits: u64;
+}
+
+machine find_int_const(
+    consts: @[IntConstRow],
+    idx: u64,
+    val_id: u64
+) -> ConstHit
+    requires idx <= consts.length
+    terminates by consts.length - idx
+{
+    match idx < consts.length {
+        false -> ConstHit { found: false, is_signed: false, bits: 0u64 },
+        true ->
+            match consts[idx].val_id == val_id {
+                true -> ConstHit {
+                        found: true,
+                        is_signed: consts[idx].is_signed,
+                        bits: consts[idx].bits
+                    },
+                false -> find_int_const(consts, idx + 1u64, val_id)
+            }
+    }
+}
+
+machine is_zero_const(
+    consts: @[IntConstRow],
+    val_id: u64
+) -> bool {
+    let h: ConstHit = find_int_const(consts, 0u64, val_id);
+    h.found && h.bits == 0u64
+}
+
+machine is_one_const(
+    consts: @[IntConstRow],
+    val_id: u64
+) -> bool {
+    let h: ConstHit = find_int_const(consts, 0u64, val_id);
+    h.found && h.bits == 1u64
+}
+
+machine find_length_source(
+    sources: @[LengthSourceRow],
+    idx: u64,
+    val_id: u64
+) -> u64
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    match idx < sources.length {
+        false -> NO_VAL_ID,
+        true ->
+            match sources[idx].val_id == val_id {
+                true -> sources[idx].home_id,
+                false -> find_length_source(sources, idx + 1u64, val_id)
+            }
+    }
+}
+
+public machine same_trip_bound(
+    b1_origin: u64,
+    b2_origin: u64,
+    consts: @[IntConstRow],
+    length_sources: @[LengthSourceRow],
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair]
+) -> bool {
+    match b1_origin == b2_origin {
+        true -> true,
+        false -> {
+            let c1: ConstHit = find_int_const(consts, 0u64, b1_origin);
+            let c2: ConstHit = find_int_const(consts, 0u64, b2_origin);
+            match c1.found && c2.found {
+                true -> c1.is_signed == c2.is_signed && c1.bits == c2.bits,
+                false -> {
+                    let h1: u64 = find_length_source(length_sources, 0u64, b1_origin);
+                    let h2: u64 = find_length_source(length_sources, 0u64, b2_origin);
+                    match h1 != NO_VAL_ID && h2 != NO_VAL_ID {
+                        false -> false,
+                        true ->
+                            resolve_home_root(h1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h) == resolve_home_root(
+                                h2,
+                                l2_body_h,
+                                l2_entry_h,
+                                bridge_h,
+                                l1_body_h,
+                                l1_entry_h
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Counted-loop recognition (`recognize_counted_loop`, lines 615-812)
+// ---------------------------------------------------------------------------
+
+data HeaderScanResult [copy] {
+    all_pure: bool;
+    found_cond: bool;
+    iv_header: u64;
+    bound: u64;
+}
+
+machine scan_header_ops(
+    ops: @[LoopOpRow],
+    idx: u64,
+    cond_val: u64,
+    found: bool,
+    iv_h: u64,
+    bound: u64
+) -> HeaderScanResult
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> HeaderScanResult {
+                all_pure: true,
+                found_cond: found,
+                iv_header: iv_h,
+                bound: bound
+            },
+        true -> {
+            let op: LoopOpRow = ops[idx];
+            match !is_pure_header_op_kind(op.kind) {
+                true -> HeaderScanResult {
+                        all_pure: false,
+                        found_cond: false,
+                        iv_header: NO_VAL_ID,
+                        bound: NO_VAL_ID
+                    },
+                false ->
+                    match op.kind == OP_INTEGER_LESS_THAN && op.result_val == cond_val {
+                        true -> scan_header_ops(ops, idx + 1u64, cond_val, true, op.left_val, op.right_val),
+                        false -> scan_header_ops(ops, idx + 1u64, cond_val, found, iv_h, bound)
+                    }
+            }
+        }
+    }
+}
+
+data ParamFindResult [copy] {
+    found: bool;
+    is_integer: bool;
+    iv_type: u32;
+}
+
+machine find_scalar_param(
+    params: @[ScalarParamRow],
+    idx: u64,
+    val_id: u64
+) -> ParamFindResult
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> ParamFindResult { found: false, is_integer: false, iv_type: 0u32 },
+        true ->
+            match params[idx].val_id == val_id {
+                true -> ParamFindResult {
+                        found: true,
+                        is_integer: params[idx].is_integer,
+                        iv_type: params[idx].iv_type
+                    },
+                false -> find_scalar_param(params, idx + 1u64, val_id)
+            }
+    }
+}
+
+machine find_iv_increment_op(
+    body_ops: @[LoopOpRow],
+    idx: u64,
+    iv_next: u64,
+    iv_type: u32,
+    iv_header: u64,
+    iv_body: u64,
+    consts: @[IntConstRow]
+) -> bool
+    requires idx <= body_ops.length
+    terminates by body_ops.length - idx
+{
+    match idx < body_ops.length {
+        false -> false,
+        true -> {
+            let op: LoopOpRow = body_ops[idx];
+            let left_is_iv: bool = op.left_val == iv_body || op.left_val == iv_header;
+            let right_is_iv: bool = op.right_val == iv_body || op.right_val == iv_header;
+            let matches_inc: bool = op.kind == OP_INTEGER_ARITHMETIC && op.arith_op == ARITH_OP_ADD && op.result_val == iv_next && op.result_scalar_type == iv_type
+                && ((left_is_iv && is_one_const(consts, op.right_val)) || (right_is_iv && is_one_const(consts, op.left_val)));
+            match matches_inc {
+                true -> true,
+                false -> find_iv_increment_op(body_ops, idx + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
+            }
+        }
+    }
+}
+
+machine check_scalar_params_invariant(
+    params: @[ScalarParamRow],
+    idx: u64,
+    iv_header: u64,
+    back_b: @[BindingPair],
+    body_b: @[BindingPair]
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx < params.length {
+        false -> true,
+        true -> {
+            let pv: u64 = params[idx].val_id;
+            match pv == iv_header {
+                true -> check_scalar_params_invariant(params, idx + 1u64, iv_header, back_b, body_b),
+                false -> {
+                    let back_arg: u64 = lookup_binding(back_b, 0u64, pv);
+                    match back_arg == NO_VAL_ID {
+                        true -> false,
+                        false -> {
+                            let body_arg: u64 = lookup_binding(body_b, 0u64, back_arg);
+                            let resolved: u64 = match body_arg != NO_VAL_ID {
+                                true -> body_arg,
+                                false -> back_arg
+                            };
+                            match resolved == pv {
+                                false -> false,
+                                true -> check_scalar_params_invariant(params, idx + 1u64, iv_header, back_b, body_b)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_home_params_invariant(
+    home_params: @[u64],
+    idx: u64,
+    back_h: @[BindingPair],
+    body_h: @[BindingPair]
+) -> bool
+    requires idx <= home_params.length
+    terminates by home_params.length - idx
+{
+    match idx < home_params.length {
+        false -> true,
+        true -> {
+            let hp: u64 = home_params[idx];
+            let back_arg: u64 = lookup_binding(back_h, 0u64, hp);
+            match back_arg == NO_VAL_ID {
+                true -> false,
+                false -> {
+                    let body_arg: u64 = lookup_binding(body_h, 0u64, back_arg);
+                    let resolved: u64 = match body_arg != NO_VAL_ID {
+                        true -> body_arg,
+                        false -> back_arg
+                    };
+                    match resolved == hp {
+                        false -> false,
+                        true -> check_home_params_invariant(home_params, idx + 1u64, back_h, body_h)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unrecognized_loop(
+) -> CountedLoopSummary {
+    CountedLoopSummary {
+        recognized: false,
+        preheader: NO_BLOCK_ID,
+        header: NO_BLOCK_ID,
+        body: NO_BLOCK_ID,
+        exit_block: NO_BLOCK_ID,
+        iv_header: NO_VAL_ID,
+        iv_body: NO_VAL_ID,
+        iv_next: NO_VAL_ID,
+        iv_type: 0u32,
+        bound: NO_VAL_ID,
+        cond: NO_VAL_ID
+    }
+}
+
+public machine recognize_counted_loop(
+    cand: CountedLoopCandidate,
+    header_params: @[ScalarParamRow],
+    header_home_params: @[u64],
+    header_ops: @[LoopOpRow],
+    body_ops: @[LoopOpRow],
+    entry_scalar_b: @[BindingPair],
+    body_scalar_b: @[BindingPair],
+    back_scalar_b: @[BindingPair],
+    body_home_b: @[BindingPair],
+    back_home_b: @[BindingPair],
+    consts: @[IntConstRow]
+) -> CountedLoopSummary {
+    let basic_cfg_ok: bool = cand.header != cand.entry_block && cand.header_pred_count == 2u64 && cand.header_ends_conditional && cand.when_true_cleanup_empty
+        && cand.when_false_cleanup_empty && cand.when_true_target != cand.header && cand.when_false_target != cand.header && cand.when_false_target != cand.when_true_target
+        && cand.when_true_target != cand.entry_block && cand.body_pred_count == 1u64 && cand.body_pred0 == cand.header && cand.body_ends_jump
+        && cand.body_jump_target == cand.header && cand.body_cleanup_empty && cand.preheader_edge_valid && cand.preheader_cleanup_empty;
+    match !basic_cfg_ok {
+        true -> unrecognized_loop(),
+        false -> {
+            let body_id: u64 = cand.when_true_target;
+            let preheader_ok: bool = (cand.header_pred0 == body_id && cand.header_pred1 != body_id) || (cand.header_pred1 == body_id && cand.header_pred0 != body_id);
+            let preheader_id: u64 = match cand.header_pred0 == body_id {
+                true -> cand.header_pred1,
+                false -> cand.header_pred0
+            };
+            match !preheader_ok || preheader_id == cand.header {
+                true -> unrecognized_loop(),
+                false -> {
+                    let scan: HeaderScanResult = scan_header_ops(header_ops, 0u64, cand.header_cond_val, false, NO_VAL_ID, NO_VAL_ID);
+                    match !scan.all_pure || !scan.found_cond || cand.bound_def_block == body_id {
+                        true -> unrecognized_loop(),
+                        false -> {
+                            let iv_p: ParamFindResult = find_scalar_param(header_params, 0u64, scan.iv_header);
+                            let init_val: u64 = lookup_binding(entry_scalar_b, 0u64, scan.iv_header);
+                            let iv_next: u64 = lookup_binding(back_scalar_b, 0u64, scan.iv_header);
+                            match !iv_p.found || !iv_p.is_integer || init_val == NO_VAL_ID || !is_zero_const(consts, init_val) || iv_next == NO_VAL_ID {
+                                true -> unrecognized_loop(),
+                                false -> {
+                                    let body_iv_param: u64 = find_param_bound_to_arg(body_scalar_b, 0u64, scan.iv_header);
+                                    let iv_body: u64 = match body_iv_param != NO_VAL_ID {
+                                        true -> body_iv_param,
+                                        false -> scan.iv_header
+                                    };
+                                    match !find_iv_increment_op(body_ops, 0u64, iv_next, iv_p.iv_type, scan.iv_header, iv_body, consts) {
+                                        true -> unrecognized_loop(),
+                                        false ->
+                                            match check_scalar_params_invariant(header_params, 0u64, scan.iv_header, back_scalar_b, body_scalar_b)
+                                                    && check_home_params_invariant(header_home_params, 0u64, back_home_b, body_home_b) {
+                                                false -> unrecognized_loop(),
+                                                true ->
+                                                    CountedLoopSummary {
+                                                        recognized: true,
+                                                        preheader: preheader_id,
+                                                        header: cand.header,
+                                                        body: body_id,
+                                                        exit_block: cand.when_false_target,
+                                                        iv_header: scan.iv_header,
+                                                        iv_body: iv_body,
+                                                        iv_next: iv_next,
+                                                        iv_type: iv_p.iv_type,
+                                                        bound: scan.bound,
+                                                        cond: cand.header_cond_val
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Intra-function fusion legality & SSA producer-consumer forwarding
+// ---------------------------------------------------------------------------
+
+machine u64_slice_contains(
+    arr: @[u64],
+    idx: u64,
+    target: u64
+) -> bool
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    match idx < arr.length {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                false -> u64_slice_contains(arr, idx + 1u64, target)
+            }
+    }
+}
+
+machine any_claim_eliminated(
+    claims: @[u64],
+    idx: u64,
+    elim_homes: @[u64]
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx < claims.length {
+        false -> false,
+        true ->
+            match u64_slice_contains(elim_homes, 0u64, claims[idx]) {
+                true -> true,
+                false -> any_claim_eliminated(claims, idx + 1u64, elim_homes)
+            }
+    }
+}
+
+machine lookup_def_block(
+    defs: @[ValueDefBlockRow],
+    idx: u64,
+    val_id: u64
+) -> u64
+    requires idx <= defs.length
+    terminates by defs.length - idx
+{
+    match idx < defs.length {
+        false -> NO_BLOCK_ID,
+        true ->
+            match defs[idx].val_id == val_id {
+                true -> defs[idx].block_id,
+                false -> lookup_def_block(defs, idx + 1u64, val_id)
+            }
+    }
+}
+
+machine has_duplicate_resolved_homes(
+    homes: @[u64],
+    i: u64,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair]
+) -> bool
+    requires i <= homes.length
+    terminates by homes.length - i
+{
+    match i < homes.length {
+        false -> false,
+        true -> {
+            let ri: u64 = resolve_home_root(homes[i], l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h);
+            match scan_dup_home_inner(homes, i + 1u64, ri, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h) {
+                true -> true,
+                false -> has_duplicate_resolved_homes(homes, i + 1u64, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h)
+            }
+        }
+    }
+}
+
+machine scan_dup_home_inner(
+    homes: @[u64],
+    j: u64,
+    target_root: u64,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair]
+) -> bool
+    requires j <= homes.length
+    terminates by homes.length - j
+{
+    match j < homes.length {
+        false -> false,
+        true ->
+            match resolve_home_root(homes[j], l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h) == target_root {
+                true -> true,
+                false -> scan_dup_home_inner(homes, j + 1u64, target_root, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h)
+            }
+    }
+}
+
+machine op_uses_val(
+    op: LoopOpRow,
+    val_id: u64
+) -> bool {
+    val_id != NO_VAL_ID && (op.left_val == val_id || op.right_val == val_id || op.mem_index_val == val_id || op.mem_written_val == val_id)
+}
+
+machine op_uses_any_in(
+    op: LoopOpRow,
+    vals: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= vals.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match op_uses_val(op, vals[idx]) {
+                true -> true,
+                false -> op_uses_any_in(op, vals, len, idx + 1u64)
+            }
+    }
+}
+
+machine check_bridge_hoist_ops(
+    bridge_ops: @[LoopOpRow],
+    idx: u64,
+    l1: CountedLoopSummary,
+    bridge_scalar_b: @[BindingPair],
+    l1_entry_scalar_b: @[BindingPair],
+    defs: @[ValueDefBlockRow]
+) -> bool
+    requires idx <= bridge_ops.length
+    terminates by bridge_ops.length - idx
+{
+    match idx < bridge_ops.length {
+        false -> true,
+        true -> {
+            let op: LoopOpRow = bridge_ops[idx];
+            match !is_pure_header_op_kind(op.kind) {
+                true -> false,
+                false -> {
+                    let bad_direct: bool = op_uses_val(op, l1.iv_header) || op_uses_val(op, l1.iv_body) || op_uses_val(op, l1.iv_next) || op_uses_val(
+                        op,
+                        l1.cond
+                    );
+                    let ok_left: bool = bridge_operand_hoistable(op.left_val, l1, bridge_scalar_b, l1_entry_scalar_b, defs);
+                    let ok_right: bool = bridge_operand_hoistable(op.right_val, l1, bridge_scalar_b, l1_entry_scalar_b, defs);
+                    match !bad_direct && ok_left && ok_right {
+                        false -> false,
+                        true -> check_bridge_hoist_ops(bridge_ops, idx + 1u64, l1, bridge_scalar_b, l1_entry_scalar_b, defs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bridge_operand_hoistable(
+    v: u64,
+    l1: CountedLoopSummary,
+    bridge_scalar_b: @[BindingPair],
+    l1_entry_scalar_b: @[BindingPair],
+    defs: @[ValueDefBlockRow]
+) -> bool {
+    match v == NO_VAL_ID {
+        true -> true,
+        false -> {
+            let bp_mapped: u64 = lookup_binding(bridge_scalar_b, 0u64, v);
+            match bp_mapped != NO_VAL_ID {
+                true -> {
+                    let h1_pre: u64 = lookup_binding(l1_entry_scalar_b, 0u64, bp_mapped);
+                    let pre_val: u64 = match h1_pre != NO_VAL_ID {
+                        true -> h1_pre,
+                        false -> bp_mapped
+                    };
+                    let def_blk: u64 = lookup_def_block(defs, 0u64, pre_val);
+                    def_blk != l1.header && def_blk != l1.body
+                },
+                false -> {
+                    let h1_mapped: u64 = lookup_binding(l1_entry_scalar_b, 0u64, v);
+                    match h1_mapped != NO_VAL_ID && v != l1.iv_header {
+                        true -> true,
+                        false -> {
+                            let def_blk: u64 = lookup_def_block(defs, 0u64, v);
+                            def_blk != l1.header && def_blk != l1.body
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_producer_deps(
+    h1_ops: @[LoopOpRow],
+    idx: u64,
+    deps_buf: @mutable [u64],
+    deps_len: u64
+) -> u64
+    requires idx <= h1_ops.length
+    requires deps_len <= deps_buf.length
+    ensures result <= deps_buf.length
+    terminates by h1_ops.length - idx
+{
+    match idx < h1_ops.length {
+        false -> deps_len,
+        true -> {
+            let op: LoopOpRow = h1_ops[idx];
+            match op_uses_any_in(op, @deps_buf[..], deps_len, 0u64) {
+                false -> collect_producer_deps(h1_ops, idx + 1u64, deps_buf, deps_len),
+                true ->
+                    match op.result_val != NO_VAL_ID && deps_len < deps_buf.length {
+                        true -> {
+                            deps_buf[deps_len] = op.result_val;
+                            collect_producer_deps(h1_ops, idx + 1u64, deps_buf, deps_len + 1u64)
+                        },
+                        false -> collect_producer_deps(h1_ops, idx + 1u64, deps_buf, deps_len)
+                    }
+            }
+        }
+    }
+}
+
+machine any_binding_arg_in(
+    pairs: @[BindingPair],
+    idx: u64,
+    vals: @[u64],
+    len: u64
+) -> bool
+    requires idx <= pairs.length
+    requires len <= vals.length
+    terminates by pairs.length - idx
+{
+    match idx < pairs.length {
+        false -> false,
+        true ->
+            match u64_slice_contains(@vals[..len], 0u64, pairs[idx].arg_id) {
+                true -> true,
+                false -> any_binding_arg_in(pairs, idx + 1u64, vals, len)
+            }
+    }
+}
+
+data HomeFlagRow [copy] {
+    root_home: u64;
+    flags: u8;
+    has_iv_write: bool;
+    written_val: u64;
+    written_type: u32;
+}
+
+machine find_home_flag_slot(
+    table: @[HomeFlagRow],
+    len: u64,
+    idx: u64,
+    root_home: u64
+) -> u64
+    requires len <= table.length
+    requires idx <= len
+    ensures result == NO_VAL_ID || result < len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> NO_VAL_ID,
+        true ->
+            match table[idx].root_home == root_home {
+                true -> idx,
+                false -> find_home_flag_slot(table, len, idx + 1u64, root_home)
+            }
+    }
+}
+
+data B1ScanResult [copy] {
+    ok: bool;
+    table_len: u64;
+}
+
+machine scan_b1_ops(
+    b1_ops: @[LoopOpRow],
+    idx: u64,
+    l1: CountedLoopSummary,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair],
+    table: @mutable [HomeFlagRow],
+    table_len: u64
+) -> B1ScanResult
+    requires idx <= b1_ops.length
+    requires table_len <= table.length
+    ensures result.table_len <= table.length
+    terminates by b1_ops.length - idx
+{
+    match idx < b1_ops.length {
+        false -> B1ScanResult { ok: true, table_len: table_len },
+        true -> {
+            let op: LoopOpRow = b1_ops[idx];
+            match !is_allowed_body_op(op) {
+                true -> B1ScanResult { ok: false, table_len: table_len },
+                false -> {
+                    let root_h: u64 = resolve_home_root(op.mem_home, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h);
+                    let ma: MemoryAccessOutcome = classify_memory_access_op(op, l1.iv_header, l1.iv_body, root_h);
+                    match {
+                        ma.status == MEM_ACCESS_DISALLOWED -> B1ScanResult { ok: false, table_len: table_len },
+                        ma.status == MEM_ACCESS_NONE ->
+                            scan_b1_ops(b1_ops, idx + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_len),
+                        _ -> {
+                            let bits: u8 = loop1_access_flag_bits(ma.index_kind, ma.access_kind);
+                            let slot: u64 = find_home_flag_slot(@table[..], table_len, 0u64, ma.root_home);
+                            let is_iv_write: bool = ma.access_kind == ACCESS_KIND_WRITE && ma.index_kind == INDEX_KIND_IV && op.mem_written_val != NO_VAL_ID;
+                            let is_other_write: bool = ma.access_kind == ACCESS_KIND_WRITE && !is_iv_write;
+                            match slot != NO_VAL_ID {
+                                true -> {
+                                    let prev: HomeFlagRow = table[slot];
+                                    let next_has: bool = match {
+                                        is_iv_write -> true,
+                                        is_other_write -> false,
+                                        _ -> prev.has_iv_write
+                                    };
+                                    let next_val: u64 = match is_iv_write {
+                                        true -> op.mem_written_val,
+                                        false -> prev.written_val
+                                    };
+                                    let next_ty: u32 = match is_iv_write {
+                                        true -> op.mem_written_type,
+                                        false -> prev.written_type
+                                    };
+                                    table[slot] = HomeFlagRow {
+                                        root_home: prev.root_home,
+                                        flags: prev.flags | bits,
+                                        has_iv_write: next_has,
+                                        written_val: next_val,
+                                        written_type: next_ty
+                                    };
+                                    scan_b1_ops(b1_ops, idx + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_len)
+                                },
+                                false ->
+                                    match table_len < table.length {
+                                        false -> B1ScanResult { ok: false, table_len: table_len },
+                                        true -> {
+                                            table[table_len] = HomeFlagRow {
+                                                root_home: ma.root_home,
+                                                flags: bits,
+                                                has_iv_write: is_iv_write,
+                                                written_val: op.mem_written_val,
+                                                written_type: op.mem_written_type
+                                            };
+                                            scan_b1_ops(b1_ops, idx + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_len + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data B2ScanResult [copy] {
+    status: u8;
+    forwarded_count: u64;
+    skipped_count: u64;
+}
+
+machine scan_b2_ops(
+    b2_ops: @[LoopOpRow],
+    idx: u64,
+    l2: CountedLoopSummary,
+    l2_body_h: @[BindingPair],
+    l2_entry_h: @[BindingPair],
+    bridge_h: @[BindingPair],
+    l1_body_h: @[BindingPair],
+    l1_entry_h: @[BindingPair],
+    h2_def_vals: @[u64],
+    prod_deps: @[u64],
+    prod_deps_len: u64,
+    table: @mutable [HomeFlagRow],
+    table_len: u64,
+    fwd_count: u64,
+    skip_count: u64
+) -> B2ScanResult
+    requires idx <= b2_ops.length
+    requires prod_deps_len <= prod_deps.length
+    requires table_len <= table.length
+    terminates by b2_ops.length - idx
+{
+    match idx < b2_ops.length {
+        false -> B2ScanResult {
+                status: FUSION_OK,
+                forwarded_count: fwd_count,
+                skipped_count: skip_count
+            },
+        true -> {
+            let op: LoopOpRow = b2_ops[idx];
+            match op_uses_any_in(op, h2_def_vals, h2_def_vals.length, 0u64) {
+                true -> B2ScanResult {
+                        status: FUSION_ERR_H2_ESCAPE,
+                        forwarded_count: 0u64,
+                        skipped_count: 0u64
+                    },
+                false ->
+                    match !is_allowed_body_op(op) {
+                        true -> B2ScanResult {
+                                status: FUSION_ERR_BODY_OP_OR_DEP,
+                                forwarded_count: 0u64,
+                                skipped_count: 0u64
+                            },
+                        false -> {
+                            let root_h: u64 = resolve_home_root(op.mem_home, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h);
+                            let ma: MemoryAccessOutcome = classify_memory_access_op(op, l2.iv_header, l2.iv_body, root_h);
+                            match ma.status == MEM_ACCESS_DISALLOWED {
+                                true -> B2ScanResult {
+                                        status: FUSION_ERR_BODY_OP_OR_DEP,
+                                        forwarded_count: 0u64,
+                                        skipped_count: 0u64
+                                    },
+                                false -> {
+                                    let slot: u64 = match ma.status == MEM_ACCESS_OK {
+                                        true -> find_home_flag_slot(@table[..], table_len, 0u64, ma.root_home),
+                                        false -> NO_VAL_ID
+                                    };
+                                    let has_entry: bool = slot != NO_VAL_ID;
+                                    let slot_flags: u8 = match slot != NO_VAL_ID {
+                                        true -> table[slot].flags,
+                                        false -> 0u8
+                                    };
+                                    match ma.status == MEM_ACCESS_OK && loop2_flags_have_dependence_conflict(
+                                            slot_flags,
+                                            has_entry,
+                                            ma.index_kind,
+                                            ma.access_kind
+                                        ) {
+                                        true -> B2ScanResult {
+                                                status: FUSION_ERR_BODY_OP_OR_DEP,
+                                                forwarded_count: 0u64,
+                                                skipped_count: 0u64
+                                            },
+                                        false ->
+                                            match op.result_val == l2.iv_next {
+                                                true ->
+                                                    scan_b2_ops(
+                                                        b2_ops,
+                                                        idx + 1u64,
+                                                        l2,
+                                                        l2_body_h,
+                                                        l2_entry_h,
+                                                        bridge_h,
+                                                        l1_body_h,
+                                                        l1_entry_h,
+                                                        h2_def_vals,
+                                                        prod_deps,
+                                                        prod_deps_len,
+                                                        table,
+                                                        table_len,
+                                                        fwd_count,
+                                                        skip_count +% 1u64
+                                                    ),
+                                                false -> {
+                                                    let can_forward: bool = ma.status == MEM_ACCESS_OK && ma.access_kind == ACCESS_KIND_READ && ma.index_kind == INDEX_KIND_IV
+                                                        && slot != NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != NO_SCALAR_TYPE
+                                                        && op.result_val != NO_VAL_ID && table[slot].written_type == op.result_scalar_type;
+                                                    match can_forward {
+                                                        true ->
+                                                            scan_b2_ops(
+                                                                b2_ops,
+                                                                idx + 1u64,
+                                                                l2,
+                                                                l2_body_h,
+                                                                l2_entry_h,
+                                                                bridge_h,
+                                                                l1_body_h,
+                                                                l1_entry_h,
+                                                                h2_def_vals,
+                                                                prod_deps,
+                                                                prod_deps_len,
+                                                                table,
+                                                                table_len,
+                                                                fwd_count +% 1u64,
+                                                                skip_count +% 1u64
+                                                            ),
+                                                        false -> {
+                                                            // If B2 writes to this home, stop forwarding L1's IV write for it.
+                                                            match ma.status == MEM_ACCESS_OK && ma.access_kind == ACCESS_KIND_WRITE && slot != NO_VAL_ID {
+                                                                true -> {
+                                                                    let prev: HomeFlagRow = table[slot];
+                                                                    table[slot] = HomeFlagRow {
+                                                                        root_home: prev.root_home,
+                                                                        flags: prev.flags,
+                                                                        has_iv_write: false,
+                                                                        written_val: prev.written_val,
+                                                                        written_type: prev.written_type
+                                                                    };
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            // Retained B2 op cannot use l2.iv_next or producer-header deps.
+                                                            let uses_unavail: bool = op_uses_val(op, l2.iv_next) || op_uses_any_in(
+                                                                op,
+                                                                prod_deps,
+                                                                prod_deps_len,
+                                                                0u64
+                                                            );
+                                                            match uses_unavail {
+                                                                true ->
+                                                                    B2ScanResult {
+                                                                        status: FUSION_ERR_UNAVAILABLE_USE,
+                                                                        forwarded_count: 0u64,
+                                                                        skipped_count: 0u64
+                                                                    },
+                                                                false ->
+                                                                    scan_b2_ops(
+                                                                        b2_ops,
+                                                                        idx + 1u64,
+                                                                        l2,
+                                                                        l2_body_h,
+                                                                        l2_entry_h,
+                                                                        bridge_h,
+                                                                        l1_body_h,
+                                                                        l1_entry_h,
+                                                                        h2_def_vals,
+                                                                        prod_deps,
+                                                                        prod_deps_len,
+                                                                        table,
+                                                                        table_len,
+                                                                        fwd_count,
+                                                                        skip_count
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_adjacent_loop_fusion_legality(
+    l1: CountedLoopSummary,
+    l2: CountedLoopSummary,
+    has_bridge: bool,
+    bridge_ops: @[LoopOpRow],
+    h1_ops: @[LoopOpRow],
+    b1_ops: @[LoopOpRow],
+    b2_ops: @[LoopOpRow],
+    h1_home_params: @[u64],
+    b1_home_params: @[u64],
+    h2_home_params: @[u64],
+    eliminated_homes: @[u64],
+    block_entry_claim_inputs: @[u64],
+    h2_def_vals: @[u64],
+    h2_op_leaked_outside: bool,
+    l1_entry_scalar_b: @[BindingPair],
+    l1_body_scalar_b: @[BindingPair],
+    bridge_scalar_b: @[BindingPair],
+    l2_entry_scalar_b: @[BindingPair],
+    l2_body_scalar_b: @[BindingPair],
+    l1_entry_home_b: @[BindingPair],
+    l1_body_home_b: @[BindingPair],
+    bridge_home_b: @[BindingPair],
+    l2_entry_home_b: @[BindingPair],
+    l2_body_home_b: @[BindingPair],
+    consts: @[IntConstRow],
+    length_sources: @[LengthSourceRow],
+    defs: @[ValueDefBlockRow]
+) -> FusionLegalityOutcome {
+    let disjoint_ok: bool = l1.recognized && l2.recognized && l1.header != l2.header && l1.body != l2.body && l1.body != l2.header && l1.header != l2.body
+        && l1.iv_type == l2.iv_type;
+    match !disjoint_ok {
+        true -> FusionLegalityOutcome {
+                status: FUSION_ERR_DISJOINT_OR_TYPE,
+                forwarded_read_count: 0u64,
+                skipped_b2_count: 0u64,
+                hoisted_bridge_count: 0u64
+            },
+        false ->
+            match any_claim_eliminated(block_entry_claim_inputs, 0u64, eliminated_homes) {
+                true -> FusionLegalityOutcome {
+                        status: FUSION_ERR_ENTRY_CLAIM,
+                        forwarded_read_count: 0u64,
+                        skipped_b2_count: 0u64,
+                        hoisted_bridge_count: 0u64
+                    },
+                false -> {
+                    let bridge_ok: bool = match has_bridge {
+                        false -> true,
+                        true -> check_bridge_hoist_ops(bridge_ops, 0u64, l1, bridge_scalar_b, l1_entry_scalar_b, defs)
+                    };
+                    match !bridge_ok {
+                        true ->
+                            FusionLegalityOutcome {
+                                status: FUSION_ERR_BRIDGE,
+                                forwarded_read_count: 0u64,
+                                skipped_b2_count: 0u64,
+                                hoisted_bridge_count: 0u64
+                            },
+                        false -> {
+                            let aliased: bool = has_duplicate_resolved_homes(
+                                h1_home_params,
+                                0u64,
+                                l2_body_home_b,
+                                l2_entry_home_b,
+                                bridge_home_b,
+                                l1_body_home_b,
+                                l1_entry_home_b
+                            ) || has_duplicate_resolved_homes(
+                                b1_home_params,
+                                0u64,
+                                l2_body_home_b,
+                                l2_entry_home_b,
+                                bridge_home_b,
+                                l1_body_home_b,
+                                l1_entry_home_b
+                            ) || has_duplicate_resolved_homes(
+                                h2_home_params,
+                                0u64,
+                                l2_body_home_b,
+                                l2_entry_home_b,
+                                bridge_home_b,
+                                l1_body_home_b,
+                                l1_entry_home_b
+                            );
+                            match aliased {
+                                true ->
+                                    FusionLegalityOutcome {
+                                        status: FUSION_ERR_ALIASING,
+                                        forwarded_read_count: 0u64,
+                                        skipped_b2_count: 0u64,
+                                        hoisted_bridge_count: 0u64
+                                    },
+                                false -> {
+                                    let b1_orig: u64 = resolve_scalar_origin(
+                                        l1.bound,
+                                        l1.iv_header,
+                                        l2_body_scalar_b,
+                                        l2_entry_scalar_b,
+                                        bridge_scalar_b,
+                                        l1_body_scalar_b,
+                                        l1_entry_scalar_b
+                                    );
+                                    let b2_orig: u64 = resolve_scalar_origin(
+                                        l2.bound,
+                                        l1.iv_header,
+                                        l2_body_scalar_b,
+                                        l2_entry_scalar_b,
+                                        bridge_scalar_b,
+                                        l1_body_scalar_b,
+                                        l1_entry_scalar_b
+                                    );
+                                    match !same_trip_bound(
+                                            b1_orig,
+                                            b2_orig,
+                                            consts,
+                                            length_sources,
+                                            l2_body_home_b,
+                                            l2_entry_home_b,
+                                            bridge_home_b,
+                                            l1_body_home_b,
+                                            l1_entry_home_b
+                                        ) {
+                                        true ->
+                                            FusionLegalityOutcome {
+                                                status: FUSION_ERR_BOUND_MISMATCH,
+                                                forwarded_read_count: 0u64,
+                                                skipped_b2_count: 0u64,
+                                                hoisted_bridge_count: 0u64
+                                            },
+                                        false ->
+                                            match h2_op_leaked_outside {
+                                                true ->
+                                                    FusionLegalityOutcome {
+                                                        status: FUSION_ERR_H2_ESCAPE,
+                                                        forwarded_read_count: 0u64,
+                                                        skipped_b2_count: 0u64,
+                                                        hoisted_bridge_count: 0u64
+                                                    },
+                                                false -> {
+                                                    mutable prod_deps: [u64; 64];
+                                                    prod_deps[0u64] = l1.iv_header;
+                                                    let prod_deps_len: u64 = collect_producer_deps(h1_ops, 0u64, @mutable prod_deps[..], 1u64);
+                                                    match has_bridge && any_binding_arg_in(bridge_scalar_b, 0u64, @prod_deps[..], prod_deps_len) {
+                                                        true ->
+                                                            FusionLegalityOutcome {
+                                                                status: FUSION_ERR_PRODUCER_DEP,
+                                                                forwarded_read_count: 0u64,
+                                                                skipped_b2_count: 0u64,
+                                                                hoisted_bridge_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            mutable home_table: [HomeFlagRow; 64];
+                                                            let b1_res: B1ScanResult = scan_b1_ops(
+                                                                b1_ops,
+                                                                0u64,
+                                                                l1,
+                                                                l2_body_home_b,
+                                                                l2_entry_home_b,
+                                                                bridge_home_b,
+                                                                l1_body_home_b,
+                                                                l1_entry_home_b,
+                                                                @mutable home_table[..],
+                                                                0u64
+                                                            );
+                                                            match !b1_res.ok {
+                                                                true ->
+                                                                    FusionLegalityOutcome {
+                                                                        status: FUSION_ERR_BODY_OP_OR_DEP,
+                                                                        forwarded_read_count: 0u64,
+                                                                        skipped_b2_count: 0u64,
+                                                                        hoisted_bridge_count: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let b2_res: B2ScanResult = scan_b2_ops(
+                                                                        b2_ops,
+                                                                        0u64,
+                                                                        l2,
+                                                                        l2_body_home_b,
+                                                                        l2_entry_home_b,
+                                                                        bridge_home_b,
+                                                                        l1_body_home_b,
+                                                                        l1_entry_home_b,
+                                                                        h2_def_vals,
+                                                                        @prod_deps[..],
+                                                                        prod_deps_len,
+                                                                        @mutable home_table[..],
+                                                                        b1_res.table_len,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    let hoisted: u64 = match has_bridge {
+                                                                        true -> bridge_ops.length,
+                                                                        false -> 0u64
+                                                                    };
+                                                                    FusionLegalityOutcome {
+                                                                        status: b2_res.status,
+                                                                        forwarded_read_count: b2_res.forwarded_count,
+                                                                        skipped_b2_count: b2_res.skipped_count,
+                                                                        hoisted_bridge_count: match b2_res.status == FUSION_OK {
+                                                                            true -> hoisted,
+                                                                            false -> 0u64
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

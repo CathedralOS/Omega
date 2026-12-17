@@ -1,4 +1,5 @@
 use establishment_and_atomics.omg as ea;
+use loop_fusion.omg as lf;
 use lowering_entrypoints.omg as le;
 
 public trait AdmitAbstractLoweringTests {
@@ -335,4 +336,347 @@ public machine test_atomic_latest_write_interference_classification()
     require_ok(r_lend.kind == |ea|::LATEST_WRITE_EFFECT && r_lend.op_id == 55u32);
     lending.lends_or_aliases_root = false;
     require_ok(|ea|::classify_latest_write(lending).kind == |ea|::LATEST_WRITE_NONE);
+}
+
+machine empty_loop_op(
+) -> |lf|::LoopOpRow {
+    |lf|::LoopOpRow {
+        kind: |lf|::OP_INTEGER_CONSTANT,
+        arith_op: |lf|::ARITH_OP_OTHER,
+        result_val: |lf|::NO_VAL_ID,
+        result_scalar_type: |lf|::NO_SCALAR_TYPE,
+        left_val: |lf|::NO_VAL_ID,
+        right_val: |lf|::NO_VAL_ID,
+        mem_home: |lf|::NO_VAL_ID,
+        mem_index_val: |lf|::NO_VAL_ID,
+        mem_written_val: |lf|::NO_VAL_ID,
+        mem_written_type: |lf|::NO_SCALAR_TYPE,
+        source_sub_empty: true,
+        extra_sub_empty: true,
+        single_runtime_index_sub: false,
+        dest_is_parameter: false,
+        has_range_obligation: false
+    }
+}
+
+public machine test_loop_fusion_recognition_and_dependence_flags()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    // 1. 3-bit memory dependence summary rules (RAW, WAR, WAW).
+    let w_iv: u8 = |lf|::loop1_access_flag_bits(|lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_WRITE);
+    let r_non_iv: u8 = |lf|::loop1_access_flag_bits(|lf|::INDEX_KIND_OTHER, |lf|::ACCESS_KIND_READ);
+    let w_non_iv: u8 = |lf|::loop1_access_flag_bits(|lf|::INDEX_KIND_OTHER, |lf|::ACCESS_KIND_WRITE);
+    // Same-index RAW / WAW is safe; non-IV read after IV write conflicts; IV write after non-IV read conflicts.
+    require_ok(!|lf|::loop2_flags_have_dependence_conflict(w_iv, true, |lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_READ));
+    require_ok(!|lf|::loop2_flags_have_dependence_conflict(w_iv, true, |lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_WRITE));
+    require_ok(|lf|::loop2_flags_have_dependence_conflict(w_iv, true, |lf|::INDEX_KIND_OTHER, |lf|::ACCESS_KIND_READ));
+    require_ok(|lf|::loop2_flags_have_dependence_conflict(r_non_iv, true, |lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_WRITE));
+    require_ok(|lf|::loop2_flags_have_dependence_conflict(w_non_iv, true, |lf|::INDEX_KIND_IV, |lf|::ACCESS_KIND_READ));
+    require_ok(!|lf|::loop2_flags_have_dependence_conflict(w_non_iv, false, |lf|::INDEX_KIND_OTHER, |lf|::ACCESS_KIND_WRITE));
+
+    // 2. Counted loop recognition: valid [0..bound) loop + rejection when init != 0 or non-invariant header param.
+    let consts: [|lf|::IntConstRow; 2] = [
+        |lf|::IntConstRow { val_id: 100u64, is_signed: false, bits: 0u64 },
+        |lf|::IntConstRow { val_id: 101u64, is_signed: false, bits: 1u64 }
+    ];
+    let header_params: [|lf|::ScalarParamRow; 2] = [
+        |lf|::ScalarParamRow { val_id: 10u64, is_integer: true, iv_type: 1u32 },
+        |lf|::ScalarParamRow { val_id: 11u64, is_integer: true, iv_type: 1u32 }
+    ];
+    let header_homes: [u64; 1] = [500u64];
+    mutable h_lt: |lf|::LoopOpRow = empty_loop_op();
+    h_lt.kind = |lf|::OP_INTEGER_LESS_THAN;
+    h_lt.result_val = 20u64;
+    h_lt.left_val = 10u64;
+    h_lt.right_val = 11u64;
+    let header_ops: [|lf|::LoopOpRow; 1] = [h_lt];
+
+    mutable b_inc: |lf|::LoopOpRow = empty_loop_op();
+    b_inc.kind = |lf|::OP_INTEGER_ARITHMETIC;
+    b_inc.arith_op = |lf|::ARITH_OP_ADD;
+    b_inc.result_val = 14u64;
+    b_inc.result_scalar_type = 1u32;
+    b_inc.left_val = 12u64;
+    b_inc.right_val = 101u64;
+    let body_ops: [|lf|::LoopOpRow; 1] = [b_inc];
+
+    let entry_sb: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 100u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 99u64 }
+    ];
+    let body_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 12u64, arg_id: 10u64 }];
+    let back_sb: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 14u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 11u64 }
+    ];
+    let body_hb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 501u64, arg_id: 500u64 }];
+    let back_hb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 500u64, arg_id: 501u64 }];
+
+    let cand: |lf|::CountedLoopCandidate = |lf|::CountedLoopCandidate {
+        entry_block: 0u64,
+        header: 1u64,
+        header_pred_count: 2u64,
+        header_pred0: 0u64,
+        header_pred1: 2u64,
+        header_ends_conditional: true,
+        header_cond_val: 20u64,
+        when_true_target: 2u64,
+        when_false_target: 3u64,
+        when_true_cleanup_empty: true,
+        when_false_cleanup_empty: true,
+        body_pred_count: 1u64,
+        body_pred0: 1u64,
+        body_ends_jump: true,
+        body_jump_target: 1u64,
+        body_cleanup_empty: true,
+        preheader_edge_valid: true,
+        preheader_cleanup_empty: true,
+        bound_def_block: 0u64
+    };
+    let rec: |lf|::CountedLoopSummary = |lf|::recognize_counted_loop(
+        cand,
+        @header_params[..],
+        @header_homes[..],
+        @header_ops[..],
+        @body_ops[..],
+        @entry_sb[..],
+        @body_sb[..],
+        @back_sb[..],
+        @body_hb[..],
+        @back_hb[..],
+        @consts[..]
+    );
+    require_ok(rec.recognized && rec.preheader == 0u64 && rec.iv_header == 10u64 && rec.iv_body == 12u64 && rec.iv_next == 14u64 && rec.bound == 11u64);
+
+    // Non-zero start rejected.
+    let bad_entry_sb: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 101u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 99u64 }
+    ];
+    require_ok(!|lf|::recognize_counted_loop(
+        cand,
+        @header_params[..],
+        @header_homes[..],
+        @header_ops[..],
+        @body_ops[..],
+        @bad_entry_sb[..],
+        @body_sb[..],
+        @back_sb[..],
+        @body_hb[..],
+        @back_hb[..],
+        @consts[..]
+    ).recognized);
+}
+
+public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    let l1: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        recognized: true,
+        preheader: 0u64,
+        header: 1u64,
+        body: 2u64,
+        exit_block: 3u64,
+        iv_header: 10u64,
+        iv_body: 12u64,
+        iv_next: 14u64,
+        iv_type: 1u32,
+        bound: 11u64,
+        cond: 20u64
+    };
+    let l2: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
+        recognized: true,
+        preheader: 3u64,
+        header: 4u64,
+        body: 5u64,
+        exit_block: 6u64,
+        iv_header: 30u64,
+        iv_body: 32u64,
+        iv_next: 34u64,
+        iv_type: 1u32,
+        bound: 31u64,
+        cond: 40u64
+    };
+    // Pure bridge op defining a loop-invariant constant.
+    mutable br_const: |lf|::LoopOpRow = empty_loop_op();
+    br_const.kind = |lf|::OP_INTEGER_CONSTANT;
+    br_const.result_val = 250u64;
+    let bridge_ops: [|lf|::LoopOpRow; 1] = [br_const];
+
+    mutable h1_lt: |lf|::LoopOpRow = empty_loop_op();
+    h1_lt.kind = |lf|::OP_INTEGER_LESS_THAN;
+    h1_lt.result_val = 20u64;
+    h1_lt.left_val = 10u64;
+    h1_lt.right_val = 11u64;
+    let h1_ops: [|lf|::LoopOpRow; 1] = [h1_lt];
+
+    // B1 writes value 77 (type 2) to home 500 at iv1_body.
+    mutable b1_wr: |lf|::LoopOpRow = empty_loop_op();
+    b1_wr.kind = |lf|::OP_BYTE_SEQUENCE_WRITE;
+    b1_wr.mem_home = 500u64;
+    b1_wr.mem_index_val = 12u64;
+    b1_wr.mem_written_val = 77u64;
+    b1_wr.mem_written_type = 2u32;
+    let b1_ops: [|lf|::LoopOpRow; 1] = [b1_wr];
+
+    // B2 reads home 600 (resolves to root 500) at iv2_body (type 2 -> forwarded!), plus iv2_next increment (skipped!).
+    mutable b2_rd: |lf|::LoopOpRow = empty_loop_op();
+    b2_rd.kind = |lf|::OP_BYTE_SEQUENCE_READ;
+    b2_rd.result_val = 88u64;
+    b2_rd.result_scalar_type = 2u32;
+    b2_rd.mem_home = 600u64;
+    b2_rd.mem_index_val = 32u64;
+    mutable b2_inc: |lf|::LoopOpRow = empty_loop_op();
+    b2_inc.kind = |lf|::OP_INTEGER_ARITHMETIC;
+    b2_inc.arith_op = |lf|::ARITH_OP_ADD;
+    b2_inc.result_val = 34u64;
+    b2_inc.result_scalar_type = 1u32;
+    b2_inc.left_val = 32u64;
+    b2_inc.right_val = 101u64;
+    let b2_ops: [|lf|::LoopOpRow; 2] = [b2_rd, b2_inc];
+
+    let h1_homes: [u64; 1] = [500u64];
+    let b1_homes: [u64; 1] = [500u64];
+    let h2_homes: [u64; 1] = [600u64];
+    let elim_homes: [u64; 1] = [600u64];
+    let no_claims: [u64; 0] = [];
+    let no_u64: [u64; 0] = [];
+    let no_pairs: [|lf|::BindingPair; 0] = [];
+    let l1_entry_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 11u64, arg_id: 99u64 }];
+    let l2_entry_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 31u64, arg_id: 99u64 }];
+    let l2_entry_hb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 600u64, arg_id: 500u64 }];
+    let no_consts: [|lf|::IntConstRow; 0] = [];
+    let no_lens: [|lf|::LengthSourceRow; 0] = [];
+    let no_defs: [|lf|::ValueDefBlockRow; 0] = [];
+
+    let ok_res: |lf|::FusionLegalityOutcome = |lf|::check_adjacent_loop_fusion_legality(
+        l1,
+        l2,
+        true,
+        @bridge_ops[..],
+        @h1_ops[..],
+        @b1_ops[..],
+        @b2_ops[..],
+        @h1_homes[..],
+        @b1_homes[..],
+        @h2_homes[..],
+        @elim_homes[..],
+        @no_claims[..],
+        @no_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_hb[..],
+        @no_pairs[..],
+        @no_consts[..],
+        @no_lens[..],
+        @no_defs[..]
+    );
+    require_ok(ok_res.status == |lf|::FUSION_OK && ok_res.forwarded_read_count == 1u64 && ok_res.skipped_b2_count == 2u64 && ok_res.hoisted_bridge_count == 1u64);
+
+    // Negative twin 1: block_entry_claim referencing eliminated home 600 fails closed.
+    let bad_claims: [u64; 1] = [600u64];
+    require_ok(|lf|::check_adjacent_loop_fusion_legality(
+        l1,
+        l2,
+        true,
+        @bridge_ops[..],
+        @h1_ops[..],
+        @b1_ops[..],
+        @b2_ops[..],
+        @h1_homes[..],
+        @b1_homes[..],
+        @h2_homes[..],
+        @elim_homes[..],
+        @bad_claims[..],
+        @no_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_hb[..],
+        @no_pairs[..],
+        @no_consts[..],
+        @no_lens[..],
+        @no_defs[..]
+    ).status == |lf|::FUSION_ERR_ENTRY_CLAIM);
+
+    // Negative twin 2: bridge carrying producer condition (depends on iv1_header) fails closed.
+    let bad_bridge_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 260u64, arg_id: 20u64 }];
+    require_ok(|lf|::check_adjacent_loop_fusion_legality(
+        l1,
+        l2,
+        true,
+        @bridge_ops[..],
+        @h1_ops[..],
+        @b1_ops[..],
+        @b2_ops[..],
+        @h1_homes[..],
+        @b1_homes[..],
+        @h2_homes[..],
+        @elim_homes[..],
+        @no_claims[..],
+        @no_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @no_pairs[..],
+        @bad_bridge_sb[..],
+        @l2_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_hb[..],
+        @no_pairs[..],
+        @no_consts[..],
+        @no_lens[..],
+        @no_defs[..]
+    ).status == |lf|::FUSION_ERR_PRODUCER_DEP);
+
+    // Negative twin 3: non-IV read in B2 of a home written in B1 triggers RAW dependence conflict.
+    mutable b2_bad_rd: |lf|::LoopOpRow = b2_rd;
+    b2_bad_rd.mem_index_val = 999u64;
+    let b2_bad_ops: [|lf|::LoopOpRow; 2] = [b2_bad_rd, b2_inc];
+    require_ok(|lf|::check_adjacent_loop_fusion_legality(
+        l1,
+        l2,
+        true,
+        @bridge_ops[..],
+        @h1_ops[..],
+        @b1_ops[..],
+        @b2_bad_ops[..],
+        @h1_homes[..],
+        @b1_homes[..],
+        @h2_homes[..],
+        @elim_homes[..],
+        @no_claims[..],
+        @no_u64[..],
+        false,
+        @l1_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_sb[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @no_pairs[..],
+        @l2_entry_hb[..],
+        @no_pairs[..],
+        @no_consts[..],
+        @no_lens[..],
+        @no_defs[..]
+    ).status == |lf|::FUSION_ERR_BODY_OP_OR_DEP);
 }
