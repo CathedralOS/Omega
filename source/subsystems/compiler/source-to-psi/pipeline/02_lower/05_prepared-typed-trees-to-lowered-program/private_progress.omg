@@ -84,9 +84,18 @@ machine prepare(
                 true -> false,
                 false -> {
                     rows.offsets[slot] = start;
-                    rows.unranked[slot] = (row.rank_local == 0) as u8;
-                    rows.recursive[slot] = self_call(targets, slot, start, count) as u8;
-                    rows.open[slot] = (row.may_diverge && !row.derive_termination) as u8;
+                    rows.unranked[slot] = match row.rank_local == 0 {
+                        true -> 1,
+                        false -> 0
+                    };
+                    rows.recursive[slot] = match self_call(targets, slot, start, count) {
+                        true -> 1,
+                        false -> 0
+                    };
+                    rows.open[slot] = match row.may_diverge && !row.derive_termination {
+                        true -> 1,
+                        false -> 0
+                    };
                     prepare(progress, machines, targets, rows, slot)
                 }
             }

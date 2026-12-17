@@ -216,8 +216,12 @@ data MachineLowerItem [copy] {
     machine_sym: u32;
 }
 
+data MachineLowerPage {
+    items: [MachineLowerItem; |lpir|::MACHINE_PAGE_ROWS];
+}
+
 data MachineLowerStack {
-    items: [MachineLowerItem; 256];
+    pages: [MachineLowerPage; |lpir|::MAX_MACHINE_PAGES];
     len: u64;
 }
 
@@ -2366,18 +2370,19 @@ machine finish_lower_expr(
                                     }
                                 },
                                 |exprs|::ExpressionNode::Unary { expression } -> {
-                                    let operand_val: u32 = get_expr_val(val_map, expression.operand);
+                                    let operand_handle: |rel|::PageHandle = expression.operand;
+                                    let operand_val: u32 = get_expr_val(val_map, operand_handle);
                                     match expression.operator {
                                         |exprs|::UnaryOperator::LogicalNot ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_LOG_NOT, expr_ty, operand_val, 0u32, 0u64),
                                         |exprs|::UnaryOperator::Dereference -> {
-                                            val_map.expr_policy[slot] = get_expr_policy(val_map, expression.operand);
+                                            val_map.expr_policy[slot] = get_expr_policy(val_map, operand_handle);
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64)
                                         },
                                         |exprs|::UnaryOperator::BitwiseNot -> {
                                             let operand_type: u32 = runtime_carrier(
                                                 typed,
-                                                instance_type(@val_map.substitutions, get_expr_type(typed, expression.operand), program)
+                                                instance_type(@val_map.substitutions, get_expr_type(typed, operand_handle), program)
                                             );
                                             let is_integer: bool = operand_type == |tside|::TYPE_NONE || |tside|::is_int_type(@typed.pool, operand_type);
                                             match |s5_policy|::bitwise_not_allowed(is_integer, false, 0u64) {
@@ -3200,8 +3205,9 @@ machine expand_assign_target(
                             push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
+                            let operand_handle: |rel|::PageHandle = expression.operand;
                             match expression.operator {
-                                |exprs|::UnaryOperator::Dereference -> push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
+                                |exprs|::UnaryOperator::Dereference -> push_work(stack, WORK_EXPR_EXPAND, operand_handle, 0u32, program),
                                 _ -> {}
                             };
                         },
@@ -3275,9 +3281,10 @@ machine emit_assign_store(
                             };
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
+                            let operand_handle: |rel|::PageHandle = expression.operand;
                             match expression.operator {
                                 |exprs|::UnaryOperator::Dereference -> {
-                                    let operand_type: u32 = get_expr_type(typed, expression.operand);
+                                    let operand_type: u32 = get_expr_type(typed, operand_handle);
                                     match is_shared_reference_type(typed, operand_type) {
                                         true -> {
                                             let refusal_kind: u64 = |s5_stmt|::classify_write_refusal(false, |s5_stmt|::BORROW_SHARED);
@@ -3288,8 +3295,8 @@ machine emit_assign_store(
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE, 0u64, 0u64, refusal_code);
                                         },
                                         false -> {
-                                            let operand_slot: u64 = match expression.operand.arena_index > 0u32 {
-                                                true -> (expression.operand.arena_index - 1u32) as u64,
+                                            let operand_slot: u64 = match operand_handle.arena_index > 0u32 {
+                                                true -> (operand_handle.arena_index - 1u32) as u64,
                                                 false -> |rside|::MAX_EXPR_SYMS
                                             };
                                             let operand_sym: u32 = match operand_slot < |rside|::MAX_EXPR_SYMS {
@@ -3808,7 +3815,10 @@ machine drain_lower_worklist(
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, program),
                                                                 |exprs|::ExpressionNode::Borrow { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, program),
-                                                                |exprs|::ExpressionNode::Call { value } ->
+                                                                |exprs|::ExpressionNode::Call { value as payload } -> {
+                                                                    let value: |exprs|::TableCallExpression = payload;
+                                                                    let arguments: |rel|::PageHandleSpan = value.arguments;
+                                                                    let callee: |rel|::PageHandle = value.callee;
                                                                     match prepared.calls[slot].target {
                                                                         |pside|::CallTarget::Selection { request } -> {
                                                                             let selected: u64 = match request > 0 {
@@ -3837,37 +3847,38 @@ machine drain_lower_worklist(
                                                                                 val_map.owner_spec,
                                                                                 slot
                                                                             );
-                                                                            push_expr_handles(tables, value.arguments, stack, program);
+                                                                            push_expr_handles(tables, arguments, stack, program);
                                                                             match closed_t {
                                                                                 // Reverse work order evaluates the callee before its operands.
                                                                                 |pside|::CallTarget::Value { .. } ->
-                                                                                    push_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, program),
+                                                                                    push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
                                                                                 |pside|::CallTarget::Missing -> {
                                                                                     let aop: u32 = atomic_op_code(
                                                                                         source,
                                                                                         tables,
                                                                                         typed,
-                                                                                        value.callee,
-                                                                                        value.arguments.count
+                                                                                        callee,
+                                                                                        arguments.count
                                                                                     );
                                                                                     match {
                                                                                         aop != 0u32 ->
                                                                                             push_work(
                                                                                                 stack,
                                                                                                 WORK_EXPR_EXPAND,
-                                                                                                atomic_call_receiver(tables, value.callee),
+                                                                                                atomic_call_receiver(tables, callee),
                                                                                                 0u32,
                                                                                                 program
                                                                                             ),
                                                                                         indirect_callable_machine_type(typed, value, val_map, program) != |tside|::TYPE_NONE ->
-                                                                                            push_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, program),
+                                                                                            push_work(stack, WORK_EXPR_EXPAND, callee, 0u32, program),
                                                                                         _ -> {}
                                                                                     };
                                                                                 },
                                                                                 _ -> {}
                                                                             };
                                                                         }
-                                                                    },
+                                                                    }
+                                                                },
                                                                 |exprs|::ExpressionNode::Name { .. } ->
                                                                     schedule_record_constant(
                                                                         tables,
@@ -3886,12 +3897,13 @@ machine drain_lower_worklist(
                                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                                     push_expr_handles(tables, elements, stack, program),
                                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
-                                                                    match selector(tables, expression.index) {
+                                                                    let subscript: |rel|::PageHandle = expression.index;
+                                                                    match selector(tables, subscript) {
                                                                         Index::Window { bounds } -> {
                                                                             push_work(stack, WORK_EXPR_EXPAND, bounds.end, 0, program);
                                                                             push_work(stack, WORK_EXPR_EXPAND, bounds.start, 0, program);
                                                                         },
-                                                                        Index::Element -> push_work(stack, WORK_EXPR_EXPAND, expression.index, 0, program)
+                                                                        Index::Element -> push_work(stack, WORK_EXPR_EXPAND, subscript, 0, program)
                                                                     };
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                                                                 },
@@ -4011,6 +4023,7 @@ machine drain_lower_worklist(
                                                     };
                                                 },
                                                 |flow|::StatementNode::Transition { value } -> {
+                                                    let pattern_count: u64 = value.patterns.count as u64;
                                                     let header_status: u64 = |s5_trans|::validate_transition_header(
                                                         value.continuation.arena_index != 0u32,
                                                         value.proof_selectors.count as u64
@@ -4020,12 +4033,12 @@ machine drain_lower_worklist(
                                                         false -> {
                                                             match value.guard {
                                                                 |flow|::TransitionGuardNode::When { condition } -> {
-                                                                    _ = |s5_trans|::transition_arm_label(true, value.patterns.count as u64, false, false);
+                                                                    _ = |s5_trans|::transition_arm_label(true, pattern_count, false, false);
                                                                     push_work(stack, WORK_TRANSITION_BRANCH, work.handle, work.local_id, program);
                                                                     push_work(stack, WORK_EXPR_EXPAND, condition, 0u32, program);
                                                                 },
                                                                 |flow|::TransitionGuardNode::Always -> {
-                                                                    _ = |s5_trans|::transition_arm_label(false, value.patterns.count as u64, false, false);
+                                                                    _ = |s5_trans|::transition_arm_label(false, pattern_count, false, false);
                                                                     push_work(stack, WORK_TRANSITION_BODY, work.handle, work.local_id, program);
                                                                 }
                                                             };
@@ -4275,10 +4288,11 @@ machine drain_lower_worklist(
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
                                                 |flow|::StatementNode::Transition { value } -> {
+                                                    let target_index: u32 = value.target.arena_index;
                                                     match value.exit {
                                                         |flow|::TransitionExit::Crash { cause } -> {
                                                             // Stage 01 assigns Trap = 1, Abort = 2. Stage 07 consumes the same tags.
-                                                            let t: u64 = value.target.arena_index as u64;
+                                                            let t: u64 = target_index as u64;
                                                             match (cause == 1 || cause == 2) && t > 0 && t <= tables.statements.target_count as u64
                                                                     && t <= tables.statements.targets.length && tables.statements.targets[t - 1] in |flow|::TransitionTargetNode::Terminal {
                                                                 true -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_CRASH, cause, 0, 0, 0),
@@ -4286,9 +4300,9 @@ machine drain_lower_worklist(
                                                             };
                                                         },
                                                         _ -> {
-                                                            match value.target.arena_index != 0u32 {
+                                                            match target_index != 0u32 {
                                                                 true -> {
-                                                                    let tslot: u64 = (value.target.arena_index - 1u32) as u64;
+                                                                    let tslot: u64 = (target_index - 1u32) as u64;
                                                                     match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
                                                                         true -> {
                                                                             let tnode: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
@@ -4381,11 +4395,13 @@ machine enqueue_nested_lower(
                 };
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
-                        let idx: u64 = stack.len;
-                        match idx < 256u64 {
+                        let position: u64 = stack.len;
+                        let page: u64 = position / |lpir|::MACHINE_PAGE_ROWS;
+                        let offset_in_page: u64 = position % |lpir|::MACHINE_PAGE_ROWS;
+                        match position < |lpir|::MAX_LOWERED_MACHINES && page < stack.pages.length && offset_in_page < |lpir|::MACHINE_PAGE_ROWS {
                             true -> {
-                                stack.items[idx] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
-                                stack.len = idx + 1u64;
+                                stack.pages[page].items[offset_in_page] = MachineLowerItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.len = position + 1u64;
                             },
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, found_sym)
                         };
@@ -4425,6 +4441,7 @@ machine instance_type(
 }
 
 machine lower_single_machine(
+    core: CoreRankings,
     source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4447,10 +4464,11 @@ machine lower_single_machine(
         declaration.bodyless || declaration.boundary ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
-        _ -> emit_instances(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, program)
+        _ -> emit_instances(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, program)
     }
 
     machine emit_instances(
+        core: CoreRankings,
         source: @[u8],
         decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -4490,6 +4508,7 @@ machine lower_single_machine(
                                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
                             _ ->
                                 lower_instance(
+                                    core,
                                     source,
                                     decoded,
                                     tables,
@@ -4507,7 +4526,22 @@ machine lower_single_machine(
                     },
                     false -> {}
                 };
-                emit_instances(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, slot + 1, count, program)
+                emit_instances(
+                    core,
+                    source,
+                    decoded,
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    parameters,
+                    clauses,
+                    declaration,
+                    machine_sym,
+                    slot + 1,
+                    count,
+                    program
+                )
             }
         }
     }
@@ -4590,6 +4624,35 @@ public machine closed_instance(
                         !plain_types && symbol == |rside|::SYMBOL_NONE && parameter_type(resolved, typed, owner, count) == |tside|::TYPE_U64,
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
+                    id > |pside|::MAX_PREPARED_SYMS -> {
+                        let callback: u32 = |pside|::callback_spec(@prepared.specs, symbol);
+                        let instance: u64 = (callback as u64) -| 1;
+                        transition !plain_types && callback != 0 && instance < prepared.specs.template_sym.length {
+                            false -> false,
+                            true -> {
+                                let template: u32 = prepared.specs.template_sym[instance];
+                                let target: u64 = template as u64;
+                                let first: u64 = prepared.specs.arg_start[instance] as u64;
+                                let arity: u64 = prepared.specs.arg_count[instance] as u64;
+                                let target_slot: u64 = target -| 1;
+                                transition target > 0 && target_slot < resolved.symbol_kind.length && target_slot < resolved.type_parameters.length
+                                        && template <= resolved.symbol_count {
+                                    false -> false,
+                                    true ->
+                                        resolved.symbol_kind[target_slot] == |rside|::KIND_MACHINE && resolved.type_parameters[target_slot].count == prepared.specs.arg_count[instance]
+                                            && first < start && arity <= start - first && |pside|::has_sym_flag_bits(
+                                            prepared,
+                                            template,
+                                            |pside|::SYM_FLAG_TEMPLATE_VALIDATED
+                                        ) && !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) && |pside|::has_sym_flag_bits(
+                                            prepared,
+                                            template,
+                                            |pside|::SYM_FLAG_COPYABLE
+                                        ) && |tside|::type_kind(@typed.pool, get_sym_type(typed, template)) == |tside|::TY_KIND_MACHINE
+                                }
+                            }
+                        }
+                    },
                     id == 0 || id > |rside|::MAX_SYMBOLS || id > resolved.symbol_count as u64 || resolved.type_parameters[id - 1].count != 0 -> false,
                     resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
@@ -4728,6 +4791,7 @@ public machine preserves_argument_regions(
 }
 
 machine lower_instance(
+    core: CoreRankings,
     source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4748,7 +4812,17 @@ machine lower_instance(
     let ret_ty: u32 = runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
     match |lpir|::is_ok(program) && spec_id != |pside|::SPEC_NONE && declaration.ranking_subjects.count != 0 {
         true -> {
-            let refusal: u8 = |ranking_inputs|::refusal(tables, resolved, typed, prepared, @declaration, machine_sym as u64);
+            let refusal: u8 = |ranking_inputs|::refusal(
+                source,
+                core.implicit,
+                core.qualified,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                @declaration,
+                machine_sym as u64
+            );
             match refusal != |lpir|::LOWER_REFUSAL_NONE {
                 true -> |lpir|::record_refusal(program, refusal, declaration.span.span.start, declaration.span.span.end, machine_sym),
                 false -> {}
@@ -5145,14 +5219,37 @@ public machine lower_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    lower_single_machine(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
+    lower_machine_with_core(CoreRankings { .. }, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program)
+}
+
+public data CoreRankings [copy] {
+    implicit: bool;
+    qualified: bool;
+}
+
+public machine lower_machine_with_core(
+    core: CoreRankings,
+    source: @[u8],
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, program);
     mutable nested_stack: MachineLowerStack;
     nested_stack.len = 0u64;
     enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable nested_stack, program);
-    drain_nested(source, decoded, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, 512u64);
+    drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, @mutable nested_stack, program, |lpir|::MAX_LOWERED_MACHINES);
     |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, program);
 
     machine drain_nested(
+        core: CoreRankings,
         source: @[u8],
         decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -5177,14 +5274,17 @@ public machine lower_machine(
             false -> {
                 let top_idx: u64 = stack.len - 1u64;
                 stack.len = top_idx;
-                match top_idx < 256u64 {
+                let page: u64 = top_idx / |lpir|::MACHINE_PAGE_ROWS;
+                let offset_in_page: u64 = top_idx % |lpir|::MACHINE_PAGE_ROWS;
+                match page < stack.pages.length && offset_in_page < |lpir|::MACHINE_PAGE_ROWS {
                     true -> {
-                        let item: MachineLowerItem = stack.items[top_idx];
+                        let item: MachineLowerItem = stack.pages[page].items[offset_in_page];
                         let mslot: u64 = item.machine_slot as u64;
                         match mslot < tables.nested_machines.items.length {
                             true -> {
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
                                 lower_single_machine(
+                                    core,
                                     source,
                                     decoded,
                                     tables,
@@ -5204,7 +5304,7 @@ public machine lower_machine(
                     },
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
+                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, stack, program, fuel - 1u64)
             }
         }
     }

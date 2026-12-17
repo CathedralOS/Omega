@@ -776,13 +776,16 @@ machine collect(
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             match node {
-                |exprs|::ExpressionNode::Call { value } ->
+                |exprs|::ExpressionNode::Call { value as payload } -> {
+                    let value: |exprs|::TableCallExpression = payload;
                     match target {
                         Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
                             |integer_carrier|::established(tables, resolved, typed, prepared, program.machines[machine_index], id - 1, value),
                         _ -> false
-                    },
-                |exprs|::ExpressionNode::Binary { expression } -> {
+                    }
+                },
+                |exprs|::ExpressionNode::Binary { expression as payload } -> {
+                    let expression: |exprs|::TableBinaryExpression = payload;
                     let a: u64 = expression.left.arena_index as u64;
                     let b: u64 = expression.right.arena_index as u64;
                     transition {
@@ -902,7 +905,8 @@ machine collect(
                         },
                         _ -> false
                     },
-                |exprs|::ExpressionNode::Membership { expression } ->
+                |exprs|::ExpressionNode::Membership { expression as payload } -> {
+                    let expression: |exprs|::TableMembershipExpression = payload;
                     match target {
                         Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),
                         Target::Machine { machine_index, postcondition } -> {
@@ -913,14 +917,16 @@ machine collect(
                             retain_machine_domain(tables, resolved, typed, prepared, expression.value, domain_sym, machine_index, postcondition, program)
                         },
                         _ -> false
-                    },
+                    }
+                },
                 |exprs|::ExpressionNode::Name { .. } ->
                     match target {
                         Target::Machine { machine_index, postcondition } ->
                             narrow_bool_subject(tables, resolved, typed, machine_index, postcondition, id - 1, true, program),
                         _ -> false
                     },
-                |exprs|::ExpressionNode::Unary { expression } ->
+                |exprs|::ExpressionNode::Unary { expression as payload } -> {
+                    let expression: |exprs|::TableUnaryExpression = payload;
                     match target {
                         Target::Machine { machine_index, postcondition } ->
                             match {
@@ -940,7 +946,8 @@ machine collect(
                                 _ -> false
                             },
                         _ -> false
-                    },
+                    }
+                },
                 _ -> false
             }
         }
@@ -3465,6 +3472,7 @@ public machine lower_boundary_requirement_clauses(
                                             }
                                         },
                                         _ -> {
+                                            let comparison_operator: |exprs|::BinaryOperator = expression.operator;
                                             let lp: BoundaryFieldPath = extract_param_or_field(
                                                 tables,
                                                 resolved,
@@ -3480,7 +3488,7 @@ public machine lower_boundary_requirement_clauses(
                                                 true ->
                                                     match rc {
                                                         |ir|::EntryRange::Bounded { minimum,.. } ->
-                                                            record_cmp(lp, expression.operator, false, minimum, member, program),
+                                                            record_cmp(lp, comparison_operator, false, minimum, member, program),
                                                         _ -> append_unproved(program, member)
                                                     },
                                                 false -> {
@@ -3499,7 +3507,7 @@ public machine lower_boundary_requirement_clauses(
                                                         true ->
                                                             match lc {
                                                                 |ir|::EntryRange::Bounded { minimum,.. } ->
-                                                                    record_cmp(rp, expression.operator, true, minimum, member, program),
+                                                                    record_cmp(rp, comparison_operator, true, minimum, member, program),
                                                                 _ -> append_unproved(program, member)
                                                             },
                                                         false -> append_unproved(program, member)

@@ -138,9 +138,11 @@ public machine classify(
         true -> {
             transition table.nodes[slot] {
                 |exprs|::ExpressionNode::Binary { expression } -> {
+                    let left_handle: |rel|::PageHandle = expression.left;
+                    let right_handle: |rel|::PageHandle = expression.right;
                     let equal: bool = expression.operator in |exprs|::BinaryOperator::Equal;
-                    let a: u64 = |exprs|::expression_slot(table, expression.left, condition.generation);
-                    let b: u64 = |exprs|::expression_slot(table, expression.right, condition.generation);
+                    let a: u64 = |exprs|::expression_slot(table, left_handle, condition.generation);
+                    let b: u64 = |exprs|::expression_slot(table, right_handle, condition.generation);
                     transition {
                         !equal && !(expression.operator in |exprs|::BinaryOperator::NotEqual) -> opaque,
                         a >= table.nodes.length || b >= table.nodes.length || a >= typed.expr_types.length || b >= typed.expr_types.length -> opaque,
@@ -149,14 +151,7 @@ public machine classify(
                             let right: u32 = typed.expr_types[b];
                             let candidate: Test = match {
                                 left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL && equal ->
-                                    match table.nodes[b] {
-                                        |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.left, value),
-                                        _ ->
-                                            match table.nodes[a] {
-                                                |exprs|::ExpressionNode::Boolean { value } -> boolean_test(expression.right, value),
-                                                _ -> comparison(expression, equal)
-                                            }
-                                    },
+                                    boolean_comparison(expression, table.nodes[a], table.nodes[b]),
                                 (left == |types|::TYPE_BOOL && right == |types|::TYPE_BOOL) || (|types|::is_int_type(@typed.pool, left) && |types|::is_int_type(@typed.pool, right)) ->
                                     comparison(expression, equal),
                                 _ -> opaque
@@ -169,6 +164,21 @@ public machine classify(
                     }
                 },
                 _ -> opaque
+            }
+        }
+    }
+    machine boolean_comparison(
+        binary: |exprs|::TableBinaryExpression,
+        left_node: |exprs|::ExpressionNode,
+        right_node: |exprs|::ExpressionNode
+    ) -> Test {
+        transition right_node {
+            |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.left, value),
+            _ -> {
+                transition left_node {
+                    |exprs|::ExpressionNode::Boolean { value } -> boolean_test(binary.right, value),
+                    _ -> comparison(binary, true)
+                }
             }
         }
     }

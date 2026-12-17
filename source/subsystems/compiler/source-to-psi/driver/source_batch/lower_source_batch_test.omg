@@ -3109,3 +3109,53 @@ public machine test_boolean_projection_requires_true_at_the_call()
     check(|envelope|::parse_through_check_text(bad, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
+
+public machine test_closed_tuple_dispatch()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage05Workspace;
+    let source: @[u8] = "data Step = machine(kept: bool) -> bool; machine left(kept: bool) -> bool { kept } machine right(kept: bool) -> bool { true } machine pair<const First: Step, const Second: Step>(kept: bool) -> bool { transition First(kept) { true -> Second(kept), _ -> false } } machine apply<const Observe: Step>(kept: bool) -> bool { Observe(kept) } machine main() -> bool { apply::<pair<left, right>>(true) }";
+    check(|envelope|::parse_through_lower_text(source, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+}
+
+public machine test_single_file_core_rankings()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    expect("machine scan(values: @[u8], cursor: u64) terminates by (cursor, values.length) -> Nat::BoundedDistance {}", true);
+    expect("machine scan(cursor: u64) terminates by cursor -> Nat::IncreasingTo(4) {}", true);
+    expect("use {omega}/language/core/math/nat.omg; machine scan(cursor: u64) terminates by cursor -> |nat|::Nat::Descending {}", true);
+    expect("machine scan(cursor: u64) terminates by cursor -> |nat|::Nat::Descending {}", false);
+    expect("use other/nat.omg; machine scan(cursor: u64) terminates by cursor -> |nat|::Nat::Descending {}", false);
+    expect("machine scan(cursor: i64) terminates by cursor -> Nat::Descending {}", false);
+    expect("machine scan(cursor: u64) terminates by cursor -> Nat::BoundedDistance {}", false);
+    expect("machine scan(cursor: u64) terminates by cursor -> Nat::IncreasingTo(false) {}", false);
+    expect("machine scan(cursor: u64) terminates by cursor -> Nat::Descending {} machine Nat::Descending(cursor: u64) -> u64 { cursor }", false);
+
+    machine expect(
+        source: @[u8],
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        mutable work: |envelope|::Stage05Workspace;
+        let result: |envelope|::ParseThroughLowerResult = |envelope|::parse_through_lower_text(source, @mutable work);
+        match accepted {
+            true -> check(result in |envelope|::ParseThroughLowerResult::Complete),
+            false -> check((result in |envelope|::ParseThroughLowerResult::LowerRefused) && work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR)
+        };
+    }
+}
+
+public machine test_increasing_view_cannot_use_a_decreasing_cursor()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let descending: @[u8] = "machine step(cursor: u64) terminates by cursor -> Nat::Descending { transition cursor > 0 { true -> step(cursor - 1), false -> done() } machine done() {} } machine main() { step(5); }";
+    check(|envelope|::parse_through_check_text(descending, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let increasing: @[u8] = "machine step(cursor: u64) terminates by cursor -> Nat::IncreasingTo(10) { transition cursor > 0 { true -> step(cursor - 1), false -> done() } machine done() {} } machine main() { step(5); }";
+    check(|envelope|::parse_through_check_text(increasing, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}

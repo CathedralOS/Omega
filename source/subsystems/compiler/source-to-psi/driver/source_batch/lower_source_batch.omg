@@ -62,7 +62,9 @@ public machine direct_storage(
 
 // Standalone source has no installed module table. Only the unique,
 // unaliased bundled policy import can justify an erased integer policy.
-machine builtin_policy(
+machine bundled_module(
+    directory: @[u8],
+    module_name: @[u8],
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     remaining: u64,
@@ -73,7 +75,7 @@ machine builtin_policy(
     transition {
         remaining == 0 -> found,
         remaining > roots.imports.length -> false,
-        !matches(source, roots.imports[remaining - 1].alias, "numeric_policy") -> builtin_policy(source, roots, remaining - 1, found),
+        !matches(source, roots.imports[remaining - 1].alias, module_name) -> bundled_module(directory, module_name, source, roots, remaining - 1, found),
         _ -> {
             let components: |rel|::PageHandleSpan = roots.imports[remaining - 1].components;
             let first: u64 = components.start.arena_index as u64;
@@ -81,9 +83,9 @@ machine builtin_policy(
                 found || !matches(source, roots.imports[remaining - 1].root, "omega") -> false,
                 first == 0 || components.count != 4 || first >= roots.members.length || first + 1 >= roots.members.length || first + 2 >= roots.members.length || first + 2 >= (roots.used as u64) ->
                     false,
-                !matches(source, roots.members[first - 1], "language") || !matches(source, roots.members[first], "core") || !matches(source, roots.members[first + 1], "numeric") || !matches(source, roots.members[first + 2], "numeric_policy") ->
+                !matches(source, roots.members[first - 1], "language") || !matches(source, roots.members[first], "core") || !matches(source, roots.members[first + 1], directory) || !matches(source, roots.members[first + 2], module_name) ->
                     false,
-                _ -> builtin_policy(source, roots, remaining - 1, true)
+                _ -> bundled_module(directory, module_name, source, roots, remaining - 1, true)
             }
         }
     }
@@ -155,7 +157,14 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            let policy_source: @[u8] = match !resolved.has_file_selection && builtin_policy(source, roots, roots.import_count, false) {
+                            let policy_source: @[u8] = match !resolved.has_file_selection && bundled_module(
+                                    "numeric",
+                                    "numeric_policy",
+                                    source,
+                                    roots,
+                                    roots.import_count,
+                                    false
+                                ) {
                                 true -> source,
                                 false -> ""
                             };
@@ -262,7 +271,18 @@ machine emit(
                         !|pside|::body_prepared(resolved, prepared, symbol) -> {},
                         symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                         _ ->
-                            |stage05|::lower_machine(
+                            |stage05|::lower_machine_with_core(
+                                |stage05|::CoreRankings {
+                                    implicit: !resolved.has_file_selection && symbols.length == 0,
+                                    qualified: !resolved.has_file_selection && symbols.length == 0 && bundled_module(
+                                        "math",
+                                        "nat",
+                                        source,
+                                        roots,
+                                        roots.import_count,
+                                        false
+                                    )
+                                },
                                 source,
                                 decoded,
                                 @roots.tables,
