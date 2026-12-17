@@ -2,9 +2,7 @@
 //! supplied field roster before any consumer can trust its offsets or extent.
 
 use crate::compile_time_invocations::BuildTimeValue as Value;
-use crate::source_state::data::DataDefinition;
-use crate::source_state::types::PrimitiveType;
-use crate::source_state::{FixedStoragePlan, PlanLaidSchemaField, TypedTrees};
+use crate::source_state::{FixedStoragePlan, PlanLaidSchemaField};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlanReport};
 use semantic_vocabulary::AuthoredFieldStorage;
 
@@ -99,9 +97,9 @@ pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> 
     })
 }
 
-pub(super) fn record_plan(
-    typed: &TypedTrees,
-    data: &DataDefinition,
+pub(super) fn record_plan<'field>(
+    schema_report_fingerprint: u64,
+    resolve_field: impl Fn(&PlanLaidSchemaField) -> Result<(&'field str, Option<u64>), String>,
     schema: &[PlanLaidSchemaField],
     plan: ReturnedPlan<'_>,
     little_endian: bool,
@@ -171,12 +169,8 @@ pub(super) fn record_plan(
             )
         });
     }
-    let data_members = typed.data_members(data);
-    let mut declared_by_symbol: Option<Vec<((u32, u32), &crate::source_state::data::DataField)>> =
-        None;
     let mut report = LayoutPlanReport {
-        schema_report_fingerprint:
-            crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
+        schema_report_fingerprint,
         entries: Vec::with_capacity(field_entries.len()),
         offsets: None,
         size: Some(size),
@@ -187,38 +181,7 @@ pub(super) fn record_plan(
     let mut fe_cursor = 0usize;
     for (field_index, source) in schema.iter().enumerate() {
         let group = groups.get(field_index).copied().flatten();
-        let declared = match data_members
-            .get(source.declaration_position as usize)
-            .and_then(|member| member.as_field())
-            .filter(|field| field.symbol == source.schema_field)
-        {
-            Some(field) => field,
-            None => {
-                let by_symbol = declared_by_symbol.get_or_insert_with(|| {
-                    let mut rows: Vec<_> = data_members
-                        .iter()
-                        .filter_map(|member| member.as_field())
-                        .map(|field| {
-                            (
-                                (field.symbol.arena_index(), field.symbol.generation()),
-                                field,
-                            )
-                        })
-                        .collect();
-                    rows.sort_unstable_by_key(|&(key, _)| key);
-                    rows
-                });
-                let sym_key = (
-                    source.schema_field.arena_index(),
-                    source.schema_field.generation(),
-                );
-                by_symbol
-                    .binary_search_by_key(&sym_key, |&(candidate, _)| candidate)
-                    .map(|slot| by_symbol[slot].1)
-                    .map_err(|_| "layout field no longer belongs to its semantic schema")?
-            }
-        };
-        let name = declared.name.as_str();
+        let (name, primitive_bit_width) = resolve_field(source)?;
         while fe_cursor < field_entries.len() && field_entries[fe_cursor].0 == field_index {
             report.entries.push(LayoutFieldEntryReport {
                 field: name.to_owned(),
@@ -252,16 +215,10 @@ pub(super) fn record_plan(
                 offsets.push(*offset);
             }
             AuthoredFieldStorage::Fragmented(recipe) => {
-                let width = match typed.primitive_type_reference(declared.type_reference) {
-                    Some(PrimitiveType::Bool) => 1,
-                    Some(PrimitiveType::Integer(carrier)) => carrier.width(),
-                    Some(PrimitiveType::F32) => 32,
-                    Some(PrimitiveType::F64) => 64,
-                    _ => {
-                        return Err(format!(
-                            "field key {key} cannot be placed as numeric bit fragments"
-                        ));
-                    }
+                let Some(width) = primitive_bit_width else {
+                    return Err(format!(
+                        "field key {key} cannot be placed as numeric bit fragments"
+                    ));
                 };
                 recipe
                     .validate(width, size)

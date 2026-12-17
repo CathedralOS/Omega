@@ -342,7 +342,7 @@ fn a_borrowed_record_field_uses_the_target_pointer_extent() {
             case_tag_alignment: 4,
             little_endian: true,
         };
-        let fields = super::reflection::layout_schema(&typed, data("Packet"), &target)
+        let fields = super::legacy_reflection::layout_schema(&typed, data("Packet"), &target)
             .unwrap()
             .fields;
         assert_eq!(fields.len(), 1);
@@ -350,7 +350,9 @@ fn a_borrowed_record_field_uses_the_target_pointer_extent() {
             (fields[0].byte_size, fields[0].byte_alignment),
             (pointer_size, pointer_size)
         );
-        assert!(super::reflection::layout_schema(&typed, data("ScalarLoan"), &target).is_err());
+        assert!(
+            super::legacy_reflection::layout_schema(&typed, data("ScalarLoan"), &target).is_err()
+        );
     }
 }
 
