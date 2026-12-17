@@ -1,0 +1,77 @@
+// Unified entrypoints for all 4 `stage02_domain_and_token_selections` modules:
+// `carrier_binder_domain_heads`, `domain_establishment`,
+// `machine_parameter_requirements`, and `machine_token_bindings`.
+
+use carrier_binder_domain_heads.omg as cbdh;
+use domain_establishment.omg as de;
+use machine_parameter_requirements.omg as mpr;
+use machine_token_bindings.omg as mtb;
+
+// 1. carrier_binder_domain_heads.omg
+public machine dts_data_needs_carrier_binder_scan(
+    param_is_type: @[bool]
+) -> bool {
+    |cbdh|::data_needs_carrier_binder_scan(param_is_type)
+}
+
+// 2. domain_establishment.omg
+public machine dts_normalize_domain_establishment_routes(
+    domains: @mutable [|de|::DomainDefinitionRow],
+    first_domain: u64,
+    sorted_conformances: @[|de|::ConformanceCandidateRow],
+    staged_updates: @mutable [|de|::StagedDomainPolicyUpdate]
+) -> |de|::DomainPolicySelectionResult {
+    |de|::normalize_domain_establishment_routes(domains, first_domain, sorted_conformances, staged_updates)
+}
+
+// 3. machine_parameter_requirements.omg
+public machine dts_normalize_nominal_machine_parameter_requirements(
+    type_parameters: @mutable [|mpr|::TypeParameterRequirementRow],
+    first_type_parameter: u64,
+    traits: @[|mpr|::TraitGraphNode],
+    requirements: @[|mpr|::TraitGraphRequirement],
+    parent_trait_indices: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_stack: @mutable [u32],
+    staged_replacements: @mutable [|mpr|::StagedNominalReplacement]
+) -> |mpr|::RequirementNormalizationResult {
+    |mpr|::normalize_nominal_machine_parameter_requirements(
+        type_parameters,
+        first_type_parameter,
+        traits,
+        requirements,
+        parent_trait_indices,
+        visited_bitmap,
+        work_stack,
+        staged_replacements
+    )
+}
+
+// 4. machine_token_bindings.omg
+public machine dts_reject_duplicate_direct_token_bindings(
+    bindings: @[|mtb|::TokenBindingRow],
+    binder_symbols: @[u32],
+    operands: @[|mtb|::EntryOperandRow],
+    nodes: @[|mtb|::TypeShapeNode],
+    child_node_indices: @[u32],
+    query_work_stack: @mutable [u32],
+    binder_scratch: @mutable [|mtb|::BinderOrdinalSlot],
+    frame_stack: @mutable [|mtb|::WorkFrame],
+    recorded_bindings: @mutable [|mtb|::RecordedTokenBinding],
+    diagnostics_out: @mutable [|mtb|::TokenBindingDiagnosticRow],
+    pending_comparisons_out: @mutable [|mtb|::PendingTokenShapeComparisonRow]
+) -> |mtb|::TokenBindingAuditResult {
+    |mtb|::reject_duplicate_direct_token_bindings(
+        bindings,
+        binder_symbols,
+        operands,
+        nodes,
+        child_node_indices,
+        query_work_stack,
+        binder_scratch,
+        frame_stack,
+        recorded_bindings,
+        diagnostics_out,
+        pending_comparisons_out
+    )
+}

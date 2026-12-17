@@ -1,0 +1,40 @@
+// Unified entrypoints for all 4 `stage02_type_reference_resolution` modules:
+// `trait_slot_classification`, `type_reference_queries`,
+// `value_expression_and_slot_binding`, and `wrapper_peeling_and_const_slots`.
+
+use trait_slot_classification.omg as tsc;
+use type_reference_queries.omg as trq;
+use value_expression_and_slot_binding.omg as vesb;
+use wrapper_peeling_and_const_slots.omg as wpcs;
+
+// 1. trait_slot_classification.omg
+public machine trr_classify_trait_parameter_slot_flags(
+    parameter_kind: u32,
+    const_names_trait: bool
+) -> u8 {
+    |tsc|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
+}
+
+// 2. type_reference_queries.omg
+public machine trr_unwrap_type_reference_carrier_symbol(
+    nodes: @[|trq|::TypeReferenceQueryNode],
+    root_node: u32,
+    remaining_steps: u32
+) -> u32 {
+    |trq|::unwrap_type_reference_carrier_symbol(nodes, root_node, remaining_steps)
+}
+
+// 3. value_expression_and_slot_binding.omg
+public machine trr_type_reference_needs_value_resolution(
+    node_kind: u8,
+    supplied_owner: u32
+) -> bool {
+    |vesb|::type_reference_needs_value_resolution(node_kind, supplied_owner)
+}
+
+// 4. wrapper_peeling_and_const_slots.omg
+public machine trr_is_peelable_plain_wrapper(
+    node: |wpcs|::SyntaxTypeNode
+) -> bool {
+    |wpcs|::is_peelable_plain_wrapper(node)
+}

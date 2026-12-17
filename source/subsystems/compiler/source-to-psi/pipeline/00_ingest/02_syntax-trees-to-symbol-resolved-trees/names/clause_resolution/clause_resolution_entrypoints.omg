@@ -1,0 +1,106 @@
+// Unified entrypoints for all 6 `stage02_clause_resolution` modules across
+// contract/case guards, contract value symbols, domain fact expressions,
+// domain zero gates, mathematical binders/clauses, and proposition/math scopes.
+
+use contract_and_case_guards.omg as ccg;
+use contract_value_symbols.omg as cvs;
+use domain_fact_expressions.omg as dfe;
+use domain_zero_gates.omg as dzg;
+use mathematical_binders_and_clauses.omg as mbc;
+use proposition_and_math_scope.omg as pms;
+
+// 1. contract_and_case_guards.omg
+public machine cr_same_case_subject(
+    exprs: @[|ccg|::ClauseExprNode],
+    left_idx: u64,
+    right_idx: u64
+) -> bool {
+    |ccg|::same_case_subject(exprs, left_idx, right_idx)
+}
+
+// 2. contract_value_symbols.omg
+public machine cr_type_reference_needs_value_resolution(
+    type_ref_kind: u8,
+    has_valid_supplied_operand_owner: bool
+) -> bool {
+    |cvs|::type_reference_needs_value_resolution(type_ref_kind, has_valid_supplied_operand_owner)
+}
+
+public machine cr_should_skip_callable_value_symbols(
+    evidence_bound_count: u64,
+    sig_type_param_count: u64,
+    param_count: u64,
+    has_return_type: bool,
+    contract_count: u64
+) -> bool {
+    |cvs|::should_skip_callable_value_symbols(evidence_bound_count, sig_type_param_count, param_count, has_return_type, contract_count)
+}
+
+// 3. domain_fact_expressions.omg
+public machine cr_classify_proof_free_call_target(
+    locals: @[|dfe|::ProofLocalEntry],
+    target_hash: u64,
+    global_free_symbol_valid: bool
+) -> u8 {
+    |dfe|::classify_proof_free_call_target(locals, target_hash, global_free_symbol_valid)
+}
+
+// 4. domain_zero_gates.omg
+public machine cr_evaluate_data_zero_gate(
+    summary: |dzg|::DeclarationFactSummary,
+    nodes: @[|dzg|::ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    fact_expression_indices: @[u32]
+) -> bool {
+    |dzg|::evaluate_data_zero_gate(summary, nodes, data_field_symbols, fact_expression_indices)
+}
+
+public machine cr_fact_expression_is_constant_false(
+    nodes: @[|dzg|::ZeroFoldExpressionNode],
+    expression_index: u32
+) -> bool {
+    |dzg|::fact_expression_is_constant_false(nodes, expression_index)
+}
+
+// 5. mathematical_binders_and_clauses.omg
+public machine cr_collect_local_arrow_binders(
+    roots: @[u32],
+    type_nodes: @[|mbc|::MathematicalTypeNode],
+    work_stack: @mutable [u32],
+    output_handles: @mutable [u32]
+) -> u32 {
+    |mbc|::collect_local_arrow_binders(roots, type_nodes, work_stack, output_handles)
+}
+
+// 6. proposition_and_math_scope.omg
+public machine cr_resolve_proposition_expression_tree(
+    root_expr: u32,
+    owner_is_trait: bool,
+    local_binders: @[|pms|::BinderEntry],
+    local_binder_len: u64,
+    owner_children: @[|pms|::BinderEntry],
+    free_targets: @[|pms|::FreeTargetRow],
+    child_handles: @[u32],
+    match_arms: @[|pms|::PropMatchArmRow],
+    match_patterns: @[|pms|::PropMatchPatternRow],
+    nodes: @mutable [|pms|::PropExprNode],
+    worklist: @mutable [|pms|::PropWorkItem],
+    step_budget: u64
+) -> u64
+    requires local_binder_len <= local_binders.length
+{
+    |pms|::resolve_proposition_expression_tree(
+        root_expr,
+        owner_is_trait,
+        local_binders,
+        local_binder_len,
+        owner_children,
+        free_targets,
+        child_handles,
+        match_arms,
+        match_patterns,
+        nodes,
+        worklist,
+        step_budget
+    )
+}

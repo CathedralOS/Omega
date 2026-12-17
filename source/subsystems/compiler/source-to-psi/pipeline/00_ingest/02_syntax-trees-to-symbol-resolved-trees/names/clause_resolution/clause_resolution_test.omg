@@ -4,6 +4,7 @@ use mathematical_binders_and_clauses.omg;
 use contract_and_case_guards.omg;
 use contract_value_symbols.omg;
 use proposition_and_math_scope.omg;
+use clause_resolution_entrypoints.omg as cre;
 
 public trait Stage02ClauseResolutionTests {
     machine run()
@@ -1212,4 +1213,60 @@ public machine test_in_place_data_zero_gate_short_circuit()
     );
     assert_equal_bool(membership_open.zero_gated, false);
     assert_equal_bool(membership_open.evaluated_memberships, true);
+}
+
+public machine test_wired_all_clause_resolution_entrypoints()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    // 1. contract_and_case_guards.omg
+    let empty_exprs: [|contract_and_case_guards|::ClauseExprNode; 0] = [];
+    assert_equal_bool(|cre|::cr_same_case_subject(@empty_exprs[..], 0u64, 1u64), false);
+
+    // 2. contract_value_symbols.omg
+    assert_equal_bool(|cre|::cr_should_skip_callable_value_symbols(0u64, 0u64, 0u64, false, 0u64), true);
+    assert_equal_bool(|cre|::cr_should_skip_callable_value_symbols(0u64, 0u64, 1u64, false, 0u64), false);
+
+    // 3. domain_fact_expressions.omg
+    let empty_locals: [|domain_fact_expressions|::ProofLocalEntry; 0] = [];
+    let t_global: u8 = |cre|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, true);
+    let t_none: u8 = |cre|::cr_classify_proof_free_call_target(@empty_locals[..], 7u64, false);
+    assert_equal_bool(t_global != t_none, true);
+
+    // 4. domain_zero_gates.omg
+    let empty_z: [|domain_zero_gates|::ZeroFoldExpressionNode; 0] = [];
+    assert_equal_bool(|cre|::cr_fact_expression_is_constant_false(@empty_z[..], 0u32), false);
+
+    // 5. mathematical_binders_and_clauses.omg
+    let empty_roots: [u32; 0] = [];
+    let empty_tnodes: [|mathematical_binders_and_clauses|::MathematicalTypeNode; 0] = [];
+    mutable ws: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable out_h: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    assert_equal_u32(|cre|::cr_collect_local_arrow_binders(@empty_roots[..], @empty_tnodes[..], @mutable ws[..], @mutable out_h[..]), 0u32);
+
+    // 6. proposition_and_math_scope.omg
+    let empty_b: [|proposition_and_math_scope|::BinderEntry; 0] = [];
+    let empty_ft: [|proposition_and_math_scope|::FreeTargetRow; 0] = [];
+    let empty_ch: [u32; 0] = [];
+    let empty_arms: [|proposition_and_math_scope|::PropMatchArmRow; 0] = [];
+    let empty_pats: [|proposition_and_math_scope|::PropMatchPatternRow; 0] = [];
+    mutable pnodes: [|proposition_and_math_scope|::PropExprNode; 0] = [];
+    mutable pwl: [|proposition_and_math_scope|::PropWorkItem; 0] = [];
+    assert_equal_bool(
+        |cre|::cr_resolve_proposition_expression_tree(
+            0u32,
+            false,
+            @empty_b[..],
+            0u64,
+            @empty_b[..],
+            @empty_ft[..],
+            @empty_ch[..],
+            @empty_arms[..],
+            @empty_pats[..],
+            @mutable pnodes[..],
+            @mutable pwl[..],
+            4u64
+        ) == 0u64,
+        true
+    );
 }
