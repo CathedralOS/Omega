@@ -276,7 +276,6 @@ impl Packages<'_> {
             Some(
                 root @ ("source/subsystems/compiler/psi"
                 | "source/subsystems/compiler/psi/semantics"
-                | "source/subsystems/compiler/psi/semantics/invocations/calls"
                 | "source/subsystems/compiler/psi/semantics/proofs"
                 | "source/subsystems/package-manager"
                 | "source/subsystems/source"),
@@ -310,6 +309,21 @@ impl Packages<'_> {
                             | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire"
                             | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
                     )
+            }
+            // A semantics package assembles its directly registered children.
+            // Resolve the parent through Build roots, not a path prefix. A
+            // more specific subsystem contract still governs restricted leaves.
+            Some(root) if under(root, &["source/subsystems/compiler/psi/semantics"]) => {
+                self.index(dependency).is_some()
+                    && self
+                        .owner(dependency)
+                        .is_some_and(|parent| self.0[parent].directory == root)
+                    && [file, dependency].into_iter().all(|path| {
+                        super::SOURCE_SUBSYSTEM_RULES
+                            .iter()
+                            .find(|(scope, _, _)| under(path, &[*scope]))
+                            .is_some_and(|(scope, _, _)| *scope == "source/subsystems/compiler/psi")
+                    })
             }
             // The interpreter facade composes canonical interpreter subpackages without pulling
             // back the enclosing interpreter umbrella or any compiler/source subsystem.
@@ -399,11 +413,14 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn calls_composes_its_children_without_granting_sibling_access() {
+fn semantics_composes_immediate_children_without_granting_sibling_access() {
     let root = "source/subsystems/compiler/psi/semantics/invocations/calls";
     let solver = format!("{root}/callable-solver");
     let reachable = format!("{root}/callable-reachable");
-    let manifests = [root, &solver, &reachable].map(|directory| Module {
+    let detail = format!("{solver}/detail");
+    let ram = "source/subsystems/compiler/psi/semantics/access/ram";
+    let internal = format!("{ram}/internal");
+    let manifests = [root, &solver, &reachable, &detail, ram, &internal].map(|directory| Module {
         file: format!("{directory}/build.omg"),
         imports: vec![],
         product: None,
@@ -415,4 +432,7 @@ fn calls_composes_its_children_without_granting_sibling_access() {
     assert!(packages.permits_dependency(&format!("{root}/build.omg"), &reachable, None));
     assert!(!packages.permits_dependency(&format!("{solver}/build.omg"), &reachable, None));
     assert!(!packages.permits_dependency(&entry, &format!("{root}-other"), None));
+    assert!(!packages.permits_dependency(&entry, &detail, None));
+    assert!(packages.permits_dependency(&format!("{solver}/build.omg"), &detail, None));
+    assert!(!packages.permits_dependency(&format!("{ram}/build.omg"), &internal, None));
 }
