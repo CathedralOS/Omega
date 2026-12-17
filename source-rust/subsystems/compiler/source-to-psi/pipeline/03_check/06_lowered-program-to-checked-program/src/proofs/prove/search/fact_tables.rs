@@ -828,13 +828,14 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
     }
 
     const INLINE_CANDIDATE_LIMIT: usize = 16;
+    const EMPTY_SLOT: u32 = u32::MAX;
 
     fn hash_value_id(value: ValueId) -> usize {
         let mixed = value.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
         (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9) as usize
     }
 
-    fn rebuild_candidate_slots(candidates: &[CandidateBounds], slots: &mut Vec<Option<usize>>) {
+    fn rebuild_candidate_slots(candidates: &[CandidateBounds], slots: &mut Vec<u32>) {
         if candidates.len() <= INLINE_CANDIDATE_LIMIT {
             slots.clear();
             return;
@@ -843,20 +844,26 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
             .next_power_of_two()
             .max(32);
         slots.clear();
-        slots.resize(slot_capacity, None);
+        slots.resize(slot_capacity, EMPTY_SLOT);
         let slot_mask = slot_capacity - 1;
         for (candidate_index, entry) in candidates.iter().enumerate() {
+            let candidate_slot =
+                u32::try_from(candidate_index).expect("candidate bounds table exceeded u32 limit");
+            assert!(
+                candidate_slot != EMPTY_SLOT,
+                "candidate bounds table exceeded u32 limit"
+            );
             let mut slot_index = hash_value_id(entry.value) & slot_mask;
-            while slots[slot_index].is_some() {
+            while slots[slot_index] != EMPTY_SLOT {
                 slot_index = (slot_index + 1) & slot_mask;
             }
-            slots[slot_index] = Some(candidate_index);
+            slots[slot_index] = candidate_slot;
         }
     }
 
     fn find_candidate_index(
         candidates: &[CandidateBounds],
-        slots: &[Option<usize>],
+        slots: &[u32],
         value: ValueId,
     ) -> Option<usize> {
         if slots.is_empty() {
@@ -864,17 +871,21 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
         }
         let slot_mask = slots.len() - 1;
         let mut slot_index = hash_value_id(value) & slot_mask;
-        while let Some(candidate_index) = slots[slot_index] {
+        loop {
+            let candidate_slot = slots[slot_index];
+            if candidate_slot == EMPTY_SLOT {
+                return None;
+            }
+            let candidate_index = candidate_slot as usize;
             if candidates[candidate_index].value == value {
                 return Some(candidate_index);
             }
             slot_index = (slot_index + 1) & slot_mask;
         }
-        None
     }
 
     let mut candidates: Vec<CandidateBounds> = Vec::new();
-    let mut candidate_slots: Vec<Option<usize>> = Vec::new();
+    let mut candidate_slots: Vec<u32> = Vec::new();
     let mut stack = vec![&arms[0]];
     while let Some(current) = stack.pop() {
         if let Proposition::Conjunction(parts) = current {
@@ -904,12 +915,18 @@ fn unanimous_disjunction_bound_values(arms: &[Proposition]) -> Vec<ValueId> {
                 } else if candidates.len() * 10 >= candidate_slots.len() * 7 {
                     rebuild_candidate_slots(&candidates, &mut candidate_slots);
                 } else {
+                    let candidate_slot = u32::try_from(candidate_index)
+                        .expect("candidate bounds table exceeded u32 limit");
+                    assert!(
+                        candidate_slot != EMPTY_SLOT,
+                        "candidate bounds table exceeded u32 limit"
+                    );
                     let slot_mask = candidate_slots.len() - 1;
                     let mut slot_index = hash_value_id(value) & slot_mask;
-                    while candidate_slots[slot_index].is_some() {
+                    while candidate_slots[slot_index] != EMPTY_SLOT {
                         slot_index = (slot_index + 1) & slot_mask;
                     }
-                    candidate_slots[slot_index] = Some(candidate_index);
+                    candidate_slots[slot_index] = candidate_slot;
                 }
             }
         }

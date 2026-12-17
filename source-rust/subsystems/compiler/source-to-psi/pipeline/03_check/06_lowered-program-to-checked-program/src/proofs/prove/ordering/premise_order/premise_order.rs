@@ -1166,8 +1166,9 @@ fn extract_first_cycle(
         }
         unreachable!("{unreachable_msg}")
     }
+    const EMPTY_SLOT: u32 = u32::MAX;
     let slot_capacity = ((total_subjects * 10) / 7 + 1).next_power_of_two().max(32);
-    let mut slots: Vec<Option<usize>> = vec![None; slot_capacity];
+    let mut slots: Vec<u32> = vec![EMPTY_SLOT; slot_capacity];
     let slot_mask = slot_capacity - 1;
     for (position, value) in selected
         .iter()
@@ -1177,21 +1178,24 @@ fn extract_first_cycle(
     {
         let mut slot_index = hash_subject(value) & slot_mask;
         loop {
-            match slots[slot_index] {
-                Some(entry_index) => {
-                    let (existing_subject, begin) = positions[entry_index];
-                    if existing_subject == value {
-                        return selected[begin..position].to_vec();
-                    }
-                    slot_index = (slot_index + 1) & slot_mask;
-                }
-                None => {
-                    let entry_index = positions.len();
-                    positions.push((value, position));
-                    slots[slot_index] = Some(entry_index);
-                    break;
-                }
+            let entry_slot = slots[slot_index];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = positions.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("cycle extraction table exceeded u32 limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "cycle extraction table exceeded u32 limit"
+                );
+                positions.push((value, position));
+                slots[slot_index] = next_slot;
+                break;
             }
+            let (existing_subject, begin) = positions[entry_slot as usize];
+            if existing_subject == value {
+                return selected[begin..position].to_vec();
+            }
+            slot_index = (slot_index + 1) & slot_mask;
         }
     }
     unreachable!("{unreachable_msg}")
