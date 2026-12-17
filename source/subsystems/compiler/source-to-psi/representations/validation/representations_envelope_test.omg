@@ -24,8 +24,41 @@ public machine test_validate_source_to_psi_representations_envelope()
 {
     let ok: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::validate_source_to_psi_representations_envelope(true);
     require_ok(ok.status == |env|::STP_REP_ENVELOPE_OK);
-    require_ok(ok.checked_subpackages == 1u64);
+    require_ok(ok.checked_subpackages == 4u64);
     let disabled: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::validate_source_to_psi_representations_envelope(false);
-    require_ok(disabled.status == 1u64);
+    require_ok(disabled.status == |env|::STP_REP_ENVELOPE_ERR_DISABLED);
     require_ok(disabled.checked_subpackages == 0u64);
+
+    let kw_ok: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
+    let kw_bad: [u8; 4] = [100u8, 97u8, 116u8, 97u8];
+
+    // Negative twin 1: user source origin rejected when toolchain origin is required.
+    let bad_origin: |env|::RepresentationChainInput = |env|::RepresentationChainInput {
+        origin: 1u8,
+        expect_toolchain: true,
+        lhs_symbol: 1u64,
+        rhs_symbol: 2u64
+    };
+    let origin_res: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::admit_representation_chain(bad_origin, @kw_ok[..], @kw_ok[..]);
+    require_ok(origin_res.status == |env|::STP_REP_ENVELOPE_ERR_ORIGIN);
+
+    // Negative twin 2: mismatched token lexeme rejected by psi_tokens.
+    let valid_inp: |env|::RepresentationChainInput = |env|::RepresentationChainInput {
+        origin: 2u8,
+        expect_toolchain: true,
+        lhs_symbol: 1u64,
+        rhs_symbol: 2u64
+    };
+    let lex_res: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::admit_representation_chain(valid_inp, @kw_bad[..], @kw_ok[..]);
+    require_ok(lex_res.status == |env|::STP_REP_ENVELOPE_ERR_LEXEME);
+
+    // Negative twin 3: identical lhs/rhs symbols rejected by typed_trees envelope.
+    let bad_tt: |env|::RepresentationChainInput = |env|::RepresentationChainInput {
+        origin: 2u8,
+        expect_toolchain: true,
+        lhs_symbol: 7u64,
+        rhs_symbol: 7u64
+    };
+    let tt_res: |env|::SourceToPsiRepresentationsEnvelopeResult = |env|::admit_representation_chain(bad_tt, @kw_ok[..], @kw_ok[..]);
+    require_ok(tt_res.status == |env|::STP_REP_ENVELOPE_ERR_TYPED_TREES);
 }

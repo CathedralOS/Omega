@@ -33,3 +33,53 @@ public machine test_typed_trees_envelope()
     require_ok(bad_res.status == |env|::TT_ERR_WRITEBACK);
     require_ok(!bad_res.writeback_needed);
 }
+
+public machine test_typed_trees_closure_positive_and_negative_twins()
+    satisfies TypedTreesEnvelopeTests::run
+    crashes? Trap
+{
+    let base: |env|::TypedTreesClosureInput = |env|::default_valid_closure_input(1u64, 2u64);
+    let ok_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(base);
+    require_ok(ok_res.status == |env|::TT_OK);
+    require_ok(ok_res.span_outcome == 1u64);
+    require_ok(ok_res.checked_subpackages == 7u64);
+    require_ok(ok_res.resolved_result_arena_index == 77u32);
+
+    // Negative twin 1: non-numeric cast (cast_form != CAST_VALUE) fails closed at boundary_and_numeric_declarations.
+    mutable bad_cast: |env|::TypedTreesClosureInput = base;
+    bad_cast.cast_form = 1u8;
+    let cast_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_cast);
+    require_ok(cast_res.status == |env|::TT_ERR_NUMERIC_CAST);
+
+    // Negative twin 2: non-visible declaration kind (KIND_OTHER = 0) fails closed at declaration_visibility.
+    mutable bad_vis: |env|::TypedTreesClosureInput = base;
+    bad_vis.decl_kind = 0u8;
+    let vis_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_vis);
+    require_ok(vis_res.status == |env|::TT_ERR_VISIBILITY);
+
+    // Negative twin 3: zero type/lifetime params needs no scope frames -> fails closed at region_scopes_and_retention.
+    mutable bad_scope: |env|::TypedTreesClosureInput = base;
+    bad_scope.trait_type_param_count = 0u64;
+    bad_scope.trait_lifetime_param_count = 0u64;
+    let scope_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_scope);
+    require_ok(scope_res.status == |env|::TT_ERR_SCOPE_FRAMES);
+
+    // Negative twin 4: unselected symbol key fails closed at declaration_selection.
+    mutable bad_sel: |env|::TypedTreesClosureInput = base;
+    bad_sel.selected_arena_index = 99u32;
+    let sel_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_sel);
+    require_ok(sel_res.status == |env|::TT_ERR_SELECTION);
+
+    // Negative twin 5: zero bindings requires no schema instantiation -> fails closed at static_operand_binding.
+    mutable bad_bind: |env|::TypedTreesClosureInput = base;
+    bad_bind.earlier_binding_count = 0u64;
+    bad_bind.lifetime_binding_count = 0u64;
+    let bind_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_bind);
+    require_ok(bind_res.status == |env|::TT_ERR_OPERAND_BINDING);
+
+    // Negative twin 6: unknown carrier symbol fails closed at slice_view_and_policy_indices.
+    mutable bad_idx: |env|::TypedTreesClosureInput = base;
+    bad_idx.carrier_arena_index = 999u32;
+    let idx_res: |env|::TypedTreesClosureResult = |env|::admit_typed_trees_closure(bad_idx);
+    require_ok(idx_res.status == |env|::TT_ERR_TYPE_INDEX);
+}
