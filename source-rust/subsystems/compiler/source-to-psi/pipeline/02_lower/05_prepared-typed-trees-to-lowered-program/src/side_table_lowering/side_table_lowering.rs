@@ -2967,6 +2967,7 @@ pub fn lower_side_table_declaration_forms(
             let empty_records = IdTable::default();
             let empty_callables = crate::callables::CallableNamespace::default();
             let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let mut elaboration = crate::elaboration::lower_side_table_program(
                 entry_id,
                 &bodies,
@@ -2974,6 +2975,8 @@ pub fn lower_side_table_declaration_forms(
                 &empty_records,
                 &empty_callables,
                 &empty_boundaries,
+                &empty_field_openings,
+                &[],
                 terminal_codec::TerminalPublication::Portable,
             )?;
             attach_single_form_declaration_and_envelope(
@@ -3116,6 +3119,7 @@ pub fn lower_side_table_declaration_forms(
                 check_bodies.push(body);
                 let empty_callables = crate::callables::CallableNamespace::default();
                 let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+                let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
                     entry_id,
                     &check_bodies,
@@ -3123,6 +3127,8 @@ pub fn lower_side_table_declaration_forms(
                     &context.records,
                     &empty_callables,
                     &empty_boundaries,
+                    &empty_field_openings,
+                    &[],
                     terminal_codec::TerminalPublication::Portable,
                 ) else {
                     continue;
