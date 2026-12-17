@@ -351,6 +351,7 @@ public data ScalarBodyResult [copy] {
     call_obligation_count: u64;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
+    has_runtime_arrival: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool;
     cyclic: bool;
@@ -1145,10 +1146,11 @@ machine read_operations(
                             match direct_call(op.kind) && next_site < sites.length {
                                 true -> {
                                     body.site_count = next_site + 1;
-                                    // Each possible crash cause adds a separate coverage
-                                    // check alongside the call's explicit requirements.
+                                    // Rust mints one obligation per requirement, loan and
+                                    // possible crash cause before numbering arrivals.
+                                    let loans: u64 = (op.record_access == |tags|::ACCESS_SHARED_BORROW) as u64;
                                     let coverage: u64 = (op.constant & 1) +| ((op.constant >> 1) & 1);
-                                    body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| coverage;
+                                    body.call_obligation_count = body.call_obligation_count +| op.requirements.count +| loans +| coverage;
                                 },
                                 _ -> {}
                             };
@@ -1236,20 +1238,45 @@ public machine read_fixed_array_length(
     }
 }
 
-// Tag 39 carries a scalar result and separate lists of scalar,
-// erased, proof and structural arguments. No claim may cross this
-// boundary. The linker checks the storage id against the callee.
-machine record_call(
+// Scalar and unit calls share the target, scalar arguments, obligations
+// and crash routes. Only CallUnit and CallStructuralScalar carry the
+// structural argument and claim lists.
+machine call_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
     site: DirectCallSite,
-    locals: @mutable |local_records|::Locals
+    arguments: @mutable [u64],
+    locals: @mutable |local_records|::Locals,
+    entry: bool
 ) -> bool {
-    let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
+    op.callee = target.id;
+    op.argument_count = target.count;
     transition {
-        !target.ok || target.value == 0 || target.value != site.callee || site.operation != op.id -> false,
-        !empty_lists(bytes, pos, 3) || !count_is(bytes, pos, 1) -> false,
+        target.id == 0 || target.id != site.callee || site.operation != op.id || !empty_lists(bytes, pos, 2) -> false,
+        op.kind != SCALAR_CALL && (!record_argument(bytes, pos, op, locals, entry) || !count_is(bytes, pos, 0)) -> false,
+        !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
+        _ -> {
+            let mask: u8 = read_crash_routes_mask(bytes, pos);
+            op.constant = mask as u64;
+            mask != 255u8
+        }
+    }
+}
+
+machine record_argument(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    entry: bool
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok -> false,
+        count.value == 0 -> op.kind == UNIT_CALL,
+        count.value != 1 || (!entry && (!locals.ordered || locals.closed)) -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             mutable source: |operands|::StructuralArgument;
@@ -1257,18 +1284,18 @@ machine record_call(
             pos.offset = reader.offset;
             transition {
                 status != |err|::CODEC_OK || source.path.len != 0 -> false,
-                source.place == 0 || source.place > locals.slots.length || !empty_lists(bytes, pos, 2) -> false,
+                source.place == 0 || source.place > locals.slots.length -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[source.place - 1];
-                    let mask: u8 = read_crash_routes_mask(bytes, pos);
-                    op.kind = SCALAR_CALL;
-                    op.callee = target.value;
+                    op.kind = match op.kind == UNIT_CALL {
+                        true -> UNIT_CALL,
+                        false -> SCALAR_CALL
+                    };
                     op.left = source.place;
                     op.right = home.storage;
                     op.constant_high = home.count;
-                    op.constant = mask as u64;
                     op.record_access = source.access;
-                    mask != 255u8 && |local_records|::pass_record(locals, source.place, source.access)
+                    |local_records|::pass_record(locals, source.place, source.access)
                 }
             }
         }
@@ -1290,7 +1317,7 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
-        op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> (entry || (locals.ordered && !locals.closed)) && record_call(bytes, pos, op, site, locals),
+        direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, arguments, locals, entry),
         locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
@@ -1508,7 +1535,7 @@ machine read_operands(
                 }
             }
         },
-        _ -> operands(bytes, pos, op, site, arguments)
+        _ -> operands(bytes, pos, op)
     }
 }
 
@@ -1631,9 +1658,7 @@ machine read_scalar_inputs(
 machine operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    op: @mutable ScalarOperation,
-    site: DirectCallSite,
-    arguments: @mutable [u64]
+    op: @mutable ScalarOperation
 ) -> bool {
     transition {
         op.kind == INTEGER_CONSTANT -> {
@@ -1671,20 +1696,6 @@ machine operands(
                 }
             }
         },
-        direct_call(op.kind) && site.operation == op.id && site.callee != 0 -> {
-            let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
-            op.callee = target.id;
-            op.argument_count = target.count;
-            transition {
-                target.id != site.callee || !empty_lists(bytes, pos, 2) || (op.kind == UNIT_CALL && !empty_lists(bytes, pos, 2)) -> false,
-                !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
-                _ -> {
-                    let mask: u8 = read_crash_routes_mask(bytes, pos);
-                    op.constant = mask as u64;
-                    mask != 255u8
-                }
-            }
-        },
         _ -> false
     }
 }
@@ -1715,14 +1726,28 @@ machine read_target(
     }
 }
 
-machine read_cleanup(
+machine branch_cleanup(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    discard: u64
+    locals: @mutable |local_records|::Locals,
+    successor: ScalarSuccessor
 ) -> bool {
-    transition discard == 0 {
-        true -> count_is(bytes, pos, 0),
-        false -> count_is(bytes, pos, 1) && |local_records|::discard_root(bytes, pos, discard)
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok || count.value > 1 || successor.edge == 0 || locals.root_count > 1 -> false,
+        locals.root_count == 0 -> count.value == 0 && |local_records|::record_arrival(locals, successor.target, 0),
+        _ -> {
+            let root: u64 = locals.roots[0];
+            locals.ordered = true;
+            transition {
+                count.value == 1 -> |local_records|::discard_root(bytes, pos, root) && |local_records|::record_arrival(locals, successor.target, 0),
+                root == 0 || root > locals.slots.length -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[root - 1];
+                    home.live && home.count != 0 && home.extent == 0 && home.case_count == 0 && |local_records|::record_arrival(locals, successor.target, root)
+                }
+            }
+        }
     }
 }
 
@@ -1745,6 +1770,19 @@ machine jump_cleanup(
             locals.root_count = 1;
             true
         }
+    }
+}
+
+// Lowering mints an arrival obligation for every edge carrying runtime
+// arguments. Ordinary joins have no declared invariant. check_transfer
+// validates the arity, types and visibility of the incoming definitions.
+public machine passes_arguments(
+    exit: ScalarExit
+) -> bool {
+    match exit {
+        ScalarExit::Jump { successor } -> successor.argument_count != 0,
+        ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.argument_count != 0 || when_false.argument_count != 0,
+        _ -> false
     }
 }
 
@@ -1811,7 +1849,7 @@ machine constant_fits(
 }
 
 // Carry ownership across blocks only when wire order is execution
-// order. A branch ends this prefix and must discharge both edges.
+// order. After a branch, incoming edges determine the remaining owner.
 machine ordered_homes(
     table: @ScalarBlocks,
     slot: u64,
@@ -1829,8 +1867,6 @@ machine ordered_homes(
                 ScalarExit::Jump { successor } -> ordered_homes(table, slot + 1, successor.target, remaining - 1),
                 ScalarExit::Return { .. } -> remaining == 1,
                 ScalarExit::ReturnUnit { .. } -> remaining == 1,
-                // Both edges have discharged all live roots and no
-                // later block can construct, transfer or test a sum.
                 ScalarExit::Conditional { .. } -> true,
                 _ -> false
             }
@@ -1889,6 +1925,7 @@ machine read_blocks(
                 };
                 transition {
                     decoded.code != |blocks|::OK || row.first_param > MAX_BLOCK_PARAMS || row.param_count > MAX_BLOCK_PARAMS - row.first_param -> false,
+                    !|local_records|::enter_branch(locals, row.id) -> false,
                     !formals(bytes, pos, table, row.param_count) || !empty_lists(bytes, pos, 3) -> false,
                     _ -> {
                         let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -1905,6 +1942,12 @@ machine read_blocks(
                                         match row.exit {
                                             ScalarExit::Jump { .. } -> {
                                                 locals.ordered = locals.ordered || locals.root_count != 0;
+                                                match locals.closed {
+                                                    true -> {
+                                                        locals.root_count = 0;
+                                                    },
+                                                    false -> {}
+                                                };
                                             },
                                             _ -> {
                                                 locals.closed = true;
@@ -1913,6 +1956,7 @@ machine read_blocks(
                                         };
                                         locals.discard = 0;
                                         locals.retire = 0;
+                                        body.has_runtime_arrival = body.has_runtime_arrival || passes_arguments(row.exit);
                                         table.rows[index] = row;
                                         table.guards[index] = guards;
                                         table.count = index + 1;
@@ -2083,18 +2127,18 @@ machine read_ordinary_exit(
         head.tag == |terminator|::TAG_JUMP -> {
             let jump: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
             row.exit = ScalarExit::Jump { successor: jump };
-            jump.edge != 0 && jump_cleanup(bytes, pos, locals) && byte_is(bytes, pos, 0)
+            let ok: bool = match locals.closed {
+                true -> branch_cleanup(bytes, pos, locals, jump),
+                false -> jump.edge != 0 && jump_cleanup(bytes, pos, locals)
+            };
+            ok && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_CONDITIONAL -> {
-            let drop_id: u64 = match locals.root_count == 1 {
-                true -> locals.roots[0],
-                false -> 0
-            };
             let yes: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
-            let ok: bool = yes.edge != 0 && read_cleanup(bytes, pos, drop_id);
+            let ok: bool = branch_cleanup(bytes, pos, locals, yes);
             let no: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
             row.exit = ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
-            ok && no.edge != 0 && yes.edge != no.edge && read_cleanup(bytes, pos, drop_id) && byte_is(bytes, pos, 0)
+            ok && yes.edge != no.edge && branch_cleanup(bytes, pos, locals, no) && byte_is(bytes, pos, 0)
         },
         _ -> false
     }
@@ -2115,7 +2159,7 @@ machine equal_fields(
     }
 }
 
-machine parameters_and_order(
+machine scalar_parameters(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     values: @mutable [ScalarValue],
@@ -2126,9 +2170,7 @@ machine parameters_and_order(
     terminates by count - param_index
 {
     transition {
-        param_index == count -> {
-            count_is(bytes, pos, count) && scalar_order(bytes, pos, count)
-        },
+        param_index == count -> true,
         param_index >= values.length -> false,
         _ -> {
             let value: ScalarValue = value_decl(bytes, pos);
@@ -2136,24 +2178,10 @@ machine parameters_and_order(
                 value.id == 0 || parameter_type(values, param_index, value.id).tag != 0 -> false,
                 _ -> {
                     values[param_index] = value;
-                    parameters_and_order(bytes, pos, values, count, param_index + 1)
+                    scalar_parameters(bytes, pos, values, count, param_index + 1)
                 }
             }
         }
-    }
-}
-
-machine scalar_order(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        count == 0 -> true,
-        !byte_is(bytes, pos, |contract|::PARAM_KIND_SCALAR) -> false,
-        _ -> scalar_order(bytes, pos, count - 1)
     }
 }
 
@@ -2496,7 +2524,7 @@ machine record_parameter(
 
 // The structural parameter names the storage. A callable can name that
 // storage directly or, for a shared input, its declared reference. This
-// signature has one input, hence one elided lifetime and no other binder.
+// profile has one structural input. Scalar values introduce no lifetimes.
 public machine record_signature_matches(
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
@@ -2533,32 +2561,71 @@ public machine record_signature_matches(
     }
 }
 
+// The declaration interleaves all parameter kinds. Psi values and places
+// each use their own ordinal space. Validate the order while retaining only
+// scalar identities for the caller that checks the value declarations.
+machine parameter_order(
+    bytes: @[u8],
+    identities: @[|names|::IdentitySlot],
+    pos: @mutable |cursor|::Cursor,
+    types: @mutable [u32],
+    parameter: |local_records|::RecordParameter,
+    index: u64,
+    seen_record: bool
+) -> bool
+    requires index <= types.length
+    terminates by types.length - index
+{
+    transition index == types.length {
+        true -> seen_record == (parameter.place != 0),
+        false -> {
+            let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            let declared: u32 = types[index];
+            transition {
+                !kind.ok -> false,
+                kind.value == |contract|::PARAM_KIND_SCALAR -> {
+                    match seen_record && index > 0 {
+                        true -> {
+                            types[index - 1] = declared;
+                        },
+                        false -> {}
+                    };
+                    parameter_order(bytes, identities, pos, types, parameter, index + 1, seen_record)
+                },
+                kind.value != |contract|::PARAM_KIND_STRUCTURAL || parameter.place == 0 || seen_record -> false,
+                !record_signature_matches(bytes, identities, declared, parameter) -> false,
+                _ -> parameter_order(bytes, identities, pos, types, parameter, index + 1, true)
+            }
+        }
+    }
+}
+
 machine signature_parameters(
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     pos: @mutable |cursor|::Cursor,
-    types: @[u32],
+    types: @mutable [u32],
     values: @mutable [ScalarValue],
     body: @mutable ScalarBodyResult
 ) -> bool {
     let parameter: |local_records|::RecordParameter = body.layout.parameter;
+    let arity: u64 = body.parameter_count;
+    let records: u64 = (parameter.place != 0) as u64;
     transition {
-        parameter.place == 0 ->
-            body.parameter_count <= values.length && count_is(bytes, pos, body.parameter_count) && parameters_and_order(
-                bytes,
-                pos,
-                values,
-                body.parameter_count,
-                0
-            ) && count_is(bytes, pos, 0),
-        body.parameter_count != 1 || types.length == 0 || parameter.count == 0 || !record_signature_matches(bytes, identities, types[0], parameter) -> false,
-        !count_is(bytes, pos, 0) || !count_is(bytes, pos, 1) || !byte_is(bytes, pos, |contract|::PARAM_KIND_STRUCTURAL) -> false,
-        pos.offset != parameter.start || parameter.end <= parameter.start || parameter.end > bytes.length -> false,
+        arity > types.length || records > arity || (records != 0 && parameter.count == 0) -> false,
         _ -> {
-            pos.offset = parameter.end;
-            // The parameter table contains wire scalar definitions only.
-            body.parameter_count = 0;
-            true
+            let count: u64 = arity - records;
+            body.parameter_count = count;
+            transition {
+                count > values.length || !count_is(bytes, pos, count) || !scalar_parameters(bytes, pos, values, count, 0) -> false,
+                !count_is(bytes, pos, arity) || !parameter_order(bytes, identities, pos, @mutable types[..arity], parameter, 0, false) -> false,
+                records == 0 -> count_is(bytes, pos, 0),
+                pos.offset != parameter.start || parameter.end <= parameter.start || parameter.end > bytes.length -> false,
+                _ -> {
+                    pos.offset = parameter.end;
+                    true
+                }
+            }
         }
     }
 }

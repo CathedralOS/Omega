@@ -407,8 +407,8 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     require_true(!missing_entry.admitted && missing_entry.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && missing_entry.status_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY
         && missing_entry.image_byte_length == 0u64);
 
-    // Negative twin 6. Reuse the constant-add body with a saturating
-    // sum. The published scalar signature must fit in a word.
+    // Publication supports 128-bit values. The native scalar bridge
+    // still requires a single-word carrier for this saturating sum.
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let narrow: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
     buffers.publish_input.ops[0u64] = literal(1, narrow, 16777215u64);
@@ -425,6 +425,18 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     buffers.publish_input.ops[1u64].result.scalar_type = wide;
     buffers.publish_input.ops[2u64].result.scalar_type = wide;
     buffers.publish_input.machines[0u64].result.scalar_type = wide;
+    let published_wide: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(published_wide.ok && published_wide.written > 0 && published_wide.written <= buffers.artifact_bytes.length);
+    let wide_result: |pipeline|::CanonicalNativeResult = compile_image(buffers, published_wide.written, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_true(!wide_result.admitted && wide_result.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && wide_result.image_byte_length == 0);
+
+    // A width outside the published integer vocabulary must still fail
+    // at publication without yielding an artifact.
+    let invalid: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(129);
+    buffers.publish_input.ops[0].result.scalar_type = invalid;
+    buffers.publish_input.ops[1].result.scalar_type = invalid;
+    buffers.publish_input.ops[2].result.scalar_type = invalid;
+    buffers.publish_input.machines[0].result.scalar_type = invalid;
     let unsupported: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(!unsupported.ok && unsupported.written == 0u64);
 

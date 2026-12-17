@@ -321,7 +321,7 @@ machine bodies(
                     );
                     let arrival_only: bool = machine_row.owns_obligations && !body.result_bound.present && !body.has_safety_obligations && body.tail_count == 0
                         && body.crash_exit_count == 0 && !body.has_trapping_integer && body.call_obligation_count == 0;
-                    let mixed_arrival: bool = body.first_call_obligation != 0 && invariant_offsets[owner - 1] != 0;
+                    let declared_invariant: bool = invariant_offsets[owner - 1] != 0;
                     transition {
                         machine_row.entry_requires != (body.requirements.count != 0) -> false,
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
@@ -335,7 +335,10 @@ machine bodies(
                         // Older scalar writers omitted owners for crash sites.
                         (body.tail_count != 0 || body.call_obligation_count != 0 || body.result_bound.present) && !machine_row.owns_obligations -> false,
                         body.result_bound.present && invariant_offsets[owner - 1] != 0 -> false,
-                        (arrival_only || mixed_arrival) && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                        // Argument transfers already passed check_transfer. An explicit
+                        // predicate still needs its own edge and substitution proof.
+                        arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
+                        declared_invariant && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {

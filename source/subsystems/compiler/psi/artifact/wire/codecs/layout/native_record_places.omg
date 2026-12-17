@@ -262,7 +262,16 @@ public data RecordParameter [copy] {
     end: u64;
 }
 
+// A zero root means the incoming path owes no discard. Block IDs
+// belong to the artifact and need not be dense.
+data BlockRoot [copy] {
+    block: u64;
+    root: u64;
+}
+
 public data Locals {
+    arrivals: [BlockRoot; 512];
+    arrival_count: u64;
     // Zero for an owned parameter or a body with no structural input.
     shared_parameter: u64;
     retire: u64;
@@ -318,6 +327,7 @@ public machine declarations(
         false -> 0
     };
     locals.first_place = first;
+    locals.arrival_count = 0;
     locals.count = first +| (n.value as u64);
     locals.retire = 0;
     locals.total = 0;
@@ -931,15 +941,77 @@ public machine stable_record(
     }
 }
 
-// A whole affine record can be observed along the checked jump chain.
-// Only its current root survives a move. A branch consumes that root on
-// both edges and closes the ordered prefix. A borrowed parameter remains
-// readable for the duration of the call without owning a root.
+// After a split the record is read-only. Carry the exact owner on
+// each edge, including edges that discharged it. Incoming paths must
+// agree before a block can observe the place or owe its cleanup.
+public machine record_arrival(
+    locals: @mutable Locals,
+    block: u64,
+    root: u64
+) -> bool {
+    transition {
+        locals.count == 0 -> root == 0,
+        root != 0 && (root > locals.slots.length || locals.root_count != 1 || locals.roots[0] != root) -> false,
+        _ -> {
+            let slot: u64 = arrival_slot(locals, block, 0);
+            transition {
+                slot >= locals.arrivals.length -> false,
+                slot < locals.arrival_count -> locals.arrivals[slot].root == root,
+                _ -> {
+                    locals.arrivals[slot] = BlockRoot { block: block, root: root };
+                    locals.arrival_count = slot + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine arrival_slot(
+    locals: @Locals,
+    block: u64,
+    index: u64
+) -> u64
+    requires index <= 512
+    terminates by 512 - index
+{
+    transition {
+        index >= locals.arrivals.length || index >= locals.arrival_count || locals.arrivals[index].block == block -> index,
+        _ -> arrival_slot(locals, block, index + 1)
+    }
+}
+
+public machine enter_branch(
+    locals: @mutable Locals,
+    block: u64
+) -> bool {
+    transition {
+        !locals.closed || locals.count == 0 -> true,
+        _ -> {
+            let slot: u64 = arrival_slot(locals, block, 0);
+            locals.root_count = 0;
+            transition {
+                // A later predecessor may only confirm the state used here.
+                slot >= locals.arrival_count -> record_arrival(locals, block, 0),
+                slot >= locals.arrivals.length -> false,
+                _ -> {
+                    let root: u64 = locals.arrivals[slot].root;
+                    locals.roots[0] = root;
+                    locals.root_count = (root != 0) as u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// A borrowed parameter needs no cleanup. An affine record must
+// still be owned by the current block, including after a split.
 public machine readable_record(
     locals: @Locals,
     place: u64
 ) -> bool {
-    stable_record(locals, place) || (place != 0 && place == locals.shared_parameter) || (locals.ordered && owns_root(locals, place))
+    stable_record(locals, place) || (place != 0 && place == locals.shared_parameter) || (locals.ordered && locals.root_count == 1 && locals.roots[0] == place)
 }
 
 machine owns_root(
