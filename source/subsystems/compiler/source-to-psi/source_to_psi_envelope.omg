@@ -458,6 +458,9 @@ public machine load_application_entry(
     facts: @|prepare_batch|::PreparedPage,
     workspace: @mutable Stage06Workspace
 ) -> bool {
+    // Loading another batch replaces the checked tables. Even a rejected
+    // page must revoke the previous entry before selection can run again.
+    workspace.verdict.admitted = false;
     let generation: u32 = entry.generation;
     transition {
         !workspace.resolved.has_file_selection || workspace.parsed.roots.tables.text.count != 1 -> false,
@@ -1964,7 +1967,12 @@ public machine has_checked_application_entry(
     workspace: @Stage06Workspace,
     entry_name: @[u8]
 ) -> bool {
-    |stage07_canonical|::select_application_entry(@workspace.resolved, @workspace.typed, @workspace.lowered, entry_name) != 0
+    |stage06_check|::is_admitted(@workspace.verdict) && |stage07_canonical|::select_application_entry(
+        @workspace.resolved,
+        @workspace.typed,
+        @workspace.lowered,
+        entry_name
+    ) != 0
 }
 
 // A bound Linux CLI entry has one process argument. Resolve the original
