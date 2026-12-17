@@ -565,7 +565,7 @@ fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use crate::operations::begin_local_project_preparation;

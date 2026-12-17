@@ -65,10 +65,11 @@ mod runtime_consent;
 pub use provider_correspondence::trust::selected_provider_grants;
 pub use request_outcome::CompilerRequestOutcome;
 pub use runtime_consent::{
-    RealizedServicePermissions, ReviewedServiceCandidate, reviewed_nominal_identity,
-    reviewed_nominal_identity_from, reviewed_service_declaration,
+    RealizedServicePermissions, ReviewedServiceCandidate, reviewed_nominal_identity_from,
     reviewed_service_declaration_from,
 };
+#[cfg(feature = "legacy-typed-trees")]
+pub use runtime_consent::{reviewed_nominal_identity, reviewed_service_declaration};
 
 use diagnostics::Diagnostic;
 use psi_authorization::{
@@ -1412,9 +1413,9 @@ machine main() -> u64 { add_one(41u64) }
             .source_id;
         let stdlib_id = files
             .add_checked_instance(
-                Path::new("omega/math").join("scale.omg"),
+                Path::new("omega/language/core/math").join("scale.omg"),
                 "public machine double_value(value: u64) -> u64 requires value < 1000u64 { value + value }\n",
-                "omega".into(),
+                "omega/language/core".into(),
                 None,
                 SourceOrigin::Toolchain,
                 SourceResolutionStratum::Base,
@@ -1426,7 +1427,7 @@ machine main() -> u64 { add_one(41u64) }
                 Path::new("multi_file_fixture").join("main.omg"),
                 "\
 use math_helpers.omg as math_helpers;
-use {omega}/math/scale.omg as scale;
+use {omega}/language/core/math/scale.omg as scale;
 machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) }
 ",
                 "multi_file_fixture".into(),

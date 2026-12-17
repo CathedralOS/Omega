@@ -183,6 +183,7 @@ fn invalid_deployment_policy_leaves_the_other_requested_target_available() {
     assert!(prepared.accepted_deployment(valid).unwrap().is_none());
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn fresh_library_review_includes_an_unreferenced_export_from_its_own_build() {
     use crate::review::{CandidateReview, review_resolved_packages};
@@ -634,6 +635,7 @@ fn named_file_capture_needs_only_the_entry_and_inspection_needs_the_package_buil
     );
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[test]
 fn supplied_build_library_review_retains_handoff_sources_while_checking_complete_package() {
     use crate::declarations::DependencyPurpose;

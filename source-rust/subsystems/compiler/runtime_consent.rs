@@ -7,6 +7,7 @@ use review_evidence::record::{
     PackageReviewToolchainSourceIdentity,
 };
 use semantic_vocabulary::{TerminalAuthorityDisposition, provider_identity::ServiceSchemaDigest};
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::representations::source_state::{
     TypedTrees, trait_definition::TraitDefinition,
 };
@@ -72,6 +73,7 @@ pub fn reviewed_nominal_identity_from(
 
 /// Review and locked execution resolve the same Product declaration. Core declares
 /// ProcessExit even when a dependency supplies its selected implementation.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn reviewed_service_declaration<'a>(
     source: &'a TypedTrees,
     binding: &AcceptedSemanticBinding,
@@ -99,6 +101,7 @@ pub fn reviewed_service_declaration<'a>(
 
 /// The nominal coordinate recorded at review and re-derived from the locked
 /// program. Package review supplies its prepared, source-local digest roster.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn reviewed_nominal_identity(
     source: &TypedTrees,
     symbol: symbols::SymbolHandle,
