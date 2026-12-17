@@ -412,7 +412,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     crashes? Trap
 {
     direct_call_input(bufs);
-    owned_pair(@mutable bufs.publish_input);
+    owned_record(@mutable bufs.publish_input, 2);
     require_ok(compile_helper(bufs));
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.start == 0 && call.arguments.count == 2);
@@ -450,10 +450,24 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     bufs.publish_input.struct_ops[2].id_b = 17;
     require_ok(!compile_helper(bufs));
 
+    // Field 16 lies on the stack for both private calling conventions.
+    // Read it through the same formal span used by the two-field case.
+    direct_call_input(bufs);
+    owned_record(@mutable bufs.publish_input, 16);
+    bufs.publish_input.struct_ops[2].id_b = 22;
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].arguments.count == 16);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 16);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 16);
+    require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64));
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[15] == |abstract_ir|::SCALAR_TYPE_U64);
+    bufs.publish_input.struct_ops[2].id_b = 23;
+    require_ok(!compile_helper(bufs));
+
     // Publish the helper before main. Its parameter takes PlaceId 1,
     // so the caller's first operation result now has PlaceId 2.
     direct_call_input(bufs);
-    owned_pair(@mutable bufs.publish_input);
+    owned_record(@mutable bufs.publish_input, 2);
     helper_first(@mutable bufs.publish_input);
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
@@ -462,7 +476,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
     // The same store is writable on the owned input and must fail on
     // a shared input, even with matching access at the call.
     direct_call_input(bufs);
-    owned_pair(@mutable bufs.publish_input);
+    owned_record(@mutable bufs.publish_input, 2);
     bufs.publish_input.struct_ops[3] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
@@ -509,10 +523,36 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
         input.struct_args[0].place_id = 2;
     }
 
-    machine owned_pair(
-        input: @mutable |canonical_publish|::CanonicalPublishInput
+    machine additional_fields(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        count: u64,
+        i: u64
+    )
+        requires i <= count && count <= 16
+        terminates by count - i
+    {
+        transition i < count {
+            false -> {},
+            true -> {
+                let name: [u8; 3] = [0x66, (48 + i / 10) as u8, (48 + i % 10) as u8];
+                let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
+                input.structural_fields[i] = input.structural_fields[0];
+                input.structural_fields[i].id = 7 + i;
+                input.structural_fields[i].name_start = start;
+                input.structural_fields[i].name_len = name.length;
+                input.record_field_inits[i] = input.record_field_inits[0];
+                input.record_field_inits[i].field_id = 7 + i;
+                additional_fields(input, count, i + 1)
+            }
+        }
+    }
+
+    machine owned_record(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        count: u64
     )
         crashes? Trap
+        requires 2 <= count && count <= 16
     {
         let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
         let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
@@ -525,7 +565,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
             shape_tag: 1,
-            field_count: 2,
+            field_count: count,
             ..
         };
         input.structural_type_count = 1;
@@ -551,7 +591,7 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
             }),
             ..
         };
-        input.structural_field_count = 2;
+        input.structural_field_count = count;
         input.ops[0] = input.ops[3];
         input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(8);
         input.op_count = 2;
@@ -567,8 +607,9 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
             scalar_value: input.ops[1].result.id,
             ..
         };
-        input.record_field_init_count = 2;
-        require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, 2) == 1);
+        additional_fields(input, count, 2);
+        input.record_field_init_count = count;
+        require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, count) == 1);
         input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
         input.struct_arg_count = 1;
         input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
