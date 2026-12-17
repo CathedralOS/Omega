@@ -1821,8 +1821,10 @@ fn invocation_ceiling_follows_callable_parameter_aliases() {
     let check = |ceiling: &str, body: &str| {
         let source = format!(
             "data Callback = machine() -> u64 reaches none;
+             machine zero() -> u64 reaches none {{ 0u64 }}
              machine forward(selected: Callback) -> u64 invokes selected {{ selected() }}
-             machine probe(other: Callback, selected: Callback) -> u64 {ceiling} {{ {body} }}"
+             machine probe(other: Callback, selected: Callback) -> u64 {ceiling} {{ {body} }}
+             machine call_probe() -> u64 {{ probe(zero, zero) }}"
         );
         let (files, root) = captured(package, &source);
         compile(product(files, root, package, &[]).unwrap(), None)
@@ -1880,7 +1882,10 @@ fn a_transition_calls_the_lexical_value_with_its_declared_arguments() {
              machine probe(read: {kind}) -> u8 {{ {body} }}"
         );
         let (files, root) = captured(package, &source);
-        compile(product(files, root, package, &[]).unwrap(), None)
+        source_compiler::check(
+            product(files, root, package, &[]).unwrap(),
+            &mut Default::default(),
+        )
     };
     check("Read", "transition true { true -> read(7u8), _ -> 0u8 }").unwrap();
     for (kind, argument) in [("Read", "true"), ("u8", "7u8")] {
@@ -2307,7 +2312,10 @@ fn an_erased_array_argument_still_requires_an_integer_extent() {
             machine f{formals}(v: Plain<[u8; {extent}]>) -> Word {{ v }}"
         );
         let (files, root) = captured(package, &text);
-        compile(product(files, root, package, &[]).unwrap(), None)
+        source_compiler::check(
+            product(files, root, package, &[]).unwrap(),
+            &mut Default::default(),
+        )
     };
 
     for (declarations, formals, extent) in [

@@ -476,33 +476,52 @@ pub fn compile_product_via_side_tables(
             .collect());
     }
 
-    let activation = activation.or_else(|| {
-        let retained = source.product.policy.activation?;
-        let source_id = source.parsed.files.rejoined_source_id(retained.source())?;
-        let target_span = retained.span();
-        resolved
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                let syntax_trees::item::Item::Machine(machine) = resolved.ast.root_item(handle)
-                else {
-                    return None;
-                };
-                let span = machine.name.source_span();
-                if span.source_id == source_id
-                    && span.span.start == target_span.start
-                    && span.span.end == target_span.end
-                {
-                    resolved
-                        .side_table
-                        .item_symbol(&resolved.dense_index, handle)
-                } else {
-                    None
-                }
-            })
-    });
+    validate_side_table_declaration_scope(
+        &resolved,
+        &source.parsed.files,
+        source.product.declaration_scope.as_deref(),
+    )?;
+
+    let activation = match (activation, source.product.policy.activation) {
+        (Some(symbol), _) => Some(symbol),
+        (None, None) => None,
+        (None, Some(retained)) => {
+            let Some(source_id) = source.parsed.files.rejoined_source_id(retained.source()) else {
+                return Err(vec![Diagnostic::error(
+                    "retained declaration is absent or changed in the admitted source context",
+                )]);
+            };
+            let target_span = retained.span();
+            let found = resolved
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find_map(|handle| {
+                    let syntax_trees::item::Item::Machine(machine) = resolved.ast.root_item(handle)
+                    else {
+                        return None;
+                    };
+                    let span = machine.name.source_span();
+                    if span.source_id == source_id
+                        && span.span.start == target_span.start
+                        && span.span.end == target_span.end
+                    {
+                        resolved
+                            .side_table
+                            .item_symbol(&resolved.dense_index, handle)
+                    } else {
+                        None
+                    }
+                });
+            if found.is_none() {
+                return Err(vec![Diagnostic::error(
+                    "retained declaration is absent or changed in the admitted source context",
+                )]);
+            }
+            found
+        }
+    };
 
     let prepared_product = timings.record_scope(stages::ADMIT_POLICY, |_| {
         prepare_product_from_side_tables(
@@ -799,6 +818,7 @@ pub fn compile_product_via_side_tables(
         if !user_product_sources.is_empty() {
             for &handle in typed.ast.root_item_handles() {
                 if let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle)
+                    && machine.type_parameters.is_empty()
                     && user_product_sources.contains(&machine.name.source_span().source_id)
                     && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle)
                     && !extra_root_symbols.contains(&sym.raw())
@@ -1137,6 +1157,11 @@ pub fn compile_product_via_side_tables(
                 refusal.reason, refusal.site, refusal.detail
             ))]
         })?;
+    crate::driver::side_table_pipeline::qualify_machine_identities_with_logical_paths(
+        &mut elaboration,
+        &typed.ast,
+        &source.parsed.files,
+    );
 
     // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
     drop(prepared_side_table);
@@ -2480,6 +2505,124 @@ pub fn interpreted_provider_selections_from_parts(
         overrides,
         defaults,
     }
+}
+
+fn validate_side_table_declaration_scope(
+    resolved: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    declaration_scope: Option<&declaration_scope::ProductDeclarationScope>,
+) -> Result<(), Vec<Diagnostic>> {
+    use syntax_trees::item::Item;
+    use syntax_trees::types::TypeReferenceNode;
+
+    let mut declarations: Vec<(u32, source_text::SourceId, bool, &str)> = Vec::new();
+    for &handle in resolved.ast.root_item_handles() {
+        let Some(symbol) = resolved
+            .side_table
+            .item_symbol(&resolved.dense_index, handle)
+        else {
+            continue;
+        };
+        let (decl_source, is_public, name) = match resolved.ast.root_item(handle) {
+            Item::Machine(machine) => (
+                machine.name.source_span().source_id,
+                machine.is_public,
+                machine.name.as_str(&resolved.ast),
+            ),
+            Item::Trait(trait_def) => (
+                trait_def.name.source_span().source_id,
+                trait_def.is_public,
+                trait_def.name.as_str(&resolved.ast),
+            ),
+            Item::Data(data_def) => (
+                data_def.name.source_span().source_id,
+                data_def.is_public,
+                data_def.name.as_str(&resolved.ast),
+            ),
+            Item::Const(const_def) => (
+                const_def.name.source_span().source_id,
+                const_def.is_public,
+                const_def.name.as_str(&resolved.ast),
+            ),
+            Item::Domain(domain_def) => (
+                domain_def.name.source_span().source_id,
+                domain_def.is_public,
+                domain_def.name.as_str(&resolved.ast),
+            ),
+            Item::Conformance(conformance) => (
+                conformance.trait_name.source_span().source_id,
+                conformance.is_public,
+                conformance.trait_name.as_str(&resolved.ast),
+            ),
+            _ => continue,
+        };
+        declarations.push((symbol.raw(), decl_source, is_public, name));
+    }
+    declarations.sort_unstable_by_key(|entry| entry.0);
+
+    let check_reference = |requester_source: source_text::SourceId,
+                           target_raw: u32,
+                           span: source_text::SourceSpan|
+     -> Result<(), Vec<Diagnostic>> {
+        let Ok(index) = declarations.binary_search_by_key(&target_raw, |entry| entry.0) else {
+            return Ok(());
+        };
+        let (_, owner_source, is_public, name) = declarations[index];
+        if requester_source == owner_source {
+            return Ok(());
+        }
+        let requester_pkg = files
+            .get(requester_source)
+            .and_then(|file| file.package_identity);
+        let owner_pkg = files
+            .get(owner_source)
+            .and_then(|file| file.package_identity);
+        let (Some(requester_pkg), Some(owner_pkg)) = (requester_pkg, owner_pkg) else {
+            return Ok(());
+        };
+        if requester_pkg == owner_pkg {
+            return Ok(());
+        }
+        if let Some(scope) = declaration_scope
+            && !scope.allows_declaration_selection(requester_pkg, owner_pkg)
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "selecting `{name}` from another package requires a direct dependency"
+                ))
+                .with_source_span(span),
+            ]);
+        }
+        if !is_public {
+            return Err(vec![
+                Diagnostic::error(format!("`{name}` is private to another package"))
+                    .with_source_span(span),
+            ]);
+        }
+        Ok(())
+    };
+
+    for (slot, handle) in resolved.dense_index.expressions.handles() {
+        let Some(target_raw) = resolved.side_table.expr_syms.get_raw_slot(slot) else {
+            continue;
+        };
+        let span = resolved.ast.expressions.source_span(handle);
+        check_reference(span.source_id, target_raw, span)?;
+    }
+
+    for (slot, handle) in resolved.dense_index.type_references.handles() {
+        let Some(target_raw) = resolved.side_table.type_syms.get_raw_slot(slot) else {
+            continue;
+        };
+        let span = match resolved.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(ident) => ident.source_span(),
+            TypeReferenceNode::Generic { base_name, .. } => base_name.source_span(),
+            _ => continue,
+        };
+        check_reference(span.source_id, target_raw, span)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
