@@ -1,0 +1,172 @@
+use check_lowered.omg as checker;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+public trait ResultProofTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_join_preserves_only_common_remainder_bits()
+    satisfies ResultProofTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |ir|::SourceField { symbol: 2, type_id: |types|::TYPE_U16, .. };
+    program.field_count = 1;
+    program.field_bounds[0] = |ir|::FieldBound { owner: 1, depth: 1, multiple: 2, .. };
+    program.field_bound_count = 1;
+    let choice: u32 = |ir|::append_local(@mutable program, 3, |types|::TYPE_BOOL, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let left: u32 = |ir|::append_block(@mutable program);
+    let right: u32 = |ir|::append_block(@mutable program);
+    let join: u32 = |ir|::append_block(@mutable program);
+    let condition: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_BOOL, choice, 0, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_BRANCH, condition, 0, left, right);
+    |ir|::begin_block_insts(@mutable program, left);
+    let first: u32 = |ir|::append_inst(@mutable program, left, |ir|::OP_CONST_UINT, |types|::TYPE_U16, 0, 0, 6);
+    |ir|::set_block_terminator(@mutable program, left, |ir|::TERM_JUMP, first, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, right);
+    let second: u32 = |ir|::append_inst(@mutable program, right, |ir|::OP_CONST_UINT, |types|::TYPE_U16, 0, 0, 14);
+    |ir|::set_block_terminator(@mutable program, right, |ir|::TERM_JUMP, second, 0, join, 0);
+    |ir|::begin_block_insts(@mutable program, join);
+    let length: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_U16, 0, 0, 0);
+    require_ok(|ir|::append_arg(@mutable program, length));
+    let forwarded: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_CALL, |types|::TYPE_U16, 2, 0, 1);
+    require_ok(|ir|::append_arg(@mutable program, forwarded));
+    let result_value: u32 = |ir|::append_inst(@mutable program, join, |ir|::OP_STRUCT_INIT, record, 1, 1, 0);
+    |ir|::set_block_terminator(@mutable program, join, |ir|::TERM_RETURN, result_value, 0, 0, 0);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 4,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 1,
+        return_type: record,
+        entry_block: entry,
+        block_count: 4,
+        ..
+    };
+    let input: u32 = |ir|::append_local(@mutable program, 5, |types|::TYPE_U16, true, false);
+    let callee: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, callee);
+    let read: u32 = |ir|::append_inst(@mutable program, callee, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U16, input, 0, 0);
+    |ir|::set_block_terminator(@mutable program, callee, |ir|::TERM_RETURN, read, 0, 0, 0);
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 6,
+        spec_id: 2,
+        param_start: 1,
+        param_count: 1,
+        local_start: 1,
+        local_count: 1,
+        return_type: |types|::TYPE_U16,
+        entry_block: callee,
+        block_start: 4,
+        block_count: 1,
+        ..
+    };
+    program.result_embeddings[1] = input;
+    program.machine_count = 2;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && first == 2 && second == 3);
+    program.result_embeddings[1] = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    program.result_embeddings[1] = input;
+    program.insts[2].imm_u64 = 13;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    program.insts[2].imm_u64 = 14;
+    program.insts[1].imm_u64 = 7;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
+
+public machine test_forwarded_result_uses_the_declared_argument()
+    satisfies ResultProofTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    // The second argument is returned. Both have the same unrestricted range.
+    _ = |ir|::append_local(@mutable program, 1, |types|::TYPE_U64, true, false);
+    let selected: u32 = |ir|::append_local(@mutable program, 2, |types|::TYPE_U64, true, false);
+    let callee: u32 = |ir|::append_block(@mutable program);
+    let read: u32 = |ir|::append_inst(@mutable program, callee, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, selected, 0, 0);
+    |ir|::set_block_terminator(@mutable program, callee, |ir|::TERM_RETURN, read, 0, 0, 0);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 5,
+        spec_id: 11,
+        param_count: 2,
+        local_count: 2,
+        return_type: |types|::TYPE_U64,
+        entry_block: callee,
+        block_count: 1,
+        ..
+    };
+    program.result_embeddings[0] = selected;
+    let source: u32 = |ir|::append_local(@mutable program, 3, |types|::TYPE_U64, true, false);
+    let other: u32 = |ir|::append_local(@mutable program, 4, |types|::TYPE_U64, true, false);
+    let caller: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, caller);
+    let desired: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, source, 0, 0);
+    let unrelated: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, other, 0, 0);
+    require_ok(|ir|::append_arg(@mutable program, unrelated));
+    require_ok(|ir|::append_arg(@mutable program, desired));
+    let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, |types|::TYPE_U64, 11, 0, 2);
+    |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, call, 0, 0, 0);
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 6,
+        spec_id: 12,
+        param_start: 2,
+        param_count: 2,
+        local_start: 2,
+        local_count: 2,
+        return_type: |types|::TYPE_U64,
+        entry_block: caller,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.result_embeddings[1] = source;
+    program.machine_count = 2;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    program.args[0] = desired;
+    program.args[1] = unrelated;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
+    program.args[0] = unrelated;
+    program.args[1] = desired;
+    // A matching implementation without an explicit relation supplies no proof.
+    program.result_embeddings[0] = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
+    program.result_embeddings[0] = selected;
+    program.residual_ensures[1] = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
+}

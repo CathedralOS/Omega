@@ -1079,9 +1079,10 @@ machine merge_predecessor_local_states(
                             false -> {
                                 let merged_reached: |s6_reach|::Reached = |s6_reach|::reached_merge(acc_reached, pred_reached);
                                 let merged: |cverdict|::Interval = enclose(acc_range, range);
-                                let agree_bits: u64 = |s6_kb|::bit_not_u64(acc_kb_value ^ pred_val);
-                                let merged_mask: u64 = acc_kb_mask & pred_mask & agree_bits;
-                                let merged_value: u64 = acc_kb_value & merged_mask;
+                                let shared: |s6_kb|::KnownBits = common_bits(
+                                    |s6_kb|::KnownBits { mask: acc_kb_mask, value: acc_kb_value, width: acc_kb_width },
+                                    |s6_kb|::KnownBits { mask: pred_mask, value: pred_val, width: pred_width }
+                                );
                                 merge_one_local(
                                     program,
                                     block_local_slot,
@@ -1092,8 +1093,8 @@ machine merge_predecessor_local_states(
                                     true,
                                     merged_reached,
                                     merged,
-                                    merged_mask,
-                                    merged_value,
+                                    shared.mask,
+                                    shared.value,
                                     acc_kb_width,
                                     workspace,
                                     global_slot,
@@ -3004,38 +3005,6 @@ machine reaching_local_field_value(
     }
 }
 
-machine call_embedded_range(
-    program: @|lpir|::LoweredProgram,
-    callee: |lpir|::LoweredMachine,
-    callee_slot: u64,
-    arg_base: u32,
-    verdict: @|cverdict|::CheckedProgramVerdict
-) -> |cverdict|::Interval {
-    transition callee_slot >= program.result_embeddings.length {
-        true -> |cverdict|::Interval { .. },
-        false -> {
-            let embed_param: u64 = program.result_embeddings[callee_slot] as u64;
-            let param_start: u64 = callee.param_start as u64;
-            transition embed_param == 0u64 || embed_param <= param_start || embed_param > param_start + (callee.param_count as u64) {
-                true -> |cverdict|::Interval { .. },
-                false -> {
-                    let arg_idx: u64 = (arg_base as u64) +| ((embed_param - 1u64) - param_start);
-                    transition arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
-                        false -> |cverdict|::Interval { .. },
-                        true -> {
-                            let actual_val: u32 = program.args[arg_idx];
-                            transition actual_val > 0u32 && ((actual_val - 1u32) as u64) < verdict.ranges.length {
-                                true -> verdict.ranges[(actual_val - 1u32) as u64],
-                                false -> |cverdict|::Interval { .. }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine intersect_intervals(
     first: |cverdict|::Interval,
     second: |cverdict|::Interval
@@ -4660,21 +4629,43 @@ machine enclose(
     }
 }
 
-machine jump_bounds(
+// A block argument is a choice of values. Enclose their intervals but keep
+// only bits that have the same known value on every arriving edge.
+data ArgumentFacts [copy] {
+    range: |cverdict|::Interval;
+    bits: |s6_kb|::KnownBits;
+}
+
+machine common_bits(
+    left: |s6_kb|::KnownBits,
+    right: |s6_kb|::KnownBits
+) -> |s6_kb|::KnownBits {
+    let mask: u64 = match left.width == right.width {
+        true -> left.mask & right.mask & |s6_kb|::bit_not_u64(left.value ^ right.value),
+        false -> 0
+    };
+    |s6_kb|::KnownBits { width: left.width, mask: mask, value: left.value & mask }
+}
+
+machine jump_facts(
     program: @|lpir|::LoweredProgram,
+    workspace: @MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     slot: u64,
     ty: u32
-) -> |cverdict|::Interval {
+) -> ArgumentFacts {
     transition slot < program.blocks.length {
-        false -> |cverdict|::Interval { .. },
+        false -> ArgumentFacts { .. },
         true -> {
             let jump: |lpir|::LoweredBlock = program.blocks[slot];
             let value: u64 = jump.term_val_a as u64;
             transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
                     && value <= verdict.ranges.length && program.insts[value - 1].type_id == ty && verdict.ranges[value - 1].known {
-                false -> |cverdict|::Interval { .. },
-                true -> verdict.ranges[value - 1]
+                false -> ArgumentFacts { .. },
+                true -> ArgumentFacts {
+                        range: verdict.ranges[value - 1],
+                        bits: get_value_kb(workspace, jump.term_val_a, 0)
+                    }
             }
         }
     }
@@ -4691,8 +4682,8 @@ machine argument_bounds(
     ty: u32,
     edge: u64,
     end: u64,
-    result: |cverdict|::Interval
-) -> |cverdict|::Interval
+    result: ArgumentFacts
+) -> ArgumentFacts
     requires edge <= end && end <= MAX_MACHINE_EDGES
     terminates by end - edge
 {
@@ -4701,17 +4692,20 @@ machine argument_bounds(
         true -> {
             let source: u64 = workspace.pred_sources[edge];
             transition source < MAX_MACHINE_BLOCKS {
-                false -> |cverdict|::Interval { .. },
+                false -> ArgumentFacts { .. },
                 true -> {
                     transition workspace.block_checked[source] && !workspace.normal_entry[source] {
                         true -> argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, result),
                         false -> {
-                            let incoming: |cverdict|::Interval = jump_bounds(program, verdict, (first as u64) + source, ty);
-                            transition incoming.known && workspace.block_checked[source] {
-                                false -> |cverdict|::Interval { .. },
+                            let incoming: ArgumentFacts = jump_facts(program, workspace, verdict, (first as u64) + source, ty);
+                            transition incoming.range.known && workspace.block_checked[source] {
+                                false -> ArgumentFacts { .. },
                                 true -> {
-                                    let next: |cverdict|::Interval = match result.known {
-                                        true -> enclose(result, incoming),
+                                    let next: ArgumentFacts = match result.range.known {
+                                        true -> ArgumentFacts {
+                                                range: enclose(result.range, incoming.range),
+                                                bits: common_bits(result.bits, incoming.bits)
+                                            },
                                         false -> incoming
                                     };
                                     argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, next)
@@ -5158,7 +5152,7 @@ machine check_instruction(
                     && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param || is_float_param)
                     && start < end && end <= MAX_MACHINE_EDGES {
                 true -> {
-                    let range: |cverdict|::Interval = argument_bounds(
+                    let facts: ArgumentFacts = argument_bounds(
                         program,
                         workspace,
                         verdict,
@@ -5166,10 +5160,17 @@ machine check_instruction(
                         inst.type_id,
                         start,
                         end,
-                        |cverdict|::Interval { .. }
+                        ArgumentFacts { .. }
                     );
+                    let range: |cverdict|::Interval = facts.range;
                     match range.known && param_carrier.known && range.minimum >= param_carrier.minimum && range.minimum <= range.maximum && range.maximum <= param_carrier.maximum {
-                        true -> |cverdict|::set_value_range(verdict, inst_id, range),
+                        true -> {
+                            |cverdict|::set_value_range(verdict, inst_id, range);
+                            match bit_width > 0 && facts.bits.width == bit_width && facts.bits.mask != 0 {
+                                true -> store_value_kb(workspace, verdict, inst_id, facts.bits, false, is_signed),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                 },
@@ -6365,7 +6366,21 @@ machine check_instruction(
                                                     |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
                                                 _ -> |cverdict|::Interval { .. }
                                             };
-                                            let range_from_embed: |cverdict|::Interval = call_embedded_range(program, callee, callee_slot, inst.arg_b, verdict);
+                                            let actual: u32 = |result_fields|::embedded_argument(program, callee_slot, inst, inst_id as u64);
+                                            let range_from_embed: |cverdict|::Interval = match actual > 0 && (actual as u64) <= verdict.ranges.length {
+                                                true -> verdict.ranges[(actual as u64) - 1],
+                                                false -> |cverdict|::Interval { .. }
+                                            };
+                                            match actual > 0 && bit_width > 0 && bit_width <= 64 && (actual as u64) <= program.insts.length && program.insts[(actual as u64) - 1].type_id == inst.type_id {
+                                                true -> {
+                                                    let bits: |s6_kb|::KnownBits = get_value_kb(workspace, actual, bit_width);
+                                                    match bits.width == bit_width && bits.mask != 0 {
+                                                        true -> store_value_kb(workspace, verdict, inst_id, bits, false, is_signed),
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
                                             let combined: |cverdict|::Interval = match {
                                                 range_from_contract.known && range_from_embed.known ->
                                                     intersect_intervals(range_from_contract, range_from_embed),
