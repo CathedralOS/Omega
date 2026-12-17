@@ -4606,6 +4606,81 @@ fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
 }
 
 #[test]
+fn packed_f16x8_widening_preserves_the_source_and_restores_fpcr_once() {
+    let physical = phys();
+    let kind = Kind::PackedConvertF16x8ToF32x8Reg;
+    let alternative = key(Fam::PackedConvertF16x8ToF32x8Reg);
+    for (registers, first, second) in [
+        (["q3", "q1", "q2"], 0x0e21_7861, 0x4e21_7862),
+        (["q3", "q3", "q2"], 0x4e21_7862, 0x0e21_7863),
+        (["q31", "q1", "q31"], 0x0e21_7be1, 0x4e21_7bff),
+    ] {
+        let operands = vs(physical, &registers);
+        let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operands).unwrap();
+        let expected = le(&[
+            0xd53b_4409, // Save the caller's FPCR in x9.
+            0xb400_0049, // Skip only the reset when FPCR is zero.
+            0xd51b_441f,
+            first,
+            second,
+            0xb400_0049, // Skip only the restore in the same case.
+            0xd51b_4409,
+        ]);
+        assert_eq!(encoded.bytes(), expected);
+        let footprint = encoded.footprint();
+        assert_eq!(footprint.register_reads, operands[..1]);
+        assert_eq!(footprint.register_writes, operands[1..]);
+        assert!(!footprint.writes_nzcv);
+        assert_eq!(footprint.encoded.external_operand_reads, [0]);
+        assert_eq!(footprint.encoded.external_operand_writes, [1, 2]);
+        assert_eq!(
+            footprint.encoded.implicit_unit_clobbers,
+            physical.model().view_named("x9").unwrap().units
+        );
+        assert_eq!(footprint.encoded.memory, MachineEncodedMemoryEffect::NoneV1);
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                physical,
+                kind,
+                alternative,
+                &operands,
+                &expected
+            )
+            .unwrap(),
+            encoded
+        );
+        rejects_every_bit_flip(physical, kind, alternative, &operands, &expected);
+    }
+}
+
+#[test]
+fn packed_f16x8_widening_rejects_invalid_operands_and_alternatives() {
+    let physical = phys();
+    let kind = Kind::PackedConvertF16x8ToF32x8Reg;
+    let alternative = key(Fam::PackedConvertF16x8ToF32x8Reg);
+    for registers in [
+        &["q0", "q1"][..],
+        &["q0", "q1", "q1"],
+        &["x0", "q1", "q2"],
+        &["q0", "x1", "q2"],
+        &["q0", "q1", "x2"],
+    ] {
+        let operands = vs(physical, registers);
+        assert!(encode_aarch64_selected_form(physical, kind, alternative, &operands).is_err());
+    }
+    let operands = vs(physical, &["q0", "q1", "q2"]);
+    for invalid in [
+        key(Fam::PackedConvertF16x4ToF32x4Reg),
+        MachineAlternativeKey {
+            variant: 1,
+            ..alternative
+        },
+    ] {
+        assert!(encode_aarch64_selected_form(physical, kind, invalid, &operands).is_err());
+    }
+}
+
+#[test]
 fn packed_i16x8_mla_mls_and_uaddl_encode_exact_neon_words() {
     let p = phys();
 

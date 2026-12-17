@@ -1149,77 +1149,98 @@ fn emit_integer_chunks_128(
         }
         LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
             let widen = *operation == Float::ConvertF16x8ToF32x8;
-            let (kind, sem) = if widen {
-                (
-                    SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
-                    MachineSemanticKind::PackedConvertF16x4ToF32x4Reg,
-                )
+            // A paired conversion reads all eight halves before either result
+            // is written. Keep the two 128-bit results in increasing lane order.
+            if widen
+                && let Some(key) = builder
+                    .constraints
+                    .keys
+                    .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
+            {
+                let input = emit_load128(builder, input_ptrs[0], 0)?;
+                let low = push_typed_scratch(builder, key, 1, vec_ty)?;
+                let high = push_typed_scratch(builder, key, 2, vec_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg,
+                    key,
+                    &[input, low, high],
+                    provenance(row),
+                )?;
+                emit_store128(builder, low, 0)?;
+                emit_store128(builder, high, 16)?;
             } else {
-                (
-                    SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg,
-                    MachineSemanticKind::PackedConvertF32x4ToF16x4Reg,
-                )
-            };
-            let key = builder
-                .constraints
-                .keys
-                .for_semantic(sem)
-                .ok_or_else(invalid)?;
-            for half in [0u32, 1] {
-                let (ptr, place, off, _) = input_ptrs[0];
-                let input = if widen {
-                    let load64 = builder
-                        .constraints
-                        .keys
-                        .packed_load_64_zero_extend
-                        .ok_or_else(invalid)?;
-                    let input = push_typed_scratch(builder, load64, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        off + 8 * half,
-                        8,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad64ZeroExtend {
-                            byte_offset: 8 * half,
-                        },
-                        load64,
-                        &[ptr, input],
-                        provenance(row),
-                    )?;
-                    input
+                let (kind, sem) = if widen {
+                    (
+                        SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
+                        MachineSemanticKind::PackedConvertF16x4ToF32x4Reg,
+                    )
                 } else {
-                    emit_load128(builder, input_ptrs[0], 16 * half)?
+                    (
+                        SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg,
+                        MachineSemanticKind::PackedConvertF32x4ToF16x4Reg,
+                    )
                 };
-                let out = push_typed_scratch(builder, key, 1, vec_ty)?;
-                builder.emit(kind, key, &[input, out], provenance(row))?;
-                if widen {
-                    emit_store128(builder, out, 16 * half)?;
-                } else {
-                    let store64 = builder
-                        .constraints
-                        .keys
-                        .packed_store_64
-                        .ok_or_else(invalid)?;
-                    memory(
-                        builder,
-                        row,
-                        result.place,
-                        8 * half,
-                        8,
-                        SelectedMemoryAccessRole::WritePlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedStore64 {
-                            byte_offset: 8 * half,
-                        },
-                        store64,
-                        &[destination, out],
-                        provenance(row),
-                    )?;
+                let key = builder
+                    .constraints
+                    .keys
+                    .for_semantic(sem)
+                    .ok_or_else(invalid)?;
+                for half in [0u32, 1] {
+                    let (ptr, place, off, _) = input_ptrs[0];
+                    let input = if widen {
+                        let load64 = builder
+                            .constraints
+                            .keys
+                            .packed_load_64_zero_extend
+                            .ok_or_else(invalid)?;
+                        let input = push_typed_scratch(builder, load64, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            off + 8 * half,
+                            8,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad64ZeroExtend {
+                                byte_offset: 8 * half,
+                            },
+                            load64,
+                            &[ptr, input],
+                            provenance(row),
+                        )?;
+                        input
+                    } else {
+                        emit_load128(builder, input_ptrs[0], 16 * half)?
+                    };
+                    let out = push_typed_scratch(builder, key, 1, vec_ty)?;
+                    builder.emit(kind, key, &[input, out], provenance(row))?;
+                    if widen {
+                        emit_store128(builder, out, 16 * half)?;
+                    } else {
+                        let store64 = builder
+                            .constraints
+                            .keys
+                            .packed_store_64
+                            .ok_or_else(invalid)?;
+                        memory(
+                            builder,
+                            row,
+                            result.place,
+                            8 * half,
+                            8,
+                            SelectedMemoryAccessRole::WritePlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedStore64 {
+                                byte_offset: 8 * half,
+                            },
+                            store64,
+                            &[destination, out],
+                            provenance(row),
+                        )?;
+                    }
                 }
             }
         }
