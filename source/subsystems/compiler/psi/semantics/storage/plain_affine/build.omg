@@ -1,8 +1,15 @@
+use {omega}/build/dependency.omg;
 use plain_affine_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "plain_affine" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "affine-schedule-and-prepared-owner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "claims-and-indices" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fences-permissions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "liveness-transferred" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "regions-and-access" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "walk-and-frontiers" }));
     _ = builder.tests.group::<|test|::PlainAffineTests::run>();
 }
