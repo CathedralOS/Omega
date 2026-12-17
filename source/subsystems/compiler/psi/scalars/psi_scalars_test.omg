@@ -3,6 +3,7 @@
 use scalar_applications.omg as sa;
 use scalar_conditions.omg as sc;
 use folded_constants.omg as fc;
+use psi_scalars_entrypoints.omg as entry;
 
 public data TestBufs {
     decls: [|sa|::ScalarApplication; 8];
@@ -373,4 +374,35 @@ public machine test_folded_constant_closure_validation_and_plan_inputs(
         right: 1u64
     };
     require_true(|sc|::validate_predicate_nodes(@bufs.nodes[..], 3u64, 2u64, @mutable bufs.kinds_scratch[..]) == |sc|::PRED_ERR_BAD_KINDS);
+}
+
+public machine test_wired_all_psi_scalars_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies PsiScalarsTests::run
+    crashes? Trap
+{
+    mutable exp_lo: [u64; 2];
+    mutable exp_hi: [u64; 2];
+    require_true(|entry|::psi_scalars_validate_folded_plan_inputs(
+        false,
+        1u64,
+        2u64,
+        @bufs.deps[..],
+        0u64,
+        @bufs.sup_lo[..],
+        @bufs.sup_hi[..],
+        0u64,
+        @mutable exp_lo[..],
+        @mutable exp_hi[..]
+    ) == |fc|::FC_ERR_OTHER_TARGET);
+
+    let miss: |sa|::ScalarApplication = |entry|::psi_scalars_missing_application();
+    require_true(miss.kind == |sa|::APP_MISSING);
+
+    mutable req: |sc|::RangeReq;
+    req.kind = |sc|::REQ_FIXED;
+    req.minimum = 0i64;
+    req.maximum = 10i64;
+    require_true(|entry|::psi_scalars_validate_range_condition_steps(req, @bufs.steps[..], 0u64) == |sc|::ERR_BAD_FINAL_DEPTH);
 }

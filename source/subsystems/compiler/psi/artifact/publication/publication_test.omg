@@ -10,6 +10,7 @@ use {omega_source_text}/source_text.omg as st;
 use checked_program_entry.omg as cpe;
 use machine_provenance.omg as mp;
 use published_entry.omg as pe;
+use publication_entrypoints.omg as entry;
 
 public data PublicationTestBufs {
     prov_a: |mp|::TerminalMachineProvenance;
@@ -805,4 +806,21 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
             _ -> true
         }
     }
+}
+
+public machine test_wired_all_publication_entrypoints(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    let z: [u8; 32] = |pe|::zero_digest();
+    require_true(|entry|::publication_receipt_new(z, "entry", 1u32, z, 7u64, @mutable bufs.receipt_a));
+    require_true(bufs.receipt_a.terminal_entry == 7u64);
+
+    let sp: |mp|::TextSpan = |entry|::publication_text_span_empty();
+    require_true(sp.start == 0u32 && sp.len == 0u32);
+
+    let cust: |pe|::DeclarationCustody = |entry|::publication_custody_simple(0u8);
+    require_true(cust.kind == 0u8);
 }

@@ -4,6 +4,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use effect_contracts.omg as ec;
 use write_frames.omg as wf;
 use commitment.omg as cm;
+use effect_contracts_entrypoints.omg as entry;
 
 public data TestBufs {
     p1: [u32; 8];
@@ -1280,4 +1281,29 @@ public machine test_commit_published_write_frame_and_set_dep_join(
     require_true(sj.concrete_count == 3u64 && sj.param_count == 2u64);
     require_true(bufs.c1[0u64] == 1u32 && bufs.c1[1u64] == 2u32 && bufs.c1[2u64] == 3u32);
     require_true(bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 1u32);
+}
+
+public machine test_wired_all_effect_contracts_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies EffectContractsTests::run
+    crashes? Trap
+{
+    mutable base: [u8; 32];
+    let cr: |cm|::CommitmentResult = |entry|::effect_contracts_commit_published_write_frame(
+        @mutable bufs.enc,
+        base,
+        false,
+        @bufs.pwe[..],
+        0u64,
+        @bufs.steps[..],
+        @bufs.text_pool[..]
+    );
+    require_true(cr.status == |cm|::COMMIT_OK);
+
+    let seq: [u32; 3] = [1u32, 2u32, 5u32];
+    require_true(|entry|::effect_contracts_is_strictly_increasing_u32(@seq[..], 3u64));
+
+    let wp: |wf|::WritePath = |entry|::effect_contracts_empty_write_path(3u32);
+    require_true(wp.formal == 3u32 && wp.depth == 0u8);
 }

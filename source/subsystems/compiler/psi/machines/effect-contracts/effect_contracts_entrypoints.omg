@@ -1,0 +1,36 @@
+// Canonical facade entrypoints for the psi_effect_contracts package.
+// Wires all 3 sibling modules (commitment, effect_contracts, write_frames).
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use commitment.omg as cm;
+use effect_contracts.omg as ec;
+use write_frames.omg as wf;
+
+public machine effect_contracts_commit_published_write_frame(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    base: [u8; 32],
+    is_some: bool,
+    entries: @[|cm|::PortableWriteEntry],
+    entries_len: u64,
+    field_steps: @[|cm|::PortableFieldStep],
+    text_pool: @[u8]
+) -> |cm|::CommitmentResult
+    requires entries_len <= entries.length
+{
+    |cm|::commit_published_write_frame(enc, base, is_some, entries, entries_len, field_steps, text_pool)
+}
+
+public machine effect_contracts_is_strictly_increasing_u32(
+    buf: @[u32],
+    len: u64
+) -> bool
+    requires len <= buf.length
+{
+    |ec|::is_strictly_increasing_u32(buf, len)
+}
+
+public machine effect_contracts_empty_write_path(
+    formal: u32
+) -> |wf|::WritePath {
+    |wf|::empty_path(formal)
+}

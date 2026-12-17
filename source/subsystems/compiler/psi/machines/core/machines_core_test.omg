@@ -3,6 +3,7 @@
 use machine.omg as machine_core;
 use ranking.omg;
 use terminator.omg;
+use machines_core_entrypoints.omg as entry;
 
 public data TestBufs {
     blocks: [|machine_core|::BlockSummary; 8];
@@ -43,8 +44,7 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -473,4 +473,23 @@ public machine terminator_edges_and_storage_uses_test(
         @mutable buffers.out_ids[..]
     );
     require_true(conditional_all_count == 2u64 && buffers.out_ids[0u64] == 20u32 && buffers.out_ids[1u64] == 21u32);
+}
+
+public machine test_wired_all_machines_core_entrypoints(
+    buffers: @mutable TestBufs
+)
+    satisfies MachinesCoreTests::run
+    crashes? Trap
+{
+    buffers.blocks[0u64].id = 1u32;
+    require_true(|entry|::machines_core_block_index(@buffers.blocks[..], 1u64, 1u32) == 0u64);
+
+    mutable span: |ranking|::RankSpan;
+    require_true(!|entry|::machines_core_cycle_rank_values_valid(@buffers.obs_a[..], @buffers.ranks_a[..], 0u64, span));
+
+    mutable td: |terminator|::TerminatorData;
+    td.kind = |terminator|::TERM_JUMP;
+    td.single_edge = 9u32;
+    let cnt: u64 = |entry|::machines_core_terminator_collect_edges(td, @buffers.succs[..], @mutable buffers.out_ids[..]);
+    require_true(cnt == 1u64 && buffers.out_ids[0u64] == 9u32);
 }

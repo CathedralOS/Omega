@@ -1,0 +1,51 @@
+// Canonical facade entrypoints for the psi_scalars package.
+// Wires all 3 sibling modules (folded_constants, scalar_applications, scalar_conditions).
+
+use folded_constants.omg as fc;
+use scalar_applications.omg as sa;
+use scalar_conditions.omg as sc;
+
+public machine psi_scalars_validate_folded_plan_inputs(
+    has_target: bool,
+    closure_target_id: u64,
+    query_target_id: u64,
+    deps: @[|fc|::FoldedDep],
+    dep_count: u64,
+    sup_lo: @[u64],
+    sup_hi: @[u64],
+    sup_count: u64,
+    exp_lo_scratch: @mutable [u64],
+    exp_hi_scratch: @mutable [u64]
+) -> u8
+    requires dep_count <= deps.length
+    requires sup_count <= sup_lo.length
+    requires sup_count <= sup_hi.length
+{
+    |fc|::validate_folded_plan_inputs(
+        has_target,
+        closure_target_id,
+        query_target_id,
+        deps,
+        dep_count,
+        sup_lo,
+        sup_hi,
+        sup_count,
+        exp_lo_scratch,
+        exp_hi_scratch
+    )
+}
+
+public machine psi_scalars_missing_application(
+) -> |sa|::ScalarApplication {
+    |sa|::missing_application()
+}
+
+public machine psi_scalars_validate_range_condition_steps(
+    req: |sc|::RangeReq,
+    steps: @[|sc|::BoundStep],
+    count: u64
+) -> u8
+    requires count <= steps.length
+{
+    |sc|::validate_range_condition_steps(req, steps, count)
+}
