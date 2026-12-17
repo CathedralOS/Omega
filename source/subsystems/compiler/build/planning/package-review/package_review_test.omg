@@ -588,6 +588,8 @@ public machine test_policy_inventory_target_projection_and_preparations(
 
     require_true(|pp|::classify_declaration_inventory_data(true, false, true, false) == |pp|::DATA_INVENTORY_RECORD_OPAQUE);
     require_true(|pp|::classify_declaration_inventory_data(true, true, false, true) == |pp|::DATA_INVENTORY_REFUSE_BUILD_PUBLIC);
+    require_true(|pp|::classify_declaration_inventory_data(true, true, true, false) == |pp|::DATA_INVENTORY_RECORD_OPAQUE);
+    require_true(|pp|::classify_declaration_inventory_data(false, true, false, true) == |pp|::DATA_INVENTORY_IGNORE);
     require_true(|pp|::classify_declaration_inventory_data(false, false, true, false) == |pp|::DATA_INVENTORY_IGNORE);
 
     require_true(|pp|::declaration_inventory_machine_is_refused(false, true, true, false, true));
@@ -2410,4 +2412,109 @@ public machine test_join_service_identities_from_declarations(
     // Negative twin 5: unsorted declarations fail closed.
     let unsorted_decls: [|dr|::ReviewedServiceDeclarationSummary; 2] = [decls[1u64], decls[0u64]];
     require_true(|dr|::join_service_identities_from_declarations(@unsorted_decls[..], @schemas[..], @services[..], @mutable out[..]).status == |dr|::SERVICE_JOIN_ERR_UNSORTED_DECLS);
+}
+
+public machine test_shared_scope_merge_same_product_source_and_math_callables(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let _: u64 = bufs.carried.supplier_count;
+
+    // 1. `same_product_source` requires exact cross-scope Build vs Product match (#19941).
+    mutable pkg1: [u8; 32];
+    pkg1[0u64] = 1u8;
+    mutable pkg2: [u8; 32];
+    pkg2[0u64] = 2u8;
+    let build_src: |dc|::ScopeSourceIdentity = |dc|::ScopeSourceIdentity {
+        dependency_scope: |dc|::REVIEW_SCOPE_BUILD,
+        has_package_identity: true,
+        package_identity: pkg1,
+        path_hash: 100u64,
+        package_root_hash: 200u64,
+        origin: 0u8,
+        resolution_stratum: 0u8,
+        source_content_hash: 300u64
+    };
+    mutable product_src: |dc|::ScopeSourceIdentity = build_src;
+    require_true(!|dc|::same_product_source(build_src, product_src));
+    product_src.dependency_scope = |dc|::REVIEW_SCOPE_PRODUCT;
+    require_true(|dc|::same_product_source(build_src, product_src));
+    mutable foreign_src: |dc|::ScopeSourceIdentity = product_src;
+    foreign_src.package_identity = pkg2;
+    require_true(!|dc|::same_product_source(build_src, foreign_src));
+    mutable changed_src: |dc|::ScopeSourceIdentity = product_src;
+    changed_src.source_content_hash = 301u64;
+    require_true(!|dc|::same_product_source(build_src, changed_src));
+
+    // 2. `merge_declaration_scopes` deduplicates agreeing Build+Product rows and refuses conflicts/duplicates.
+    let shared: |dc|::ScopedPolicyRow = |dc|::ScopedPolicyRow { identity_key: 20u64, record_hash: 200u64 };
+    let prod_only: |dc|::ScopedPolicyRow = |dc|::ScopedPolicyRow { identity_key: 30u64, record_hash: 300u64 };
+    let build_only: |dc|::ScopedPolicyRow = |dc|::ScopedPolicyRow { identity_key: 10u64, record_hash: 100u64 };
+    let prod_rows: [|dc|::ScopedPolicyRow; 2] = [prod_only, shared];
+    let build_rows: [|dc|::ScopedPolicyRow; 2] = [shared, build_only];
+    mutable merged: [|dc|::ScopedPolicyRow; 4] = [
+        |dc|::ScopedPolicyRow { identity_key: 99u64, record_hash: 999u64 },
+        |dc|::ScopedPolicyRow { identity_key: 0u64, record_hash: 0u64 },
+        |dc|::ScopedPolicyRow { identity_key: 0u64, record_hash: 0u64 },
+        |dc|::ScopedPolicyRow { identity_key: 0u64, record_hash: 0u64 }
+    ];
+    let ok_merge: |dc|::MergeScopesOutcome = |dc|::merge_declaration_scopes(@prod_rows[..], @build_rows[..], @mutable merged[..]);
+    require_true(ok_merge.status == |dc|::MERGE_SCOPES_OK && ok_merge.count == 3u64);
+    require_true(merged[0u64].identity_key == 10u64 && merged[1u64].identity_key == 20u64 && merged[2u64].identity_key == 30u64);
+
+    // Negative twin 1: conflicting record hash across Build and Product fails closed without mutating out.
+    let conflict_build: [|dc|::ScopedPolicyRow; 1] = [|dc|::ScopedPolicyRow { identity_key: 20u64, record_hash: 201u64 }];
+    let conf_res: |dc|::MergeScopesOutcome = |dc|::merge_declaration_scopes(@prod_rows[..], @conflict_build[..], @mutable merged[..]);
+    require_true(conf_res.status == |dc|::MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES && conf_res.count == 0u64 && merged[0u64].identity_key == 10u64);
+
+    // Negative twin 2: duplicate identity within one scope fails closed.
+    let dup_rows: [|dc|::ScopedPolicyRow; 2] = [shared, shared];
+    let empty_rows: [|dc|::ScopedPolicyRow; 0] = [];
+    require_true(|dc|::merge_declaration_scopes(@dup_rows[..], @empty_rows[..], @mutable merged[..]).status == |dc|::MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE);
+    require_true(|dc|::merge_declaration_scopes(@empty_rows[..], @dup_rows[..], @mutable merged[..]).status == |dc|::MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE);
+
+    // Negative twin 3: insufficient capacity fails closed.
+    mutable tiny: [|dc|::ScopedPolicyRow; 2];
+    require_true(|dc|::merge_declaration_scopes(@prod_rows[..], @build_rows[..], @mutable tiny[..]).status == |dc|::MERGE_SCOPES_ERR_CAPACITY);
+
+    // 3. Checked mathematical callable vs admission claim reach & effects (#19941).
+    let checked_implicit_reach: |dc|::MathCallableReviewVerdict = |dc|::validate_mathematical_callable_header(
+        true,
+        0u64,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(checked_implicit_reach.status == |dc|::MATH_CALLABLE_OK && !checked_implicit_reach.has_declared_empty_reach);
+    require_true(checked_implicit_reach.checked_body_effects_empty && checked_implicit_reach.inferred_crash_complete);
+
+    let claim_explicit_reach: |dc|::MathCallableReviewVerdict = |dc|::validate_mathematical_callable_header(
+        false,
+        1u64,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(claim_explicit_reach.status == |dc|::MATH_CALLABLE_OK && claim_explicit_reach.has_declared_empty_reach);
+    require_true(!claim_explicit_reach.checked_body_effects_empty && !claim_explicit_reach.inferred_crash_complete);
+
+    // Negative twins: claim without explicit `reaches none`, or mathematical callable promising crash/suspends/type params.
+    require_true(|dc|::validate_mathematical_callable_header(false, 0u64, false, false, false, false, false, false, false, false, false).status == |dc|::MATH_CALLABLE_ERR_INVALID_REACH);
+    require_true(|dc|::validate_mathematical_callable_header(true, 1u64, false, false, false, false, false, false, false, false, false).status == |dc|::MATH_CALLABLE_ERR_INVALID_REACH);
+    require_true(|dc|::validate_mathematical_callable_header(true, 0u64, false, false, false, false, false, false, false, true, false).status == |dc|::MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER);
+    require_true(|dc|::validate_mathematical_callable_header(true, 0u64, false, false, false, false, false, false, false, false, true).status == |dc|::MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER);
 }
