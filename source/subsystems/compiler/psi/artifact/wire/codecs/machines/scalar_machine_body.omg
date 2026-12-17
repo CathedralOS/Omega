@@ -1453,7 +1453,7 @@ machine read_operands(
                     op.left = source.value;
                     op.constant = index;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    (entry || path.len != 0 || |local_records|::stable_record(locals, source.value)) && index < locals.ids.length && same_type(
+                    (entry || path.len != 0 || |local_records|::readable_record(locals, source.value)) && index < locals.ids.length && same_type(
                         op.result.scalar_type,
                         local_field_type(layout, op.left, index)
                     )
@@ -1492,7 +1492,7 @@ machine read_operands(
             transition {
                 !place.ok || status != |err|::CODEC_OK || !field.ok || index >= locals.ids.length -> false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && (!entry || path.len != 0 || place.value == locals.shared_parameter) -> false,
-                !entry && path.len == 0 && !|local_records|::stable_record(locals, place.value) -> false,
+                !entry && path.len == 0 && !|local_records|::readable_record(locals, place.value) -> false,
                 op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;

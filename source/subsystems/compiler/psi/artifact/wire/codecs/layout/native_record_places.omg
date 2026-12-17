@@ -878,6 +878,17 @@ public machine stable_record(
     }
 }
 
+// A whole affine record can be observed along the checked jump chain.
+// Only its current root survives a move. A branch consumes that root on
+// both edges and closes the ordered prefix. Copies and calls still need
+// the stronger unrestricted guarantee from stable_record.
+public machine readable_record(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    stable_record(locals, place) || (locals.ordered && !locals.closed && locals.root_count == 1 && locals.roots[0] == place)
+}
+
 public machine array_field_position(
     locals: @Locals,
     place: u64,
@@ -1015,8 +1026,8 @@ machine whole_cleanup(
 
 // A Rust local binding can move a constructed value into a vacant home.
 // Consume a whole owned value once. Both declarations must have the
-// same claim-free, no-code-cleanup type and the destination must be dropped
-// on the jump out of this block.
+// same claim-free, no-code-cleanup type and the next jump must either
+// discard the destination or carry it as the only live root.
 public machine move_local(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
