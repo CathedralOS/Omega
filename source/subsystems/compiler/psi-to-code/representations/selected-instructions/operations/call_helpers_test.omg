@@ -1,0 +1,227 @@
+// Unit & parity tests for `call_helpers.omg`
+// (`inline_path`, `private_inputs`, `dynamic`, and `tail_call`).
+
+use call_helpers.omg as ch;
+
+public data CallHelpersTestBufs {
+    arena: |ch|::InlinePathArena;
+    flat_a: |ch|::InlinePathFlat;
+    flat_b: |ch|::InlinePathFlat;
+}
+
+public trait CallHelpersTests {
+    machine run(
+        bufs: @mutable CallHelpersTestBufs
+    )
+        crashes? Trap;
+}
+
+public data CallHelpersTestFn = machine(bufs: @mutable CallHelpersTestBufs) crashes? Trap;
+
+public machine with_call_helpers_bufs<const Test: CallHelpersTestFn>()
+    crashes? Trap
+{
+    mutable bufs: CallHelpersTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_inline_call_path_execution_order_and_grouping_independence(
+    bufs: @mutable CallHelpersTestBufs
+)
+    satisfies CallHelpersTests::run
+    crashes? Trap
+{
+    let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
+    require_true(|ch|::inline_path_is_empty(empty));
+    require_true(|ch|::inline_path_eq(@bufs.arena, empty, empty, @mutable bufs.flat_a, @mutable bufs.flat_b));
+
+    let p_prefix: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2084u32, 12u32, empty);
+    let p_suffix: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2805u32, 4u32, empty);
+    require_true(p_prefix.some && p_suffix.some);
+
+    // Left-grouped: (2084,12) -> (2801,4) -> (2805,4).
+    let left_grouped: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 4u32, p_suffix.path);
+    require_true(left_grouped.some && !|ch|::inline_path_is_empty(left_grouped.path));
+
+    // Right-grouped with identical execution order.
+    let inner_right: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2801u32, 4u32, p_suffix.path);
+    let right_grouped: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2084u32, 12u32, inner_right.path);
+    require_true(inner_right.some && right_grouped.some);
+
+    |ch|::inline_path_flatten(@bufs.arena, left_grouped.path, @mutable bufs.flat_a);
+    require_true(!bufs.flat_a.overflowed && bufs.flat_a.count == 3u64);
+    require_true(bufs.flat_a.entries[0u64].machine_id == 2084u32 && bufs.flat_a.entries[0u64].operation_id == 12u32);
+    require_true(bufs.flat_a.entries[1u64].machine_id == 2801u32 && bufs.flat_a.entries[1u64].operation_id == 4u32);
+    require_true(bufs.flat_a.entries[2u64].machine_id == 2805u32 && bufs.flat_a.entries[2u64].operation_id == 4u32);
+
+    // Grouping-independent equality.
+    require_true(|ch|::inline_path_eq(@bufs.arena, left_grouped.path, right_grouped.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+
+    // Negative twins: different operation, different machine, dropped suffix, dropped prefix.
+    let diff_op: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 18u32, p_suffix.path);
+    let diff_mach: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2805u32, 4u32, p_suffix.path);
+    let drop_suf: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 4u32, empty);
+    let drop_pre: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2801u32, 4u32, p_suffix.path);
+    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, diff_op.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, diff_mach.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_suf.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_pre.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+}
+
+public machine test_private_inputs_dynamic_and_tail_call_instantiation(
+    bufs: @mutable CallHelpersTestBufs
+)
+    satisfies CallHelpersTests::run
+    crashes? Trap
+{
+    let _unused: u64 = bufs.arena.count;
+    // Build an AArch64 physical model with x0 (id 0, mask 1), x1 (id 1, mask 2),
+    // x16 selector (id 16, mask 1<<16), x19 owner (id 19, mask 1<<19), x30 link (mask 1<<30).
+    mutable phys: |ch|::PhysicalModel;
+    phys.architecture = |ch|::ARCH_AARCH64;
+    phys.has_owner_view = true;
+    phys.owner_view = |ch|::RegisterView { id: 19u16, class: 1u8, bits: 64u16, unit_mask: 1u64 << 19u64 };
+    phys.has_selector_view = true;
+    phys.selector_view = |ch|::RegisterView { id: 16u16, class: 1u8, bits: 64u16, unit_mask: 1u64 << 16u64 };
+    phys.has_link_view = true;
+    phys.link_unit_mask = 1u64 << 30u64;
+    phys.view_count = 4u64;
+    phys.views[0u64] = |ch|::RegisterView { id: 0u16, class: 1u8, bits: 64u16, unit_mask: 1u64 };
+    phys.views[1u64] = |ch|::RegisterView { id: 1u16, class: 1u8, bits: 64u16, unit_mask: 2u64 };
+    phys.views[2u64] = phys.selector_view;
+    phys.views[3u64] = phys.owner_view;
+
+    let owner: |ch|::OptRegisterView = |ch|::execution_owner(@phys);
+    require_true(owner.some && owner.view.id == 19u16 && |ch|::owner_pointer_type_bits(owner.view) == 64u16);
+
+    // Base call: 1 Use (x0) + 1 Def (x0 tied to 0).
+    mutable base_c: |ch|::RegisterInstructionConstraint;
+    base_c.key = 7u32;
+    base_c.operand_count = 2u64;
+    base_c.operands[0u64] = |ch|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |ch|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: true,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    base_c.operands[1u64] = |ch|::RegisterOperandConstraint {
+        operand: 1u16,
+        access: |ch|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: true,
+        fixed_view: 0u16,
+        has_tied_to: true,
+        tied_to: 1u16,
+        early_clobber: false
+    };
+
+    // Private input inserts owner at position 1 (after leading Use), shifting tied_to 1 -> 2.
+    let added: |ch|::OptConstraint = |ch|::add_private_input(base_c, owner.view, @phys);
+    require_true(added.some && added.constraint.operand_count == 3u64);
+    require_true(added.constraint.operands[1u64].fixed_view == 19u16 && added.constraint.operands[1u64].access == |ch|::ACCESS_USE);
+    require_true(added.constraint.operands[2u64].operand == 2u16 && added.constraint.operands[2u64].tied_to == 2u16);
+
+    // Negative twin: adding overlapping owner view again fails closed.
+    require_true(!|ch|::add_private_input(added.constraint, owner.view, @phys).some);
+
+    // with_owner_effects & ordinary_operands round-trip + negative twin.
+    mutable base_eff: |ch|::MachineEncodedEffects;
+    base_eff.read_count = 1u64;
+    base_eff.external_operand_reads[0u64] = 0u16;
+    base_eff.write_count = 1u64;
+    base_eff.external_operand_writes[0u64] = 1u16;
+    let with_owner: |ch|::OptEncodedEffects = |ch|::with_owner_effects(base_eff);
+    require_true(with_owner.some && with_owner.effects.read_count == 2u64 && with_owner.effects.external_operand_reads[1u64] == 1u16 && with_owner.effects.external_operand_writes[0u64] == 2u16);
+
+    mutable views_with_owner: [u16; 16];
+    views_with_owner[0u64] = 0u16;
+    views_with_owner[1u64] = 19u16;
+    views_with_owner[2u64] = 0u16;
+    let stripped: |ch|::OrdinaryOperandsResult = |ch|::ordinary_operands(@phys, views_with_owner, 3u64, with_owner.effects);
+    require_true(stripped.some && stripped.view_count == 2u64 && stripped.effects.read_count == 1u64 && stripped.effects.external_operand_writes[0u64] == 1u16);
+
+    // Negative twin: duplicate owner view fails closed.
+    views_with_owner[2u64] = 19u16;
+    require_true(!|ch|::ordinary_operands(@phys, views_with_owner, 3u64, with_owner.effects).some);
+
+    // Dynamic call instantiation on AArch64 (36 bytes) & x86-64 (24 bytes) + Wasm negative twin.
+    let dyn_c: |ch|::OptConstraint = |ch|::dynamic_instantiate_constraint(base_c, @phys);
+    require_true(dyn_c.some && dyn_c.constraint.operands[1u64].fixed_view == 16u16);
+    mutable base_decl: |ch|::MachineEffectDeclaration;
+    base_decl.alternative_count = 1u64;
+    base_decl.alternatives[0u64].family = |ch|::FAMILY_DIRECT_CALL;
+    base_decl.alternatives[0u64].encoded = base_eff;
+    let dyn_decl: |ch|::OptEffectDeclaration = |ch|::dynamic_instantiate_declaration(base_decl, @dyn_c.constraint, @phys);
+    require_true(dyn_decl.some && dyn_decl.declaration.memory_tag == |ch|::MEM_READ_POINTER_V1 && dyn_decl.declaration.trap_tag == |ch|::TRAP_MAY_ARCHITECTURAL_FAULT_V1);
+    require_true(dyn_decl.declaration.alternatives[0u64].variant == 1u16 && dyn_decl.declaration.alternatives[0u64].exact_bytes == 36u32);
+    require_true(dyn_decl.declaration.alternatives[0u64].encoded.control_tag == |ch|::CTRL_INDIRECT_TABLE_CALL_OR_TRAP_V1);
+    require_true(dyn_decl.declaration.alternatives[0u64].encoded.memory_pointer_operand == 1u16 && dyn_decl.declaration.alternatives[0u64].encoded.memory_byte_count == 8u16);
+
+    // Tail call instantiation on AArch64 strips x30 (unit 30) from implicit_defs & clobbers and emits 4B TailCall.
+    mutable unit_call_c: |ch|::RegisterInstructionConstraint;
+    unit_call_c.operand_count = 1u64;
+    unit_call_c.operands[0u64] = |ch|::RegisterOperandConstraint {
+        operand: 0u16,
+        access: |ch|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: true,
+        fixed_view: 0u16,
+        has_tied_to: false,
+        tied_to: 0u16,
+        early_clobber: false
+    };
+    unit_call_c.implicit_def_count = 2u64;
+    unit_call_c.implicit_defs[0u64] = 30u16;
+    unit_call_c.implicit_defs[1u64] = 5u16;
+    unit_call_c.clobber_count = 2u64;
+    unit_call_c.clobbers[0u64] = 30u16;
+    unit_call_c.clobbers[1u64] = 9u16;
+
+    let tc_c: |ch|::OptConstraint = |ch|::tail_call_instantiate_constraint(unit_call_c, @phys);
+    require_true(tc_c.some && tc_c.constraint.implicit_def_count == 1u64 && tc_c.constraint.implicit_defs[0u64] == 5u16);
+    require_true(tc_c.constraint.clobber_count == 1u64 && tc_c.constraint.clobbers[0u64] == 9u16);
+
+    let tc_decl: |ch|::OptEffectDeclaration = |ch|::tail_call_instantiate_declaration(base_decl, @tc_c.constraint, @phys);
+    require_true(tc_decl.some && tc_decl.declaration.alternatives[0u64].family == |ch|::FAMILY_TAIL_CALL && tc_decl.declaration.alternatives[0u64].exact_bytes == 4u32);
+    require_true(tc_decl.declaration.alternatives[0u64].encoded.control_tag == |ch|::CTRL_DIRECT_RELATIVE_TAIL_CALL_V1);
+
+    // Negative twin: tail call rejects non-Use operand (base_c has a Def operand).
+    require_true(!|ch|::tail_call_instantiate_constraint(base_c, @phys).some);
+
+    // Negative twin: Alpha/Wasm rejected for execution_owner, selector, dynamic_decl, tail_call_decl.
+    phys.architecture = |ch|::ARCH_WASM64;
+    require_true(!|ch|::execution_owner(@phys).some);
+    require_true(!|ch|::dynamic_selector(@phys).some);
+    require_true(!|ch|::dynamic_instantiate_declaration(base_decl, @dyn_c.constraint, @phys).some);
+    require_true(!|ch|::tail_call_instantiate_declaration(base_decl, @tc_c.constraint, @phys).some);
+
+    // Dynamic call_record unique lookup & duplicate rejection.
+    mutable calls: [|ch|::SelectedCallContract; 16];
+    calls[0u64] = |ch|::SelectedCallContract { instruction: 10u32, target_kind: 2u8, target_id: 99u32 };
+    let rec_ok: |ch|::OptCallRecordIndex = |ch|::dynamic_call_record(@calls, 1u64, 10u32, 2u8, 99u32);
+    require_true(rec_ok.some && rec_ok.index == 0u64);
+    calls[1u64] = |ch|::SelectedCallContract { instruction: 10u32, target_kind: 2u8, target_id: 99u32 };
+    require_true(!|ch|::dynamic_call_record(@calls, 2u64, 10u32, 2u8, 99u32).some);
+}

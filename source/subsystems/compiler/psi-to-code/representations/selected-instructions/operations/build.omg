@@ -2,6 +2,7 @@ use aarch64_logical_immediate_test.omg as a64test;
 use call_slots_test.omg as cstest;
 use ieee_float_arithmetic_test.omg as fptest;
 use operations_test.omg as otest;
+use call_helpers_test.omg as chtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -11,4 +12,5 @@ machine build(
     _ = builder.tests.group::<|cstest|::CallSlotsTests::run, |cstest|::with_call_slots_bufs>();
     _ = builder.tests.group::<|a64test|::Aarch64ImmTests::run, |a64test|::with_aarch64_imm_bufs>();
     _ = builder.tests.group::<|fptest|::IeeeFloatTests::run, |fptest|::with_ieee_float_bufs>();
+    _ = builder.tests.group::<|chtest|::CallHelpersTests::run, |chtest|::with_call_helpers_bufs>();
 }
