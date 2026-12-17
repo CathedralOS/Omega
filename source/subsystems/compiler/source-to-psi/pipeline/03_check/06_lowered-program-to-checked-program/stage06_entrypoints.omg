@@ -1,0 +1,141 @@
+// Root Stage 06 facade wiring all ported Stage 06 subsystems (`calls`,
+// `discharge`, `obligations`, `proofs/{equality,floats,known,laws,ordering,
+// reuse_and_oracle,search}`, `publication`, `reports`, `storage`, `verdict`)
+// into `lowered_program_to_checked_program`.
+
+use {stage06_calls_and_storage_check}/calls_entrypoints.omg as s6_calls;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
+use {stage06_obligations}/obligations_entrypoints.omg as s6_obligations;
+use {stage06_proof_equality}/rearrangement.omg as s6_eq;
+use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
+use {stage06_proof_known}/normalization.omg as s6_known;
+use {stage06_proof_laws}/judgment.omg as s6_laws;
+use {stage06_proof_ordering}/premise_order.omg as s6_ordering;
+use {stage06_proof_reuse_and_oracle}/transport_and_oracle_tables.omg as s6_reuse;
+use {stage06_proof_search}/fact_tables.omg as s6_search;
+use {stage06_publication}/publication_entrypoints.omg as s6_pub;
+use {stage06_reports}/slow_check.omg as s6_reports;
+use {stage06_storage}/storage_parent_entrypoints.omg as s6_storage;
+use {stage06_verdict}/verdict_entrypoints.omg as s6_verdict;
+
+public machine stage06_calls_block_exists(
+    block_count: u64,
+    query_block_id: u64
+) -> bool {
+    |s6_calls|::arrival_block_exists_in_dense_table(block_count, query_block_id)
+}
+
+public machine stage06_discharge_interval_dominates(
+    outer_start: u64,
+    outer_end: u64,
+    inner_start: u64,
+    inner_end: u64
+) -> bool {
+    let outer: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: outer_start, end: outer_end, idom_slot: 0u64 };
+    let inner: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: inner_start, end: inner_end, idom_slot: 0u64 };
+    |s6_discharge|::interval_dominates(outer, inner)
+}
+
+public machine stage06_obligations_depth_ok(
+    depth: u64
+) -> bool {
+    |s6_obligations|::formation_check_expression_depth(depth) == 0u64
+}
+
+public machine stage06_proof_equality_summands_within(
+    ok: bool,
+    count: u64,
+    limit: u64
+) -> bool {
+    let summary: |s6_eq|::SummandCountResult = |s6_eq|::SummandCountResult { ok: ok, count: count };
+    |s6_eq|::summands_within_budget(summary, limit)
+}
+
+public machine stage06_proof_floats_is_nan(
+    bits: u64
+) -> bool {
+    |s6_floats|::is_f64_nan(bits)
+}
+
+public machine stage06_proof_known_parent_slot(
+    child_assumptions: u64,
+    child_declared: u64,
+    parent_assumptions: u64,
+    parent_declared: u64,
+    query_index: u64
+) -> u64 {
+    let child: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta {
+        assumption_count: child_assumptions,
+        declared_count: child_declared,
+        eq_fact_len: 0u64
+    };
+    let parent: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta {
+        assumption_count: parent_assumptions,
+        declared_count: parent_declared,
+        eq_fact_len: 0u64
+    };
+    |s6_known|::parent_declaration(child, parent, query_index)
+}
+
+public machine stage06_proof_laws_cause_is_incomplete(
+    cause: u8
+) -> bool {
+    |s6_laws|::cause_is_incomplete(cause)
+}
+
+public machine stage06_proof_ordering_checked_add_present(
+    left_value: i64,
+    right_value: i64
+) -> bool {
+    let sum: |s6_ordering|::OptI64 = |s6_ordering|::checked_add_i64(left_value, right_value);
+    sum.present
+}
+
+public machine stage06_proof_reuse_hash_address(
+    node_address: u64
+) -> u64 {
+    |s6_reuse|::hash_node_address(node_address)
+}
+
+public machine stage06_proof_search_leaf_hashable(
+    leaf_kind: u64
+) -> bool {
+    let leaf: |s6_search|::ScalarLeaf = |s6_search|::ScalarLeaf {
+        kind: leaf_kind,
+        is_integer: true,
+        payload: 0u64,
+        extra: 0u64
+    };
+    |s6_search|::leaf_is_hashable(leaf)
+}
+
+public machine stage06_publication_uniform_arg_state(
+    initial_state: u8,
+    initial_value: u64,
+    has_arg: bool,
+    incoming_value: u64
+) -> u8 {
+    |s6_pub|::verdict_merge_uniform_arg_state(initial_state, initial_value, has_arg, incoming_value)
+}
+
+public machine stage06_reports_threshold_enabled(
+    env_valid: bool,
+    env_ms: u64,
+    timings_active_count: u64
+) -> bool {
+    let config: |s6_reports|::ThresholdConfig = |s6_reports|::effective_threshold_ms(env_valid, env_ms, timings_active_count);
+    config.enabled
+}
+
+public machine stage06_storage_views_covers(
+    available_access: u64,
+    requested_access: u64
+) -> bool {
+    |s6_storage|::places_views_access_covers(available_access, requested_access)
+}
+
+public machine stage06_verdict_reference_end_reason(
+    error_kind: u8
+) -> u8 {
+    |s6_verdict|::verdict_checks_reference_end_reason(error_kind)
+}
