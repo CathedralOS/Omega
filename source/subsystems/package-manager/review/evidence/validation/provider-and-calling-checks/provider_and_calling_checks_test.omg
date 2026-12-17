@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_lifetime_partition_and_monotonic_uniqueness()
+public machine test_lifetime_partition_and_monotonic_uniqueness()
     satisfies ProviderAndCallingChecksTests::run
     crashes? Trap
 {
@@ -46,7 +46,7 @@ machine test_lifetime_partition_and_monotonic_uniqueness()
     assert_true(!|provider_and_calling_checks|::has_unique_keys_monotonic(@distant_duplicate[..], 4u64));
 }
 
-machine test_indexed_family_plan_range()
+public machine test_indexed_family_plan_range()
     satisfies ProviderAndCallingChecksTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine test_indexed_family_plan_range()
     assert_true(missing_match.match_count == 0u64);
 }
 
-machine test_calling_parameter_dispatch_sizing()
+public machine test_calling_parameter_dispatch_sizing()
     satisfies ProviderAndCallingChecksTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine test_calling_parameter_dispatch_sizing()
     assert_true(|provider_and_calling_checks|::compute_parameter_dispatch_byte_count(@parameters[..], 2u64) == 76u64);
 }
 
-machine test_lockstep_method_rows_and_sorted_permission_subset()
+public machine test_lockstep_method_rows_and_sorted_permission_subset()
     satisfies ProviderAndCallingChecksTests::run
     crashes? Trap
 {
@@ -206,7 +206,7 @@ machine test_lockstep_method_rows_and_sorted_permission_subset()
     assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @trailing_missing[..], 2u64));
 }
 
-machine test_fail_closed_unsorted_and_duplicate_inputs()
+public machine test_fail_closed_unsorted_and_duplicate_inputs()
     satisfies ProviderAndCallingChecksTests::run
     crashes? Trap
 {

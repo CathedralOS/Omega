@@ -72,7 +72,7 @@ machine eq_out(
 }
 
 // Test 1: BoundedOutput batched clean-ASCII escaping, stack u64/hex32 formatting, and ceiling enforcement.
-machine test_bounded_output_and_escaping(
+public machine test_bounded_output_and_escaping(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
@@ -119,7 +119,7 @@ machine test_bounded_output_and_escaping(
 }
 
 // Test 2: Line counting/splitting, model-text classification, sorted snapshot merge, and 3-line hunk coalescing.
-machine test_lines_snapshot_merge_and_hunks(
+public machine test_lines_snapshot_merge_and_hunks(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
@@ -210,7 +210,7 @@ machine test_lines_snapshot_merge_and_hunks(
 }
 
 // Test 3: SourceAdapter and PackageSourceRequest::parse precedence (`inspect_source/request.rs`).
-machine test_inspect_source_request_parsing(
+public machine test_inspect_source_request_parsing(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
@@ -239,7 +239,7 @@ machine test_inspect_source_request_parsing(
 }
 
 // Test 4: Single-pass relative path depth scan and in-place last-wins sorted snapshot compaction.
-machine test_path_depth_scan_and_snapshot_compaction(
+public machine test_path_depth_scan_and_snapshot_compaction(
     bufs: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run

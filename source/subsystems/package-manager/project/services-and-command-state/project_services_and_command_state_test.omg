@@ -53,7 +53,7 @@ machine require_true(
     }
 }
 
-machine test_services_requests_handoffs_and_frames(
+public machine test_services_requests_handoffs_and_frames(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
@@ -309,7 +309,7 @@ machine test_services_requests_handoffs_and_frames(
     require_true(h2 == 8u64);
 }
 
-machine test_command_admission_targets_and_completion(
+public machine test_command_admission_targets_and_completion(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run
@@ -362,7 +362,7 @@ machine test_command_admission_targets_and_completion(
     require_true(|ps|::validate_command_completion(@bufs.out_targets[0..2], @bufs.rev_ids[..], 777, @bufs.rev_targets[..]) == |ps|::COMPLETE_ERR_COUNT_MISMATCH);
 }
 
-machine test_check_handoffs_cache_and_capture_batch_policy(
+public machine test_check_handoffs_cache_and_capture_batch_policy(
     bufs: @mutable Bufs
 )
     satisfies ProjectServicesAndCommandStateTests::run

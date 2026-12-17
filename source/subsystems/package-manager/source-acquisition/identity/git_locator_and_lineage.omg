@@ -128,17 +128,6 @@ public machine empty_str64(
     }
 }
 
-machine clamp64(
-    v: u64
-) -> u64
-    ensures result <= 64u64
-{
-    transition (v <= 64u64) {
-        true -> v,
-        false -> 64u64
-    }
-}
-
 machine to_ascii_lower(
     b: u8
 ) -> u8 {

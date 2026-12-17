@@ -11,15 +11,14 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
     }
 }
 
-machine test_normalized_lifetime_partition_matching()
+public machine test_normalized_lifetime_partition_matching()
     satisfies PublicAndSignatureChecksTests::run
     crashes? Trap
 {
@@ -36,7 +35,7 @@ machine test_normalized_lifetime_partition_matching()
     assert_true(!|public_and_signature_checks|::matches_normalized_lifetime_partition(@arguments[..], @skipped_class_partition[..], 5u64));
 }
 
-machine test_earliest_duplicate_coordinate()
+public machine test_earliest_duplicate_coordinate()
     satisfies PublicAndSignatureChecksTests::run
     crashes? Trap
 {
@@ -65,7 +64,7 @@ machine test_earliest_duplicate_coordinate()
     assert_true(|public_and_signature_checks|::find_earliest_duplicate_coordinate(@duplicate_name[..], 3u64) == 1u64);
 }
 
-machine test_public_trait_requirement_and_domain_alias_rules()
+public machine test_public_trait_requirement_and_domain_alias_rules()
     satisfies PublicAndSignatureChecksTests::run
     crashes? Trap
 {

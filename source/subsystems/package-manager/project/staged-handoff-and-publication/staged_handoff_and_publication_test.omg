@@ -45,7 +45,7 @@ machine require_true(
 }
 
 // Test 1: SettledRegistration::matches, require_programs, remember_settled, StagedGrants::admits.
-machine test_settled_executions_and_staged_grants(
+public machine test_settled_executions_and_staged_grants(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
@@ -157,7 +157,7 @@ machine supplied(
 }
 
 // Test 2: successor_inputs validation, alias scoping per purpose, and product-or-demanded selection.
-machine test_successor_inputs_handoff(
+public machine test_successor_inputs_handoff(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
@@ -271,7 +271,7 @@ machine test_successor_inputs_handoff(
     }
 }
 
-machine test_successor_joins_each_purpose_by_ordinal(
+public machine test_successor_joins_each_purpose_by_ordinal(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
@@ -363,7 +363,7 @@ machine test_successor_joins_each_purpose_by_ordinal(
     }
 }
 
-machine test_successor_bindings_use_the_callers_capacity(
+public machine test_successor_bindings_use_the_callers_capacity(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
@@ -425,7 +425,7 @@ machine test_successor_bindings_use_the_callers_capacity(
 }
 
 // Test 3: Checked package publication, lock target proposal, and workspace check discovery/dedup.
-machine test_checked_publication_and_workspace_check(
+public machine test_checked_publication_and_workspace_check(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run

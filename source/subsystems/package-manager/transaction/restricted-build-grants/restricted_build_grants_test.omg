@@ -59,7 +59,7 @@ machine copy_bytes_at(
 }
 
 // Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.
-machine test_upsert_and_blake3_phase_keys(
+public machine test_upsert_and_blake3_phase_keys(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
@@ -108,7 +108,7 @@ machine test_upsert_and_blake3_phase_keys(
 }
 
 // Test 2: OccurrenceBuildGrants::for_source & admits (multi-target agreement, mismatch refusal, phase override).
-machine test_occurrence_build_grants(
+public machine test_occurrence_build_grants(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
@@ -154,7 +154,7 @@ machine test_occurrence_build_grants(
 }
 
 // Test 3: Decision document validation (CRLF/trailing LF) and decision line parsing.
-machine test_decision_document_parsing(
+public machine test_decision_document_parsing(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
@@ -190,7 +190,7 @@ machine test_decision_document_parsing(
 }
 
 // Test 4: O(N + M) sorted request merge with incoming-wins overwrite on equal keys.
-machine test_merge_sorted_requests(
+public machine test_merge_sorted_requests(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
@@ -287,7 +287,7 @@ machine write_slice_at(
 }
 
 // Test 5: Full `review-build.txt` render & streaming decision recovery (positive & negative twins).
-machine test_review_document_render_and_decisions_round_trip(
+public machine test_review_document_render_and_decisions_round_trip(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run

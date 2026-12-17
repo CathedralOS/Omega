@@ -53,7 +53,7 @@ machine default_limits(
 }
 
 // Test 1: Requester-local dependency alias uniqueness validation (`aliases.rs`).
-machine test_alias_uniqueness_validation(
+public machine test_alias_uniqueness_validation(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
@@ -80,7 +80,7 @@ machine test_alias_uniqueness_validation(
 }
 
 // Test 2: Shared diamond custody across Product and Build scopes reconciles cleanly (`reconcile.rs`).
-machine test_shared_diamond_custody_and_scope_order(
+public machine test_shared_diamond_custody_and_scope_order(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
@@ -148,7 +148,7 @@ machine test_shared_diamond_custody_and_scope_order(
 }
 
 // Test 3: Limits (packages, requests, depth), non-package role, duplicate alias, conflicting custody, and cycle refusals.
-machine test_reconcile_limits_roles_conflicts_and_cycles(
+public machine test_reconcile_limits_roles_conflicts_and_cycles(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
@@ -316,7 +316,7 @@ machine test_reconcile_limits_roles_conflicts_and_cycles(
 }
 
 // Test 4: BFS shortest dependency explanation paths & tie-breaking by authored edge order (`dependency_paths.rs`).
-machine test_bfs_shortest_explanation_paths(
+public machine test_bfs_shortest_explanation_paths(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
@@ -520,7 +520,7 @@ machine test_bfs_shortest_explanation_paths(
 }
 
 // Test 5: Out-of-order key insertion into sorted `package_order` + O(V + E) Kahn queue on diamond & cycle.
-machine test_sorted_package_order_and_kahn_queue_reconciliation(
+public machine test_sorted_package_order_and_kahn_queue_reconciliation(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run

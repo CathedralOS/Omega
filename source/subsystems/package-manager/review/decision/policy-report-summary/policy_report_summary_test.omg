@@ -48,7 +48,7 @@ machine require_true(
     }
 }
 
-machine test_domain_findings_and_restricted_lookup(
+public machine test_domain_findings_and_restricted_lookup(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
@@ -97,7 +97,7 @@ machine test_domain_findings_and_restricted_lookup(
     require_true(!still_restricted.restriction_removed);
 }
 
-machine test_critical_authority_and_native_checks(
+public machine test_critical_authority_and_native_checks(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
@@ -173,7 +173,7 @@ machine test_critical_authority_and_native_checks(
     require_true(|prs|::count_native_execution_providers(55, @bufs.provider_reqs[..], @bufs.native_reqs[..]) == 0);
 }
 
-machine test_unsafe_edges_and_target_selection(
+public machine test_unsafe_edges_and_target_selection(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run

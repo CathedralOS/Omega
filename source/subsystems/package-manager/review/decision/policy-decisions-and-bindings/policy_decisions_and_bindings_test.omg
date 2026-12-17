@@ -42,7 +42,7 @@ machine require_true(
 }
 
 // Test 1: Policy decision resolution happy paths (all accepted, partial rejection) & exact error coverage.
-machine test_policy_decision_resolution(
+public machine test_policy_decision_resolution(
     bufs: @mutable PolicyTestBufs
 )
     satisfies PolicyDecisionsAndBindingsTests::run
@@ -208,7 +208,7 @@ machine test_policy_decision_resolution(
 }
 
 // Test 2: Consumer-scoped semantic bindings validation & candidate permission scoping.
-machine test_semantic_bindings_and_permission_scoping(
+public machine test_semantic_bindings_and_permission_scoping(
     bufs: @mutable PolicyTestBufs
 )
     satisfies PolicyDecisionsAndBindingsTests::run

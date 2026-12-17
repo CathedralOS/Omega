@@ -41,7 +41,7 @@ machine require_true(
     }
 }
 
-machine test_fields_ordinals_owners_and_budgets(
+public machine test_fields_ordinals_owners_and_budgets(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
@@ -101,7 +101,7 @@ machine test_fields_ordinals_owners_and_budgets(
     require_true(win.start == 308 && win.end == 564);
 }
 
-machine test_permission_acceptance_comparison(
+public machine test_permission_acceptance_comparison(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
@@ -160,7 +160,7 @@ machine test_permission_acceptance_comparison(
     require_true(comp_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && comp_res.unaccepted_components == 1);
 }
 
-machine test_flat_declaration_uniqueness_and_membership(
+public machine test_flat_declaration_uniqueness_and_membership(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run

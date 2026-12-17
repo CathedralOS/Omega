@@ -58,18 +58,6 @@ public data BudgetUpdate [copy] {
     state: SharedBudgetState;
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
-{
-    transition (value > limit) {
-        true -> limit,
-        false -> value
-    }
-}
-
 machine scan_open_components_loop(
     kinds: @[u64; 8],
     count: u64,

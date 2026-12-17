@@ -291,7 +291,7 @@ machine make_borrow_expr(
     }
 }
 
-machine test_entry_and_vocab_policy(
+public machine test_entry_and_vocab_policy(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
@@ -345,7 +345,7 @@ machine test_entry_and_vocab_policy(
     require_true(e6.err == |pp|::PROJ_OK && |pp|::span_eq_lit(@bufs.pool[..], e6.receiver_name, "builder"));
 }
 
-machine test_direct_and_aliased_rows_and_sources(
+public machine test_direct_and_aliased_rows_and_sources(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
@@ -543,7 +543,7 @@ machine test_direct_and_aliased_rows_and_sources(
     require_true(missing_with_stray.err == |pp|::ERR_UNSUPPORTED_DEPENDENCY_SHAPE);
 }
 
-machine test_negative_rows_and_git_fields(
+public machine test_negative_rows_and_git_fields(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run

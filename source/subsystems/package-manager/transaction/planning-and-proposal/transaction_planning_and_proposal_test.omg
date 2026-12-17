@@ -44,7 +44,7 @@ machine require_true(
     }
 }
 
-machine test_network_source_and_planning(
+public machine test_network_source_and_planning(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
@@ -165,7 +165,7 @@ machine test_network_source_and_planning(
     require_true(|tp|::validate_update_revision_request(true, 1, true, 2) == |tp|::UPDATE_OK);
 }
 
-machine test_proposal_targets_envelope_and_source_diff(
+public machine test_proposal_targets_envelope_and_source_diff(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
@@ -363,7 +363,7 @@ machine bytes_eq(
     }
 }
 
-machine test_command_lifecycle_admission_targets_and_completion(
+public machine test_command_lifecycle_admission_targets_and_completion(
     bufs: @mutable Bufs
 )
     satisfies TransactionPlanningAndProposalTests::run
