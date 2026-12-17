@@ -4951,11 +4951,9 @@ fn is_integer_math_expr(
                 && math_integer_cast_target(context, cast.target_type).is_some()
         }
         ExpressionNode::Binary(bin) => {
-            (bin.operator == BinaryOperator::Modulo
-                && bin.policy == numerics::arithmetic::ArithmeticDomain::Exact
-                && infer_operand_arithmetic_policy(context, scope, bin.left).is_none()
-                && infer_operand_arithmetic_policy(context, scope, bin.right).is_none())
-                || is_integer_math_expr(context, scope, bin.left)
+            // Remainder follows its operands. An exact machine remainder
+            // retains the carrier's divisor and signed overflow obligations.
+            is_integer_math_expr(context, scope, bin.left)
                 || is_integer_math_expr(context, scope, bin.right)
         }
         ExpressionNode::Unary(unary) => is_integer_math_expr(context, scope, unary.operand),
@@ -5167,24 +5165,6 @@ fn lower_integer_math_term(
             Ok(IntegerMathTerm::IntegerLiteral(math_lit))
         }
         ExpressionNode::Binary(bin) => {
-            if bin.operator == BinaryOperator::Modulo
-                && !is_integer_math_expr(context, scope, bin.left)
-                && !is_integer_math_expr(context, scope, bin.right)
-            {
-                let (left, ty) = lower_scalar_term(context, scope, bin.left, None)?;
-                let (right, _) = lower_scalar_term(context, scope, bin.right, Some(ty))?;
-                let invalid = || {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("non-integer remainder operand"),
-                    )
-                };
-                return Ok(IntegerMathTerm::Remainder(
-                    Box::new(IntegerMathTerm::embed(left).ok_or_else(invalid)?),
-                    Box::new(IntegerMathTerm::embed(right).ok_or_else(invalid)?),
-                ));
-            }
             let left = lower_integer_math_term(context, scope, bin.left)?;
             let right = lower_integer_math_term(context, scope, bin.right)?;
             match bin.operator {
