@@ -106,6 +106,7 @@ pub(crate) struct JoinPlan {
     /// contract change, unchanged arrivals reuse their verified proof evidence.
     pub(super) verified_arrivals: std::sync::Mutex<Vec<Option<crate::VerifiedArrivalEvidence>>>,
     pub(super) candidates: Vec<Candidate>,
+    pub(super) snapshots: Vec<(ValueId, ScalarType)>,
     pub(super) incoming: Vec<(EdgeId, usize)>,
     pub(super) obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
 }
@@ -175,7 +176,7 @@ impl CheckedJoinFacts {
 
 pub(super) struct Candidate {
     pub(super) position: usize,
-    pub(super) snapshots: Vec<(ValueId, ScalarType)>,
+    pub(super) snapshots: std::ops::Range<usize>,
     pub(super) edges: std::ops::Range<usize>,
     pub(super) cyclic: bool,
     pub(super) recurrence: bool,
@@ -191,9 +192,13 @@ impl JoinPlan {
     ) -> Checked<Self> {
         let id = lowered.id;
         // Only actual demanded snapshots participate. Group them once by the
-        // owning block, using the already validated dense block roster rather
-        // than scanning all values again for each join or allocating by raw IDs.
-        let mut snapshots: Vec<Vec<(ValueId, ScalarType)>> = Vec::new();
+        // owning block via a lazy intrusive u32 list, using the already
+        // validated dense block roster rather than scanning all values again
+        // for each join or allocating one Vec per block.
+        const EMPTY_SNAPSHOT_NODE: u32 = u32::MAX;
+        let mut snapshot_head: Vec<u32> = Vec::new();
+        let mut snapshot_tail: Vec<u32> = Vec::new();
+        let mut snapshot_nodes: Vec<(ValueId, ScalarType, u32)> = Vec::new();
         for (value, row) in tables.values.iter() {
             let ValueOrigin::StorageContent { place, after: None } = row.origin else {
                 continue;
@@ -242,10 +247,24 @@ impl JoinPlan {
                 ));
             }
             if !matches!(row.scalar_type, ScalarType::Callable(_)) {
-                if snapshots.is_empty() {
-                    snapshots.resize_with(lowered.blocks.len(), Vec::new);
+                if snapshot_head.is_empty() {
+                    snapshot_head.resize(lowered.blocks.len(), EMPTY_SNAPSHOT_NODE);
+                    snapshot_tail.resize(lowered.blocks.len(), EMPTY_SNAPSHOT_NODE);
                 }
-                snapshots[position].push((value, row.scalar_type));
+                let node_id =
+                    u32::try_from(snapshot_nodes.len()).expect("join snapshot count fits in u32");
+                assert!(
+                    node_id != EMPTY_SNAPSHOT_NODE,
+                    "join snapshot sentinel overflow"
+                );
+                snapshot_nodes.push((value, row.scalar_type, EMPTY_SNAPSHOT_NODE));
+                let prev = snapshot_tail[position];
+                if prev == EMPTY_SNAPSHOT_NODE {
+                    snapshot_head[position] = node_id;
+                } else {
+                    snapshot_nodes[prev as usize].2 = node_id;
+                }
+                snapshot_tail[position] = node_id;
             }
         }
         let obligations: Vec<_> = tables
@@ -260,6 +279,7 @@ impl JoinPlan {
             })
             .collect();
         let mut candidates = Vec::new();
+        let mut snapshots = Vec::with_capacity(snapshot_nodes.len());
         let mut incoming = Vec::new();
         for &block in graph.reverse_postorder()? {
             let position = usize::try_from(block.get() - 1).expect("dense block");
@@ -293,14 +313,18 @@ impl JoinPlan {
                     }
                 }
             }
-            let block_snapshots = if snapshots.is_empty() {
-                Vec::new()
-            } else {
-                std::mem::take(&mut snapshots[position])
-            };
+            let snap_start = snapshots.len();
+            if !snapshot_head.is_empty() {
+                let mut cursor = snapshot_head[position];
+                while cursor != EMPTY_SNAPSHOT_NODE {
+                    let (value, scalar_type, next) = snapshot_nodes[cursor as usize];
+                    snapshots.push((value, scalar_type));
+                    cursor = next;
+                }
+            }
             candidates.push(Candidate {
                 position,
-                snapshots: block_snapshots,
+                snapshots: snap_start..snapshots.len(),
                 edges: start..incoming.len(),
                 cyclic: graph.in_cycle(block)?,
                 recurrence: backedge && all_bind_parameters,
@@ -314,6 +338,7 @@ impl JoinPlan {
             checked: Default::default(),
             verified_arrivals,
             candidates,
+            snapshots,
             incoming,
             obligations,
         })

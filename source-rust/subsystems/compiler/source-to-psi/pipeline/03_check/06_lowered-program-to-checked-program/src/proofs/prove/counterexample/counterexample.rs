@@ -345,7 +345,8 @@ pub(super) struct AssignmentPrep {
     pub(super) is_defined: ValueRows<bool>,
     pub(super) base_values: ValueRows<Option<ScalarTerm>>,
     pub(super) equation_graph: EquationRuleGraph,
-    pub(super) boolean_choice_disjunctions: Vec<Vec<ValueId>>,
+    pub(super) boolean_choice_offsets: Vec<u32>,
+    pub(super) boolean_choice_values: Vec<ValueId>,
 }
 
 impl Prover<'_> {
@@ -427,29 +428,35 @@ impl Prover<'_> {
                 }
             }
         }
-        let mut boolean_choice_disjunctions = Vec::new();
+        let mut boolean_choice_offsets = vec![0u32];
+        let mut boolean_choice_values = Vec::new();
         for &fact_index in self.bound_facts.all_disjunctions() {
             let Proposition::Disjunction(parts) = self.facts[fact_index].proposition() else {
                 continue;
             };
-            let Some(names) = distinct_positive_boolean_choice(parts) else {
+            let start = boolean_choice_values.len();
+            if !append_distinct_positive_boolean_choice(parts, &mut boolean_choice_values) {
                 continue;
-            };
+            }
             // A defined name is computed from its definition below.
-            if names
+            if boolean_choice_values[start..]
                 .iter()
                 .any(|id| self.definitions.get(*id).is_some_and(Option::is_some))
             {
+                boolean_choice_values.truncate(start);
                 continue;
             }
-            boolean_choice_disjunctions.push(names);
+            let end = u32::try_from(boolean_choice_values.len())
+                .expect("boolean choice disjunction value count fits in u32");
+            boolean_choice_offsets.push(end);
         }
         let equation_graph = EquationRuleGraph::build(self);
         AssignmentPrep {
             is_defined,
             base_values,
             equation_graph,
-            boolean_choice_disjunctions,
+            boolean_choice_offsets,
+            boolean_choice_values,
         }
     }
 
@@ -1154,7 +1161,8 @@ impl Prover<'_> {
         // bounded case split. Choose one case: the one a taken fact already
         // names, else the first case on the lower pass and the last on the
         // upper. The other names are false, unless a fact already set them.
-        for names in &prep.boolean_choice_disjunctions {
+        for span in prep.boolean_choice_offsets.windows(2) {
+            let names = &prep.boolean_choice_values[span[0] as usize..span[1] as usize];
             let set = |id: &ValueId| values.get(*id).and_then(Option::as_ref);
             let chosen = names
                 .iter()
