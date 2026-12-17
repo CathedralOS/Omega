@@ -6,6 +6,7 @@ use rendering.omg as ren;
 use package_report.omg as prep;
 use package_report_render.omg as prr;
 use policy_authority_render.omg as par;
+use policy_sections_render.omg as psr;
 
 public machine validate_inspection_report_inputs(
     input: |rdr|::ReportCheckInput
@@ -115,4 +116,125 @@ public machine inspect_render_unsafe_authority(
     reaches none
 {
     |par|::render_unsafe_authority(out, buf, enabled_atoms, dependency_edges, atom_spans, findings, origins, admission_paths, call_steps, display_entries, pool)
+}
+
+public machine inspect_render_domain(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    domain: @|psr|::DomainShapeRow,
+    all_routes: @[|psr|::DomainEstablishmentRouteRow],
+    all_plans: @[|psr|::DomainAccessPlanRow],
+    all_rules: @[|psr|::DomainAccessCallerRuleRow],
+    all_callers: @[|psr|::DomainAccessCallerEntry],
+    all_observations: @[|psr|::DomainObservationRow],
+    all_atoms: @[|psr|::DomainRequirementAtomRow],
+    all_atom_args: @[|ren|::TextSpan],
+    all_uses: @[|psr|::DomainUseSiteIdentityRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_domain(
+        out,
+        buf,
+        domain,
+        all_routes,
+        all_plans,
+        all_rules,
+        all_callers,
+        all_observations,
+        all_atoms,
+        all_atom_args,
+        all_uses,
+        display_entries,
+        pool
+    )
+}
+
+public machine inspect_render_service_method(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    method: @|psr|::ServiceMethodRow,
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[|psr|::SynchronousInvocationRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_service_method(out, buf, method, all_services, all_invocations, display_entries, pool)
+}
+
+public machine inspect_render_callable(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    callable: @|psr|::PolicyCallableRow,
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[|psr|::SynchronousInvocationRef],
+    all_flows: @[|psr|::CapabilityFlowRow],
+    all_installations: @[|psr|::UnresolvedInstallationRow],
+    all_contracts: @[|ren|::TextSpan],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_callable(out, buf, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
+}
+
+public machine inspect_render_selected_providers(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    plans: @[|psr|::ProviderPlanRow],
+    all_bindings: @[|psr|::ProviderPlanBindingRow],
+    all_methods: @[|psr|::ServiceMethodRow],
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[|psr|::SynchronousInvocationRef],
+    families: @[|psr|::ProviderFamilyRow],
+    all_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_selected_providers(
+        out,
+        buf,
+        plans,
+        all_bindings,
+        all_methods,
+        all_services,
+        all_invocations,
+        families,
+        all_coordinates,
+        display_entries,
+        pool
+    )
+}
+
+public machine inspect_render_representation(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    declarations: @[|par|::NominalIdentityRef],
+    candidates: @[|psr|::OpaqueCandidateRow],
+    selections: @[|psr|::OpaqueSelectionRow],
+    demands: @[|psr|::OpaqueDemandRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_representation(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+}
+
+public machine inspect_render_contracts(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    contract_debugs: @[|ren|::TextSpan],
+    pool: @[u8]
+)
+    reaches none
+{
+    |psr|::render_contracts(out, buf, contract_debugs, pool)
 }

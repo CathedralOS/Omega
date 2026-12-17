@@ -8,6 +8,7 @@ use restricted_build_grants.omg as rbg;
 use package_report.omg as prep;
 use package_report_render.omg as prr;
 use policy_authority_render.omg as par;
+use policy_sections_render.omg as psr;
 use policy_rendering.omg as pol;
 
 public data ReviewInspectTestBufs {
@@ -1741,4 +1742,616 @@ public machine test_render_critical_native_and_unsafe_authority(
     );
     assert_true(tight_out.failed);
     assert_true(tight_out.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
+}
+
+public machine test_render_policy_domains_callables_providers_and_representation(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 1024];
+    let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "dep");
+    let sp_dom: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 16u64, "Vault");
+    let sp_pol: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "VaultPolicy");
+    let sp_req: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 48u64, "unlock");
+    let sp_breq: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 64u64, "ffi_unlock");
+    let sp_mach: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 80u64, "mint");
+    let sp_atom: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 96u64, "Atom");
+    let sp_u64: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 112u64, "u64");
+    let sp_ok: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 124u64, "Ok");
+    let sp_slot: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 132u64, "slot");
+    let sp_ext: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 144u64, "ext");
+    let sp_flag: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 152u64, "flag");
+    let sp_hidden: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 164u64, "hidden");
+    let sp_app_arg: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 176u64, "Read");
+    let sp_role: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 188u64, "PublicMachine");
+    let sp_supply: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 208u64, "LocalBody");
+    let sp_term: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 224u64, "Proved");
+    let sp_crash: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 240u64, "Never");
+    let sp_decl_term: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 256u64, "Some(Total)");
+    let sp_routes: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 276u64, "[]");
+    let sp_flow_kind: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 284u64, "Forward");
+    let sp_path_dot: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 296u64, ".cb");
+    let sp_contract: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 308u64, "Requires(NonZero)");
+    let sp_plan_name: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 332u64, "default");
+    let sp_schema: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 348u64, "FsSchema");
+    let sp_grants: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 364u64, "[Read]");
+    let sp_prov: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 380u64, "PosixFs");
+    let sp_raw_prov: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 396u64, "RawProv");
+    let sp_real: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 412u64, "posix_read");
+    let sp_bind_dbg: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 428u64, "Direct");
+    let sp_method_name: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 444u64, "read");
+    let sp_claims: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 456u64, "[Ready]");
+    let sp_fam: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 472u64, "IoFamily");
+    let sp_auth: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 488u64, "Checked");
+    let sp_cov: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 504u64, "Complete");
+    let sp_op: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 520u64, "io_op");
+    let sp_opaque: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 536u64, "Handle");
+    let sp_carrier: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 552u64, "RawFd");
+    let sp_origin: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 568u64, "Local");
+    let sp_life: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 584u64, "Linear");
+    let sp_copy: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 600u64, "NoCopy");
+    let empty_span: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+
+    let dep_digest: [u8; 32] = inspect_make_digest(0x33u8);
+    mutable display_entries: [|prep|::PackageDisplayEntry; 1];
+    display_entries[0u64] = |prep|::PackageDisplayEntry { key_digest: dep_digest, name: sp_dep, ambiguous_name: false };
+
+    let id_dom: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_dom
+    };
+    let id_pol: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_pol
+    };
+    let id_req: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_req
+    };
+    let id_breq: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_breq
+    };
+    let id_mach: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_mach
+    };
+    let id_atom: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_atom
+    };
+    let id_schema: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_schema
+    };
+    let id_prov: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_prov
+    };
+    let id_real: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_real
+    };
+    let id_fam: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_fam
+    };
+    let id_op: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_op
+    };
+    let id_opaque: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_opaque
+    };
+    let id_carrier: |par|::NominalIdentityRef = |par|::NominalIdentityRef {
+        owner_kind: |prep|::OWNER_KIND_PACKAGE,
+        owner_digest: dep_digest,
+        symbol_path: sp_carrier
+    };
+
+    // 1. Domain rendering (access plan, observations, requirement atom with issuance, use site + both findings).
+    mutable routes: [|psr|::DomainEstablishmentRouteRow; 3];
+    routes[0u64] = |psr|::DomainEstablishmentRouteRow { kind: |psr|::ROUTE_CHECKED_REQUIREMENT, target: id_req };
+    routes[1u64] = |psr|::DomainEstablishmentRouteRow { kind: |psr|::ROUTE_BOUNDARY_REQUIREMENT, target: id_breq };
+    routes[2u64] = |psr|::DomainEstablishmentRouteRow { kind: |psr|::ROUTE_EXACT_MACHINE, target: id_mach };
+
+    mutable callers: [|psr|::DomainAccessCallerEntry; 1];
+    callers[0u64] = |psr|::DomainAccessCallerEntry {
+        route: routes[0u64],
+        has_application: true,
+        application: sp_app_arg
+    };
+    mutable rules: [|psr|::DomainAccessCallerRuleRow; 2];
+    rules[0u64] = |psr|::DomainAccessCallerRuleRow {
+        region_kind: |psr|::REGION_SUBJECT,
+        has_case_name: false,
+        case_name: empty_span,
+        field_name: empty_span,
+        caller_offset: 0u64,
+        caller_count: 1u64
+    };
+    rules[1u64] = |psr|::DomainAccessCallerRuleRow {
+        region_kind: |psr|::REGION_FIELD,
+        has_case_name: true,
+        case_name: sp_ok,
+        field_name: sp_slot,
+        caller_offset: 0u64,
+        caller_count: 0u64
+    };
+    mutable obs: [|psr|::DomainObservationRow; 4];
+    obs[0u64] = |psr|::DomainObservationRow {
+        has_case_name: true,
+        case_name: sp_ok,
+        field_name: sp_slot,
+        demand_kind: |pol|::OBS_STABLE,
+        stable_read: true,
+        stable_take: false,
+        stable_write: true,
+        stable_swap: false,
+        external_read: |pol|::EXT_READ_NONE,
+        external_write: false,
+        exposure: |pol|::EXP_EXPORTED
+    };
+    obs[1u64] = |psr|::DomainObservationRow {
+        has_case_name: false,
+        case_name: empty_span,
+        field_name: sp_ext,
+        demand_kind: |pol|::OBS_EXTERNAL,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        external_read: |pol|::EXT_READ_TAKE,
+        external_write: false,
+        exposure: |pol|::EXP_BINDING_PRIVATE
+    };
+    obs[2u64] = |psr|::DomainObservationRow {
+        has_case_name: false,
+        case_name: empty_span,
+        field_name: sp_flag,
+        demand_kind: |pol|::OBS_ATOMIC,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        external_read: |pol|::EXT_READ_NONE,
+        external_write: false,
+        exposure: |pol|::EXP_EXPORTED
+    };
+    obs[3u64] = |psr|::DomainObservationRow {
+        has_case_name: false,
+        case_name: empty_span,
+        field_name: sp_hidden,
+        demand_kind: |pol|::OBS_INACCESSIBLE,
+        stable_read: false,
+        stable_take: false,
+        stable_write: false,
+        stable_swap: false,
+        external_read: |pol|::EXT_READ_NONE,
+        external_write: false,
+        exposure: |pol|::EXP_EXPORTED
+    };
+    mutable access_plans: [|psr|::DomainAccessPlanRow; 1];
+    access_plans[0u64] = |psr|::DomainAccessPlanRow {
+        policy: id_pol,
+        reader_offset: 0u64,
+        reader_count: 1u64,
+        writer_offset: 1u64,
+        writer_count: 1u64,
+        observation_offset: 0u64,
+        observation_count: 4u64
+    };
+    mutable atom_args: [|ren|::TextSpan; 1];
+    atom_args[0u64] = sp_u64;
+    mutable atoms: [|psr|::DomainRequirementAtomRow; 1];
+    atoms[0u64] = |psr|::DomainRequirementAtomRow {
+        declaration: id_atom,
+        arg_offset: 0u64,
+        arg_count: 1u64,
+        has_issuance: true,
+        issuance_offset: 0u64,
+        issuance_count: 3u64,
+        has_access_plan: false,
+        access_plan_index: 0u64
+    };
+    mutable uses: [|psr|::DomainUseSiteIdentityRow; 1];
+    uses[0u64] = |psr|::DomainUseSiteIdentityRow {
+        position: |pol|::USE_POS_PARAMETER,
+        owner: id_mach,
+        at_boundary_or_service: true
+    };
+    let domain_row: |psr|::DomainShapeRow = |psr|::DomainShapeRow {
+        identity: id_dom,
+        is_restricted: false,
+        was_restricted: true,
+        has_direct_issuance: false,
+        direct_issuance_offset: 0u64,
+        direct_issuance_count: 0u64,
+        has_access_plan: true,
+        access_plan_index: 0u64,
+        atom_offset: 0u64,
+        atom_count: 1u64,
+        use_offset: 0u64,
+        use_count: 1u64
+    };
+
+    mutable dom_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_domain(
+        @mutable dom_out,
+        @mutable bufs.out_buf[..],
+        @domain_row,
+        @routes[..],
+        @access_plans[..],
+        @rules[..],
+        @callers[..],
+        @obs[..],
+        @atoms[..],
+        @atom_args[..],
+        @uses[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!dom_out.failed);
+    let dom_len: u64 = dom_out.writer.len;
+    match dom_len <= 2048u64 {
+        true -> {
+            let ds: @[u8] = @bufs.out_buf[0u64..dom_len];
+            assert_true(inspect_contains_bytes(ds, "  domain \"dep\"::\"Vault\"\n"));
+            assert_true(inspect_contains_bytes(ds, "    unrestricted issuance\n"));
+            assert_true(inspect_contains_bytes(ds, "    access policy \"dep\"::\"VaultPolicy\"\n"));
+            assert_true(inspect_contains_bytes(ds, "      readers on subject\n"));
+            assert_true(inspect_contains_bytes(ds, "        checked requirement \"dep\"::\"unlock\" (Read)\n"));
+            assert_true(inspect_contains_bytes(ds, "      writers on Ok.slot\n"));
+            assert_true(inspect_contains_bytes(ds, "        none\n"));
+            assert_true(inspect_contains_bytes(ds, "      observe Ok.slot: stable(read=true, take=false, write=true, swap=false, exported)\n"));
+            assert_true(inspect_contains_bytes(ds, "      observe ext: external(read=take, write=false, binding_private)\n"));
+            assert_true(inspect_contains_bytes(ds, "      observe flag: atomic(exported)\n"));
+            assert_true(inspect_contains_bytes(ds, "      observe hidden: inaccessible\n"));
+            assert_true(inspect_contains_bytes(ds, "    requires \"dep\"::\"Atom\"<u64>\n"));
+            assert_true(inspect_contains_bytes(ds, "      issuance requires one of\n"));
+            assert_true(inspect_contains_bytes(ds, "        boundary requirement \"dep\"::\"ffi_unlock\"\n"));
+            assert_true(inspect_contains_bytes(ds, "        machine \"dep\"::\"mint\"\n"));
+            assert_true(inspect_contains_bytes(ds, "    used in parameter of \"dep\"::\"mint\" [boundary/service]\n"));
+            assert_true(inspect_contains_bytes(ds, "    finding: unrestricted issuance at boundary or service interface\n"));
+            assert_true(inspect_contains_bytes(ds, "    finding: issuance changed from restricted to unrestricted\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 2. Callable rendering (checked + unchecked twins).
+    mutable services: [|par|::ServiceIdentityRef; 1];
+    services[0u64] = |par|::ServiceIdentityRef {
+        declaration: id_schema,
+        has_application: true,
+        application: sp_app_arg
+    };
+    mutable invocations: [|psr|::SynchronousInvocationRef; 3];
+    invocations[0u64] = |psr|::SynchronousInvocationRef {
+        kind: |pol|::INVOC_PARAMETER,
+        parameter_ordinal: 0u64,
+        path_text: empty_span,
+        service: services[0u64]
+    };
+    invocations[1u64] = |psr|::SynchronousInvocationRef {
+        kind: |pol|::INVOC_PROJECTED_PARAMETER,
+        parameter_ordinal: 1u64,
+        path_text: sp_path_dot,
+        service: services[0u64]
+    };
+    invocations[2u64] = |psr|::SynchronousInvocationRef {
+        kind: |pol|::INVOC_SERVICE,
+        parameter_ordinal: 0u64,
+        path_text: empty_span,
+        service: services[0u64]
+    };
+    mutable flows: [|psr|::CapabilityFlowRow; 1];
+    flows[0u64] = |psr|::CapabilityFlowRow { kind_debug: sp_flow_kind, capability: id_schema };
+    mutable installs: [|psr|::UnresolvedInstallationRow; 1];
+    installs[0u64] = |psr|::UnresolvedInstallationRow {
+        requirement: id_req,
+        upper_bound_offset: 0u64,
+        upper_bound_count: 1u64
+    };
+    mutable contracts: [|ren|::TextSpan; 1];
+    contracts[0u64] = sp_contract;
+
+    let checked_callable: |psr|::PolicyCallableRow = |psr|::PolicyCallableRow {
+        identity: id_mach,
+        role_debug: sp_role,
+        supply_debug: sp_supply,
+        has_declared_reach: true,
+        declared_reach_offset: 0u64,
+        declared_reach_count: 1u64,
+        has_checked_reach: true,
+        checked_reach_offset: 0u64,
+        checked_reach_count: 1u64,
+        has_concrete_reach: true,
+        concrete_reach_offset: 0u64,
+        concrete_reach_count: 0u64,
+        has_declared_invocations: true,
+        declared_invocations_offset: 0u64,
+        declared_invocations_count: 3u64,
+        checked_invocations_offset: 0u64,
+        checked_invocations_count: 1u64,
+        declared_may_suspend: |psr|::OPT_BOOL_SOME_TRUE,
+        declared_may_block: |psr|::OPT_BOOL_NONE,
+        checked_may_suspend: true,
+        checked_may_block: false,
+        checked_termination_debug: sp_term,
+        checked_crash_inferred_debug: sp_crash,
+        declared_termination_debug: sp_decl_term,
+        published_crash_interface_debug: sp_crash,
+        published_crash_routes_debug: sp_routes,
+        cap_flow_offset: 0u64,
+        cap_flow_count: 1u64,
+        reachable_cap_flow_offset: 0u64,
+        reachable_cap_flow_count: 1u64,
+        unresolved_install_offset: 0u64,
+        unresolved_install_count: 1u64,
+        contract_offset: 0u64,
+        contract_count: 1u64
+    };
+    mutable call_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_callable(
+        @mutable call_out,
+        @mutable bufs.out_buf[..],
+        @checked_callable,
+        @services[..],
+        @invocations[..],
+        @flows[..],
+        @installs[..],
+        @contracts[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!call_out.failed);
+    let call_len: u64 = call_out.writer.len;
+    match call_len <= 2048u64 {
+        true -> {
+            let cs: @[u8] = @bufs.out_buf[0u64..call_len];
+            assert_true(inspect_contains_bytes(cs, "  callable \"dep\"::\"mint\" role PublicMachine supply LocalBody\n"));
+            assert_true(inspect_contains_bytes(cs, "    declared-reach \"dep\"::\"FsSchema\" (Read)\n"));
+            assert_true(inspect_contains_bytes(cs, "    concrete-reach []\n"));
+            assert_true(inspect_contains_bytes(cs, "    declared-invocations parameter 0, parameter 1.cb, \"dep\"::\"FsSchema\" (Read)\n"));
+            assert_true(inspect_contains_bytes(cs, "    declared-effects suspend Some(true) block None (None = not declared)\n"));
+            assert_true(inspect_contains_bytes(cs, "    checked-effects suspend true block false\n"));
+            assert_true(inspect_contains_bytes(cs, "    checked-termination Proved\n"));
+            assert_true(inspect_contains_bytes(cs, "    published-crash interface Never routes []\n"));
+            assert_true(inspect_contains_bytes(cs, "    capability-flow Forward \"dep\"::\"FsSchema\"\n"));
+            assert_true(inspect_contains_bytes(cs, "    reachable-capability-flow Forward \"dep\"::\"FsSchema\"\n"));
+            assert_true(inspect_contains_bytes(cs, "    unresolved-installation \"dep\"::\"unlock\"\n"));
+            assert_true(inspect_contains_bytes(cs, "    installation-upper-bound \"dep\"::\"FsSchema\" (Read)\n"));
+            assert_true(inspect_contains_bytes(cs, "    contract Requires(NonZero)\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    mutable unchecked_callable: |psr|::PolicyCallableRow = checked_callable;
+    unchecked_callable.has_declared_reach = false;
+    unchecked_callable.has_checked_reach = false;
+    unchecked_callable.has_concrete_reach = false;
+    unchecked_callable.has_declared_invocations = false;
+    mutable unchk_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_callable(
+        @mutable unchk_out,
+        @mutable bufs.out_buf[..],
+        @unchecked_callable,
+        @services[..],
+        @invocations[..],
+        @flows[..],
+        @installs[..],
+        @contracts[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!unchk_out.failed);
+    let unchk_len: u64 = unchk_out.writer.len;
+    match unchk_len <= 2048u64 {
+        true -> {
+            let us: @[u8] = @bufs.out_buf[0u64..unchk_len];
+            assert_true(inspect_contains_bytes(us, "    declared-reach not declared\n"));
+            assert_true(inspect_contains_bytes(us, "    checked-reach unknown (no checked body)\n"));
+            assert_true(inspect_contains_bytes(us, "    checked-invocations unknown (no checked body)\n"));
+            assert_true(inspect_contains_bytes(us, "    checked-effects unknown (no checked body)\n"));
+            assert_true(inspect_contains_bytes(us, "    checked-termination unknown (no checked body)\n"));
+            assert_true(inspect_contains_bytes(us, "    checked-crash unknown (no checked body)\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 3. Selected providers & service method rendering.
+    mutable prov_bindings: [|psr|::ProviderPlanBindingRow; 2];
+    prov_bindings[0u64] = |psr|::ProviderPlanBindingRow {
+        requirement: id_req,
+        has_realization: true,
+        realization: id_real,
+        binding_debug: sp_bind_dbg,
+        has_installation_reach: true,
+        upper_bound_offset: 0u64,
+        upper_bound_count: 1u64,
+        resolved_offset: 0u64,
+        resolved_count: 0u64
+    };
+    prov_bindings[1u64] = |psr|::ProviderPlanBindingRow {
+        requirement: id_breq,
+        has_realization: false,
+        realization: id_real,
+        binding_debug: sp_bind_dbg,
+        has_installation_reach: false,
+        upper_bound_offset: 0u64,
+        upper_bound_count: 0u64,
+        resolved_offset: 0u64,
+        resolved_count: 0u64
+    };
+    mutable methods: [|psr|::ServiceMethodRow; 1];
+    methods[0u64] = |psr|::ServiceMethodRow {
+        name: sp_method_name,
+        requirement: id_req,
+        may_suspend: false,
+        may_block: true,
+        reach_offset: 0u64,
+        reach_count: 1u64,
+        invocation_offset: 0u64,
+        invocation_count: 1u64,
+        entry_claims_debug: sp_claims,
+        result_claims_debug: sp_routes,
+        progress_premise_count: 2u64
+    };
+    mutable plans: [|psr|::ProviderPlanRow; 2];
+    plans[0u64] = |psr|::ProviderPlanRow {
+        plan_name: sp_plan_name,
+        schema_declaration: id_schema,
+        grants_debug: sp_grants,
+        has_provider_decl: true,
+        provider_decl: id_prov,
+        has_provider_application: true,
+        provider_application: sp_app_arg,
+        provider_type_text: sp_raw_prov,
+        binding_offset: 0u64,
+        binding_count: 2u64,
+        method_offset: 0u64,
+        method_count: 1u64
+    };
+    plans[1u64] = |psr|::ProviderPlanRow {
+        plan_name: sp_plan_name,
+        schema_declaration: id_schema,
+        grants_debug: sp_grants,
+        has_provider_decl: false,
+        provider_decl: id_prov,
+        has_provider_application: false,
+        provider_application: empty_span,
+        provider_type_text: sp_raw_prov,
+        binding_offset: 0u64,
+        binding_count: 0u64,
+        method_offset: 0u64,
+        method_count: 0u64
+    };
+    mutable coords: [|psr|::ProviderFamilyCoordinateRow; 1];
+    coords[0u64] = |psr|::ProviderFamilyCoordinateRow { operator_declaration: id_op, plan_index: 0u64 };
+    mutable families: [|psr|::ProviderFamilyRow; 1];
+    families[0u64] = |psr|::ProviderFamilyRow {
+        family_identity: id_fam,
+        provider_type_declaration: id_prov,
+        authority_debug: sp_auth,
+        coverage_debug: sp_cov,
+        coordinate_offset: 0u64,
+        coordinate_count: 1u64
+    };
+
+    mutable prov_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_selected_providers(
+        @mutable prov_out,
+        @mutable bufs.out_buf[..],
+        @plans[..],
+        @prov_bindings[..],
+        @methods[..],
+        @services[..],
+        @invocations[..],
+        @families[..],
+        @coords[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!prov_out.failed);
+    let prov_len: u64 = prov_out.writer.len;
+    match prov_len <= 2048u64 {
+        true -> {
+            let ps: @[u8] = @bufs.out_buf[0u64..prov_len];
+            assert_true(inspect_contains_bytes(ps, "  providers 2 families 1\n"));
+            assert_true(inspect_contains_bytes(ps, "    provider-plan 0 \"default\" schema \"dep\"::\"FsSchema\" grants [Read]\n"));
+            assert_true(inspect_contains_bytes(ps, "    provider-type \"dep\"::\"PosixFs\" (Read)\n"));
+            assert_true(inspect_contains_bytes(ps, "    binding \"dep\"::\"unlock\" -> \"dep\"::\"posix_read\" Direct\n"));
+            assert_true(inspect_contains_bytes(ps, "    installation-upper-bound \"dep\"::\"FsSchema\" (Read)\n"));
+            assert_true(inspect_contains_bytes(ps, "    installation-resolved []\n"));
+            assert_true(inspect_contains_bytes(ps, "    binding \"dep\"::\"ffi_unlock\" -> toolchain-settlement Direct\n"));
+            assert_true(inspect_contains_bytes(ps, "    method \"read\" \"dep\"::\"unlock\" suspend false block true\n"));
+            assert_true(inspect_contains_bytes(ps, "    service-authority-reach \"dep\"::\"FsSchema\" (Read)\n"));
+            assert_true(inspect_contains_bytes(ps, "    service-authority-invocations parameter 0\n"));
+            assert_true(inspect_contains_bytes(ps, "    entry-claims [Ready] result-claims []; progress-premises 2 (--details)\n"));
+            assert_true(inspect_contains_bytes(ps, "    provider-type \"RawProv\" (no declaration)\n"));
+            assert_true(inspect_contains_bytes(ps, "    family \"dep\"::\"IoFamily\" provider \"dep\"::\"PosixFs\" authority Checked coverage Complete\n"));
+            assert_true(inspect_contains_bytes(ps, "    coordinate \"dep\"::\"io_op\" provider-plan 0\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 4. Opaque representation rendering + negative byte-limit twin.
+    mutable decls: [|par|::NominalIdentityRef; 1];
+    decls[0u64] = id_opaque;
+    mutable cands: [|psr|::OpaqueCandidateRow; 1];
+    cands[0u64] = |psr|::OpaqueCandidateRow { opaque: id_opaque, carrier: id_carrier };
+    mutable sels: [|psr|::OpaqueSelectionRow; 1];
+    sels[0u64] = |psr|::OpaqueSelectionRow {
+        opaque: id_opaque,
+        carrier: id_carrier,
+        origin_debug: sp_origin,
+        lifecycle_debug: sp_life,
+        copy_disposition_debug: sp_copy
+    };
+    mutable dems: [|psr|::OpaqueDemandRow; 1];
+    dems[0u64] = |psr|::OpaqueDemandRow { opaque: id_opaque, requirement: id_req };
+
+    mutable rep_out: |prep|::BoundedOutput = |prep|::bounded_output_new(2048u64);
+    |ie|::inspect_render_representation(
+        @mutable rep_out,
+        @mutable bufs.out_buf[..],
+        @decls[..],
+        @cands[..],
+        @sels[..],
+        @dems[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(!rep_out.failed);
+    let rep_len: u64 = rep_out.writer.len;
+    match rep_len <= 2048u64 {
+        true -> {
+            let rs: @[u8] = @bufs.out_buf[0u64..rep_len];
+            assert_true(inspect_contains_bytes(rs, "  opaque-representation declarations 1 candidates 1 selections 1 demands 1\n"));
+            assert_true(inspect_contains_bytes(rs, "    opaque \"dep\"::\"Handle\"\n"));
+            assert_true(inspect_contains_bytes(rs, "    candidate \"dep\"::\"Handle\" carrier \"dep\"::\"RawFd\"\n"));
+            assert_true(inspect_contains_bytes(rs, "    selected \"dep\"::\"Handle\" carrier \"dep\"::\"RawFd\" origin Local lifecycle Linear copy NoCopy\n"));
+            assert_true(inspect_contains_bytes(rs, "    demand \"dep\"::\"Handle\" requirement \"dep\"::\"unlock\"; physical calling details: --details\n"));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    mutable tight_rep: |prep|::BoundedOutput = |prep|::bounded_output_new(24u64);
+    |ie|::inspect_render_representation(
+        @mutable tight_rep,
+        @mutable bufs.out_buf[..],
+        @decls[..],
+        @cands[..],
+        @sels[..],
+        @dems[..],
+        @display_entries[..],
+        @pool[..]
+    );
+    assert_true(tight_rep.failed);
+    assert_true(tight_rep.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
 }
