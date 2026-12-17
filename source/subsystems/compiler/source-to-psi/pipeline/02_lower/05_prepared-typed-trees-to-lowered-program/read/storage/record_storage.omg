@@ -1,6 +1,10 @@
 // Retain declaration order for records and sums while the syntax page
 // is available. Each case starts its own sequence of field positions.
+use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -9,9 +13,110 @@ use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {syntax_trees_text}/types/types.omg as references;
 
+// A single equality on a const binder selects one interned application.
+// Never publish this as a default for the declaration or its other indices.
+machine default_application(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    definition: |decl|::DataDefinition,
+    owner: u32
+) -> u32 {
+    let facts: |rel|::PageHandleSpan = definition.requires_facts;
+    let index: u64 = facts.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
+    let first: u64 = binders.start.arena_index as u64;
+    transition {
+        generation == 0 || binders.count != 1 || binders.start.generation != generation || first == 0 || first >(tables.generics.type_count as u64) || first > tables.generics.types.length ->
+            0,
+        !(tables.generics.types[first - 1].kind in |decl|::TypeParameterKind::Const) -> 0,
+        facts.count != 1 || facts.start.generation != generation || index == 0 || index >(clauses.fact_count as u64) || index > clauses.facts.length || index > typed.fact_values.length ->
+            0,
+        _ ->
+            match clauses.facts[index - 1] {
+                |machines|::ProofFact::Expression { value } -> {
+                    let term: u64 = value.arena_index as u64;
+                    let slot: u64 = term -| 1;
+                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, binders.start.arena_index -| 1, |symbols|::KIND_GENERIC_PARAM);
+                    let symbol: u64 = binder as u64;
+                    transition {
+                        symbol == 0 || symbol > typed.sym_types.length || typed.sym_types[symbol - 1] != |types|::TYPE_U64 -> 0,
+                        term == 0 || term > tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.call_targets.length -> 0,
+                        typed.call_targets[slot] != 0 -> 0,
+                        value.generation != generation || typed.fact_values[index - 1].generation != generation || typed.fact_values[index - 1].arena_index != value.arena_index ->
+                            0,
+                        _ ->
+                            match tables.expressions.nodes[slot] {
+                                |exprs|::ExpressionNode::Binary { expression } -> {
+                                    transition expression.operator in |exprs|::BinaryOperator::Equal && !expression.negation {
+                                        false -> 0,
+                                        true -> {
+                                            let direct: u32 = equality(tables, resolved, typed, prepared, owner, binder, expression.left, expression.right);
+                                            transition direct == 0 {
+                                                true -> equality(tables, resolved, typed, prepared, owner, binder, expression.right, expression.left),
+                                                false -> direct
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> 0
+                            }
+                    }
+                },
+                _ -> 0
+            }
+    }
+
+    machine equality(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prep|::PreparedSyntaxSideTable,
+        owner: u32,
+        binder: u32,
+        subject: |rel|::PageHandle,
+        constant: |rel|::PageHandle
+    ) -> u32 {
+        let name: u64 = subject.arena_index as u64;
+        let index: u64 = constant.arena_index as u64;
+        transition {
+            subject.generation != tables.text.sources[0].generation || constant.generation != subject.generation -> 0,
+            name == 0 || name > tables.expressions.count || name > tables.expressions.nodes.length || name > resolved.expr_syms.length || resolved.expr_syms[name - 1] != binder ->
+                0,
+            index == 0 || index > tables.expressions.count || index > prepared.expr_const.length || prepared.expr_const[index - 1].kind != |prep|::CONST_UINT ->
+                0,
+            _ ->
+                match tables.expressions.nodes[name - 1] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                        let value: u64 = prepared.expr_const[index - 1].u64_val;
+                        let argument: u32 = |types|::find_type(
+                            @typed.pool,
+                            |types|::TY_KIND_CONST_INTEGER,
+                            |types|::TYPE_U64,
+                            (value & 4294967295u64) as u32,
+                            (value >> 32u64) as u32
+                        );
+                        let arguments: [u32; 1] = [argument];
+                        match argument != 0 && members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 {
+                            true -> |types|::find_generic_instance(@typed.pool, owner, @arguments[..]),
+                            false -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+        }
+    }
+}
+
 // Record the domain decision while the declaration's type handles
 // still select this page. A scalar carrier alone erases qualifications.
 public machine retain_candidate(
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    policy_source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -29,13 +134,14 @@ public machine retain_candidate(
                 program.empty_records[id - 1] -> {},
                 next >= program.record_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                 _ -> {
-                    let permits: bool = plain_storage(tables, resolved, typed, definition, true) && (definition.requires_facts.count == 0 || zero_satisfies_bounds(
-                        program,
-                        @typed.pool,
-                        owner,
-                        first_bound
-                    ));
-                    program.record_candidates[next] = |ir|::RecordCandidate { owner: owner, permits_zero: permits };
+                    let application: u32 = default_application(tables, resolved, typed, prepared, clauses, definition, owner);
+                    let permits: bool = plain_storage(policy_source, tables, resolved, typed, definition, true, application) && (application != 0
+                        || definition.requires_facts.count == 0 || zero_satisfies_bounds(program, @typed.pool, owner, first_bound));
+                    program.record_candidates[next] = |ir|::RecordCandidate {
+                        owner: owner,
+                        permits_zero: permits,
+                        application: application
+                    };
                     program.record_candidate_count = next + 1;
                 }
             };
@@ -294,7 +400,11 @@ public machine close_records(
                 transition (empty || (candidate.permits_zero && ready)) && id > 0 && id <= program.zeroable_records.length {
                     true -> {
                         program.empty_records[id - 1] = empty;
-                        program.zeroable_records[id - 1] = !empty;
+                        program.zeroable_records[id - 1] = !empty && candidate.application == 0;
+                        program.zeroable_applications[id - 1] = match empty {
+                            true -> 0,
+                            false -> candidate.application
+                        };
                         sweep(typed, program, count, index + 1, waiting)
                     },
                     false -> {
@@ -338,32 +448,33 @@ public machine close_records(
         value: u32
     ) -> bool {
         let kind: u8 = |types|::type_kind(pool, value);
-        value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || (kind == |types|::TY_KIND_DATA && |ir|::can_zero_record(
-            program,
-            |types|::type_data_a(pool, value)
-        ))
+        value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_POLICY_INTEGER || (kind == |types|::TY_KIND_DATA
+            && |ir|::can_zero_record(program, |types|::type_data_a(pool, value)))
     }
 }
 
 // Explicit constructors need every case. A default needs only the first
 // payload and a later proof for each nested declaration.
 public machine plain_storage(
+    policy_source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     definition: |decl|::DataDefinition,
-    defaulting: bool
+    defaulting: bool,
+    application: u32
 ) -> bool {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
-    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && definition.generics.type_parameters.count == 0
-        && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
-        && definition.retired.count == 0;
+    let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
+        || (defaulting && application != 0)) && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
+        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
     transition plain && first > 0 && count > 0 {
         false -> false,
         true -> {
             let base: u64 = first - 1;
             base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
+                policy_source,
                 tables,
                 resolved,
                 typed,
@@ -375,6 +486,7 @@ public machine plain_storage(
     }
 
     machine payload_fields(
+        policy_source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -387,13 +499,14 @@ public machine plain_storage(
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_field(tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
+            !direct_field(policy_source, tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
                 false,
-            _ -> payload_fields(tables, resolved, typed, first + 1, count - 1, defaulting)
+            _ -> payload_fields(policy_source, tables, resolved, typed, first + 1, count - 1, defaulting)
         }
     }
 
     machine eligible(
+        policy_source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -411,6 +524,7 @@ public machine plain_storage(
                 let supported: bool = match member {
                     |decl|::DataMember::Field { value } ->
                         direct_field(
+                            policy_source,
                             tables,
                             resolved,
                             typed,
@@ -422,6 +536,7 @@ public machine plain_storage(
                         ),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
                         !identity.some && retired.count == 0 && payload_fields(
+                            policy_source,
                             tables,
                             resolved,
                             typed,
@@ -433,7 +548,7 @@ public machine plain_storage(
                 transition {
                     !supported -> false,
                     defaulting && member in |decl|::DataMember::Variant -> true,
-                    _ -> eligible(tables, resolved, typed, slot + 1, end, defaulting)
+                    _ -> eligible(policy_source, tables, resolved, typed, slot + 1, end, defaulting)
                 }
             }
         }
@@ -449,6 +564,7 @@ data FieldUse [copy] {
 }
 
 machine direct_field(
+    policy_source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -464,6 +580,7 @@ machine direct_field(
             let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
             transition node {
                 |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
+                |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_source, tables, resolved, typed, ref, ty, context),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
                     element_type.generation == field.type_reference.generation && same_extent(
                         length,
@@ -472,9 +589,68 @@ machine direct_field(
                             FieldUse::Record -> |types|::scalar_array_extent(@typed.pool, ty),
                             FieldUse::Payload -> |types|::FixedArrayLength::Missing
                         }
-                    ) && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context),
+                    ) && (named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context) || policy_field(
+                        policy_source,
+                        tables,
+                        resolved,
+                        typed,
+                        element_type.arena_index as u64,
+                        |types|::type_data_a(@typed.pool, ty),
+                        context
+                    )),
                 _ -> false
             }
+        }
+    }
+
+    // A policy changes arithmetic, never the set of representable integers.
+    // Reject refinements, alias carriers and mixed constraint lists even
+    // when typing has erased them to the same integer as a policy.
+    machine policy_field(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        reference: u64,
+        field_type: u32,
+        context: FieldUse
+    ) -> bool {
+        transition {
+            !(context in FieldUse::Default) || reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > typed.type_ref_types.length || typed.type_ref_types[reference - 1] != field_type ->
+                false,
+            _ ->
+                match tables.type_references.nodes[reference - 1] {
+                    |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                        let index: u64 = constraints.start.arena_index as u64;
+                        let generation: u32 = tables.text.sources[0].generation;
+                        let tagged: bool = |types|::type_kind(@typed.pool, field_type) == |types|::TY_KIND_POLICY_INTEGER;
+                        let carrier: u32 = match tagged {
+                            true -> |types|::type_data_a(@typed.pool, field_type),
+                            false -> field_type
+                        };
+                        transition {
+                            generation == 0 || base_type.generation != generation || constraints.start.generation != generation || constraints.count != 1 ->
+                                false,
+                            index == 0 || index > tables.type_references.constraint_count -> false,
+                            index - 1 >= tables.type_references.constraints.length -> false,
+                            |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || !named(tables, resolved, typed, base_type.arena_index as u64, carrier, context) ->
+                                false,
+                            _ -> {
+                                let constraint: |references|::DomainConstraint = tables.type_references.constraints[index - 1];
+                                constraint.arguments.count == 0 && match tagged {
+                                    true ->
+                                        reference <= resolved.type_syms.length && resolved.type_syms[reference - 1] == |types|::type_data_b(
+                                            @typed.pool,
+                                            field_type
+                                        ) && |policies|::numeric_policy_from_type_id(resolved, typed, field_type) != 0,
+                                    false ->
+                                        !resolved.has_file_selection && |policies|::numeric_policy_from_constraint(source, @tables.type_references, constraint) != 0
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
         }
     }
 

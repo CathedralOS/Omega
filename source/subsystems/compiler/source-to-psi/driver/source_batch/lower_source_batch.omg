@@ -5,6 +5,9 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
+use {syntax_trees_text}/names/identifiers.omg;
 use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
 use {prepared_typed_trees_to_lowered_program}/read/storage/record_storage.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -44,14 +47,57 @@ public machine direct_storage(
                 _ -> false
             };
             layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage(
+                "",
                 @roots.tables,
                 resolved,
                 typed,
                 definition,
-                false
+                false,
+                0
             )
         },
         _ -> false
+    }
+}
+
+// Standalone source has no installed module table. Only the unique,
+// unaliased bundled policy import can justify an erased integer policy.
+machine builtin_policy(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    remaining: u64,
+    found: bool
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> found,
+        remaining > roots.imports.length -> false,
+        !matches(source, roots.imports[remaining - 1].alias, "numeric_policy") -> builtin_policy(source, roots, remaining - 1, found),
+        _ -> {
+            let components: |rel|::PageHandleSpan = roots.imports[remaining - 1].components;
+            let first: u64 = components.start.arena_index as u64;
+            transition {
+                found || !matches(source, roots.imports[remaining - 1].root, "omega") -> false,
+                first == 0 || components.count != 4 || first >= roots.members.length || first + 1 >= roots.members.length || first + 2 >= roots.members.length || first + 2 >= (roots.used as u64) ->
+                    false,
+                !matches(source, roots.members[first - 1], "language") || !matches(source, roots.members[first], "core") || !matches(source, roots.members[first + 1], "numeric") || !matches(source, roots.members[first + 2], "numeric_policy") ->
+                    false,
+                _ -> builtin_policy(source, roots, remaining - 1, true)
+            }
+        }
+    }
+
+    machine matches(
+        source: @[u8],
+        name: |identifiers|::Identifier,
+        text: @[u8]
+    ) -> bool {
+        let span: |rel|::SyntaxSpan = name.source_span.span;
+        name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |numeric_policy|::policy_bytes_eq(
+            @source[span.start..span.end],
+            text
+        )
     }
 }
 
@@ -109,9 +155,35 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            |record_storage|::retain_candidate(@roots.tables, resolved, typed, definition, symbol, first_bound, program);
+                            let policy_source: @[u8] = match !resolved.has_file_selection && builtin_policy(source, roots, roots.import_count, false) {
+                                true -> source,
+                                false -> ""
+                            };
+                            |record_storage|::retain_candidate(
+                                prepared,
+                                @roots.clauses,
+                                policy_source,
+                                @roots.tables,
+                                resolved,
+                                typed,
+                                definition,
+                                symbol,
+                                first_bound,
+                                program
+                            );
                         },
-                        _ -> {}
+                        |records|::DataItem::Alias { definition } ->
+                            |callable_bounds|::retain(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                resolved,
+                                typed,
+                                definition,
+                                program
+                            )
                     },
                 (Pass::Records, |parser|::Root::Domain { declaration }) -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);

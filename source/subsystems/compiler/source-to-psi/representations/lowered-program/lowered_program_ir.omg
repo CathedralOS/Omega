@@ -394,6 +394,7 @@ public machine field_range_holds(
 // prepared order. An absent row is distinct from an empty record.
 public const MAX_RECORD_SYMBOLS: u64 = 4096;
 public data RecordCandidate [copy] {
+    application: u32;
     owner: u32;
     permits_zero: bool;
 }
@@ -483,7 +484,16 @@ public data DomainBounds [copy] {
     interval: EntryRange;
 }
 
+// A complete scalar contract belongs to the signature scope, not the
+// structural machine type shared by aliases with different clauses.
+public data CallableBound [copy] {
+    case Absent;
+    case Input(maximum: u64);
+    case Output(maximum: u64);
+}
+
 public data LoweredProgram {
+    callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: [DomainBounds; MAX_RECORD_SYMBOLS];
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
     service_closure_count: u64;
@@ -558,6 +568,8 @@ public data LoweredProgram {
     record_candidate_count: u64;
     empty_records: [bool; MAX_RECORD_SYMBOLS];
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
+    // Exact type ID for a default established by a closed const equality.
+    zeroable_applications: [u32; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     // Epoch-stamped open-addressed spec_id -> machine_id index (upper 16 bits
@@ -659,6 +671,7 @@ public machine init_lowered_program(
 ) {
     program.record_candidate_count = 0;
     program.empty_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.requirement_count = 0;
     program.service_closure_count = 0;
@@ -677,6 +690,7 @@ public machine init_lowered_program(
     program.comparison_max_owner = 0u64;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+    program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
     program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
@@ -1639,6 +1653,18 @@ public machine can_zero_record(
 ) -> bool {
     let id: u64 = owner as u64;
     id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] && default_fields(program, owner) in SourceRecord::Fields
+}
+
+public machine can_zero_application(
+    program: @LoweredProgram,
+    owner: u32,
+    application: u32
+) -> bool {
+    let id: u64 = owner as u64;
+    application != 0 && id > 0 && id <= program.zeroable_applications.length && program.zeroable_applications[id - 1] == application && default_fields(
+        program,
+        owner
+    ) in SourceRecord::Fields
 }
 
 public machine default_fields(

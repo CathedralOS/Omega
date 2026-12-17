@@ -1483,7 +1483,7 @@ machine schedule_record_constant(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let symbol: u32 = |rows|::head_symbol(resolved, handle);
-    let constant: |pside|::ConstValue = name_constant(resolved, typed, prepared, instance, symbol);
+    let constant: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, instance, symbol);
     let index: u64 = constant.record_expression as u64;
     let literal: |rel|::PageHandle = |rel|::PageHandle {
         arena_index: constant.record_expression,
@@ -1494,37 +1494,6 @@ machine schedule_record_constant(
         constant.record_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) || !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         _ -> push_work(stack, WORK_EXPR_EXPAND, literal, 0, program)
-    }
-}
-
-// A static value may name a declaration, carry a literal, or be inferred
-// from a type equation. All three use the same specialization position.
-machine name_constant(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    instance: u32,
-    symbol: u32
-) -> |pside|::ConstValue {
-    let id: u64 = symbol as u64;
-    let owner: u64 = instance as u64;
-    transition {
-        id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
-        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
-        owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
-        _ -> {
-            let position: u64 = |instance_types|::argument_position(resolved, @prepared.specs, owner - 1, symbol);
-            transition {
-                position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
-                prepared.specs.has_const_value[position] -> |pside|::argument_const_value(@prepared.specs, position),
-                prepared.specs.structured_types[position] != 0 ->
-                    match |tside|::argument_extent(@typed.pool, prepared.specs.structured_types[position]) {
-                        |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
-                        _ -> |pside|::const_none()
-                    },
-                _ -> |pside|::get_sym_const(prepared, prepared.specs.type_args[position])
-            }
-        }
     }
 }
 
@@ -1775,7 +1744,8 @@ machine initialize_local(
                     )
                 },
                 |references|::TypeReferenceNode::Generic { .. } ->
-                    ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE && |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+                    ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE && index <= typed.type_ref_types.length && typed.type_ref_types[index - 1] == ty
+                        && |lpir|::can_zero_application(program, |tside|::type_data_a(@typed.pool, ty), ty),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
                     statement.generation != 0 && element_type.generation == statement.generation && index <= typed.type_ref_types.length && typed.type_ref_types[index - 1] == ty
                         && (plain_array(tables, resolved, typed, element_type, length, ty) || (ty_kind == |tside|::TY_KIND_ARRAY && (|tside|::array_length(
@@ -1855,7 +1825,8 @@ machine can_zero_array_element(
         depth == 0u32 -> false,
         kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_POLICY_INTEGER || |tside|::is_numeric_type(@typed.pool, ty) ->
             true,
-        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_application(program, |tside|::type_data_a(@typed.pool, ty), ty),
         kind == |tside|::TY_KIND_ARRAY -> {
             transition |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal {
                 true -> can_zero_array_element(program, typed, |tside|::type_data_a(@typed.pool, ty), depth - 1u32),
@@ -2405,7 +2376,7 @@ machine finish_lower_expr(
                                         false -> |policies|::numeric_policy_from_type_id(resolved, typed, expr_ty)
                                     };
                                     let bound: u32 = predicate_value(val_map, sym);
-                                    let sym_const: |pside|::ConstValue = name_constant(resolved, typed, prepared, val_map.owner_spec, sym);
+                                    let sym_const: |pside|::ConstValue = |instance_types|::name_constant(resolved, typed, prepared, val_map.owner_spec, sym);
                                     let constructor: u32 = match sym_const.kind == |pside|::CONST_CASE {
                                         true -> sym_const.case_symbol,
                                         false -> sym

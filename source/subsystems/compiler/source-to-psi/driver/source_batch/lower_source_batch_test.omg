@@ -3007,3 +3007,62 @@ machine check_package_batch(
         )
     }
 }
+
+public machine test_policy_record_default_requires_the_exact_import_and_zero_domain()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let fields: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Row { code: i32 in |numeric_policy|::Wrapping; values: [i32 in |numeric_policy|::Wrapping; 2]; } machine read() -> Row { let row: Row; row }";
+    check(|envelope|::parse_through_check_text(fields, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL);
+    let other: @[u8] = "use {other}/language/core/numeric/numeric_policy.omg; data Row { code: i32 in |numeric_policy|::Wrapping; } machine read() -> Row { let row: Row; row }";
+    check(!(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let positive: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; data Row requires count > 0 { count: u64; code: i32 in |numeric_policy|::Wrapping; } machine read() -> Row { let row: Row; row }";
+    check(!(|envelope|::parse_through_check_text(positive, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_stored_scalar_contract_checks_target_and_actual()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let good: @[u8] = "data Step = machine(value: u32) -> u32 reaches none requires value < 100; machine inc(input: u32) -> u32 requires input < 100 { input + 1 } machine call() -> u32 { let step: Step = inc; step(99) }";
+    check(|envelope|::parse_through_check_text(good, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let bad_actual: @[u8] = "data Step = machine(value: u32) -> u32 reaches none requires value < 100; machine inc(input: u32) -> u32 requires input < 100 { input + 1 } machine call() -> u32 { let step: Step = inc; step(100) }";
+    check(|envelope|::parse_through_check_text(bad_actual, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    let stronger: @[u8] = "data Step = machine(value: u32) -> u32 reaches none requires value < 100; machine inc(input: u32) -> u32 requires input < 99 { input + 1 } machine call() -> u32 { let step: Step = inc; step(41) }";
+    check(|envelope|::parse_through_check_text(stronger, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    let result: @[u8] = "data Read = machine(value: u64) -> u64 ensures result <= 88u64 reaches none; machine read(input: u64) -> u64 ensures result <= 88u64 { 88u64 } machine call() -> u64 { let op: Read = read; 88u64 - op(1) }";
+    check(|envelope|::parse_through_check_text(result, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let weaker: @[u8] = "data Read = machine(value: u64) -> u64 ensures result <= 88u64 reaches none; machine read(input: u64) -> u64 ensures result <= 89u64 { 88u64 } machine call() -> u64 { let op: Read = read; op(1) }";
+    check(|envelope|::parse_through_check_text(weaker, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+}
+
+public machine test_default_checks_the_exact_const_application()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let good: @[u8] = "data Gate<const Key: u64> requires Key == 7 { code: u8; } machine read() -> u8 { let gate: Gate<7>; gate.code }";
+    check(|envelope|::parse_through_check_text(good, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL);
+    let mixed: @[u8] = "data Gate<const Key: u64> requires Key == 7 { code: u8; } machine read() -> u8 { let first: Gate<7>; let second: Gate<8>; second.code }";
+    check(|envelope|::parse_through_check_text(mixed, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.lowered.locals[0].defaulted && !work.lowered.locals[1].defaulted && work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
+
+public machine test_boolean_projection_requires_true_at_the_call()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let good: @[u8] = "data Mark [copy] { kept: bool; } machine project(mark: Mark) -> bool requires mark.kept ensures result == true { mark.kept } machine read() -> bool { let mark: Mark = Mark { kept: true }; project(mark) }";
+    check(|envelope|::parse_through_check_text(good, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let bad: @[u8] = "data Mark [copy] { kept: bool; } machine project(mark: Mark) -> bool requires mark.kept ensures result == true { mark.kept } machine read() -> bool { let mark: Mark = Mark { kept: false }; project(mark) }";
+    check(|envelope|::parse_through_check_text(bad, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}

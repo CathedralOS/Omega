@@ -335,3 +335,34 @@ public machine argument_position(
         }
     }
 }
+
+// A static value may name a declaration, carry a literal, or be inferred
+// from a type equation. All three use the same specialization position.
+public machine name_constant(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    instance: u32,
+    symbol: u32
+) -> |pside|::ConstValue {
+    let id: u64 = symbol as u64;
+    let owner: u64 = instance as u64;
+    transition {
+        id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
+        resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
+        owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
+        _ -> {
+            let position: u64 = argument_position(resolved, @prepared.specs, owner - 1, symbol);
+            transition {
+                position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
+                prepared.specs.has_const_value[position] -> |pside|::argument_const_value(@prepared.specs, position),
+                prepared.specs.structured_types[position] != 0 ->
+                    match |tside|::argument_extent(@typed.pool, prepared.specs.structured_types[position]) {
+                        |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
+                        _ -> |pside|::const_none()
+                    },
+                _ -> |pside|::get_sym_const(prepared, prepared.specs.type_args[position])
+            }
+        }
+    }
+}

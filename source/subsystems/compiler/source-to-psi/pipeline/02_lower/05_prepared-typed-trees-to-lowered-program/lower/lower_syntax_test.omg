@@ -1,3 +1,4 @@
+use read/proofs/callable_bounds.omg;
 use service_ceilings.omg;
 use read/typing/instance_types.omg;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
@@ -4272,4 +4273,100 @@ public machine test_invocation_parameter_is_local_to_its_machine()
     |lowerer|::init_lowered_program(@mutable program);
     |service_ceilings|::retain(@type_page, @resolved, @typed, owner, @declaration, 0, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_closed_array_equation_requires_both_operands()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "capacity");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 8);
+    let collection_name: u32 = |rside|::intern_name(@mutable resolved.names, "Collection");
+    let extent_name: u32 = |rside|::intern_name(@mutable resolved.names, "Count");
+    let collection: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, collection_name, false, 0, 9, 19);
+    let extent: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, extent_name, false, 1, 20, 25);
+    require_ok(owner > 0 && owner as u64 <= |rside|::MAX_SYMBOLS);
+    resolved.type_parameters[(owner - 1) as u64] = make_span(0, 2);
+    resolved.expr_syms[0] = collection;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::Identifier { .. },
+        members: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::TypeExpression { type_reference: make_handle(0) };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let actual: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 2 });
+    typed.expr_types[1] = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::ConstParameter { symbol: extent });
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let symbols: [u32; 2] = [0u32, 0u32];
+    let structures: [u32; 2] = [actual, 0u32];
+    let constants: [bool; 2] = [false, true];
+    let values: [u64; 2] = [0u64, 2u64];
+    let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @structures[..], @constants[..], @values[..]);
+    let row: |lpir|::LoweredMachine = |lpir|::LoweredMachine { sym_id: owner, spec_id: spec, .. };
+    require_ok(|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+    prepared.specs.const_values[1] = 3;
+    require_ok(!|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+    prepared.specs.const_values[1] = 2;
+    prepared.specs.has_const_value[1] = false;
+    require_ok(!|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+    prepared.specs.structured_types[1] = |tside|::intern_u64_argument(@mutable typed.pool, 3);
+    require_ok(!|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+    prepared.specs.structured_types[1] = |tside|::intern_u64_argument(@mutable typed.pool, 2);
+    require_ok(|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+    typed.expr_types[1] = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U16, |tside|::FixedArrayLength::ConstParameter { symbol: extent });
+    require_ok(!|pbounds|::array_equation(@tables, @resolved, @typed, @prepared, row, 0, 1));
+}
+
+public machine test_callable_bound_needs_the_declared_subject()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    let source: @[u8] = "input other result";
+    let formal: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_gen: 1,
+        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 5 }, .. },
+        ..
+    };
+    tables.expressions.count = 3;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: formal,
+        members: make_span(0, 1),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral { magnitude: 100, .. },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: make_handle(1),
+            operator: |exprs|::BinaryOperator::Less,
+            ..
+        }
+    };
+    let bound: |lpir|::CallableBound = |callable_bounds|::bound(source, @tables, formal, 3, false, 32);
+    require_ok(
+        match bound {
+            |lpir|::CallableBound::Input { maximum } -> maximum == 99,
+            _ -> false
+        }
+    );
+    require_ok(|callable_bounds|::bound(source, @tables, formal, 3, true, 32) in |lpir|::CallableBound::Absent);
+    mutable other: |ids|::Identifier = formal;
+    other.source_span.span = |rel|::SyntaxSpan { start: 6, end: 11 };
+    require_ok(|callable_bounds|::bound(source, @tables, other, 3, false, 32) in |lpir|::CallableBound::Absent);
 }
