@@ -1,0 +1,1326 @@
+// 1:1 data-oriented port of instruction-selection/selection/structural/scalars/packed_primitive_map.rs:
+//   - packed_shuffle_fast_pattern_from_lanes (all 10 PackedShuffleFastPattern::ALL entries)
+//   - packed_instruction_primitive (all 307 legalized packed ops -> PackedIntegerPrimitive::ALL 0..311)
+//   - packed_reg_equivalent (O(1) flat table over all 261 SelectedInstructionKind entries and 119 reg keys)
+//   - packed_register_path_supported (live integration with {backend_target}/features/simd_features.omg)
+//   - packed_consumer_admits_vector (O(1) flat 312-entry consumer table + ShuffleI16x8 fast/general dispatch)
+//   - packed_int_reduce_op (all 13 integer horizontal reductions)
+//   - packed_float_reduce_op (all 6 float horizontal reductions).
+// Wires `{backend_target}/features/{simd_features,x86_features}.omg`, `structural_scalars_and_bitfields.omg`,
+// and `packed_f32x8_lowering.omg`.
+
+use {backend_target}/features/simd_features.omg as sf;
+use {backend_target}/features/x86_features.omg as xf;
+use structural_scalars_and_bitfields.omg as ssb;
+use packed_f32x8_lowering.omg as pf8;
+
+public const NO_PRIMITIVE: u64 = 312u64;
+
+// Canonical legalized packed op IDs matching PackedIntegerPrimitive::ALL (0..311).
+public const OP_WRAPPING_ADD_I16X8: u64 = 0u64;
+public const OP_SHUFFLE_I16X8: u64 = 2u64;
+public const OP_WIDEN_U8X8_TO_I16X8: u64 = 9u64;
+public const OP_WIDEN_U8X4_TO_I16X8: u64 = 11u64;
+public const OP_LOAD_I16X4_ZERO_EXTEND: u64 = 13u64;
+public const OP_ABS_I16X8: u64 = 19u64;
+public const OP_CLMUL_STEP_U64X2: u64 = 23u64;
+public const OP_FMA_F32X4: u64 = 27u64;
+public const OP_SHUFFLE_BYTES_U8X16: u64 = 30u64;
+public const OP_ADD_F32X8: u64 = 71u64;
+public const OP_ADD_F32X16: u64 = 72u64;
+public const OP_SUB_F32X8: u64 = 73u64;
+public const OP_MUL_F32X8: u64 = 74u64;
+public const OP_MUL_F32X16: u64 = 75u64;
+public const OP_FMA_F32X8: u64 = 76u64;
+public const OP_FMA_F32X16: u64 = 77u64;
+public const OP_SPLAT_F32X8: u64 = 78u64;
+public const OP_HSUM_F32X8: u64 = 79u64;
+public const OP_AVG_U8X16: u64 = 113u64;
+public const OP_AVG_U8X8: u64 = 114u64;
+public const OP_CONVERT_F16X4_TO_F32X4: u64 = 138u64;
+public const OP_CONVERT_F32X4_TO_F16X4: u64 = 140u64;
+public const OP_WIDEN_MUL_ADD_U8X8_TO_U16X8: u64 = 176u64;
+public const OP_WRAPPING_ADD_I16X16: u64 = 178u64;
+public const OP_REDUCE_ADD_U8X16: u64 = 229u64;
+public const OP_REDUCE_MIN_U8X16: u64 = 230u64;
+public const OP_REDUCE_MAX_U8X16: u64 = 231u64;
+public const OP_REDUCE_ADD_I16X8: u64 = 232u64;
+public const OP_REDUCE_MIN_I16X8: u64 = 233u64;
+public const OP_REDUCE_MAX_I16X8: u64 = 234u64;
+public const OP_REDUCE_MIN_U16X8: u64 = 235u64;
+public const OP_REDUCE_MAX_U16X8: u64 = 236u64;
+public const OP_REDUCE_ADD_I32X4: u64 = 237u64;
+public const OP_REDUCE_MIN_I32X4: u64 = 238u64;
+public const OP_REDUCE_MAX_I32X4: u64 = 239u64;
+public const OP_REDUCE_MIN_U32X4: u64 = 240u64;
+public const OP_REDUCE_MAX_U32X4: u64 = 241u64;
+public const OP_HSUM_F32X4: u64 = 256u64;
+public const OP_HMIN_F32X4: u64 = 257u64;
+public const OP_HMAX_F32X4: u64 = 258u64;
+public const OP_HSUM_F64X2: u64 = 259u64;
+public const OP_HMIN_F64X2: u64 = 260u64;
+public const OP_HMAX_F64X2: u64 = 261u64;
+public const OP_MIN_F32X8: u64 = 287u64;
+public const OP_MAX_F32X8: u64 = 288u64;
+public const OP_CONVERT_F32X8_TO_I32X8_SAT: u64 = 289u64;
+public const OP_CONVERT_I32X8_TO_F32X8: u64 = 290u64;
+
+public data PackedShuffleFastPattern [copy] {
+    case None;
+    case InterleaveLowWords;
+    case InterleaveHighWords;
+    case InterleaveLowDoublewords;
+    case InterleaveHighDoublewords;
+    case InterleaveLowQuadwords;
+    case InterleaveHighQuadwords;
+    case LowPairDuplicateLow;
+    case LowPairDuplicateHigh;
+    case HighPairDuplicateLow;
+    case HighPairDuplicateHigh;
+}
+
+public data PackedIntReduceOp [copy] {
+    case None;
+    case AddU8x16;
+    case MinU8x16;
+    case MaxU8x16;
+    case AddI16x8;
+    case MinI16x8;
+    case MaxI16x8;
+    case MinU16x8;
+    case MaxU16x8;
+    case AddI32x4;
+    case MinI32x4;
+    case MaxI32x4;
+    case MinU32x4;
+    case MaxU32x4;
+}
+
+public data PackedFloatReduceOp [copy] {
+    case None;
+    case SumF32x4;
+    case MinF32x4;
+    case MaxF32x4;
+    case SumF64x2;
+    case MinF64x2;
+    case MaxF64x2;
+}
+
+public data RegEquivResult [copy] {
+    found: bool;
+    reg_kind: u16;
+    reg_key: u32;
+}
+
+public data PackedConsumerArg [copy] {
+    place: u64;
+    access: u8;
+    path_empty: bool;
+}
+
+public data PackedConsumerInst [copy] {
+    op_id: u64;
+    result_place: u64;
+    arg_count: u8;
+    arg0: PackedConsumerArg;
+    arg1: PackedConsumerArg;
+    arg2: PackedConsumerArg;
+    shuffle_lanes: [u8; 8];
+}
+
+const SHUFFLE_FAST_PATTERNS: [[u8; 8]; 10] = [
+    [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8],
+    [4u8, 12u8, 5u8, 13u8, 6u8, 14u8, 7u8, 15u8],
+    [0u8, 1u8, 8u8, 9u8, 2u8, 3u8, 10u8, 11u8],
+    [4u8, 5u8, 12u8, 13u8, 6u8, 7u8, 14u8, 15u8],
+    [0u8, 1u8, 2u8, 3u8, 8u8, 9u8, 10u8, 11u8],
+    [4u8, 5u8, 6u8, 7u8, 12u8, 13u8, 14u8, 15u8],
+    [0u8, 1u8, 8u8, 9u8, 0u8, 1u8, 8u8, 9u8],
+    [2u8, 3u8, 10u8, 11u8, 2u8, 3u8, 10u8, 11u8],
+    [4u8, 5u8, 12u8, 13u8, 4u8, 5u8, 12u8, 13u8],
+    [6u8, 7u8, 14u8, 15u8, 6u8, 7u8, 14u8, 15u8]
+];
+
+public const SEL_KIND_COUNT: u64 = 261u64;
+public const REG_KEY_COUNT: u64 = 119u64;
+
+public const SK_NONE: u16 = 0u16;
+public const SK_PACKED_ADD_I16X8: u16 = 1u16;
+public const SK_PACKED_ADD_I16X8_REG: u16 = 2u16;
+public const SK_PACKED_SUB_I16X8: u16 = 3u16;
+public const SK_PACKED_SUB_I16X8_REG: u16 = 4u16;
+public const SK_PACKED_MUL_I16X8: u16 = 5u16;
+public const SK_PACKED_MUL_I16X8_REG: u16 = 6u16;
+public const SK_PACKED_SHUFFLE_I16X8: u16 = 7u16;
+public const SK_PACKED_SHUFFLE_I16X8_REG: u16 = 8u16;
+public const SK_PACKED_SHUFFLE_GENERAL_I16X8: u16 = 9u16;
+public const SK_PACKED_SHUFFLE_GENERAL_I16X8_REG: u16 = 10u16;
+public const SK_PACKED_WIDEN_U8X8_TO_I16X8: u16 = 11u16;
+public const SK_PACKED_WIDEN_U8X8_TO_I16X8_REG: u16 = 12u16;
+public const SK_PACKED_WIDEN_U8X4_TO_I16X8: u16 = 13u16;
+public const SK_PACKED_WIDEN_I16X4_TO_I32X4: u16 = 14u16;
+public const SK_PACKED_WIDEN_I16X4_TO_I32X4_REG: u16 = 15u16;
+public const SK_PACKED_WIDEN_LOW_I16X8_TO_I32X4: u16 = 16u16;
+public const SK_PACKED_WIDEN_LOW_I16X8_TO_I32X4_REG: u16 = 17u16;
+public const SK_PACKED_WIDEN_HIGH_I16X8_TO_I32X4: u16 = 18u16;
+public const SK_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG: u16 = 19u16;
+public const SK_PACKED_WIDEN_DUP_U8X4_TO_I16X8: u16 = 20u16;
+public const SK_PACKED_WIDEN_DUP_U8X4_TO_I16X8_REG: u16 = 21u16;
+public const SK_PACKED_NARROW_I16X8_TO_U8X8_SATURATING: u16 = 22u16;
+public const SK_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG: u16 = 23u16;
+public const SK_PACKED_NARROW_I16X8_TO_U8X4_SATURATING: u16 = 24u16;
+public const SK_PACKED_NARROW_I32X4_TO_I16X4_SATURATING: u16 = 25u16;
+public const SK_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG: u16 = 26u16;
+public const SK_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING: u16 = 27u16;
+public const SK_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG: u16 = 28u16;
+public const SK_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING: u16 = 29u16;
+public const SK_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING_REG: u16 = 30u16;
+public const SK_PACKED_CONCAT_U8X8: u16 = 31u16;
+public const SK_PACKED_CONCAT_U8X8_REG: u16 = 32u16;
+public const SK_PACKED_WIDEN_ADD_U8X8_TO_I16X8: u16 = 33u16;
+public const SK_PACKED_WIDEN_ADD_U8X8_TO_I16X8_REG: u16 = 34u16;
+public const SK_PACKED_WIDEN_ADD_LOW_U8X16_TO_I16X8: u16 = 35u16;
+public const SK_PACKED_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u16 = 36u16;
+public const SK_PACKED_WIDEN_ADD_HIGH_U8X16_TO_I16X8_REG: u16 = 37u16;
+public const SK_PACKED_MUL_ADD_I16X8_REG: u16 = 38u16;
+public const SK_PACKED_MUL_SUB_I16X8_REG: u16 = 39u16;
+public const SK_PACKED_WIDEN_MUL_U8X8_TO_U16X8_REG: u16 = 40u16;
+public const SK_PACKED_WIDEN_MUL_ADD_U8X8_TO_U16X8_REG: u16 = 41u16;
+public const SK_PACKED_UDOT_ADD_U8X16_TO_U32X4: u16 = 42u16;
+public const SK_PACKED_UDOT_ADD_U8X16_TO_U32X4_REG: u16 = 43u16;
+public const SK_PACKED_SDOT_ADD_I8X16_TO_I32X4: u16 = 44u16;
+public const SK_PACKED_SDOT_ADD_I8X16_TO_I32X4_REG: u16 = 45u16;
+public const SK_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4: u16 = 46u16;
+public const SK_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4_REG: u16 = 47u16;
+public const SK_PACKED_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING_REG: u16 = 48u16;
+public const SK_PACKED_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING_REG: u16 = 49u16;
+public const SK_PACKED_CMP_GE_U16X8_REG: u16 = 50u16;
+public const SK_PACKED_CMP_GT_U16X8_REG: u16 = 51u16;
+public const SK_PACKED_SUB_HALVING_U16X8_REG: u16 = 52u16;
+public const SK_PACKED_UNPACK_LOW_BYTES_U8X16_REG: u16 = 53u16;
+public const SK_PACKED_UNPACK_HIGH_BYTES_U8X16_REG: u16 = 54u16;
+public const SK_PACKED_SHIFT_LANES_I16X8_REG: u16 = 55u16;
+public const SK_PACKED_SHIFT_LANES_U16X8_REG: u16 = 56u16;
+public const SK_PACKED_ABS_F32X4_REG: u16 = 57u16;
+public const SK_PACKED_ABS_F64X2_REG: u16 = 58u16;
+public const SK_PACKED_NEG_F64X2_REG: u16 = 59u16;
+public const SK_PACKED_REDUCE_FLOAT_REG: u16 = 60u16;
+public const SK_PACKED_REDUCE_INT_REG: u16 = 61u16;
+public const SK_PACKED_COPY128_REG: u16 = 62u16;
+public const SK_PACKED_MUL_HIGH_I16X8: u16 = 63u16;
+public const SK_PACKED_MUL_HIGH_I16X8_REG: u16 = 64u16;
+public const SK_PACKED_MUL_HIGH_ROUND_SCALE_I16X8: u16 = 65u16;
+public const SK_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG: u16 = 66u16;
+public const SK_PACKED_ADD_U64X2: u16 = 67u16;
+public const SK_PACKED_ADD_U64X2_REG: u16 = 68u16;
+public const SK_PACKED_SUB_U64X2: u16 = 69u16;
+public const SK_PACKED_SUB_U64X2_REG: u16 = 70u16;
+public const SK_PACKED_MAX_I16X8: u16 = 71u16;
+public const SK_PACKED_MAX_I16X8_REG: u16 = 72u16;
+public const SK_PACKED_CMP_EQ_I16X8: u16 = 73u16;
+public const SK_PACKED_CMP_EQ_I16X8_REG: u16 = 74u16;
+public const SK_PACKED_SHIFT_RIGHT_ARITHMETIC_I16X8: u16 = 75u16;
+public const SK_PACKED_SHIFT_RIGHT_ARITHMETIC_I16X8_REG: u16 = 76u16;
+public const SK_PACKED_ADD_U8X16: u16 = 77u16;
+public const SK_PACKED_ADD_U8X16_REG: u16 = 78u16;
+public const SK_PACKED_SUB_U8X16: u16 = 79u16;
+public const SK_PACKED_SUB_U8X16_REG: u16 = 80u16;
+public const SK_PACKED_MIN_U8X16: u16 = 81u16;
+public const SK_PACKED_MIN_U8X16_REG: u16 = 82u16;
+public const SK_PACKED_MAX_U8X16: u16 = 83u16;
+public const SK_PACKED_MAX_U8X16_REG: u16 = 84u16;
+public const SK_PACKED_CMP_EQ_U8X16: u16 = 85u16;
+public const SK_PACKED_CMP_EQ_U8X16_REG: u16 = 86u16;
+public const SK_PACKED_CMP_GT_I8X16: u16 = 87u16;
+public const SK_PACKED_CMP_GT_I8X16_REG: u16 = 88u16;
+public const SK_PACKED_BIT_AND_U8X16: u16 = 89u16;
+public const SK_PACKED_BIT_AND_U8X16_REG: u16 = 90u16;
+public const SK_PACKED_BIT_OR_U8X16: u16 = 91u16;
+public const SK_PACKED_BIT_OR_U8X16_REG: u16 = 92u16;
+public const SK_PACKED_TBL_U8X16: u16 = 93u16;
+public const SK_PACKED_TBL_U8X16_REG: u16 = 94u16;
+public const SK_PACKED_ALIGN_RIGHT_BYTES_U8X16: u16 = 95u16;
+public const SK_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG: u16 = 96u16;
+public const SK_PACKED_MIN_I16X8: u16 = 97u16;
+public const SK_PACKED_MIN_I16X8_REG: u16 = 98u16;
+public const SK_PACKED_CMP_GT_I16X8: u16 = 99u16;
+public const SK_PACKED_CMP_GT_I16X8_REG: u16 = 100u16;
+public const SK_PACKED_BIT_AND_I16X8: u16 = 101u16;
+public const SK_PACKED_BIT_AND_I16X8_REG: u16 = 102u16;
+public const SK_PACKED_BIT_AND_NOT_I16X8: u16 = 103u16;
+public const SK_PACKED_BIT_AND_NOT_I16X8_REG: u16 = 104u16;
+public const SK_PACKED_ABS_DIFF_I16X8: u16 = 105u16;
+public const SK_PACKED_ABS_DIFF_I16X8_REG: u16 = 106u16;
+public const SK_PACKED_ABS_I16X8: u16 = 107u16;
+public const SK_PACKED_ABS_I16X8_REG: u16 = 108u16;
+public const SK_PACKED_SQRT_F32X4: u16 = 109u16;
+public const SK_PACKED_SQRT_F32X4_REG: u16 = 110u16;
+public const SK_PACKED_NEG_F32X4: u16 = 111u16;
+public const SK_PACKED_NEG_F32X4_REG: u16 = 112u16;
+public const SK_PACKED_SQRT_F64X2: u16 = 113u16;
+public const SK_PACKED_SQRT_F64X2_REG: u16 = 114u16;
+public const SK_PACKED_CONVERT_F16X4_TO_F32X4_REG: u16 = 115u16;
+public const SK_PACKED_CONVERT_F32X4_TO_F16X4_REG: u16 = 116u16;
+public const SK_PACKED_CONVERT_I32X4_TO_F32X4: u16 = 117u16;
+public const SK_PACKED_CONVERT_I32X4_TO_F32X4_REG: u16 = 118u16;
+public const SK_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING: u16 = 119u16;
+public const SK_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG: u16 = 120u16;
+public const SK_PACKED_ADD_U32X4: u16 = 121u16;
+public const SK_PACKED_ADD_U32X4_REG: u16 = 122u16;
+public const SK_PACKED_SUB_I32X4: u16 = 123u16;
+public const SK_PACKED_SUB_I32X4_REG: u16 = 124u16;
+public const SK_PACKED_MUL_I32X4: u16 = 125u16;
+public const SK_PACKED_MUL_I32X4_REG: u16 = 126u16;
+public const SK_PACKED_SHIFT_LEFT_U32X4: u16 = 127u16;
+public const SK_PACKED_SHIFT_LEFT_U32X4_REG: u16 = 128u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_U32X4: u16 = 129u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG: u16 = 130u16;
+public const SK_PACKED_SHIFT_LEFT_I16X8: u16 = 131u16;
+public const SK_PACKED_SHIFT_LEFT_I16X8_REG: u16 = 132u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_I16X8: u16 = 133u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG: u16 = 134u16;
+public const SK_PACKED_SHIFT_LEFT_U64X2: u16 = 135u16;
+public const SK_PACKED_SHIFT_LEFT_U64X2_REG: u16 = 136u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_U64X2: u16 = 137u16;
+public const SK_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG: u16 = 138u16;
+public const SK_PACKED_SHIFT_LEFT_BYTES_U8X16: u16 = 139u16;
+public const SK_PACKED_SHIFT_LEFT_BYTES_U8X16_REG: u16 = 140u16;
+public const SK_PACKED_SHIFT_RIGHT_BYTES_U8X16: u16 = 141u16;
+public const SK_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG: u16 = 142u16;
+public const SK_PACKED_SHUFFLE_U32X4: u16 = 143u16;
+public const SK_PACKED_SHUFFLE_U32X4_REG: u16 = 144u16;
+public const SK_PACKED_SHIFT_RIGHT_ARITHMETIC_I32X4: u16 = 145u16;
+public const SK_PACKED_SHIFT_RIGHT_ARITHMETIC_I32X4_REG: u16 = 146u16;
+public const SK_PACKED_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4: u16 = 147u16;
+public const SK_PACKED_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4_REG: u16 = 148u16;
+public const SK_PACKED_BIT_AND_U32X4: u16 = 149u16;
+public const SK_PACKED_BIT_AND_U32X4_REG: u16 = 150u16;
+public const SK_PACKED_BIT_AND_NOT_U32X4: u16 = 151u16;
+public const SK_PACKED_BIT_AND_NOT_U32X4_REG: u16 = 152u16;
+public const SK_PACKED_BIT_XOR_U32X4: u16 = 153u16;
+public const SK_PACKED_BIT_XOR_U32X4_REG: u16 = 154u16;
+public const SK_PACKED_BIT_OR_U32X4: u16 = 155u16;
+public const SK_PACKED_BIT_OR_U32X4_REG: u16 = 156u16;
+public const SK_PACKED_CMP_EQ_U32X4: u16 = 157u16;
+public const SK_PACKED_CMP_EQ_U32X4_REG: u16 = 158u16;
+public const SK_PACKED_CMP_GT_I32X4: u16 = 159u16;
+public const SK_PACKED_CMP_GT_I32X4_REG: u16 = 160u16;
+public const SK_PACKED_UDOT_U8X16_TO_U32X4: u16 = 161u16;
+public const SK_PACKED_UDOT_U8X16_TO_U32X4_REG: u16 = 162u16;
+public const SK_PACKED_BIT_XOR_U64X2: u16 = 163u16;
+public const SK_PACKED_BIT_XOR_U64X2_REG: u16 = 164u16;
+public const SK_PACKED_CLMUL_STEP_U64X2: u16 = 165u16;
+public const SK_PACKED_CLMUL_STEP_U64X2_REG: u16 = 166u16;
+public const SK_PACKED_ADD_F32X4: u16 = 167u16;
+public const SK_PACKED_ADD_F32X4_REG: u16 = 168u16;
+public const SK_PACKED_SUB_F32X4: u16 = 169u16;
+public const SK_PACKED_SUB_F32X4_REG: u16 = 170u16;
+public const SK_PACKED_MUL_F32X4: u16 = 171u16;
+public const SK_PACKED_MUL_F32X4_REG: u16 = 172u16;
+public const SK_PACKED_DIV_F32X4: u16 = 173u16;
+public const SK_PACKED_DIV_F32X4_REG: u16 = 174u16;
+public const SK_PACKED_FMA_F32X4: u16 = 175u16;
+public const SK_PACKED_FMA_F32X4_REG: u16 = 176u16;
+public const SK_PACKED_BIT_SELECT_F32X4: u16 = 177u16;
+public const SK_PACKED_BIT_SELECT_F32X4_REG: u16 = 178u16;
+public const SK_PACKED_FMA_F64X2: u16 = 179u16;
+public const SK_PACKED_FMA_F64X2_REG: u16 = 180u16;
+public const SK_PACKED_TABLE_LOOKUP2_U8X16: u16 = 181u16;
+public const SK_PACKED_TABLE_LOOKUP2_U8X16_REG: u16 = 182u16;
+public const SK_PACKED_ABS_I8X16: u16 = 183u16;
+public const SK_PACKED_ABS_I8X16_REG: u16 = 184u16;
+public const SK_PACKED_ABS_I32X4: u16 = 185u16;
+public const SK_PACKED_ABS_I32X4_REG: u16 = 186u16;
+public const SK_PACKED_ADD_F64X2: u16 = 187u16;
+public const SK_PACKED_ADD_F64X2_REG: u16 = 188u16;
+public const SK_PACKED_SUB_F64X2: u16 = 189u16;
+public const SK_PACKED_SUB_F64X2_REG: u16 = 190u16;
+public const SK_PACKED_MUL_F64X2: u16 = 191u16;
+public const SK_PACKED_MUL_F64X2_REG: u16 = 192u16;
+public const SK_PACKED_DIV_F64X2: u16 = 193u16;
+public const SK_PACKED_DIV_F64X2_REG: u16 = 194u16;
+public const SK_PACKED_MIN_F32X4: u16 = 195u16;
+public const SK_PACKED_MIN_F32X4_REG: u16 = 196u16;
+public const SK_PACKED_MAX_F32X4: u16 = 197u16;
+public const SK_PACKED_MAX_F32X4_REG: u16 = 198u16;
+public const SK_PACKED_MIN_F64X2: u16 = 199u16;
+public const SK_PACKED_MIN_F64X2_REG: u16 = 200u16;
+public const SK_PACKED_MAX_F64X2: u16 = 201u16;
+public const SK_PACKED_MAX_F64X2_REG: u16 = 202u16;
+public const SK_PACKED_SATURATING_ADD_U8X16: u16 = 203u16;
+public const SK_PACKED_SATURATING_ADD_U8X16_REG: u16 = 204u16;
+public const SK_PACKED_SATURATING_SUB_U8X16: u16 = 205u16;
+public const SK_PACKED_SATURATING_SUB_U8X16_REG: u16 = 206u16;
+public const SK_PACKED_SATURATING_ADD_I8X16: u16 = 207u16;
+public const SK_PACKED_SATURATING_ADD_I8X16_REG: u16 = 208u16;
+public const SK_PACKED_SATURATING_SUB_I8X16: u16 = 209u16;
+public const SK_PACKED_SATURATING_SUB_I8X16_REG: u16 = 210u16;
+public const SK_PACKED_SATURATING_ADD_I16X8: u16 = 211u16;
+public const SK_PACKED_SATURATING_ADD_I16X8_REG: u16 = 212u16;
+public const SK_PACKED_SATURATING_SUB_I16X8: u16 = 213u16;
+public const SK_PACKED_SATURATING_SUB_I16X8_REG: u16 = 214u16;
+public const SK_PACKED_SATURATING_ADD_U16X8: u16 = 215u16;
+public const SK_PACKED_SATURATING_ADD_U16X8_REG: u16 = 216u16;
+public const SK_PACKED_SATURATING_SUB_U16X8: u16 = 217u16;
+public const SK_PACKED_SATURATING_SUB_U16X8_REG: u16 = 218u16;
+public const SK_PACKED_MIN_I8X16: u16 = 219u16;
+public const SK_PACKED_MIN_I8X16_REG: u16 = 220u16;
+public const SK_PACKED_MAX_I8X16: u16 = 221u16;
+public const SK_PACKED_MAX_I8X16_REG: u16 = 222u16;
+public const SK_PACKED_MIN_U16X8: u16 = 223u16;
+public const SK_PACKED_MIN_U16X8_REG: u16 = 224u16;
+public const SK_PACKED_MAX_U16X8: u16 = 225u16;
+public const SK_PACKED_MAX_U16X8_REG: u16 = 226u16;
+public const SK_PACKED_MIN_I32X4: u16 = 227u16;
+public const SK_PACKED_MIN_I32X4_REG: u16 = 228u16;
+public const SK_PACKED_MAX_I32X4: u16 = 229u16;
+public const SK_PACKED_MAX_I32X4_REG: u16 = 230u16;
+public const SK_PACKED_MIN_U32X4: u16 = 231u16;
+public const SK_PACKED_MIN_U32X4_REG: u16 = 232u16;
+public const SK_PACKED_MAX_U32X4: u16 = 233u16;
+public const SK_PACKED_MAX_U32X4_REG: u16 = 234u16;
+public const SK_PACKED_AVG_U8X16: u16 = 235u16;
+public const SK_PACKED_AVG_U8X16_REG: u16 = 236u16;
+public const SK_PACKED_AVG_U16X8: u16 = 237u16;
+public const SK_PACKED_AVG_U16X8_REG: u16 = 238u16;
+public const SK_PACKED_MUL_HIGH_U16X8: u16 = 239u16;
+public const SK_PACKED_MUL_HIGH_U16X8_REG: u16 = 240u16;
+public const SK_PACKED_MUL_ADD_WORDS_TO_I32X4: u16 = 241u16;
+public const SK_PACKED_MUL_ADD_WORDS_TO_I32X4_REG: u16 = 242u16;
+public const SK_PACKED_MUL_ADD_BYTES_U8_I8_SAT_TO_I16X8: u16 = 243u16;
+public const SK_PACKED_MUL_ADD_BYTES_U8_I8_SAT_TO_I16X8_REG: u16 = 244u16;
+public const SK_PACKED_CMP_EQ_U64X2: u16 = 245u16;
+public const SK_PACKED_CMP_EQ_U64X2_REG: u16 = 246u16;
+public const SK_PACKED_CMP_GT_I64X2: u16 = 247u16;
+public const SK_PACKED_CMP_GT_I64X2_REG: u16 = 248u16;
+public const SK_PACKED_CMP_EQ_F32X4: u16 = 249u16;
+public const SK_PACKED_CMP_EQ_F32X4_REG: u16 = 250u16;
+public const SK_PACKED_CMP_LT_F32X4: u16 = 251u16;
+public const SK_PACKED_CMP_LT_F32X4_REG: u16 = 252u16;
+public const SK_PACKED_CMP_LE_F32X4: u16 = 253u16;
+public const SK_PACKED_CMP_LE_F32X4_REG: u16 = 254u16;
+public const SK_PACKED_CMP_EQ_F64X2: u16 = 255u16;
+public const SK_PACKED_CMP_EQ_F64X2_REG: u16 = 256u16;
+public const SK_PACKED_CMP_LT_F64X2: u16 = 257u16;
+public const SK_PACKED_CMP_LT_F64X2_REG: u16 = 258u16;
+public const SK_PACKED_CMP_LE_F64X2: u16 = 259u16;
+public const SK_PACKED_CMP_LE_F64X2_REG: u16 = 260u16;
+
+public const RK_PACKED_ADD_I16X8_REG: u16 = 0u16;
+public const RK_PACKED_SUB_I16X8_REG: u16 = 1u16;
+public const RK_PACKED_MUL_I16X8_REG: u16 = 2u16;
+public const RK_PACKED_SHUFFLE_I16X8_REG: u16 = 3u16;
+public const RK_PACKED_SHUFFLE_GENERAL_I16X8_REG: u16 = 4u16;
+public const RK_PACKED_WIDEN_U8X8_TO_I16X8_REG: u16 = 5u16;
+public const RK_PACKED_WIDEN_I16X4_TO_I32X4_REG: u16 = 6u16;
+public const RK_PACKED_WIDEN_LOW_I16X8_TO_I32X4_REG: u16 = 7u16;
+public const RK_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG: u16 = 8u16;
+public const RK_PACKED_WIDEN_DUP_U8X4_TO_I16X8_REG: u16 = 9u16;
+public const RK_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG: u16 = 10u16;
+public const RK_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG: u16 = 11u16;
+public const RK_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG: u16 = 12u16;
+public const RK_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING_REG: u16 = 13u16;
+public const RK_PACKED_CONCAT_U8X8_REG: u16 = 14u16;
+public const RK_PACKED_ABS_DIFF_I16X8_REG: u16 = 15u16;
+public const RK_PACKED_MUL_ADD_I16X8_REG: u16 = 16u16;
+public const RK_PACKED_DOT_ADD_U8X16_TO_U32X4_REG: u16 = 17u16;
+public const RK_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4_REG: u16 = 18u16;
+public const RK_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG: u16 = 19u16;
+public const RK_PACKED_ADD_U8X16_REG: u16 = 20u16;
+public const RK_PACKED_SHIFT_LANES_I16X8_REG: u16 = 21u16;
+public const RK_PACKED_REDUCE_INT_REG: u16 = 22u16;
+public const RK_PACKED_COPY_128_REG: u16 = 23u16;
+public const RK_PACKED_MUL_HIGH_I16X8_REG: u16 = 24u16;
+public const RK_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG: u16 = 25u16;
+public const RK_PACKED_ADD_U64X2_REG: u16 = 26u16;
+public const RK_PACKED_SUB_U64X2_REG: u16 = 27u16;
+public const RK_PACKED_MAX_I16X8_REG: u16 = 28u16;
+public const RK_PACKED_CMPEQ_I16X8_REG: u16 = 29u16;
+public const RK_PACKED_SHIFT_RIGHT_I16X8_REG: u16 = 30u16;
+public const RK_PACKED_SUB_U8X16_REG: u16 = 31u16;
+public const RK_PACKED_MIN_U8X16_REG: u16 = 32u16;
+public const RK_PACKED_MAX_U8X16_REG: u16 = 33u16;
+public const RK_PACKED_CMPEQ_U8X16_REG: u16 = 34u16;
+public const RK_PACKED_CMPGT_I8X16_REG: u16 = 35u16;
+public const RK_PACKED_BIT_AND_U8X16_REG: u16 = 36u16;
+public const RK_PACKED_BIT_OR_U8X16_REG: u16 = 37u16;
+public const RK_PACKED_TBL_U8X16_REG: u16 = 38u16;
+public const RK_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG: u16 = 39u16;
+public const RK_PACKED_MIN_I16X8_REG: u16 = 40u16;
+public const RK_PACKED_CMPGT_I16X8_REG: u16 = 41u16;
+public const RK_PACKED_BIT_AND_I16X8_REG: u16 = 42u16;
+public const RK_PACKED_BIT_ANDNOT_I16X8_REG: u16 = 43u16;
+public const RK_PACKED_ABS_I16X8_REG: u16 = 44u16;
+public const RK_PACKED_SQRT_F32X4_REG: u16 = 45u16;
+public const RK_PACKED_NEG_F32X4_REG: u16 = 46u16;
+public const RK_PACKED_SQRT_F64X2_REG: u16 = 47u16;
+public const RK_PACKED_CONVERT_F16X4_F32X4_REG: u16 = 48u16;
+public const RK_PACKED_CONVERT_I32X4_TO_F32X4_REG: u16 = 49u16;
+public const RK_PACKED_ADD_U32X4_REG: u16 = 50u16;
+public const RK_PACKED_SUB_I32X4_REG: u16 = 51u16;
+public const RK_PACKED_MUL_I32X4_REG: u16 = 52u16;
+public const RK_PACKED_SHIFT_LEFT_U32X4_REG: u16 = 53u16;
+public const RK_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG: u16 = 54u16;
+public const RK_PACKED_SHIFT_LEFT_I16X8_REG: u16 = 55u16;
+public const RK_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG: u16 = 56u16;
+public const RK_PACKED_SHIFT_LEFT_U64X2_REG: u16 = 57u16;
+public const RK_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG: u16 = 58u16;
+public const RK_PACKED_SHIFT_LEFT_BYTES_U8X16_REG: u16 = 59u16;
+public const RK_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG: u16 = 60u16;
+public const RK_PACKED_SHUFFLE_U32X4_REG: u16 = 61u16;
+public const RK_PACKED_SHIFT_RIGHT_I32X4_REG: u16 = 62u16;
+public const RK_PACKED_ROUNDING_SHIFT_RIGHT_I32X4_REG: u16 = 63u16;
+public const RK_PACKED_BIT_AND_U32X4_REG: u16 = 64u16;
+public const RK_PACKED_BIT_ANDNOT_U32X4_REG: u16 = 65u16;
+public const RK_PACKED_BIT_XOR_U32X4_REG: u16 = 66u16;
+public const RK_PACKED_BIT_OR_U32X4_REG: u16 = 67u16;
+public const RK_PACKED_CMPEQ_U32X4_REG: u16 = 68u16;
+public const RK_PACKED_CMPGT_I32X4_REG: u16 = 69u16;
+public const RK_PACKED_UDOT_U8X16_TO_U32X4_REG: u16 = 70u16;
+public const RK_PACKED_BIT_XOR_U64X2_REG: u16 = 71u16;
+public const RK_PACKED_CLMUL_STEP_U64X2_REG: u16 = 72u16;
+public const RK_PACKED_ADD_F32X4_REG: u16 = 73u16;
+public const RK_PACKED_SUB_F32X4_REG: u16 = 74u16;
+public const RK_PACKED_MUL_F32X4_REG: u16 = 75u16;
+public const RK_PACKED_DIV_F32X4_REG: u16 = 76u16;
+public const RK_PACKED_FMA_F32X4_REG: u16 = 77u16;
+public const RK_PACKED_BIT_SELECT_F32X4_REG: u16 = 78u16;
+public const RK_PACKED_FMA_F64X2_REG: u16 = 79u16;
+public const RK_PACKED_TABLE_LOOKUP_2_U8X16_REG: u16 = 80u16;
+public const RK_PACKED_ABS_I8X16_REG: u16 = 81u16;
+public const RK_PACKED_ABS_I32X4_REG: u16 = 82u16;
+public const RK_PACKED_ADD_F64X2_REG: u16 = 83u16;
+public const RK_PACKED_SUB_F64X2_REG: u16 = 84u16;
+public const RK_PACKED_MUL_F64X2_REG: u16 = 85u16;
+public const RK_PACKED_DIV_F64X2_REG: u16 = 86u16;
+public const RK_PACKED_MIN_F32X4_REG: u16 = 87u16;
+public const RK_PACKED_MAX_F32X4_REG: u16 = 88u16;
+public const RK_PACKED_MIN_F64X2_REG: u16 = 89u16;
+public const RK_PACKED_MAX_F64X2_REG: u16 = 90u16;
+public const RK_PACKED_SATURATING_ADD_U8X16_REG: u16 = 91u16;
+public const RK_PACKED_SATURATING_SUB_U8X16_REG: u16 = 92u16;
+public const RK_PACKED_SATURATING_ADD_I8X16_REG: u16 = 93u16;
+public const RK_PACKED_SATURATING_SUB_I8X16_REG: u16 = 94u16;
+public const RK_PACKED_SATURATING_ADD_I16X8_REG: u16 = 95u16;
+public const RK_PACKED_SATURATING_SUB_I16X8_REG: u16 = 96u16;
+public const RK_PACKED_SATURATING_ADD_U16X8_REG: u16 = 97u16;
+public const RK_PACKED_SATURATING_SUB_U16X8_REG: u16 = 98u16;
+public const RK_PACKED_MIN_I8X16_REG: u16 = 99u16;
+public const RK_PACKED_MAX_I8X16_REG: u16 = 100u16;
+public const RK_PACKED_MIN_U16X8_REG: u16 = 101u16;
+public const RK_PACKED_MAX_U16X8_REG: u16 = 102u16;
+public const RK_PACKED_MIN_I32X4_REG: u16 = 103u16;
+public const RK_PACKED_MAX_I32X4_REG: u16 = 104u16;
+public const RK_PACKED_MIN_U32X4_REG: u16 = 105u16;
+public const RK_PACKED_MAX_U32X4_REG: u16 = 106u16;
+public const RK_PACKED_AVG_U8X16_REG: u16 = 107u16;
+public const RK_PACKED_AVG_U16X8_REG: u16 = 108u16;
+public const RK_PACKED_MUL_HIGH_U16X8_REG: u16 = 109u16;
+public const RK_PACKED_MUL_ADD_WORDS_TO_I32X4_REG: u16 = 110u16;
+public const RK_PACKED_CMPEQ_U64X2_REG: u16 = 111u16;
+public const RK_PACKED_CMPGT_I64X2_REG: u16 = 112u16;
+public const RK_PACKED_CMPEQ_F32X4_REG: u16 = 113u16;
+public const RK_PACKED_CMPLT_F32X4_REG: u16 = 114u16;
+public const RK_PACKED_CMPLE_F32X4_REG: u16 = 115u16;
+public const RK_PACKED_CMPEQ_F64X2_REG: u16 = 116u16;
+public const RK_PACKED_CMPLT_F64X2_REG: u16 = 117u16;
+public const RK_PACKED_CMPLE_F64X2_REG: u16 = 118u16;
+
+const REG_EQUIV_TABLE: [[u16; 2]; SEL_KIND_COUNT] = [
+    [0u16, 0u16], // None -> None
+    [2u16, 0u16], // PackedAddI16x8 -> (PackedAddI16x8Reg, packed_add_i16x8_reg)
+    [0u16, 0u16], // PackedAddI16x8Reg -> None
+    [4u16, 1u16], // PackedSubI16x8 -> (PackedSubI16x8Reg, packed_sub_i16x8_reg)
+    [0u16, 0u16], // PackedSubI16x8Reg -> None
+    [6u16, 2u16], // PackedMulI16x8 -> (PackedMulI16x8Reg, packed_mul_i16x8_reg)
+    [0u16, 0u16], // PackedMulI16x8Reg -> None
+    [8u16, 3u16], // PackedShuffleI16x8 -> (PackedShuffleI16x8Reg, packed_shuffle_i16x8_reg)
+    [0u16, 0u16], // PackedShuffleI16x8Reg -> None
+    [10u16, 4u16], // PackedShuffleGeneralI16x8 -> (PackedShuffleGeneralI16x8Reg, packed_shuffle_general_i16x8_reg)
+    [0u16, 0u16], // PackedShuffleGeneralI16x8Reg -> None
+    [12u16, 5u16], // PackedWidenU8x8ToI16x8 -> (PackedWidenU8x8ToI16x8Reg, packed_widen_u8x8_to_i16x8_reg)
+    [0u16, 0u16], // PackedWidenU8x8ToI16x8Reg -> None
+    [12u16, 5u16], // PackedWidenU8x4ToI16x8 -> (PackedWidenU8x8ToI16x8Reg, packed_widen_u8x8_to_i16x8_reg)
+    [15u16, 6u16], // PackedWidenI16x4ToI32x4 -> (PackedWidenI16x4ToI32x4Reg, packed_widen_i16x4_to_i32x4_reg)
+    [0u16, 0u16], // PackedWidenI16x4ToI32x4Reg -> None
+    [17u16, 7u16], // PackedWidenLowI16x8ToI32x4 -> (PackedWidenLowI16x8ToI32x4Reg, packed_widen_low_i16x8_to_i32x4_reg)
+    [0u16, 0u16], // PackedWidenLowI16x8ToI32x4Reg -> None
+    [19u16, 8u16], // PackedWidenHighI16x8ToI32x4 -> (PackedWidenHighI16x8ToI32x4Reg, packed_widen_high_i16x8_to_i32x4_reg)
+    [0u16, 0u16], // PackedWidenHighI16x8ToI32x4Reg -> None
+    [21u16, 9u16], // PackedWidenDupU8x4ToI16x8 -> (PackedWidenDupU8x4ToI16x8Reg, packed_widen_dup_u8x4_to_i16x8_reg)
+    [0u16, 0u16], // PackedWidenDupU8x4ToI16x8Reg -> None
+    [23u16, 10u16], // PackedNarrowI16x8ToU8x8Saturating -> (PackedNarrowI16x8ToU8x8SaturatingReg, packed_narrow_i16x8_to_u8x8_saturating_reg)
+    [0u16, 0u16], // PackedNarrowI16x8ToU8x8SaturatingReg -> None
+    [23u16, 10u16], // PackedNarrowI16x8ToU8x4Saturating -> (PackedNarrowI16x8ToU8x8SaturatingReg, packed_narrow_i16x8_to_u8x8_saturating_reg)
+    [26u16, 11u16], // PackedNarrowI32x4ToI16x4Saturating -> (PackedNarrowI32x4ToI16x4SaturatingReg, packed_narrow_i32x4_to_i16x4_saturating_reg)
+    [0u16, 0u16], // PackedNarrowI32x4ToI16x4SaturatingReg -> None
+    [28u16, 12u16], // PackedPackI32x4PairToI16x8Saturating -> (PackedPackI32x4PairToI16x8SaturatingReg, packed_pack_i32x4_pair_to_i16x8_saturating_reg)
+    [0u16, 0u16], // PackedPackI32x4PairToI16x8SaturatingReg -> None
+    [30u16, 13u16], // PackedNarrowPairI16x8ToU8x16Saturating -> (PackedNarrowPairI16x8ToU8x16SaturatingReg, packed_narrow_pair_i16x8_to_u8x16_saturating_reg)
+    [0u16, 0u16], // PackedNarrowPairI16x8ToU8x16SaturatingReg -> None
+    [32u16, 14u16], // PackedConcatU8x8 -> (PackedConcatU8x8Reg, packed_concat_u8x8_reg)
+    [0u16, 0u16], // PackedConcatU8x8Reg -> None
+    [34u16, 15u16], // PackedWidenAddU8x8ToI16x8 -> (PackedWidenAddU8x8ToI16x8Reg, packed_abs_diff_i16x8_reg)
+    [0u16, 0u16], // PackedWidenAddU8x8ToI16x8Reg -> None
+    [34u16, 15u16], // PackedWidenAddLowU8x16ToI16x8 -> (PackedWidenAddU8x8ToI16x8Reg, packed_abs_diff_i16x8_reg)
+    [37u16, 15u16], // PackedWidenAddHighU8x16ToI16x8 -> (PackedWidenAddHighU8x16ToI16x8Reg, packed_abs_diff_i16x8_reg)
+    [0u16, 0u16], // PackedWidenAddHighU8x16ToI16x8Reg -> None
+    [38u16, 16u16], // PackedMulAddI16x8Reg -> (PackedMulAddI16x8Reg, packed_mul_add_i16x8_reg)
+    [39u16, 16u16], // PackedMulSubI16x8Reg -> (PackedMulSubI16x8Reg, packed_mul_add_i16x8_reg)
+    [40u16, 15u16], // PackedWidenMulU8x8ToU16x8Reg -> (PackedWidenMulU8x8ToU16x8Reg, packed_abs_diff_i16x8_reg)
+    [41u16, 16u16], // PackedWidenMulAddU8x8ToU16x8Reg -> (PackedWidenMulAddU8x8ToU16x8Reg, packed_mul_add_i16x8_reg)
+    [43u16, 17u16], // PackedUdotAddU8x16ToU32x4 -> (PackedUdotAddU8x16ToU32x4Reg, packed_dot_add_u8x16_to_u32x4_reg)
+    [0u16, 0u16], // PackedUdotAddU8x16ToU32x4Reg -> None
+    [45u16, 17u16], // PackedSdotAddI8x16ToI32x4 -> (PackedSdotAddI8x16ToI32x4Reg, packed_dot_add_u8x16_to_u32x4_reg)
+    [0u16, 0u16], // PackedSdotAddI8x16ToI32x4Reg -> None
+    [47u16, 18u16], // PackedUsdotAddU8I8x16ToI32x4 -> (PackedUsdotAddU8I8x16ToI32x4Reg, packed_usdot_add_u8_i8x16_to_i32x4_reg)
+    [0u16, 0u16], // PackedUsdotAddU8I8x16ToI32x4Reg -> None
+    [48u16, 19u16], // PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg -> (PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [49u16, 19u16], // PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg -> (PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [50u16, 15u16], // PackedCmpGeU16x8Reg -> (PackedCmpGeU16x8Reg, packed_abs_diff_i16x8_reg)
+    [51u16, 15u16], // PackedCmpGtU16x8Reg -> (PackedCmpGtU16x8Reg, packed_abs_diff_i16x8_reg)
+    [52u16, 15u16], // PackedSubHalvingU16x8Reg -> (PackedSubHalvingU16x8Reg, packed_abs_diff_i16x8_reg)
+    [53u16, 20u16], // PackedUnpackLowBytesU8x16Reg -> (PackedUnpackLowBytesU8x16Reg, packed_add_u8x16_reg)
+    [54u16, 20u16], // PackedUnpackHighBytesU8x16Reg -> (PackedUnpackHighBytesU8x16Reg, packed_add_u8x16_reg)
+    [55u16, 21u16], // PackedShiftLanesI16x8Reg -> (PackedShiftLanesI16x8Reg, packed_shift_lanes_i16x8_reg)
+    [56u16, 21u16], // PackedShiftLanesU16x8Reg -> (PackedShiftLanesU16x8Reg, packed_shift_lanes_i16x8_reg)
+    [57u16, 19u16], // PackedAbsF32x4Reg -> (PackedAbsF32x4Reg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [58u16, 19u16], // PackedAbsF64x2Reg -> (PackedAbsF64x2Reg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [59u16, 19u16], // PackedNegF64x2Reg -> (PackedNegF64x2Reg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [60u16, 19u16], // PackedReduceFloatReg -> (PackedReduceFloatReg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [61u16, 22u16], // PackedReduceIntReg -> (PackedReduceIntReg, packed_reduce_int_reg)
+    [62u16, 23u16], // PackedCopy128Reg -> (PackedCopy128Reg, packed_copy_128_reg)
+    [64u16, 24u16], // PackedMulHighI16x8 -> (PackedMulHighI16x8Reg, packed_mul_high_i16x8_reg)
+    [0u16, 0u16], // PackedMulHighI16x8Reg -> None
+    [66u16, 25u16], // PackedMulHighRoundScaleI16x8 -> (PackedMulHighRoundScaleI16x8Reg, packed_mul_high_round_scale_i16x8_reg)
+    [0u16, 0u16], // PackedMulHighRoundScaleI16x8Reg -> None
+    [68u16, 26u16], // PackedAddU64x2 -> (PackedAddU64x2Reg, packed_add_u64x2_reg)
+    [0u16, 0u16], // PackedAddU64x2Reg -> None
+    [70u16, 27u16], // PackedSubU64x2 -> (PackedSubU64x2Reg, packed_sub_u64x2_reg)
+    [0u16, 0u16], // PackedSubU64x2Reg -> None
+    [72u16, 28u16], // PackedMaxI16x8 -> (PackedMaxI16x8Reg, packed_max_i16x8_reg)
+    [0u16, 0u16], // PackedMaxI16x8Reg -> None
+    [74u16, 29u16], // PackedCmpEqI16x8 -> (PackedCmpEqI16x8Reg, packed_cmpeq_i16x8_reg)
+    [0u16, 0u16], // PackedCmpEqI16x8Reg -> None
+    [76u16, 30u16], // PackedShiftRightArithmeticI16x8 -> (PackedShiftRightArithmeticI16x8Reg, packed_shift_right_i16x8_reg)
+    [0u16, 0u16], // PackedShiftRightArithmeticI16x8Reg -> None
+    [78u16, 20u16], // PackedAddU8x16 -> (PackedAddU8x16Reg, packed_add_u8x16_reg)
+    [0u16, 0u16], // PackedAddU8x16Reg -> None
+    [80u16, 31u16], // PackedSubU8x16 -> (PackedSubU8x16Reg, packed_sub_u8x16_reg)
+    [0u16, 0u16], // PackedSubU8x16Reg -> None
+    [82u16, 32u16], // PackedMinU8x16 -> (PackedMinU8x16Reg, packed_min_u8x16_reg)
+    [0u16, 0u16], // PackedMinU8x16Reg -> None
+    [84u16, 33u16], // PackedMaxU8x16 -> (PackedMaxU8x16Reg, packed_max_u8x16_reg)
+    [0u16, 0u16], // PackedMaxU8x16Reg -> None
+    [86u16, 34u16], // PackedCmpEqU8x16 -> (PackedCmpEqU8x16Reg, packed_cmpeq_u8x16_reg)
+    [0u16, 0u16], // PackedCmpEqU8x16Reg -> None
+    [88u16, 35u16], // PackedCmpGtI8x16 -> (PackedCmpGtI8x16Reg, packed_cmpgt_i8x16_reg)
+    [0u16, 0u16], // PackedCmpGtI8x16Reg -> None
+    [90u16, 36u16], // PackedBitAndU8x16 -> (PackedBitAndU8x16Reg, packed_bit_and_u8x16_reg)
+    [0u16, 0u16], // PackedBitAndU8x16Reg -> None
+    [92u16, 37u16], // PackedBitOrU8x16 -> (PackedBitOrU8x16Reg, packed_bit_or_u8x16_reg)
+    [0u16, 0u16], // PackedBitOrU8x16Reg -> None
+    [94u16, 38u16], // PackedTblU8x16 -> (PackedTblU8x16Reg, packed_tbl_u8x16_reg)
+    [0u16, 0u16], // PackedTblU8x16Reg -> None
+    [96u16, 39u16], // PackedAlignRightBytesU8x16 -> (PackedAlignRightBytesU8x16Reg, packed_align_right_bytes_u8x16_reg)
+    [0u16, 0u16], // PackedAlignRightBytesU8x16Reg -> None
+    [98u16, 40u16], // PackedMinI16x8 -> (PackedMinI16x8Reg, packed_min_i16x8_reg)
+    [0u16, 0u16], // PackedMinI16x8Reg -> None
+    [100u16, 41u16], // PackedCmpGtI16x8 -> (PackedCmpGtI16x8Reg, packed_cmpgt_i16x8_reg)
+    [0u16, 0u16], // PackedCmpGtI16x8Reg -> None
+    [102u16, 42u16], // PackedBitAndI16x8 -> (PackedBitAndI16x8Reg, packed_bit_and_i16x8_reg)
+    [0u16, 0u16], // PackedBitAndI16x8Reg -> None
+    [104u16, 43u16], // PackedBitAndNotI16x8 -> (PackedBitAndNotI16x8Reg, packed_bit_andnot_i16x8_reg)
+    [0u16, 0u16], // PackedBitAndNotI16x8Reg -> None
+    [106u16, 15u16], // PackedAbsDiffI16x8 -> (PackedAbsDiffI16x8Reg, packed_abs_diff_i16x8_reg)
+    [0u16, 0u16], // PackedAbsDiffI16x8Reg -> None
+    [108u16, 44u16], // PackedAbsI16x8 -> (PackedAbsI16x8Reg, packed_abs_i16x8_reg)
+    [0u16, 0u16], // PackedAbsI16x8Reg -> None
+    [110u16, 45u16], // PackedSqrtF32x4 -> (PackedSqrtF32x4Reg, packed_sqrt_f32x4_reg)
+    [0u16, 0u16], // PackedSqrtF32x4Reg -> None
+    [112u16, 46u16], // PackedNegF32x4 -> (PackedNegF32x4Reg, packed_neg_f32x4_reg)
+    [0u16, 0u16], // PackedNegF32x4Reg -> None
+    [114u16, 47u16], // PackedSqrtF64x2 -> (PackedSqrtF64x2Reg, packed_sqrt_f64x2_reg)
+    [0u16, 0u16], // PackedSqrtF64x2Reg -> None
+    [115u16, 48u16], // PackedConvertF16x4ToF32x4Reg -> (PackedConvertF16x4ToF32x4Reg, packed_convert_f16x4_f32x4_reg)
+    [116u16, 48u16], // PackedConvertF32x4ToF16x4Reg -> (PackedConvertF32x4ToF16x4Reg, packed_convert_f16x4_f32x4_reg)
+    [118u16, 49u16], // PackedConvertI32x4ToF32x4 -> (PackedConvertI32x4ToF32x4Reg, packed_convert_i32x4_to_f32x4_reg)
+    [0u16, 0u16], // PackedConvertI32x4ToF32x4Reg -> None
+    [120u16, 19u16], // PackedConvertF32x4ToI32x4Saturating -> (PackedConvertF32x4ToI32x4SaturatingReg, packed_convert_f32x4_to_i32x4_saturating_reg)
+    [0u16, 0u16], // PackedConvertF32x4ToI32x4SaturatingReg -> None
+    [122u16, 50u16], // PackedAddU32x4 -> (PackedAddU32x4Reg, packed_add_u32x4_reg)
+    [0u16, 0u16], // PackedAddU32x4Reg -> None
+    [124u16, 51u16], // PackedSubI32x4 -> (PackedSubI32x4Reg, packed_sub_i32x4_reg)
+    [0u16, 0u16], // PackedSubI32x4Reg -> None
+    [126u16, 52u16], // PackedMulI32x4 -> (PackedMulI32x4Reg, packed_mul_i32x4_reg)
+    [0u16, 0u16], // PackedMulI32x4Reg -> None
+    [128u16, 53u16], // PackedShiftLeftU32x4 -> (PackedShiftLeftU32x4Reg, packed_shift_left_u32x4_reg)
+    [0u16, 0u16], // PackedShiftLeftU32x4Reg -> None
+    [130u16, 54u16], // PackedShiftRightLogicalU32x4 -> (PackedShiftRightLogicalU32x4Reg, packed_shift_right_logical_u32x4_reg)
+    [0u16, 0u16], // PackedShiftRightLogicalU32x4Reg -> None
+    [132u16, 55u16], // PackedShiftLeftI16x8 -> (PackedShiftLeftI16x8Reg, packed_shift_left_i16x8_reg)
+    [0u16, 0u16], // PackedShiftLeftI16x8Reg -> None
+    [134u16, 56u16], // PackedShiftRightLogicalI16x8 -> (PackedShiftRightLogicalI16x8Reg, packed_shift_right_logical_i16x8_reg)
+    [0u16, 0u16], // PackedShiftRightLogicalI16x8Reg -> None
+    [136u16, 57u16], // PackedShiftLeftU64x2 -> (PackedShiftLeftU64x2Reg, packed_shift_left_u64x2_reg)
+    [0u16, 0u16], // PackedShiftLeftU64x2Reg -> None
+    [138u16, 58u16], // PackedShiftRightLogicalU64x2 -> (PackedShiftRightLogicalU64x2Reg, packed_shift_right_logical_u64x2_reg)
+    [0u16, 0u16], // PackedShiftRightLogicalU64x2Reg -> None
+    [140u16, 59u16], // PackedShiftLeftBytesU8x16 -> (PackedShiftLeftBytesU8x16Reg, packed_shift_left_bytes_u8x16_reg)
+    [0u16, 0u16], // PackedShiftLeftBytesU8x16Reg -> None
+    [142u16, 60u16], // PackedShiftRightBytesU8x16 -> (PackedShiftRightBytesU8x16Reg, packed_shift_right_bytes_u8x16_reg)
+    [0u16, 0u16], // PackedShiftRightBytesU8x16Reg -> None
+    [144u16, 61u16], // PackedShuffleU32x4 -> (PackedShuffleU32x4Reg, packed_shuffle_u32x4_reg)
+    [0u16, 0u16], // PackedShuffleU32x4Reg -> None
+    [146u16, 62u16], // PackedShiftRightArithmeticI32x4 -> (PackedShiftRightArithmeticI32x4Reg, packed_shift_right_i32x4_reg)
+    [0u16, 0u16], // PackedShiftRightArithmeticI32x4Reg -> None
+    [148u16, 63u16], // PackedRoundingShiftRightArithmeticI32x4 -> (PackedRoundingShiftRightArithmeticI32x4Reg, packed_rounding_shift_right_i32x4_reg)
+    [0u16, 0u16], // PackedRoundingShiftRightArithmeticI32x4Reg -> None
+    [150u16, 64u16], // PackedBitAndU32x4 -> (PackedBitAndU32x4Reg, packed_bit_and_u32x4_reg)
+    [0u16, 0u16], // PackedBitAndU32x4Reg -> None
+    [152u16, 65u16], // PackedBitAndNotU32x4 -> (PackedBitAndNotU32x4Reg, packed_bit_andnot_u32x4_reg)
+    [0u16, 0u16], // PackedBitAndNotU32x4Reg -> None
+    [154u16, 66u16], // PackedBitXorU32x4 -> (PackedBitXorU32x4Reg, packed_bit_xor_u32x4_reg)
+    [0u16, 0u16], // PackedBitXorU32x4Reg -> None
+    [156u16, 67u16], // PackedBitOrU32x4 -> (PackedBitOrU32x4Reg, packed_bit_or_u32x4_reg)
+    [0u16, 0u16], // PackedBitOrU32x4Reg -> None
+    [158u16, 68u16], // PackedCmpEqU32x4 -> (PackedCmpEqU32x4Reg, packed_cmpeq_u32x4_reg)
+    [0u16, 0u16], // PackedCmpEqU32x4Reg -> None
+    [160u16, 69u16], // PackedCmpGtI32x4 -> (PackedCmpGtI32x4Reg, packed_cmpgt_i32x4_reg)
+    [0u16, 0u16], // PackedCmpGtI32x4Reg -> None
+    [162u16, 70u16], // PackedUdotU8x16ToU32x4 -> (PackedUdotU8x16ToU32x4Reg, packed_udot_u8x16_to_u32x4_reg)
+    [0u16, 0u16], // PackedUdotU8x16ToU32x4Reg -> None
+    [164u16, 71u16], // PackedBitXorU64x2 -> (PackedBitXorU64x2Reg, packed_bit_xor_u64x2_reg)
+    [0u16, 0u16], // PackedBitXorU64x2Reg -> None
+    [166u16, 72u16], // PackedClmulStepU64x2 -> (PackedClmulStepU64x2Reg, packed_clmul_step_u64x2_reg)
+    [0u16, 0u16], // PackedClmulStepU64x2Reg -> None
+    [168u16, 73u16], // PackedAddF32x4 -> (PackedAddF32x4Reg, packed_add_f32x4_reg)
+    [0u16, 0u16], // PackedAddF32x4Reg -> None
+    [170u16, 74u16], // PackedSubF32x4 -> (PackedSubF32x4Reg, packed_sub_f32x4_reg)
+    [0u16, 0u16], // PackedSubF32x4Reg -> None
+    [172u16, 75u16], // PackedMulF32x4 -> (PackedMulF32x4Reg, packed_mul_f32x4_reg)
+    [0u16, 0u16], // PackedMulF32x4Reg -> None
+    [174u16, 76u16], // PackedDivF32x4 -> (PackedDivF32x4Reg, packed_div_f32x4_reg)
+    [0u16, 0u16], // PackedDivF32x4Reg -> None
+    [176u16, 77u16], // PackedFmaF32x4 -> (PackedFmaF32x4Reg, packed_fma_f32x4_reg)
+    [0u16, 0u16], // PackedFmaF32x4Reg -> None
+    [178u16, 78u16], // PackedBitSelectF32x4 -> (PackedBitSelectF32x4Reg, packed_bit_select_f32x4_reg)
+    [0u16, 0u16], // PackedBitSelectF32x4Reg -> None
+    [180u16, 79u16], // PackedFmaF64x2 -> (PackedFmaF64x2Reg, packed_fma_f64x2_reg)
+    [0u16, 0u16], // PackedFmaF64x2Reg -> None
+    [182u16, 80u16], // PackedTableLookup2U8x16 -> (PackedTableLookup2U8x16Reg, packed_table_lookup_2_u8x16_reg)
+    [0u16, 0u16], // PackedTableLookup2U8x16Reg -> None
+    [184u16, 81u16], // PackedAbsI8x16 -> (PackedAbsI8x16Reg, packed_abs_i8x16_reg)
+    [0u16, 0u16], // PackedAbsI8x16Reg -> None
+    [186u16, 82u16], // PackedAbsI32x4 -> (PackedAbsI32x4Reg, packed_abs_i32x4_reg)
+    [0u16, 0u16], // PackedAbsI32x4Reg -> None
+    [188u16, 83u16], // PackedAddF64x2 -> (PackedAddF64x2Reg, packed_add_f64x2_reg)
+    [0u16, 0u16], // PackedAddF64x2Reg -> None
+    [190u16, 84u16], // PackedSubF64x2 -> (PackedSubF64x2Reg, packed_sub_f64x2_reg)
+    [0u16, 0u16], // PackedSubF64x2Reg -> None
+    [192u16, 85u16], // PackedMulF64x2 -> (PackedMulF64x2Reg, packed_mul_f64x2_reg)
+    [0u16, 0u16], // PackedMulF64x2Reg -> None
+    [194u16, 86u16], // PackedDivF64x2 -> (PackedDivF64x2Reg, packed_div_f64x2_reg)
+    [0u16, 0u16], // PackedDivF64x2Reg -> None
+    [196u16, 87u16], // PackedMinF32x4 -> (PackedMinF32x4Reg, packed_min_f32x4_reg)
+    [0u16, 0u16], // PackedMinF32x4Reg -> None
+    [198u16, 88u16], // PackedMaxF32x4 -> (PackedMaxF32x4Reg, packed_max_f32x4_reg)
+    [0u16, 0u16], // PackedMaxF32x4Reg -> None
+    [200u16, 89u16], // PackedMinF64x2 -> (PackedMinF64x2Reg, packed_min_f64x2_reg)
+    [0u16, 0u16], // PackedMinF64x2Reg -> None
+    [202u16, 90u16], // PackedMaxF64x2 -> (PackedMaxF64x2Reg, packed_max_f64x2_reg)
+    [0u16, 0u16], // PackedMaxF64x2Reg -> None
+    [204u16, 91u16], // PackedSaturatingAddU8x16 -> (PackedSaturatingAddU8x16Reg, packed_saturating_add_u8x16_reg)
+    [0u16, 0u16], // PackedSaturatingAddU8x16Reg -> None
+    [206u16, 92u16], // PackedSaturatingSubU8x16 -> (PackedSaturatingSubU8x16Reg, packed_saturating_sub_u8x16_reg)
+    [0u16, 0u16], // PackedSaturatingSubU8x16Reg -> None
+    [208u16, 93u16], // PackedSaturatingAddI8x16 -> (PackedSaturatingAddI8x16Reg, packed_saturating_add_i8x16_reg)
+    [0u16, 0u16], // PackedSaturatingAddI8x16Reg -> None
+    [210u16, 94u16], // PackedSaturatingSubI8x16 -> (PackedSaturatingSubI8x16Reg, packed_saturating_sub_i8x16_reg)
+    [0u16, 0u16], // PackedSaturatingSubI8x16Reg -> None
+    [212u16, 95u16], // PackedSaturatingAddI16x8 -> (PackedSaturatingAddI16x8Reg, packed_saturating_add_i16x8_reg)
+    [0u16, 0u16], // PackedSaturatingAddI16x8Reg -> None
+    [214u16, 96u16], // PackedSaturatingSubI16x8 -> (PackedSaturatingSubI16x8Reg, packed_saturating_sub_i16x8_reg)
+    [0u16, 0u16], // PackedSaturatingSubI16x8Reg -> None
+    [216u16, 97u16], // PackedSaturatingAddU16x8 -> (PackedSaturatingAddU16x8Reg, packed_saturating_add_u16x8_reg)
+    [0u16, 0u16], // PackedSaturatingAddU16x8Reg -> None
+    [218u16, 98u16], // PackedSaturatingSubU16x8 -> (PackedSaturatingSubU16x8Reg, packed_saturating_sub_u16x8_reg)
+    [0u16, 0u16], // PackedSaturatingSubU16x8Reg -> None
+    [220u16, 99u16], // PackedMinI8x16 -> (PackedMinI8x16Reg, packed_min_i8x16_reg)
+    [0u16, 0u16], // PackedMinI8x16Reg -> None
+    [222u16, 100u16], // PackedMaxI8x16 -> (PackedMaxI8x16Reg, packed_max_i8x16_reg)
+    [0u16, 0u16], // PackedMaxI8x16Reg -> None
+    [224u16, 101u16], // PackedMinU16x8 -> (PackedMinU16x8Reg, packed_min_u16x8_reg)
+    [0u16, 0u16], // PackedMinU16x8Reg -> None
+    [226u16, 102u16], // PackedMaxU16x8 -> (PackedMaxU16x8Reg, packed_max_u16x8_reg)
+    [0u16, 0u16], // PackedMaxU16x8Reg -> None
+    [228u16, 103u16], // PackedMinI32x4 -> (PackedMinI32x4Reg, packed_min_i32x4_reg)
+    [0u16, 0u16], // PackedMinI32x4Reg -> None
+    [230u16, 104u16], // PackedMaxI32x4 -> (PackedMaxI32x4Reg, packed_max_i32x4_reg)
+    [0u16, 0u16], // PackedMaxI32x4Reg -> None
+    [232u16, 105u16], // PackedMinU32x4 -> (PackedMinU32x4Reg, packed_min_u32x4_reg)
+    [0u16, 0u16], // PackedMinU32x4Reg -> None
+    [234u16, 106u16], // PackedMaxU32x4 -> (PackedMaxU32x4Reg, packed_max_u32x4_reg)
+    [0u16, 0u16], // PackedMaxU32x4Reg -> None
+    [236u16, 107u16], // PackedAvgU8x16 -> (PackedAvgU8x16Reg, packed_avg_u8x16_reg)
+    [0u16, 0u16], // PackedAvgU8x16Reg -> None
+    [238u16, 108u16], // PackedAvgU16x8 -> (PackedAvgU16x8Reg, packed_avg_u16x8_reg)
+    [0u16, 0u16], // PackedAvgU16x8Reg -> None
+    [240u16, 109u16], // PackedMulHighU16x8 -> (PackedMulHighU16x8Reg, packed_mul_high_u16x8_reg)
+    [0u16, 0u16], // PackedMulHighU16x8Reg -> None
+    [242u16, 110u16], // PackedMulAddWordsToI32x4 -> (PackedMulAddWordsToI32x4Reg, packed_mul_add_words_to_i32x4_reg)
+    [0u16, 0u16], // PackedMulAddWordsToI32x4Reg -> None
+    [244u16, 110u16], // PackedMulAddBytesU8I8SatToI16x8 -> (PackedMulAddBytesU8I8SatToI16x8Reg, packed_mul_add_words_to_i32x4_reg)
+    [0u16, 0u16], // PackedMulAddBytesU8I8SatToI16x8Reg -> None
+    [246u16, 111u16], // PackedCmpEqU64x2 -> (PackedCmpEqU64x2Reg, packed_cmpeq_u64x2_reg)
+    [0u16, 0u16], // PackedCmpEqU64x2Reg -> None
+    [248u16, 112u16], // PackedCmpGtI64x2 -> (PackedCmpGtI64x2Reg, packed_cmpgt_i64x2_reg)
+    [0u16, 0u16], // PackedCmpGtI64x2Reg -> None
+    [250u16, 113u16], // PackedCmpEqF32x4 -> (PackedCmpEqF32x4Reg, packed_cmpeq_f32x4_reg)
+    [0u16, 0u16], // PackedCmpEqF32x4Reg -> None
+    [252u16, 114u16], // PackedCmpLtF32x4 -> (PackedCmpLtF32x4Reg, packed_cmplt_f32x4_reg)
+    [0u16, 0u16], // PackedCmpLtF32x4Reg -> None
+    [254u16, 115u16], // PackedCmpLeF32x4 -> (PackedCmpLeF32x4Reg, packed_cmple_f32x4_reg)
+    [0u16, 0u16], // PackedCmpLeF32x4Reg -> None
+    [256u16, 116u16], // PackedCmpEqF64x2 -> (PackedCmpEqF64x2Reg, packed_cmpeq_f64x2_reg)
+    [0u16, 0u16], // PackedCmpEqF64x2Reg -> None
+    [258u16, 117u16], // PackedCmpLtF64x2 -> (PackedCmpLtF64x2Reg, packed_cmplt_f64x2_reg)
+    [0u16, 0u16], // PackedCmpLtF64x2Reg -> None
+    [260u16, 118u16], // PackedCmpLeF64x2 -> (PackedCmpLeF64x2Reg, packed_cmple_f64x2_reg)
+    [0u16, 0u16] // PackedCmpLeF64x2Reg -> None
+];
+
+const CONSUMER_VECTOR_TABLE: [[u16; 4]; 312] = [
+    [1u16, 16u16, 16u16, 0u16], // [0] WrappingAddI16x8 -> PackedAddI16x8
+    [3u16, 16u16, 16u16, 0u16], // [1] WrappingSubI16x8 -> PackedSubI16x8
+    [7u16, 16u16, 16u16, 0u16], // [2] UnpackLowWords -> PackedShuffleI16x8
+    [0u16, 0u16, 0u16, 0u16], // [3] UnpackHighWords -> None
+    [0u16, 0u16, 0u16, 0u16], // [4] UnpackLowDoublewords -> None
+    [0u16, 0u16, 0u16, 0u16], // [5] UnpackHighDoublewords -> None
+    [0u16, 0u16, 0u16, 0u16], // [6] UnpackLowQuadwords -> None
+    [0u16, 0u16, 0u16, 0u16], // [7] UnpackHighQuadwords -> None
+    [75u16, 16u16, 0u16, 0u16], // [8] ShiftRightI16x8 -> PackedShiftRightArithmeticI16x8
+    [11u16, 8u16, 0u16, 0u16], // [9] WidenU8x8ToI16x8 -> PackedWidenU8x8ToI16x8
+    [22u16, 16u16, 0u16, 0u16], // [10] NarrowI16x8ToU8x8Saturating -> PackedNarrowI16x8ToU8x8Saturating
+    [13u16, 4u16, 0u16, 0u16], // [11] WidenU8x4ToI16x8 -> PackedWidenU8x4ToI16x8
+    [24u16, 16u16, 0u16, 0u16], // [12] NarrowI16x8ToU8x4Saturating -> PackedNarrowI16x8ToU8x4Saturating
+    [0u16, 0u16, 0u16, 0u16], // [13] LoadI16x4ZeroExtend -> None
+    [77u16, 16u16, 16u16, 0u16], // [14] WrappingAddU8x16 -> PackedAddU8x16
+    [97u16, 16u16, 16u16, 0u16], // [15] MinI16x8 -> PackedMinI16x8
+    [99u16, 16u16, 16u16, 0u16], // [16] CmpGtI16x8 -> PackedCmpGtI16x8
+    [101u16, 16u16, 16u16, 0u16], // [17] BitAndI16x8 -> PackedBitAndI16x8
+    [103u16, 16u16, 16u16, 0u16], // [18] BitAndNotI16x8 -> PackedBitAndNotI16x8
+    [107u16, 16u16, 0u16, 0u16], // [19] AbsI16x8 -> PackedAbsI16x8
+    [121u16, 16u16, 16u16, 0u16], // [20] WrappingAddU32x4 -> PackedAddU32x4
+    [161u16, 16u16, 16u16, 0u16], // [21] UdotU8x16ToU32x4 -> PackedUdotU8x16ToU32x4
+    [163u16, 16u16, 16u16, 0u16], // [22] BitXorU64x2 -> PackedBitXorU64x2
+    [165u16, 16u16, 16u16, 0u16], // [23] ClmulStepU64x2 -> PackedClmulStepU64x2
+    [167u16, 16u16, 16u16, 0u16], // [24] AddF32x4 -> PackedAddF32x4
+    [169u16, 16u16, 16u16, 0u16], // [25] SubF32x4 -> PackedSubF32x4
+    [171u16, 16u16, 16u16, 0u16], // [26] MulF32x4 -> PackedMulF32x4
+    [175u16, 16u16, 16u16, 16u16], // [27] FmaF32x4 -> PackedFmaF32x4
+    [105u16, 16u16, 16u16, 0u16], // [28] AbsDiffI16x8 -> PackedAbsDiffI16x8
+    [5u16, 16u16, 16u16, 0u16], // [29] WrappingMulI16x8 -> PackedMulI16x8
+    [93u16, 16u16, 16u16, 0u16], // [30] ShuffleBytesU8x16 -> PackedTblU8x16
+    [91u16, 16u16, 16u16, 0u16], // [31] BitOrU8x16 -> PackedBitOrU8x16
+    [121u16, 16u16, 16u16, 0u16], // [32] WrappingAddI32x4 -> PackedAddU32x4
+    [125u16, 16u16, 16u16, 0u16], // [33] WrappingMulI32x4 -> PackedMulI32x4
+    [145u16, 16u16, 0u16, 0u16], // [34] ShiftRightI32x4 -> PackedShiftRightArithmeticI32x4
+    [14u16, 8u16, 0u16, 0u16], // [35] WidenI16x4ToI32x4 -> PackedWidenI16x4ToI32x4
+    [25u16, 16u16, 0u16, 0u16], // [36] NarrowI32x4ToI16x4Saturating -> PackedNarrowI32x4ToI16x4Saturating
+    [123u16, 16u16, 16u16, 0u16], // [37] WrappingSubI32x4 -> PackedSubI32x4
+    [27u16, 16u16, 16u16, 0u16], // [38] PackI32x4PairToI16x8Saturating -> PackedPackI32x4PairToI16x8Saturating
+    [0u16, 0u16, 0u16, 0u16], // [39] Deinterleave3U8x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [40] Interleave3U8x16 -> None
+    [31u16, 8u16, 8u16, 0u16], // [41] ConcatU8x8 -> PackedConcatU8x8
+    [0u16, 0u16, 0u16, 0u16], // [42] Deinterleave4U8x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [43] Interleave4U8x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [44] Interleave4U8x8 -> None
+    [29u16, 16u16, 16u16, 0u16], // [45] NarrowPairI16x8ToU8x16Saturating -> PackedNarrowPairI16x8ToU8x16Saturating
+    [20u16, 4u16, 0u16, 0u16], // [46] WidenDupU8x4ToI16x8 -> PackedWidenDupU8x4ToI16x8
+    [147u16, 16u16, 0u16, 0u16], // [47] RoundingShiftRightI32x4 -> PackedRoundingShiftRightArithmeticI32x4
+    [16u16, 16u16, 0u16, 0u16], // [48] WidenLowI16x8ToI32x4 -> PackedWidenLowI16x8ToI32x4
+    [18u16, 16u16, 0u16, 0u16], // [49] WidenHighI16x8ToI32x4 -> PackedWidenHighI16x8ToI32x4
+    [85u16, 16u16, 16u16, 0u16], // [50] CmpEqU8x16 -> PackedCmpEqU8x16
+    [87u16, 16u16, 16u16, 0u16], // [51] CmpGtI8x16 -> PackedCmpGtI8x16
+    [89u16, 16u16, 16u16, 0u16], // [52] BitAndU8x16 -> PackedBitAndU8x16
+    [0u16, 0u16, 0u16, 0u16], // [53] MovemaskU8x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [54] MovemaskU32x4 -> None
+    [0u16, 0u16, 0u16, 0u16], // [55] MovemaskU64x2 -> None
+    [127u16, 16u16, 0u16, 0u16], // [56] ShiftLeftU32x4 -> PackedShiftLeftU32x4
+    [129u16, 16u16, 0u16, 0u16], // [57] ShiftRightLogicalU32x4 -> PackedShiftRightLogicalU32x4
+    [149u16, 16u16, 16u16, 0u16], // [58] BitAndU32x4 -> PackedBitAndU32x4
+    [151u16, 16u16, 16u16, 0u16], // [59] BitAndNotU32x4 -> PackedBitAndNotU32x4
+    [153u16, 16u16, 16u16, 0u16], // [60] BitXorU32x4 -> PackedBitXorU32x4
+    [155u16, 16u16, 16u16, 0u16], // [61] BitOrU32x4 -> PackedBitOrU32x4
+    [155u16, 16u16, 0u16, 0u16], // [62] LoadLeU32x4 -> PackedBitOrU32x4
+    [7u16, 16u16, 16u16, 0u16], // [63] UnpackLowDoublewordsU32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [64] UnpackHighDoublewordsU32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [65] UnpackLowQuadwordsU32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [66] UnpackHighQuadwordsU32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [67] UnpackLowDoublewordsI32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [68] UnpackHighDoublewordsI32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [69] UnpackLowQuadwordsI32x4 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [70] UnpackHighQuadwordsI32x4 -> PackedShuffleI16x8
+    [0u16, 0u16, 0u16, 0u16], // [71] AddF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [72] AddF32x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [73] SubF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [74] MulF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [75] MulF32x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [76] FmaF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [77] FmaF32x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [78] SplatF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [79] HsumF32x8 -> None
+    [79u16, 16u16, 16u16, 0u16], // [80] WrappingSubU8x16 -> PackedSubU8x16
+    [81u16, 16u16, 16u16, 0u16], // [81] MinU8x16 -> PackedMinU8x16
+    [83u16, 16u16, 16u16, 0u16], // [82] MaxU8x16 -> PackedMaxU8x16
+    [157u16, 16u16, 16u16, 0u16], // [83] CmpEqU32x4 -> PackedCmpEqU32x4
+    [159u16, 16u16, 16u16, 0u16], // [84] CmpGtI32x4 -> PackedCmpGtI32x4
+    [173u16, 16u16, 16u16, 0u16], // [85] DivF32x4 -> PackedDivF32x4
+    [187u16, 16u16, 16u16, 0u16], // [86] AddF64x2 -> PackedAddF64x2
+    [189u16, 16u16, 16u16, 0u16], // [87] SubF64x2 -> PackedSubF64x2
+    [191u16, 16u16, 16u16, 0u16], // [88] MulF64x2 -> PackedMulF64x2
+    [193u16, 16u16, 16u16, 0u16], // [89] DivF64x2 -> PackedDivF64x2
+    [63u16, 16u16, 16u16, 0u16], // [90] MulHighI16x8 -> PackedMulHighI16x8
+    [65u16, 16u16, 16u16, 0u16], // [91] MulHighRoundScaleI16x8 -> PackedMulHighRoundScaleI16x8
+    [67u16, 16u16, 16u16, 0u16], // [92] WrappingAddU64x2 -> PackedAddU64x2
+    [69u16, 16u16, 16u16, 0u16], // [93] WrappingSubU64x2 -> PackedSubU64x2
+    [71u16, 16u16, 16u16, 0u16], // [94] MaxI16x8 -> PackedMaxI16x8
+    [73u16, 16u16, 16u16, 0u16], // [95] CmpEqI16x8 -> PackedCmpEqI16x8
+    [123u16, 16u16, 16u16, 0u16], // [96] WrappingSubU32x4 -> PackedSubI32x4
+    [203u16, 16u16, 16u16, 0u16], // [97] SaturatingAddU8x16 -> PackedSaturatingAddU8x16
+    [205u16, 16u16, 16u16, 0u16], // [98] SaturatingSubU8x16 -> PackedSaturatingSubU8x16
+    [207u16, 16u16, 16u16, 0u16], // [99] SaturatingAddI8x16 -> PackedSaturatingAddI8x16
+    [209u16, 16u16, 16u16, 0u16], // [100] SaturatingSubI8x16 -> PackedSaturatingSubI8x16
+    [211u16, 16u16, 16u16, 0u16], // [101] SaturatingAddI16x8 -> PackedSaturatingAddI16x8
+    [213u16, 16u16, 16u16, 0u16], // [102] SaturatingSubI16x8 -> PackedSaturatingSubI16x8
+    [215u16, 16u16, 16u16, 0u16], // [103] SaturatingAddU16x8 -> PackedSaturatingAddU16x8
+    [217u16, 16u16, 16u16, 0u16], // [104] SaturatingSubU16x8 -> PackedSaturatingSubU16x8
+    [219u16, 16u16, 16u16, 0u16], // [105] MinI8x16 -> PackedMinI8x16
+    [221u16, 16u16, 16u16, 0u16], // [106] MaxI8x16 -> PackedMaxI8x16
+    [223u16, 16u16, 16u16, 0u16], // [107] MinU16x8 -> PackedMinU16x8
+    [225u16, 16u16, 16u16, 0u16], // [108] MaxU16x8 -> PackedMaxU16x8
+    [227u16, 16u16, 16u16, 0u16], // [109] MinI32x4 -> PackedMinI32x4
+    [229u16, 16u16, 16u16, 0u16], // [110] MaxI32x4 -> PackedMaxI32x4
+    [231u16, 16u16, 16u16, 0u16], // [111] MinU32x4 -> PackedMinU32x4
+    [233u16, 16u16, 16u16, 0u16], // [112] MaxU32x4 -> PackedMaxU32x4
+    [235u16, 16u16, 16u16, 0u16], // [113] AvgU8x16 -> PackedAvgU8x16
+    [235u16, 8u16, 8u16, 0u16], // [114] AvgU8x8 -> PackedAvgU8x16
+    [237u16, 16u16, 16u16, 0u16], // [115] AvgU16x8 -> PackedAvgU16x8
+    [239u16, 16u16, 16u16, 0u16], // [116] MulHighU16x8 -> PackedMulHighU16x8
+    [241u16, 16u16, 16u16, 0u16], // [117] MulAddWordsToI32x4 -> PackedMulAddWordsToI32x4
+    [245u16, 16u16, 16u16, 0u16], // [118] CmpEqU64x2 -> PackedCmpEqU64x2
+    [247u16, 16u16, 16u16, 0u16], // [119] CmpGtI64x2 -> PackedCmpGtI64x2
+    [109u16, 16u16, 0u16, 0u16], // [120] SqrtF32x4 -> PackedSqrtF32x4
+    [113u16, 16u16, 0u16, 0u16], // [121] SqrtF64x2 -> PackedSqrtF64x2
+    [131u16, 16u16, 0u16, 0u16], // [122] ShiftLeftI16x8 -> PackedShiftLeftI16x8
+    [133u16, 16u16, 0u16, 0u16], // [123] ShiftRightLogicalI16x8 -> PackedShiftRightLogicalI16x8
+    [135u16, 16u16, 0u16, 0u16], // [124] ShiftLeftU64x2 -> PackedShiftLeftU64x2
+    [137u16, 16u16, 0u16, 0u16], // [125] ShiftRightLogicalU64x2 -> PackedShiftRightLogicalU64x2
+    [249u16, 16u16, 16u16, 0u16], // [126] CmpEqF32x4 -> PackedCmpEqF32x4
+    [251u16, 16u16, 16u16, 0u16], // [127] CmpLtF32x4 -> PackedCmpLtF32x4
+    [253u16, 16u16, 16u16, 0u16], // [128] CmpLeF32x4 -> PackedCmpLeF32x4
+    [255u16, 16u16, 16u16, 0u16], // [129] CmpEqF64x2 -> PackedCmpEqF64x2
+    [257u16, 16u16, 16u16, 0u16], // [130] CmpLtF64x2 -> PackedCmpLtF64x2
+    [259u16, 16u16, 16u16, 0u16], // [131] CmpLeF64x2 -> PackedCmpLeF64x2
+    [179u16, 16u16, 16u16, 16u16], // [132] FmaF64x2 -> PackedFmaF64x2
+    [183u16, 16u16, 0u16, 0u16], // [133] AbsI8x16 -> PackedAbsI8x16
+    [185u16, 16u16, 0u16, 0u16], // [134] AbsI32x4 -> PackedAbsI32x4
+    [139u16, 16u16, 0u16, 0u16], // [135] ShiftLeftBytesU8x16 -> PackedShiftLeftBytesU8x16
+    [141u16, 16u16, 0u16, 0u16], // [136] ShiftRightBytesU8x16 -> PackedShiftRightBytesU8x16
+    [117u16, 16u16, 0u16, 0u16], // [137] ConvertI32x4ToF32x4 -> PackedConvertI32x4ToF32x4
+    [115u16, 16u16, 0u16, 0u16], // [138] ConvertF16x4ToF32x4 -> PackedConvertF16x4ToF32x4Reg
+    [0u16, 0u16, 0u16, 0u16], // [139] ConvertF16x8ToF32x8 -> None
+    [116u16, 16u16, 0u16, 0u16], // [140] ConvertF32x4ToF16x4 -> PackedConvertF32x4ToF16x4Reg
+    [0u16, 0u16, 0u16, 0u16], // [141] ConvertF32x8ToF16x8 -> None
+    [119u16, 16u16, 0u16, 0u16], // [142] ConvertF32x4ToI32x4Saturating -> PackedConvertF32x4ToI32x4Saturating
+    [95u16, 16u16, 16u16, 0u16], // [143] AlignRightBytesU8x16 -> PackedAlignRightBytesU8x16
+    [143u16, 16u16, 0u16, 0u16], // [144] ShuffleU32x4 -> PackedShuffleU32x4
+    [195u16, 16u16, 16u16, 0u16], // [145] MinF32x4 -> PackedMinF32x4
+    [197u16, 16u16, 16u16, 0u16], // [146] MaxF32x4 -> PackedMaxF32x4
+    [199u16, 16u16, 16u16, 0u16], // [147] MinF64x2 -> PackedMinF64x2
+    [201u16, 16u16, 16u16, 0u16], // [148] MaxF64x2 -> PackedMaxF64x2
+    [181u16, 16u16, 16u16, 16u16], // [149] TableLookup2U8x16 -> PackedTableLookup2U8x16
+    [111u16, 16u16, 0u16, 0u16], // [150] NegF32x4 -> PackedNegF32x4
+    [177u16, 16u16, 16u16, 16u16], // [151] BitSelectF32x4 -> PackedBitSelectF32x4
+    [149u16, 16u16, 16u16, 0u16], // [152] BitAndI32x4 -> PackedBitAndU32x4
+    [151u16, 16u16, 16u16, 0u16], // [153] BitAndNotI32x4 -> PackedBitAndNotU32x4
+    [155u16, 16u16, 16u16, 0u16], // [154] BitOrI32x4 -> PackedBitOrU32x4
+    [153u16, 16u16, 16u16, 0u16], // [155] BitXorI32x4 -> PackedBitXorU32x4
+    [155u16, 16u16, 16u16, 0u16], // [156] BitOrI16x8 -> PackedBitOrU32x4
+    [153u16, 16u16, 16u16, 0u16], // [157] BitXorI16x8 -> PackedBitXorU32x4
+    [149u16, 16u16, 16u16, 0u16], // [158] BitAndU16x8 -> PackedBitAndU32x4
+    [151u16, 16u16, 16u16, 0u16], // [159] BitAndNotU16x8 -> PackedBitAndNotU32x4
+    [155u16, 16u16, 16u16, 0u16], // [160] BitOrU16x8 -> PackedBitOrU32x4
+    [153u16, 16u16, 16u16, 0u16], // [161] BitXorU16x8 -> PackedBitXorU32x4
+    [149u16, 16u16, 16u16, 0u16], // [162] BitAndI8x16 -> PackedBitAndU32x4
+    [151u16, 16u16, 16u16, 0u16], // [163] BitAndNotI8x16 -> PackedBitAndNotU32x4
+    [155u16, 16u16, 16u16, 0u16], // [164] BitOrI8x16 -> PackedBitOrU32x4
+    [153u16, 16u16, 16u16, 0u16], // [165] BitXorI8x16 -> PackedBitXorU32x4
+    [151u16, 16u16, 16u16, 0u16], // [166] BitAndNotU8x16 -> PackedBitAndNotU32x4
+    [127u16, 16u16, 0u16, 0u16], // [167] ShiftLeftI32x4 -> PackedShiftLeftU32x4
+    [129u16, 16u16, 0u16, 0u16], // [168] ShiftRightLogicalI32x4 -> PackedShiftRightLogicalU32x4
+    [143u16, 16u16, 0u16, 0u16], // [169] ShuffleF32x4 -> PackedShuffleU32x4
+    [38u16, 16u16, 16u16, 16u16], // [170] MulAddI16x8 -> PackedMulAddI16x8Reg
+    [39u16, 16u16, 16u16, 16u16], // [171] MulSubI16x8 -> PackedMulSubI16x8Reg
+    [33u16, 8u16, 8u16, 0u16], // [172] WidenAddU8x8ToI16x8 -> PackedWidenAddU8x8ToI16x8
+    [35u16, 16u16, 16u16, 0u16], // [173] WidenAddLowU8x16ToI16x8 -> PackedWidenAddLowU8x16ToI16x8
+    [36u16, 16u16, 16u16, 0u16], // [174] WidenAddHighU8x16ToI16x8 -> PackedWidenAddHighU8x16ToI16x8
+    [40u16, 8u16, 8u16, 0u16], // [175] WidenMulU8x8ToU16x8 -> PackedWidenMulU8x8ToU16x8Reg
+    [41u16, 8u16, 8u16, 16u16], // [176] WidenMulAddU8x8ToU16x8 -> PackedWidenMulAddU8x8ToU16x8Reg
+    [48u16, 16u16, 0u16, 0u16], // [177] RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating -> PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
+    [0u16, 0u16, 0u16, 0u16], // [178] WrappingAddI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [179] WrappingSubI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [180] MulAddWordsI16x16ToI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [181] WrappingAddI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [182] WrappingSubI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [183] WrappingMulI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [184] PackI32x8PairToI16x16Saturating -> None
+    [0u16, 0u16, 0u16, 0u16], // [185] NarrowPairI16x16ToU8x32Saturating -> None
+    [0u16, 0u16, 0u16, 0u16], // [186] ShiftRightI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [187] ShiftRightI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [188] WidenU8x16ToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [189] WidenI16x8ToI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [190] WrappingAddU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [191] WrappingSubU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [192] BitXorU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [193] BitAndU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [194] BitOrU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [195] MinU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [196] ShuffleBytesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [197] MaxU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [198] EqualU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [199] UnpackLowWordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [200] UnpackHighWordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [201] PackI32x8PairInLanesToI16x16Saturating -> None
+    [42u16, 16u16, 16u16, 16u16], // [202] UdotAddU8x16ToU32x4 -> PackedUdotAddU8x16ToU32x4
+    [44u16, 16u16, 16u16, 16u16], // [203] SdotAddI8x16ToI32x4 -> PackedSdotAddI8x16ToI32x4
+    [0u16, 0u16, 0u16, 0u16], // [204] SdotAddI8x32ToI32x8 -> None
+    [46u16, 16u16, 16u16, 16u16], // [205] UsdotAddU8I8x16ToI32x4 -> PackedUsdotAddU8I8x16ToI32x4
+    [0u16, 0u16, 0u16, 0u16], // [206] UsdotAddU8I8x32ToI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [207] UsdotAddU8I8x64ToI32x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [208] UnpackLowDoublewordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [209] UnpackHighDoublewordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [210] UnpackLowQuadwordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [211] UnpackHighQuadwordsInLanesI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [212] NarrowPairInLanesI16x16ToU8x32Saturating -> None
+    [0u16, 0u16, 0u16, 0u16], // [213] BroadcastPairI16x4ToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [214] ConcatPairU8x16ToU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [215] WidenLowInLanesU8x32ToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [216] WidenHighInLanesU8x32ToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [217] LowHalfU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [218] HighHalfU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [219] LowHalfI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [220] HighHalfI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [221] LowHalfI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [222] HighHalfI32x8 -> None
+    [50u16, 16u16, 16u16, 0u16], // [223] CmpGeU16x8 -> PackedCmpGeU16x8Reg
+    [51u16, 16u16, 16u16, 0u16], // [224] CmpGtU16x8 -> PackedCmpGtU16x8Reg
+    [52u16, 16u16, 16u16, 0u16], // [225] SubHalvingU16x8 -> PackedSubHalvingU16x8Reg
+    [55u16, 16u16, 16u16, 0u16], // [226] ShiftLanesI16x8 -> PackedShiftLanesI16x8Reg
+    [56u16, 16u16, 16u16, 0u16], // [227] ShiftLanesU16x8 -> PackedShiftLanesU16x8Reg
+    [49u16, 16u16, 0u16, 0u16], // [228] RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating -> PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+    [61u16, 16u16, 0u16, 0u16], // [229] ReduceAddU8x16 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [230] ReduceMinU8x16 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [231] ReduceMaxU8x16 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [232] ReduceAddI16x8 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [233] ReduceMinI16x8 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [234] ReduceMaxI16x8 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [235] ReduceMinU16x8 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [236] ReduceMaxU16x8 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [237] ReduceAddI32x4 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [238] ReduceMinI32x4 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [239] ReduceMaxI32x4 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [240] ReduceMinU32x4 -> PackedReduceIntReg
+    [61u16, 16u16, 0u16, 0u16], // [241] ReduceMaxU32x4 -> PackedReduceIntReg
+    [62u16, 16u16, 0u16, 0u16], // [242] LoadLeI16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [243] StoreLeI16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [244] LoadLeU16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [245] StoreLeU16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [246] LoadLeI32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [247] StoreLeI32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [248] StoreLeU32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [249] CastU16x8ToI16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [250] CastI16x8ToU16x8 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [251] CastU32x4ToI32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [252] CastI32x4ToU32x4 -> PackedCopy128Reg
+    [57u16, 16u16, 0u16, 0u16], // [253] AbsF32x4 -> PackedAbsF32x4Reg
+    [58u16, 16u16, 0u16, 0u16], // [254] AbsF64x2 -> PackedAbsF64x2Reg
+    [59u16, 16u16, 0u16, 0u16], // [255] NegF64x2 -> PackedNegF64x2Reg
+    [60u16, 16u16, 0u16, 0u16], // [256] HsumF32x4 -> PackedReduceFloatReg
+    [60u16, 16u16, 0u16, 0u16], // [257] HminF32x4 -> PackedReduceFloatReg
+    [60u16, 16u16, 0u16, 0u16], // [258] HmaxF32x4 -> PackedReduceFloatReg
+    [60u16, 16u16, 0u16, 0u16], // [259] HsumF64x2 -> PackedReduceFloatReg
+    [60u16, 16u16, 0u16, 0u16], // [260] HminF64x2 -> PackedReduceFloatReg
+    [60u16, 16u16, 0u16, 0u16], // [261] HmaxF64x2 -> PackedReduceFloatReg
+    [62u16, 16u16, 0u16, 0u16], // [262] LoadLeF32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [263] StoreLeF32x4 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [264] LoadLeF64x2 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [265] StoreLeF64x2 -> PackedCopy128Reg
+    [0u16, 0u16, 0u16, 0u16], // [266] WrappingMulI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [267] MulHighRoundScaleI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [268] UnpackLowDwordsInLanesI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [269] UnpackHighDwordsInLanesI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [270] WidenU8x8ToI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [271] UnpackLowBytesInLanesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [272] UnpackHighBytesInLanesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [273] UnpackLowWordsInLanesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [274] UnpackHighWordsInLanesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [275] MinI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [276] MaxI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [277] BitAndI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [278] BitOrI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [279] ShiftRightLogicalI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [280] PermuteVarI32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [281] BitcastI32x8ToU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [282] MinI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [283] MaxI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [284] BitOrI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [285] ShiftLeftI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [286] BitcastI16x16ToU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [287] MinF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [288] MaxF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [289] ConvertF32x8ToI32x8Saturating -> None
+    [0u16, 0u16, 0u16, 0u16], // [290] ConvertI32x8ToF32x8 -> None
+    [0u16, 0u16, 0u16, 0u16], // [291] CmpGtI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [292] BitAndI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [293] BitAndNotI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [294] AbsDiffI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [295] ConcatPairI16x8ToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [296] MulHighI16x16 -> None
+    [243u16, 16u16, 16u16, 0u16], // [297] MulAddBytesU8x16I8x16SaturatingToI16x8 -> PackedMulAddBytesU8I8SatToI16x8
+    [0u16, 0u16, 0u16, 0u16], // [298] MulAddBytesU8x32I8x32SaturatingToI16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [299] AlignRightBytesU8x32 -> None
+    [0u16, 0u16, 0u16, 0u16], // [300] Permute2x128I16x16 -> None
+    [0u16, 0u16, 0u16, 0u16], // [301] LoadLeI32x8 -> None
+    [62u16, 16u16, 0u16, 0u16], // [302] CastU64x2ToU8x16 -> PackedCopy128Reg
+    [62u16, 16u16, 0u16, 0u16], // [303] CastU8x16ToU64x2 -> PackedCopy128Reg
+    [53u16, 16u16, 16u16, 0u16], // [304] UnpackLowBytesU8x16 -> PackedUnpackLowBytesU8x16Reg
+    [54u16, 16u16, 16u16, 0u16], // [305] UnpackHighBytesU8x16 -> PackedUnpackHighBytesU8x16Reg
+    [7u16, 16u16, 16u16, 0u16], // [306] UnpackLowWordsU8x16 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [307] UnpackHighWordsU8x16 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [308] UnpackLowDoublewordsU8x16 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [309] UnpackHighDoublewordsU8x16 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16], // [310] UnpackLowQuadwordsU8x16 -> PackedShuffleI16x8
+    [7u16, 16u16, 16u16, 0u16] // [311] UnpackHighQuadwordsU8x16 -> PackedShuffleI16x8
+];
+
+machine lanes_eq_8(
+    a: [u8; 8],
+    b: [u8; 8]
+) -> bool {
+    a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64] && a[4u64] == b[4u64] && a[5u64] == b[5u64] && a[6u64] == b[6u64]
+        && a[7u64] == b[7u64]
+}
+
+machine fast_pattern_for_index(
+    idx: u64
+) -> PackedShuffleFastPattern {
+    match idx {
+        0u64 -> PackedShuffleFastPattern::InterleaveLowWords,
+        1u64 -> PackedShuffleFastPattern::InterleaveHighWords,
+        2u64 -> PackedShuffleFastPattern::InterleaveLowDoublewords,
+        3u64 -> PackedShuffleFastPattern::InterleaveHighDoublewords,
+        4u64 -> PackedShuffleFastPattern::InterleaveLowQuadwords,
+        5u64 -> PackedShuffleFastPattern::InterleaveHighQuadwords,
+        6u64 -> PackedShuffleFastPattern::LowPairDuplicateLow,
+        7u64 -> PackedShuffleFastPattern::LowPairDuplicateHigh,
+        8u64 -> PackedShuffleFastPattern::HighPairDuplicateLow,
+        9u64 -> PackedShuffleFastPattern::HighPairDuplicateHigh,
+        _ -> PackedShuffleFastPattern::None
+    }
+}
+
+machine find_shuffle_fast_pattern_loop(
+    lanes: [u8; 8],
+    idx: u64
+) -> PackedShuffleFastPattern
+    requires idx <= 10u64
+    terminates by 10u64 - idx
+{
+    transition idx == 10u64 {
+        true -> PackedShuffleFastPattern::None,
+        false -> {
+            transition lanes_eq_8(lanes, SHUFFLE_FAST_PATTERNS[idx]) {
+                true -> fast_pattern_for_index(idx),
+                false -> find_shuffle_fast_pattern_loop(lanes, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `PackedShuffleFastPattern::from_lanes`.
+public machine packed_shuffle_fast_pattern_from_lanes(
+    lanes: [u8; 8]
+) -> PackedShuffleFastPattern {
+    find_shuffle_fast_pattern_loop(lanes, 0u64)
+}
+
+public machine is_shuffle_fast_pattern(
+    lanes: [u8; 8]
+) -> bool {
+    match packed_shuffle_fast_pattern_from_lanes(lanes) {
+        PackedShuffleFastPattern::None -> false,
+        _ -> true
+    }
+}
+
+// Mirrors `is_f32x8_op` for dense packed op IDs (all 13 f32x8/f32x16 ops).
+public machine is_f32x8_op_id(
+    op_id: u64
+) -> bool {
+    (op_id >= OP_ADD_F32X8 && op_id <= OP_HSUM_F32X8) || op_id == OP_MIN_F32X8 || op_id == OP_MAX_F32X8 || op_id == OP_CONVERT_F32X8_TO_I32X8_SAT
+        || op_id == OP_CONVERT_I32X8_TO_F32X8
+}
+
+// Mirrors `packed_instruction_primitive` (packed_primitive_map.rs lines 6-455).
+public machine packed_instruction_primitive(
+    op_id: u64
+) -> u64 {
+    transition op_id >= NO_PRIMITIVE || (op_id >= 3u64 && op_id <= 7u64) {
+        true -> NO_PRIMITIVE,
+        false ->
+            match op_id == OP_AVG_U8X8 {
+                true -> OP_AVG_U8X16,
+                false -> op_id
+            }
+    }
+}
+
+// Mirrors `packed_reg_equivalent` (packed_primitive_map.rs lines 457-767).
+public machine packed_reg_equivalent(
+    sel_kind: u16,
+    reg_keys: @[u32]
+) -> RegEquivResult {
+    let idx: u64 = sel_kind as u64;
+    transition idx >= SEL_KIND_COUNT {
+        true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
+        false -> {
+            let entry: [u16; 2] = REG_EQUIV_TABLE[idx];
+            let reg_kind: u16 = entry[0u64];
+            let key_slot: u64 = entry[1u64] as u64;
+            transition reg_kind == SK_NONE || key_slot >= reg_keys.length {
+                true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
+                false -> {
+                    let key: u32 = reg_keys[key_slot];
+                    transition key == 0u32 {
+                        true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
+                        false -> RegEquivResult { found: true, reg_kind: reg_kind, reg_key: key }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `packed_register_path_supported` (packed_primitive_map.rs lines 769-793),
+// directly querying `{backend_target}/features/simd_features.omg`.
+public machine packed_register_path_supported(
+    arch: |ssb|::TargetArchKind,
+    op_id: u64
+) -> bool {
+    let prim: u64 = packed_instruction_primitive(op_id);
+    transition prim >= NO_PRIMITIVE {
+        true -> false,
+        false ->
+            match arch {
+                |ssb|::TargetArchKind::Aarch64 -> true,
+                |ssb|::TargetArchKind::X86_64 ->
+                    prim == OP_CONVERT_F16X4_TO_F32X4 || prim == OP_CONVERT_F32X4_TO_F16X4 || |sf|::check_packed_primitive_for_x86(
+                        prim,
+                        |xf|::x86_set_baseline()
+                    ).ok,
+                |ssb|::TargetArchKind::Wasm32 -> false,
+                |ssb|::TargetArchKind::Wasm64 -> false
+            }
+    }
+}
+
+machine check_consumer_arg(
+    arg: PackedConsumerArg,
+    target: u64,
+    target_bytes: u32,
+    expected_bytes: u16
+) -> bool {
+    match arg.place != target {
+        true -> true,
+        false -> arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.path_empty && (expected_bytes as u32) == target_bytes
+    }
+}
+
+// Mirrors `packed_consumer_admits_vector` (packed_primitive_map.rs lines 795-1619).
+public machine packed_consumer_admits_vector(
+    inst: PackedConsumerInst,
+    target: u64,
+    target_bytes: u32,
+    reg_keys: @[u32],
+    arch: |ssb|::TargetArchKind
+) -> bool {
+    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= NO_PRIMITIVE {
+        true -> false,
+        false -> {
+            let row: [u16; 4] = CONSUMER_VECTOR_TABLE[inst.op_id];
+            let base_sel_kind: u16 = row[0u64];
+            transition base_sel_kind == SK_NONE {
+                true -> false,
+                false -> {
+                    let sel_kind: u16 = match inst.op_id == OP_SHUFFLE_I16X8 {
+                        false -> base_sel_kind,
+                        true ->
+                            match is_shuffle_fast_pattern(inst.shuffle_lanes) {
+                                true -> SK_PACKED_SHUFFLE_I16X8,
+                                false -> SK_PACKED_SHUFFLE_GENERAL_I16X8
+                            }
+                    };
+                    let eq: RegEquivResult = packed_reg_equivalent(sel_kind, reg_keys);
+                    transition !eq.found {
+                        true -> false,
+                        false -> {
+                            let ok0: bool = inst.arg_count < 1u8 || check_consumer_arg(inst.arg0, target, target_bytes, row[1u64]);
+                            let ok1: bool = inst.arg_count < 2u8 || check_consumer_arg(inst.arg1, target, target_bytes, row[2u64]);
+                            let ok2: bool = inst.arg_count < 3u8 || check_consumer_arg(inst.arg2, target, target_bytes, row[3u64]);
+                            ok0 && ok1 && ok2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `packed_int_reduce_op` (packed_primitive_map.rs lines 1621-1641).
+public machine packed_int_reduce_op(
+    op_id: u64
+) -> PackedIntReduceOp {
+    match op_id {
+        229u64 -> PackedIntReduceOp::AddU8x16,
+        230u64 -> PackedIntReduceOp::MinU8x16,
+        231u64 -> PackedIntReduceOp::MaxU8x16,
+        232u64 -> PackedIntReduceOp::AddI16x8,
+        233u64 -> PackedIntReduceOp::MinI16x8,
+        234u64 -> PackedIntReduceOp::MaxI16x8,
+        235u64 -> PackedIntReduceOp::MinU16x8,
+        236u64 -> PackedIntReduceOp::MaxU16x8,
+        237u64 -> PackedIntReduceOp::AddI32x4,
+        238u64 -> PackedIntReduceOp::MinI32x4,
+        239u64 -> PackedIntReduceOp::MaxI32x4,
+        240u64 -> PackedIntReduceOp::MinU32x4,
+        241u64 -> PackedIntReduceOp::MaxU32x4,
+        _ -> PackedIntReduceOp::None
+    }
+}
+
+// Mirrors `packed_float_reduce_op` (packed_primitive_map.rs lines 1643-1657).
+public machine packed_float_reduce_op(
+    op_id: u64
+) -> PackedFloatReduceOp {
+    match op_id {
+        256u64 -> PackedFloatReduceOp::SumF32x4,
+        257u64 -> PackedFloatReduceOp::MinF32x4,
+        258u64 -> PackedFloatReduceOp::MaxF32x4,
+        259u64 -> PackedFloatReduceOp::SumF64x2,
+        260u64 -> PackedFloatReduceOp::MinF64x2,
+        261u64 -> PackedFloatReduceOp::MaxF64x2,
+        _ -> PackedFloatReduceOp::None
+    }
+}
