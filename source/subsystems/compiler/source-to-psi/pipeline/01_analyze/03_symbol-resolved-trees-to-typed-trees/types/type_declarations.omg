@@ -1913,11 +1913,34 @@ public machine type_data_definition(
     }
 }
 
-// Rust reject_duplicate_result_overloads groups by source, module,
-// parent and spelling. For the ordinary signatures admitted by Stage 02
-// the result-domain set is empty. Plain return types do not distinguish
-// overloads. Canonical machine types with unit result therefore give
-// comparable parameter identities inside each modifier group.
+// Policy integers carry their declaration on the type itself. Other
+// scalars retain a closed domain on the binding. An array or slice
+// binding describes its element and contributes no result domain.
+public machine scalar_dispatch(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    carrier: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    transition {
+        kind == |tside|::TY_KIND_POLICY_INTEGER -> |tside|::type_data_b(@typed.pool, carrier),
+        id == 0 || id > typed.binding_domains.length -> 0,
+        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT -> typed.binding_domains[id - 1],
+        _ -> 0
+    }
+}
+
+public machine result_dispatch(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let signature: u32 = get_sym_type(typed, symbol);
+    scalar_dispatch(typed, symbol, |tside|::type_data_c(@typed.pool, signature))
+}
+
+// Plain return types do not distinguish overloads. Compare the declared
+// result domain separately from the parameter signature and modifiers.
 machine check_overload(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
@@ -1996,7 +2019,7 @@ machine check_overload(
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
                 false
             },
-            collision.found && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) -> {
+            collision.found && result_dispatch(typed, (i + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) -> {
                 |tside|::record_refusal(
                     typed,
                     |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,

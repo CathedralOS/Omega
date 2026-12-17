@@ -1,3 +1,4 @@
+use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -70,6 +71,33 @@ public machine test_file_local_overload_declarations()
         true,
         80
     );
+}
+
+public machine test_declared_result_domains_distinguish_overloads()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    declarations(
+        "choose",
+        "domain u8::Small; domain u8::Other; boundary machine choose(x: u8) -> u8; boundary machine choose(x: u8) -> u8 in Small; boundary machine choose(x: u8) -> u8 in Other;",
+        false,
+        0
+    );
+    declarations("choose", "domain u8::Small; boundary machine choose(x: u8) -> u8 in Small; boundary machine choose(y: u8) -> u8 in Small;", true, 82);
+}
+
+public machine test_policy_integer_uses_the_declared_result_domain()
+    satisfies OverloadTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I8, 7, 0);
+    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, tagged);
+    |type_declarations|::set_sym_type(@mutable typed, 1, signature);
+    check(|type_declarations|::result_dispatch(@typed, 1) == 7);
+    check(|type_declarations|::scalar_dispatch(@typed, 2, tagged) == 7);
+    check(|type_declarations|::scalar_dispatch(@typed, 2, |types|::TYPE_I8) == 0);
 }
 
 public machine test_operator_declarations_share_the_named_signature_group()
