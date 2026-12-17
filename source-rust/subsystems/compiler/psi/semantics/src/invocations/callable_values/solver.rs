@@ -5,7 +5,8 @@ use std::hash::{Hash, Hasher};
 
 use super::*;
 
-const EMPTY_ORDINAL: usize = usize::MAX;
+const EMPTY_ORDINAL: u32 = u32::MAX;
+const NO_DEPENDENT: u32 = u32::MAX;
 const INITIAL_ORDINAL_BUCKETS: usize = 8;
 
 /// Deterministic 64-bit FNV-1a + SplitMix64 hasher for flat query lookup.
@@ -47,10 +48,10 @@ fn hash_query(query: &CallableValueQuery) -> u64 {
 }
 
 /// Flat open-addressed linear-probing index mapping each discovered query
-/// (owned once by `Solver::queries`) to its discovery ordinal.
+/// (owned once by `Solver::queries`) to its dense `u32` discovery ordinal.
 #[derive(Default)]
 struct QueryOrdinalIndex {
-    buckets: Vec<usize>,
+    buckets: Vec<u32>,
     len: usize,
 }
 
@@ -71,15 +72,20 @@ impl QueryOrdinalIndex {
             if ordinal == EMPTY_ORDINAL {
                 return None;
             }
-            let entry = &queries[ordinal];
+            let ordinal_index = ordinal as usize;
+            let entry = &queries[ordinal_index];
             if entry.hash == hash && entry.query == *query {
-                return Some(ordinal);
+                return Some(ordinal_index);
             }
             bucket = (bucket + 1) & mask;
         }
     }
 
     fn insert(&mut self, queries: &[CallableQueryState], ordinal: usize, hash: u64) {
+        let ordinal_u32 = u32::try_from(ordinal)
+            .ok()
+            .filter(|&raw| raw != EMPTY_ORDINAL)
+            .expect("callable solver query ordinal fits in u32");
         if (self.len + 1) * 2 > self.buckets.len() {
             self.grow(queries);
         }
@@ -88,7 +94,7 @@ impl QueryOrdinalIndex {
         while self.buckets[bucket] != EMPTY_ORDINAL {
             bucket = (bucket + 1) & mask;
         }
-        self.buckets[bucket] = ordinal;
+        self.buckets[bucket] = ordinal_u32;
         self.len += 1;
     }
 
@@ -104,7 +110,7 @@ impl QueryOrdinalIndex {
             if ordinal == EMPTY_ORDINAL {
                 continue;
             }
-            let mut bucket = (queries[ordinal].hash as usize) & mask;
+            let mut bucket = (queries[ordinal as usize].hash as usize) & mask;
             while new_buckets[bucket] != EMPTY_ORDINAL {
                 bucket = (bucket + 1) & mask;
             }
@@ -119,7 +125,7 @@ struct CallableQueryState {
     query: CallableValueQuery,
     value: CallableValuePossibilities,
     sources: Option<std::rc::Rc<[Source]>>,
-    dependents: Vec<usize>,
+    dep_head: u32,
     in_worklist: bool,
 }
 
@@ -130,7 +136,10 @@ struct Solver<'a, 'program> {
     // shifting a sorted roster.
     queries: Vec<CallableQueryState>,
     query_ordinals: QueryOrdinalIndex,
-    worklist: VecDeque<usize>,
+    // Flat intrusive singly-linked dependent lists `(dependent_ordinal, next_node)`
+    // replacing a per-query heap `Vec<usize>`.
+    dep_nodes: Vec<(u32, u32)>,
+    worklist: VecDeque<u32>,
     reached_inputs: Option<&'a FormalInputTable>,
     requested_inputs: Vec<CallableFormalInput>,
 }
@@ -138,23 +147,44 @@ struct Solver<'a, 'program> {
 impl Solver<'_, '_> {
     fn record_dependent(&mut self, target_index: usize, caller_index: Option<usize>) {
         if let Some(caller_index) = caller_index {
-            insert_ordered(&mut self.queries[target_index].dependents, caller_index);
+            let caller_u32 = u32::try_from(caller_index)
+                .ok()
+                .filter(|&raw| raw != EMPTY_ORDINAL)
+                .expect("callable solver caller ordinal fits in u32");
+            let mut cursor = self.queries[target_index].dep_head;
+            while cursor != NO_DEPENDENT {
+                let (existing_caller, next_node) = self.dep_nodes[cursor as usize];
+                if existing_caller == caller_u32 {
+                    return;
+                }
+                cursor = next_node;
+            }
+            let node_index = u32::try_from(self.dep_nodes.len())
+                .ok()
+                .filter(|&raw| raw != NO_DEPENDENT)
+                .expect("callable solver dependent node index fits in u32");
+            let previous_head = self.queries[target_index].dep_head;
+            self.dep_nodes.push((caller_u32, previous_head));
+            self.queries[target_index].dep_head = node_index;
         }
     }
 
     fn enqueue_dependents(&mut self, target_index: usize) {
-        let dep_count = self.queries[target_index].dependents.len();
-        for dep_pos in 0..dep_count {
-            let dependent_index = self.queries[target_index].dependents[dep_pos];
+        let mut cursor = self.queries[target_index].dep_head;
+        while cursor != NO_DEPENDENT {
+            let (dependent_u32, next_node) = self.dep_nodes[cursor as usize];
+            cursor = next_node;
+            let dependent_index = dependent_u32 as usize;
             if !self.queries[dependent_index].in_worklist {
                 self.queries[dependent_index].in_worklist = true;
-                self.worklist.push_back(dependent_index);
+                self.worklist.push_back(dependent_u32);
             }
         }
     }
 
     fn drain_worklist(&mut self) -> CallableValueResult<()> {
-        while let Some(query_index) = self.worklist.pop_front() {
+        while let Some(query_u32) = self.worklist.pop_front() {
+            let query_index = query_u32 as usize;
             self.queries[query_index].in_worklist = false;
             let result = self.evaluate(query_index)?;
             if self.queries[query_index].value.join(result) {
@@ -219,20 +249,34 @@ impl Solver<'_, '_> {
             return Ok(CallableValuePossibilities::ceiling(*contract));
         }
         let query_index = self.queries.len();
-        let mut dependents = Vec::new();
-        if let Some(caller_index) = caller_index {
-            dependents.push(caller_index);
-        }
+        let query_u32 = u32::try_from(query_index)
+            .ok()
+            .filter(|&raw| raw != EMPTY_ORDINAL)
+            .expect("callable solver query ordinal fits in u32");
+        let dep_head = if let Some(caller_index) = caller_index {
+            let caller_u32 = u32::try_from(caller_index)
+                .ok()
+                .filter(|&raw| raw != EMPTY_ORDINAL)
+                .expect("callable solver caller ordinal fits in u32");
+            let node_index = u32::try_from(self.dep_nodes.len())
+                .ok()
+                .filter(|&raw| raw != NO_DEPENDENT)
+                .expect("callable solver dependent node index fits in u32");
+            self.dep_nodes.push((caller_u32, NO_DEPENDENT));
+            node_index
+        } else {
+            NO_DEPENDENT
+        };
         self.queries.push(CallableQueryState {
             hash,
             query,
             value: CallableValuePossibilities::default(),
             sources: None,
-            dependents,
+            dep_head,
             in_worklist: true,
         });
         self.query_ordinals.insert(&self.queries, query_index, hash);
-        self.worklist.push_back(query_index);
+        self.worklist.push_back(query_u32);
         Ok(CallableValuePossibilities::default())
     }
 
@@ -400,6 +444,7 @@ pub fn resolve_callable_value<'p>(
         program: program.into(),
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
+        dep_nodes: Vec::new(),
         worklist: VecDeque::new(),
         reached_inputs: None,
         requested_inputs: Vec::new(),
@@ -435,6 +480,7 @@ pub(super) fn resolve_reached_value(
         program,
         queries: Vec::new(),
         query_ordinals: QueryOrdinalIndex::default(),
+        dep_nodes: Vec::new(),
         worklist: VecDeque::new(),
         reached_inputs: Some(inputs),
         requested_inputs: Vec::new(),
@@ -484,7 +530,7 @@ mod ordinal_index_tests {
                 query,
                 value: CallableValuePossibilities::default(),
                 sources: None,
-                dependents: Vec::new(),
+                dep_head: NO_DEPENDENT,
                 in_worklist: false,
             });
             index.insert(&queries, slot, synthetic_hash);

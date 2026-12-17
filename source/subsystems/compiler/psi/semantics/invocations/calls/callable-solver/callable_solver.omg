@@ -1470,7 +1470,7 @@ machine drain_query_dependents_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires query_count <= 256u64
+    requires query_count <= 4294967295u64
     requires query_count + 1u64 <= dep_offsets.length
     requires query_count <= values.length
     requires query_count <= in_worklist.length
@@ -1590,7 +1590,7 @@ public machine solve_query_dependents_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires query_count <= 256u64
+    requires query_count <= 4294967295u64
     requires query_count <= query_contracts.length
     requires query_count + 1u64 <= dep_offsets.length
     requires query_count <= values.length
@@ -1611,6 +1611,404 @@ public machine solve_query_dependents_worklist(
                 true ->
                     drain_query_dependents_worklist_loop(drain_budget, escalated_length, query_count, dep_offsets, dep_callers, values, in_worklist, worklist),
                 false -> 0u64
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Flat intrusive singly-linked dependent arena (1:1 mirror of `solver.rs`
+// `CallableQueryState::dep_head` + `Solver::dep_nodes`, replacing per-query
+// heap vectors and supporting dynamic deduplicated dependent recording).
+// =========================================================================
+
+public const NO_DEPENDENT_NODE: u32 = 4294967295u32;
+
+public data DependentNode [copy] {
+    caller_index: u32;
+    next_node: u32;
+}
+
+public data DependentRecordResult [copy] {
+    status: u8;
+    node_count: u64;
+    inserted: bool;
+}
+
+public data IntrusiveWorklistResult [copy] {
+    status: u8;
+    remaining_worklist: u64;
+}
+
+machine init_dependent_heads_loop(
+    dep_heads: @mutable [u32],
+    query_count: u64,
+    cursor: u64
+)
+    requires query_count <= dep_heads.length && cursor <= query_count
+    terminates by query_count - cursor
+{
+    transition cursor < query_count {
+        false -> {},
+        true -> {
+            dep_heads[cursor] = NO_DEPENDENT_NODE;
+            init_dependent_heads_loop(dep_heads, query_count, cursor + 1u64)
+        }
+    }
+}
+
+public machine init_dependent_heads(
+    query_count: u64,
+    dep_heads: @mutable [u32]
+)
+    requires query_count <= dep_heads.length
+{
+    init_dependent_heads_loop(dep_heads, query_count, 0u64)
+}
+
+machine find_dependent_in_chain(
+    cursor: u32,
+    caller_u32: u32,
+    dep_nodes: @[DependentNode],
+    node_count: u64,
+    budget: u64
+) -> u8
+    requires node_count <= dep_nodes.length
+    terminates by budget
+{
+    // Returns: 0 = not found, 1 = found duplicate, 2 = corrupt chain (fail closed).
+    transition cursor == NO_DEPENDENT_NODE {
+        true -> 0u8,
+        false -> {
+            transition budget == 0u64 {
+                true -> 2u8,
+                false -> {
+                    let node_idx: u64 = cursor as u64;
+                    transition node_idx < node_count {
+                        false -> 2u8,
+                        true -> {
+                            let node: DependentNode = dep_nodes[node_idx];
+                            transition node.caller_index == caller_u32 {
+                                true -> 1u8,
+                                false -> find_dependent_in_chain(node.next_node, caller_u32, dep_nodes, node_count, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `solver::Solver::record_dependent`: deduplicates `caller_index` along
+// `dep_heads[target_index]` and prepends `(caller_index, old_head)` into `dep_nodes`.
+public machine record_query_dependent_intrusive(
+    target_index: u64,
+    caller_index: u64,
+    query_count: u64,
+    dep_heads: @mutable [u32],
+    dep_nodes: @mutable [DependentNode],
+    node_count: u64
+) -> DependentRecordResult
+    requires query_count <= dep_heads.length
+{
+    transition query_count <= 4294967295u64 && target_index < query_count && caller_index < query_count && node_count <= dep_nodes.length && node_count < 4294967295u64 {
+        false -> DependentRecordResult {
+                status: SOLVE_CAPACITY_OR_INVALID,
+                node_count: node_count,
+                inserted: false
+            },
+        true -> {
+            let caller_u32: u32 = caller_index as u32;
+            let head: u32 = dep_heads[target_index];
+            let found: u8 = find_dependent_in_chain(head, caller_u32, dep_nodes, node_count, node_count);
+            transition found == 2u8 {
+                true -> DependentRecordResult {
+                        status: SOLVE_CAPACITY_OR_INVALID,
+                        node_count: node_count,
+                        inserted: false
+                    },
+                false -> {
+                    transition found == 1u8 {
+                        true -> DependentRecordResult { status: SOLVE_OK, node_count: node_count, inserted: false },
+                        false -> {
+                            transition node_count < dep_nodes.length {
+                                false -> DependentRecordResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        node_count: node_count,
+                                        inserted: false
+                                    },
+                                true -> {
+                                    dep_nodes[node_count] = DependentNode { caller_index: caller_u32, next_node: head };
+                                    dep_heads[target_index] = node_count as u32;
+                                    DependentRecordResult {
+                                        status: SOLVE_OK,
+                                        node_count: node_count + 1u64,
+                                        inserted: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_intrusive_dependents_step(
+    cursor: u32,
+    budget: u64,
+    query_count: u64,
+    source_value: Possibilities,
+    dep_nodes: @[DependentNode],
+    node_count: u64,
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32],
+    worklist_length: u64
+) -> IntrusiveWorklistResult
+    requires query_count <= 4294967295u64
+    requires node_count <= dep_nodes.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition cursor == NO_DEPENDENT_NODE {
+        true -> IntrusiveWorklistResult { status: SOLVE_OK, remaining_worklist: worklist_length },
+        false -> {
+            transition budget == 0u64 {
+                true -> IntrusiveWorklistResult {
+                        status: SOLVE_CAPACITY_OR_INVALID,
+                        remaining_worklist: worklist_length
+                    },
+                false -> {
+                    let node_idx: u64 = cursor as u64;
+                    transition node_idx < node_count {
+                        false -> IntrusiveWorklistResult {
+                                status: SOLVE_CAPACITY_OR_INVALID,
+                                remaining_worklist: worklist_length
+                            },
+                        true -> {
+                            let node: DependentNode = dep_nodes[node_idx];
+                            let caller_index: u64 = node.caller_index as u64;
+                            transition caller_index < query_count {
+                                false -> IntrusiveWorklistResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        remaining_worklist: worklist_length
+                                    },
+                                true -> {
+                                    let current_value: Possibilities = values[caller_index];
+                                    let next_value: Possibilities = possibilities_join(current_value, source_value);
+                                    transition possibilities_eq(current_value, next_value) {
+                                        true ->
+                                            propagate_intrusive_dependents_step(
+                                                node.next_node,
+                                                budget - 1u64,
+                                                query_count,
+                                                source_value,
+                                                dep_nodes,
+                                                node_count,
+                                                values,
+                                                in_worklist,
+                                                worklist,
+                                                worklist_length
+                                            ),
+                                        false -> {
+                                            values[caller_index] = next_value;
+                                            transition in_worklist[caller_index] {
+                                                true ->
+                                                    propagate_intrusive_dependents_step(
+                                                        node.next_node,
+                                                        budget - 1u64,
+                                                        query_count,
+                                                        source_value,
+                                                        dep_nodes,
+                                                        node_count,
+                                                        values,
+                                                        in_worklist,
+                                                        worklist,
+                                                        worklist_length
+                                                    ),
+                                                false -> {
+                                                    transition worklist_length < worklist.length {
+                                                        false ->
+                                                            IntrusiveWorklistResult {
+                                                                status: SOLVE_CAPACITY_OR_INVALID,
+                                                                remaining_worklist: worklist_length
+                                                            },
+                                                        true -> {
+                                                            in_worklist[caller_index] = true;
+                                                            worklist[worklist_length] = node.caller_index;
+                                                            propagate_intrusive_dependents_step(
+                                                                node.next_node,
+                                                                budget - 1u64,
+                                                                query_count,
+                                                                source_value,
+                                                                dep_nodes,
+                                                                node_count,
+                                                                values,
+                                                                in_worklist,
+                                                                worklist,
+                                                                worklist_length + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_intrusive_dependents_worklist_loop(
+    budget: u64,
+    worklist_length: u64,
+    query_count: u64,
+    dep_heads: @[u32],
+    dep_nodes: @[DependentNode],
+    node_count: u64,
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> IntrusiveWorklistResult
+    requires query_count <= 4294967295u64
+    requires query_count <= dep_heads.length
+    requires node_count <= dep_nodes.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires worklist_length <= worklist.length
+    terminates by budget
+{
+    transition worklist_length == 0u64 {
+        true -> IntrusiveWorklistResult { status: SOLVE_OK, remaining_worklist: 0u64 },
+        false -> {
+            transition budget == 0u64 {
+                true -> IntrusiveWorklistResult {
+                        status: SOLVE_CAPACITY_OR_INVALID,
+                        remaining_worklist: worklist_length
+                    },
+                false -> {
+                    let remaining_length: u64 = worklist_length - 1u64;
+                    let source_index: u64 = worklist[remaining_length] as u64;
+                    transition source_index < query_count {
+                        false -> IntrusiveWorklistResult {
+                                status: SOLVE_CAPACITY_OR_INVALID,
+                                remaining_worklist: remaining_length
+                            },
+                        true -> {
+                            in_worklist[source_index] = false;
+                            let source_value: Possibilities = values[source_index];
+                            let head: u32 = dep_heads[source_index];
+                            let step: IntrusiveWorklistResult = propagate_intrusive_dependents_step(
+                                head,
+                                node_count,
+                                query_count,
+                                source_value,
+                                dep_nodes,
+                                node_count,
+                                values,
+                                in_worklist,
+                                worklist,
+                                remaining_length
+                            );
+                            transition step.status == SOLVE_OK && step.remaining_worklist <= worklist.length {
+                                false -> IntrusiveWorklistResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        remaining_worklist: step.remaining_worklist
+                                    },
+                                true ->
+                                    drain_intrusive_dependents_worklist_loop(
+                                        budget - 1u64,
+                                        step.remaining_worklist,
+                                        query_count,
+                                        dep_heads,
+                                        dep_nodes,
+                                        node_count,
+                                        values,
+                                        in_worklist,
+                                        worklist
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `solver::Solver::drain_worklist` + `enqueue_dependents` + bottom-to-ceiling
+// escalation over the flat intrusive dependent arena (`dep_heads` + `dep_nodes`).
+public machine solve_query_dependents_intrusive(
+    query_count: u64,
+    escalate_bottoms: bool,
+    query_contracts: @[u64],
+    dep_heads: @[u32],
+    dep_nodes: @[DependentNode],
+    node_count: u64,
+    values: @mutable [Possibilities],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> IntrusiveWorklistResult
+    requires query_count <= 4294967295u64
+    requires query_count <= query_contracts.length
+    requires query_count <= dep_heads.length
+    requires node_count <= dep_nodes.length
+    requires query_count <= values.length
+    requires query_count <= in_worklist.length
+    requires query_count <= worklist.length
+{
+    let initial_length: u64 = seed_query_dependents_worklist_step(0u64, query_count, values, in_worklist, worklist, 0u64);
+    let drain_budget: u64 = (query_count * 193u64) + 1u64;
+    transition initial_length <= worklist.length {
+        false -> IntrusiveWorklistResult {
+                status: SOLVE_CAPACITY_OR_INVALID,
+                remaining_worklist: initial_length
+            },
+        true -> {
+            let first: IntrusiveWorklistResult = drain_intrusive_dependents_worklist_loop(
+                drain_budget,
+                initial_length,
+                query_count,
+                dep_heads,
+                dep_nodes,
+                node_count,
+                values,
+                in_worklist,
+                worklist
+            );
+            transition first.status == SOLVE_OK && first.remaining_worklist == 0u64 && escalate_bottoms {
+                false -> first,
+                true -> {
+                    let escalated_length: u64 = escalate_bottom_queries_worklist_step(0u64, query_count, query_contracts, values, in_worklist, worklist, 0u64);
+                    transition escalated_length <= worklist.length {
+                        false -> IntrusiveWorklistResult {
+                                status: SOLVE_CAPACITY_OR_INVALID,
+                                remaining_worklist: escalated_length
+                            },
+                        true ->
+                            drain_intrusive_dependents_worklist_loop(
+                                drain_budget,
+                                escalated_length,
+                                query_count,
+                                dep_heads,
+                                dep_nodes,
+                                node_count,
+                                values,
+                                in_worklist,
+                                worklist
+                            )
+                    }
+                }
             }
         }
     }

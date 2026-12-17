@@ -421,3 +421,230 @@ public machine test_callable_solver_fail_closed_invalid_inputs()
     let r_wrap: |cs|::SolveResult = |cs|::resolve_callable_value(@def_wrap[..], @ok_src[..], @segs[..], 0u64, @mutable slots[..], @mutable lookup[..]);
     require_true(r_wrap.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
 }
+
+machine build_chain_intrusive_loop(
+    idx: u64,
+    query_count: u64,
+    dep_heads: @mutable [u32],
+    dep_nodes: @mutable [|cs|::DependentNode],
+    node_count: u64
+) -> |cs|::DependentRecordResult
+    requires query_count <= dep_heads.length && query_count > 0u64 && idx <= query_count - 1u64
+    terminates by query_count - idx
+{
+    transition idx < query_count - 1u64 {
+        false -> |cs|::DependentRecordResult {
+                status: |cs|::SOLVE_OK,
+                node_count: node_count,
+                inserted: false
+            },
+        true -> {
+            let rec: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(idx, idx + 1u64, query_count, dep_heads, dep_nodes, node_count);
+            transition rec.status == |cs|::SOLVE_OK && rec.inserted {
+                false -> rec,
+                true -> build_chain_intrusive_loop(idx + 1u64, query_count, dep_heads, dep_nodes, rec.node_count)
+            }
+        }
+    }
+}
+
+machine build_chain_csr_loop(
+    idx: u64,
+    query_count: u64,
+    dep_offsets: @mutable [u32],
+    dep_callers: @mutable [u32]
+)
+    requires query_count <= 4294967295u64 && query_count > 0u64
+    requires query_count + 1u64 <= dep_offsets.length && query_count - 1u64 <= dep_callers.length
+    requires idx <= query_count - 1u64
+    terminates by query_count - idx
+{
+    transition idx < query_count - 1u64 {
+        false -> {
+            dep_offsets[query_count - 1u64] = (query_count - 1u64) as u32;
+            dep_offsets[query_count] = (query_count - 1u64) as u32;
+        },
+        true -> {
+            dep_offsets[idx] = idx as u32;
+            dep_callers[idx] = (idx + 1u64) as u32;
+            build_chain_csr_loop(idx + 1u64, query_count, dep_offsets, dep_callers)
+        }
+    }
+}
+
+public machine test_intrusive_dependent_arena_unbounded_and_fail_closed()
+    satisfies CallableSolverTests::run
+    crashes? Trap
+{
+    // 1. Dynamic intrusive dependent recording with deduplication, cycle, and bottom escalation.
+    let contracts: [u64; 5] = [1u64, 1u64, 1u64, 5u64, 6u64];
+    mutable dep_heads: [u32; 5];
+    |cs|::init_dependent_heads(5u64, @mutable dep_heads[..]);
+    mutable dep_nodes: [|cs|::DependentNode; 6];
+
+    let r0: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 1u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 0u64);
+    require_true(r0.status == |cs|::SOLVE_OK && r0.inserted && r0.node_count == 1u64);
+    // Duplicate recording of (0 <- 1) is a no-op and does not consume a node.
+    let r0_dup: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        0u64,
+        1u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        r0.node_count
+    );
+    require_true(r0_dup.status == |cs|::SOLVE_OK && !r0_dup.inserted && r0_dup.node_count == 1u64);
+    let r1: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        1u64,
+        2u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        r0_dup.node_count
+    );
+    let r2: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        2u64,
+        1u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        r1.node_count
+    );
+    let r3: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        3u64,
+        4u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        r2.node_count
+    );
+    let r4: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        4u64,
+        3u64,
+        5u64,
+        @mutable dep_heads[..],
+        @mutable dep_nodes[..],
+        r3.node_count
+    );
+    require_true(r4.status == |cs|::SOLVE_OK && r4.node_count == 5u64);
+
+    mutable values: [|cs|::Possibilities; 5];
+    values[0u64] = |cs|::Possibilities {
+        descriptors_mask: 8u64,
+        inputs_mask: 0u64,
+        ceilings_mask: 0u64
+    };
+    mutable in_worklist: [bool; 5];
+    mutable worklist: [u32; 5];
+
+    let solved: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+        5u64,
+        true,
+        @contracts[..],
+        @dep_heads[..],
+        @dep_nodes[..],
+        5u64,
+        @mutable values[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    require_true(solved.status == |cs|::SOLVE_OK && solved.remaining_worklist == 0u64);
+    require_true(values[0u64].descriptors_mask == 8u64 && values[1u64].descriptors_mask == 8u64 && values[2u64].descriptors_mask == 8u64);
+    require_true(values[3u64].ceilings_mask == 96u64 && values[4u64].ceilings_mask == 96u64);
+
+    // 2. Unbounded scale (>256 queries: 300-query chain) on BOTH intrusive arena and CSR worklist.
+    mutable big_contracts: [u64; 300];
+    mutable big_heads: [u32; 300];
+    |cs|::init_dependent_heads(300u64, @mutable big_heads[..]);
+    mutable big_nodes: [|cs|::DependentNode; 300];
+    let chain: |cs|::DependentRecordResult = build_chain_intrusive_loop(0u64, 300u64, @mutable big_heads[..], @mutable big_nodes[..], 0u64);
+    require_true(chain.status == |cs|::SOLVE_OK && chain.node_count == 299u64);
+
+    mutable big_values: [|cs|::Possibilities; 300];
+    big_values[0u64] = |cs|::Possibilities {
+        descriptors_mask: 16u64,
+        inputs_mask: 0u64,
+        ceilings_mask: 0u64
+    };
+    mutable big_in_wl: [bool; 300];
+    mutable big_wl: [u32; 300];
+
+    let big_intrusive: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+        300u64,
+        true,
+        @big_contracts[..],
+        @big_heads[..],
+        @big_nodes[..],
+        299u64,
+        @mutable big_values[..],
+        @mutable big_in_wl[..],
+        @mutable big_wl[..]
+    );
+    require_true(big_intrusive.status == |cs|::SOLVE_OK && big_intrusive.remaining_worklist == 0u64);
+    require_true(big_values[299u64].descriptors_mask == 16u64 && big_values[299u64].ceilings_mask == 0u64);
+
+    mutable big_offsets: [u32; 301];
+    mutable big_callers: [u32; 299];
+    build_chain_csr_loop(0u64, 300u64, @mutable big_offsets[..], @mutable big_callers[..]);
+    mutable big_csr_values: [|cs|::Possibilities; 300];
+    big_csr_values[0u64] = |cs|::Possibilities {
+        descriptors_mask: 32u64,
+        inputs_mask: 0u64,
+        ceilings_mask: 0u64
+    };
+    mutable big_csr_in_wl: [bool; 300];
+    mutable big_csr_wl: [u32; 300];
+    let big_csr_leftover: u64 = |cs|::solve_query_dependents_worklist(
+        300u64,
+        true,
+        @big_contracts[..],
+        @big_offsets[..],
+        @big_callers[..],
+        @mutable big_csr_values[..],
+        @mutable big_csr_in_wl[..],
+        @mutable big_csr_wl[..]
+    );
+    require_true(big_csr_leftover == 0u64 && big_csr_values[299u64].descriptors_mask == 32u64);
+
+    // 3. Fail-closed negative twins: OOB target, pool exhaustion, and corrupt cyclic next_node.
+    let bad_target: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(5u64, 0u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 5u64);
+    require_true(bad_target.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+    let r5: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 2u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 5u64);
+    require_true(r5.status == |cs|::SOLVE_OK && r5.node_count == 6u64);
+    let pool_full: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(0u64, 3u64, 5u64, @mutable dep_heads[..], @mutable dep_nodes[..], 6u64);
+    require_true(pool_full.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+
+    mutable corrupt_heads: [u32; 2] = [0u32, |cs|::NO_DEPENDENT_NODE];
+    mutable corrupt_nodes: [|cs|::DependentNode; 1] = [|cs|::DependentNode { caller_index: 1u32, next_node: 0u32 }];
+    let corrupt_rec: |cs|::DependentRecordResult = |cs|::record_query_dependent_intrusive(
+        0u64,
+        0u64,
+        2u64,
+        @mutable corrupt_heads[..],
+        @mutable corrupt_nodes[..],
+        1u64
+    );
+    require_true(corrupt_rec.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+
+    let small_contracts: [u64; 2] = [1u64, 1u64];
+    mutable corrupt_vals: [|cs|::Possibilities; 2];
+    corrupt_vals[0u64] = |cs|::Possibilities {
+        descriptors_mask: 1u64,
+        inputs_mask: 0u64,
+        ceilings_mask: 0u64
+    };
+    mutable corrupt_in_wl: [bool; 2];
+    mutable corrupt_wl: [u32; 2];
+    let corrupt_solve: |cs|::IntrusiveWorklistResult = |cs|::solve_query_dependents_intrusive(
+        2u64,
+        false,
+        @small_contracts[..],
+        @corrupt_heads[..],
+        @corrupt_nodes[..],
+        1u64,
+        @mutable corrupt_vals[..],
+        @mutable corrupt_in_wl[..],
+        @mutable corrupt_wl[..]
+    );
+    require_true(corrupt_solve.status == |cs|::SOLVE_CAPACITY_OR_INVALID);
+}
