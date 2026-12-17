@@ -116,12 +116,12 @@ public machine classify_declaration_inventory_data(
     in_product_scope: bool,
     in_build_scope: bool
 ) -> u8 {
-    match is_public && in_build_scope {
-        true -> DATA_INVENTORY_REFUSE_BUILD_PUBLIC,
-        false ->
-            match is_boundary_opaque && (in_product_scope || in_build_scope) {
-                true -> DATA_INVENTORY_RECORD_OPAQUE,
-                false -> DATA_INVENTORY_IGNORE
+    match is_boundary_opaque && (in_product_scope || in_build_scope) {
+        false -> DATA_INVENTORY_IGNORE,
+        true ->
+            match is_public && in_build_scope {
+                true -> DATA_INVENTORY_REFUSE_BUILD_PUBLIC,
+                false -> DATA_INVENTORY_RECORD_OPAQUE
             }
     }
 }

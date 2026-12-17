@@ -1047,3 +1047,311 @@ public machine expand_instruction_service_reach(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 5. Shared Build/Product scope merging, cross-scope sibling matching, and
+//    checked mathematical callable review (`#19941`, `declarations.rs`, `callables.rs`)
+// ---------------------------------------------------------------------------
+
+public const REVIEW_SCOPE_BUILD: u8 = 0u8;
+public const REVIEW_SCOPE_PRODUCT: u8 = 1u8;
+
+public const MERGE_SCOPES_OK: u8 = 0u8;
+public const MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE: u8 = 1u8;
+public const MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES: u8 = 2u8;
+public const MERGE_SCOPES_ERR_CAPACITY: u8 = 3u8;
+
+public const MATH_CALLABLE_OK: u8 = 0u8;
+public const MATH_CALLABLE_ERR_INVALID_REACH: u8 = 1u8;
+public const MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER: u8 = 2u8;
+
+public data ScopeSourceIdentity [copy] {
+    dependency_scope: u8;
+    has_package_identity: bool;
+    package_identity: [u8; 32];
+    path_hash: u64;
+    package_root_hash: u64;
+    origin: u8;
+    resolution_stratum: u8;
+    source_content_hash: u64;
+}
+
+public data ScopedPolicyRow [copy] {
+    identity_key: u64;
+    record_hash: u64;
+}
+
+public data MergeScopesOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+public data MathCallableReviewVerdict [copy] {
+    status: u8;
+    has_declared_empty_reach: bool;
+    checked_body_effects_empty: bool;
+    inferred_crash_complete: bool;
+}
+
+// Mirrors `declarations.rs::same_product_source` (`#19941`): compares authored
+// inputs only across Build and Product scopes without crossing executable evidence.
+public machine same_product_source(
+    build_file: ScopeSourceIdentity,
+    product_file: ScopeSourceIdentity
+) -> bool {
+    build_file.dependency_scope == REVIEW_SCOPE_BUILD && product_file.dependency_scope == REVIEW_SCOPE_PRODUCT && build_file.has_package_identity
+        && product_file.has_package_identity && |ar|::bytes_eq(@build_file.package_identity[..], @product_file.package_identity[..]) && build_file.path_hash == product_file.path_hash
+        && build_file.package_root_hash == product_file.package_root_hash && build_file.origin == product_file.origin && build_file.resolution_stratum == product_file.resolution_stratum
+        && build_file.source_content_hash == product_file.source_content_hash
+}
+
+machine scope_has_duplicate_identity_inner(
+    rows: @[ScopedPolicyRow],
+    key: u64,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> false,
+        true ->
+            match rows[idx].identity_key == key {
+                true -> true,
+                false -> scope_has_duplicate_identity_inner(rows, key, idx + 1u64)
+            }
+    }
+}
+
+machine scope_has_duplicate_identity(
+    rows: @[ScopedPolicyRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> false,
+        true ->
+            match scope_has_duplicate_identity_inner(rows, rows[idx].identity_key, idx + 1u64) {
+                true -> true,
+                false -> scope_has_duplicate_identity(rows, idx + 1u64)
+            }
+    }
+}
+
+machine find_scope_row_by_identity(
+    rows: @[ScopedPolicyRow],
+    key: u64,
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> rows.length,
+        true ->
+            match rows[idx].identity_key == key {
+                true -> idx,
+                false -> find_scope_row_by_identity(rows, key, idx + 1u64)
+            }
+    }
+}
+
+data CrossScopeCheckResult [copy] {
+    conflict: bool;
+    extra_build_count: u64;
+}
+
+machine check_build_against_product_loop(
+    product_rows: @[ScopedPolicyRow],
+    build_rows: @[ScopedPolicyRow],
+    idx: u64,
+    extra: u64
+) -> CrossScopeCheckResult
+    requires idx <= build_rows.length
+    requires extra <= idx
+    ensures result.extra_build_count <= build_rows.length
+    terminates by build_rows.length - idx
+{
+    match idx < build_rows.length {
+        false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
+        true -> {
+            let b: ScopedPolicyRow = build_rows[idx];
+            let pos: u64 = find_scope_row_by_identity(product_rows, b.identity_key, 0u64);
+            match pos < product_rows.length {
+                true ->
+                    match product_rows[pos].record_hash != b.record_hash {
+                        true -> CrossScopeCheckResult { conflict: true, extra_build_count: extra },
+                        false -> check_build_against_product_loop(product_rows, build_rows, idx + 1u64, extra)
+                    },
+                false -> check_build_against_product_loop(product_rows, build_rows, idx + 1u64, extra + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_sorted_policy_row(
+    out: @mutable [ScopedPolicyRow],
+    len: u64,
+    row: ScopedPolicyRow
+)
+    requires len < out.length
+{
+    out[len] = row;
+    bubble_left(out, len)
+
+    machine bubble_left(
+        rows: @mutable [ScopedPolicyRow],
+        pos: u64
+    )
+        requires pos < rows.length
+        terminates by pos
+    {
+        transition pos > 0u64 {
+            false -> {},
+            true -> {
+                let prev: u64 = pos - 1u64;
+                match rows[pos].identity_key < rows[prev].identity_key {
+                    false -> {},
+                    true -> {
+                        let saved: ScopedPolicyRow = rows[prev];
+                        rows[prev] = rows[pos];
+                        rows[pos] = saved;
+                        bubble_left(rows, prev)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_product_rows_sorted(
+    product_rows: @[ScopedPolicyRow],
+    idx: u64,
+    out: @mutable [ScopedPolicyRow]
+)
+    requires product_rows.length <= out.length
+    requires idx <= product_rows.length
+    terminates by product_rows.length - idx
+{
+    transition idx < product_rows.length {
+        false -> {},
+        true -> {
+            insert_sorted_policy_row(out, idx, product_rows[idx]);
+            emit_product_rows_sorted(product_rows, idx + 1u64, out)
+        }
+    }
+}
+
+machine emit_extra_build_rows_sorted(
+    product_rows: @[ScopedPolicyRow],
+    build_rows: @[ScopedPolicyRow],
+    idx: u64,
+    written: u64,
+    out: @mutable [ScopedPolicyRow]
+) -> u64
+    requires idx <= build_rows.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by build_rows.length - idx
+{
+    transition idx < build_rows.length {
+        false -> written,
+        true -> {
+            let b: ScopedPolicyRow = build_rows[idx];
+            let pos: u64 = find_scope_row_by_identity(product_rows, b.identity_key, 0u64);
+            match pos < product_rows.length {
+                true -> emit_extra_build_rows_sorted(product_rows, build_rows, idx + 1u64, written, out),
+                false ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            insert_sorted_policy_row(out, written, b);
+                            emit_extra_build_rows_sorted(product_rows, build_rows, idx + 1u64, written + 1u64, out)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `declarations.rs::merge_scopes` (`#19941`):
+// refuses duplicate identities within one scope and conflicting complete records
+// across Build and Product scopes, retains one row when both scopes agree, and
+// emits sorted merged rows without mutating `out` on error.
+public machine merge_declaration_scopes(
+    product_rows: @[ScopedPolicyRow],
+    build_rows: @[ScopedPolicyRow],
+    out: @mutable [ScopedPolicyRow]
+) -> MergeScopesOutcome {
+    transition scope_has_duplicate_identity(product_rows, 0u64) || scope_has_duplicate_identity(build_rows, 0u64) {
+        true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_DUPLICATE_IN_SCOPE, count: 0u64 },
+        false -> {
+            let cross: CrossScopeCheckResult = check_build_against_product_loop(product_rows, build_rows, 0u64, 0u64);
+            transition cross.conflict {
+                true -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CONFLICT_ACROSS_SCOPES, count: 0u64 },
+                false -> {
+                    transition product_rows.length <= out.length && cross.extra_build_count <= out.length - product_rows.length {
+                        false -> MergeScopesOutcome { status: MERGE_SCOPES_ERR_CAPACITY, count: 0u64 },
+                        true -> {
+                            emit_product_rows_sorted(product_rows, 0u64, out);
+                            let total: u64 = emit_extra_build_rows_sorted(product_rows, build_rows, 0u64, product_rows.length, out);
+                            MergeScopesOutcome { status: MERGE_SCOPES_OK, count: total }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callables.rs` mathematical callable header/reach review (`#19941`):
+// checked mathematical bodies may omit an explicit `reaches none` row and carry
+// checked empty runtime effects and complete empty crash sets; admission claims
+// still require explicit `reaches none` and report unverified effects/crashes.
+public machine validate_mathematical_callable_header(
+    is_checked_math_body: bool,
+    reach_row_count: u64,
+    single_reach_is_empty_non_bound: bool,
+    has_invokes: bool,
+    has_satisfies: bool,
+    has_conformance_bounds: bool,
+    service_reach_is_installation_bound: bool,
+    suspends: bool,
+    blocks: bool,
+    has_crash_route: bool,
+    has_type_parameters: bool
+) -> MathCallableReviewVerdict {
+    let reach_ok: bool = (reach_row_count == 1u64 && single_reach_is_empty_non_bound) || (reach_row_count == 0u64 && is_checked_math_body);
+    match !reach_ok {
+        true ->
+            MathCallableReviewVerdict {
+                status: MATH_CALLABLE_ERR_INVALID_REACH,
+                has_declared_empty_reach: false,
+                checked_body_effects_empty: false,
+                inferred_crash_complete: false
+            },
+        false -> {
+            let has_effect_or_binder: bool = has_invokes || has_satisfies || has_conformance_bounds || service_reach_is_installation_bound || suspends
+                || blocks || has_crash_route || has_type_parameters;
+            match has_effect_or_binder {
+                true ->
+                    MathCallableReviewVerdict {
+                        status: MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER,
+                        has_declared_empty_reach: false,
+                        checked_body_effects_empty: false,
+                        inferred_crash_complete: false
+                    },
+                false ->
+                    MathCallableReviewVerdict {
+                        status: MATH_CALLABLE_OK,
+                        has_declared_empty_reach: reach_row_count == 1u64,
+                        checked_body_effects_empty: is_checked_math_body,
+                        inferred_crash_complete: is_checked_math_body
+                    }
+            }
+        }
+    }
+}
