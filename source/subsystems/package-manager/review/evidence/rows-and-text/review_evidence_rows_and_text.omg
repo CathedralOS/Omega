@@ -306,22 +306,17 @@ public machine text_writer_open_scope(
         true -> {
             let word: u64 = state.depth / 64;
             let shift: u64 = state.depth % 64;
-            transition word < 16 && shift < 64 {
+            let bit: u64 = 1 << shift;
+            match permits_scalar {
                 true -> {
-                    let bit: u64 = 1 << shift;
-                    match permits_scalar {
-                        true -> {
-                            state.permits_scalar[word] = state.permits_scalar[word] | bit;
-                        },
-                        false -> {
-                            state.permits_scalar[word] = state.permits_scalar[word] & (18446744073709551615 - bit);
-                        }
-                    };
-                    state.has_scalar[word] = state.has_scalar[word] & (18446744073709551615 - bit);
-                    state.depth = state.depth + 1;
+                    state.permits_scalar[word] = state.permits_scalar[word] | bit;
                 },
-                false -> {}
-            }
+                false -> {
+                    state.permits_scalar[word] = state.permits_scalar[word] & (18446744073709551615 - bit);
+                }
+            };
+            state.has_scalar[word] = state.has_scalar[word] & (18446744073709551615 - bit);
+            state.depth = state.depth + 1;
         },
         false -> {
             match state.error == TEXT_OK {
@@ -358,13 +353,8 @@ public machine text_writer_begin_scalar(
                         },
                         false -> {
                             state.has_scalar[word] = state.has_scalar[word] | bit;
-                            transition state.depth <= MAXIMUM_MARKUP_DEPTH {
-                                true -> {
-                                    let indent_len: u64 = state.depth + state.depth;
-                                    text_writer_append_len(state, indent_len);
-                                },
-                                false -> {}
-                            }
+                            let indent_len: u64 = state.depth +| state.depth;
+                            text_writer_append_len(state, indent_len);
                         }
                     }
                 },

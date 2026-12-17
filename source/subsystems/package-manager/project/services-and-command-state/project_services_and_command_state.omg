@@ -331,13 +331,8 @@ public machine upsert_prepared_request(
                     let existing: LookupResult = find_existing_req_sorted(entries, count, entry.purpose, entry.ordinal);
                     match existing.found {
                         true -> {
-                            transition existing.value < entries.length {
-                                true -> {
-                                    entries[existing.value] = entry;
-                                    UpsertCountResult { ok: true, count: count }
-                                },
-                                false -> UpsertCountResult { ok: false, count: count }
-                            }
+                            entries[existing.value] = entry;
+                            UpsertCountResult { ok: true, count: count }
                         },
                         false -> {
                             transition count < entries.length {
@@ -504,13 +499,8 @@ public machine record_completed_dependency(
                     let existing: LookupResult = find_completed_bsearch(entries, count, entry.package_id, entry.purpose, entry.target, 0, count, count);
                     match existing.found {
                         true -> {
-                            transition existing.value < entries.length {
-                                true -> {
-                                    entries[existing.value] = entry;
-                                    UpsertCountResult { ok: true, count: count }
-                                },
-                                false -> UpsertCountResult { ok: false, count: count }
-                            }
+                            entries[existing.value] = entry;
+                            UpsertCountResult { ok: true, count: count }
                         },
                         false -> {
                             transition count < entries.length {

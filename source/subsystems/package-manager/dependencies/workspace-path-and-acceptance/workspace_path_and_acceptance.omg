@@ -271,10 +271,7 @@ machine apply_location_loop(
                                 true -> PATH_OK,
                                 false -> {
                                     let next_pos: u64 = next_slash + 1u64;
-                                    transition (next_pos > pos) {
-                                        true -> apply_location_loop(loc, next_pos, len, state),
-                                        false -> PATH_NOT_PORTABLE
-                                    }
+                                    apply_location_loop(loc, next_pos, len, state)
                                 }
                             }
                         },
@@ -290,10 +287,7 @@ machine apply_location_loop(
                                                 true -> PATH_OK,
                                                 false -> {
                                                     let next_pos: u64 = next_slash + 1u64;
-                                                    transition (next_pos > pos) {
-                                                        true -> apply_location_loop(loc, next_pos, len, state),
-                                                        false -> PATH_NOT_PORTABLE
-                                                    }
+                                                    apply_location_loop(loc, next_pos, len, state)
                                                 }
                                             }
                                         }
