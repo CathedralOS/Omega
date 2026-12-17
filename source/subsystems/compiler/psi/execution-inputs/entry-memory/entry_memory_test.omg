@@ -155,7 +155,7 @@ machine default_custody(
     }
 }
 
-machine test_identity_pair()
+public machine test_identity_pair()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {
@@ -170,7 +170,7 @@ machine test_identity_pair()
         && p2.valid && p2.pair.root_place_id == 15u64 && p2.pair.backing_place_id == 16u64 && !ov1.valid && !ov2.valid && !ov3.valid);
 }
 
-machine test_extent_and_slots()
+public machine test_extent_and_slots()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {
@@ -210,7 +210,7 @@ machine test_extent_and_slots()
         && !|em|::slot_is_changing(readonly) && |em|::slot_is_changing(writing) && |em|::slot_is_changing(atomic_store));
 }
 
-machine test_observation_framing()
+public machine test_observation_framing()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {
@@ -271,7 +271,7 @@ machine test_observation_framing()
         && corrupt_res.status == |em|::STATUS_HEADER_MISMATCH);
 }
 
-machine test_record_fields_and_obligations()
+public machine test_record_fields_and_obligations()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {
@@ -501,7 +501,7 @@ machine test_record_fields_and_obligations()
         && unsorted_miss.status == |em|::STATUS_OK);
 }
 
-machine test_padding_and_overlap_across_bitset_words()
+public machine test_padding_and_overlap_across_bitset_words()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {
@@ -565,7 +565,7 @@ machine test_padding_and_overlap_across_bitset_words()
         && overlap_res.status == |em|::STATUS_FIELD_OVERLAP_OR_CARRIER_CHANGE);
 }
 
-machine test_fail_closed_alignment_bounds_padding_and_atomicity()
+public machine test_fail_closed_alignment_bounds_padding_and_atomicity()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
 {

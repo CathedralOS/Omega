@@ -22,7 +22,7 @@ machine expect(
     }
 }
 
-machine portable_proposition_digest_ignores_local_ids_test()
+public machine portable_proposition_digest_ignores_local_ids_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
 {
@@ -430,7 +430,7 @@ machine portable_proposition_digest_ignores_local_ids_test()
     expect(d_seg_ok.ok && !d_seg_bad.ok);
 }
 
-machine quotients_catalog_test()
+public machine quotients_catalog_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
 {
@@ -491,7 +491,7 @@ machine quotients_catalog_test()
     expect(!|qt|::adaptation_matches_representation(adapt_bad, @reps[..], 2u64));
 }
 
-machine type_queries_and_find_by_identity_test()
+public machine type_queries_and_find_by_identity_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
 {
@@ -535,7 +535,7 @@ machine type_queries_and_find_by_identity_test()
     expect(|q|::module_operation_count(@overflow_counts[..], 2u64) == 18446744073709551615u64);
 }
 
-machine unsigned_contract_propositions()
+public machine unsigned_contract_propositions()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
 {

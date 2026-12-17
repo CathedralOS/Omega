@@ -18,15 +18,14 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
     }
 }
 
-machine test_access_operations_and_polarities()
+public machine test_access_operations_and_polarities()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
 {
@@ -60,7 +59,7 @@ machine test_access_operations_and_polarities()
         && p_ld.tag == |ao|::PLAN_LOAD && p_ld.success == |ao|::MEM_RECEIVE);
 }
 
-machine test_field_permissions_bitmask_and_stored_flags()
+public machine test_field_permissions_bitmask_and_stored_flags()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
 {
@@ -84,7 +83,7 @@ machine test_field_permissions_bitmask_and_stored_flags()
 }
 
 // 1:1 port of `observation.rs::tests::stored_domain_observations_preserve_existing_snapshots`
-machine test_observation_demand_codec_and_canonical_order()
+public machine test_observation_demand_codec_and_canonical_order()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
 {
@@ -139,7 +138,7 @@ machine test_observation_demand_codec_and_canonical_order()
         && !bad_atomic_read.valid);
 }
 
-machine test_boundary_reach_and_resource_capabilities()
+public machine test_boundary_reach_and_resource_capabilities()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
 {

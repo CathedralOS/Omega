@@ -126,7 +126,7 @@ machine check_matrix_outer(
     }
 }
 
-machine access_matrix_and_predicates_test()
+public machine access_matrix_and_predicates_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
 {
@@ -146,7 +146,7 @@ machine access_matrix_and_predicates_test()
     require_true(!|caps|::access_tag_admits_referent(|caps|::ACCESS_WRITE_ONLY_BORROW, 0));
 }
 
-machine cleanup_actions_test()
+public machine cleanup_actions_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
 {
@@ -193,7 +193,7 @@ machine cleanup_actions_test()
         && summary.requirement_obligations.len == 1u64);
 }
 
-machine borrows_and_claims_test()
+public machine borrows_and_claims_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
 {

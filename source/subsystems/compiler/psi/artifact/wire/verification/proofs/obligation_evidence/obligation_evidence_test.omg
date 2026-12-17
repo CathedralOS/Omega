@@ -50,7 +50,7 @@ machine make_seal(
     }
 }
 
-machine test_weighted_seal_ranges()
+public machine test_weighted_seal_ranges()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
     reaches none
@@ -104,7 +104,7 @@ machine test_weighted_seal_ranges()
     }
 }
 
-machine test_validate_and_fingerprint_positive_and_negative()
+public machine test_validate_and_fingerprint_positive_and_negative()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
     reaches none
@@ -206,7 +206,7 @@ machine test_validate_and_fingerprint_positive_and_negative()
     require_true(ovf_fp.status == |oe|::VALIDATE_CAPACITY_EXCEEDED);
 }
 
-machine test_projection_scope_and_dormant_validation()
+public machine test_projection_scope_and_dormant_validation()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
     reaches none

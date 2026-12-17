@@ -14,15 +14,14 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
     }
 }
 
-machine contract_write_formal_and_runtime_order_test()
+public machine contract_write_formal_and_runtime_order_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
 {
@@ -53,7 +52,7 @@ machine contract_write_formal_and_runtime_order_test()
         && rf.formals[3u64] == 0u32 && rf.formals[4u64] == 2u32 && !rf_bad.ok);
 }
 
-machine predicate_clause_body_and_scope_slot_test()
+public machine predicate_clause_body_and_scope_slot_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
 {
@@ -83,7 +82,7 @@ machine predicate_clause_body_and_scope_slot_test()
         && |decl|::proof_declaration_slot(5u32, 5u64) == 4u64 && |decl|::proof_declaration_slot(6u32, 5u64) == |decl|::NO_SLOT);
 }
 
-machine float_sources_targets_and_recursion_test()
+public machine float_sources_targets_and_recursion_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
 {

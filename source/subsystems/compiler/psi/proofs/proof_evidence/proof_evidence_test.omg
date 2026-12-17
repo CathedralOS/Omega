@@ -20,7 +20,7 @@ machine require_true(
     }
 }
 
-machine marker_and_admission_test()
+public machine marker_and_admission_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
 {
@@ -90,7 +90,7 @@ machine build_diamond_dag(
 }
 
 // Mirrors `node_ops.rs` deep chain & diamond DAG equality tests.
-machine deep_chain_and_diamond_dag_equality_test()
+public machine deep_chain_and_diamond_dag_equality_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
 {
@@ -130,7 +130,7 @@ machine deep_chain_and_diamond_dag_equality_test()
     ));
 }
 
-machine multi_child_rules_equality_test()
+public machine multi_child_rules_equality_test()
     satisfies PsiProofEvidenceTests::run
     crashes? Trap
 {

@@ -74,7 +74,7 @@ machine check_ordering_outer(
 }
 
 // Mirrors `values.rs::resolved_structural_path_segment_ordering_and_equality` (all 18 segments, 18x18 matrix).
-machine resolved_segment_ordering_test()
+public machine resolved_segment_ordering_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
@@ -118,7 +118,7 @@ machine resolved_segment_ordering_test()
 
 // Mirrors `values.rs::field_store_carriers_compose_fields_and_elements_in_any_order`
 // and `static_store_paths_compose_fields_and_literal_indices`.
-machine path_predicates_and_runtime_indexes_test()
+public machine path_predicates_and_runtime_indexes_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {
@@ -148,7 +148,7 @@ machine path_predicates_and_runtime_indexes_test()
     ) && !|pl|::is_structural_scalar_store_path(@p_absent_field[..], 1u64) && rt_count == 1u64 && rt_out[0u64].index_value == 7u64 && rt_out[0u64].obligation == 9u64);
 }
 
-machine signatures_and_opaque_storage_roundtrip_test()
+public machine signatures_and_opaque_storage_roundtrip_test()
     satisfies PsiTypesValuesTests::run
     crashes? Trap
 {

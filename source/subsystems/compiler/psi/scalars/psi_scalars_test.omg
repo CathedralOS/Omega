@@ -52,7 +52,7 @@ machine require_true(
 }
 
 // Test 1: ScalarApplications arena insertion/lookup and ScalarRangeCondition step validation.
-machine test_scalar_applications_and_range_step_validation(
+public machine test_scalar_applications_and_range_step_validation(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
@@ -98,7 +98,7 @@ machine test_scalar_applications_and_range_step_validation(
 }
 
 // Test 2: ScalarPredicateCondition formation checks (kinds, root, topological order) and evaluation.
-machine test_scalar_predicate_formation_and_evaluation(
+public machine test_scalar_predicate_formation_and_evaluation(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
@@ -191,7 +191,7 @@ machine test_scalar_predicate_formation_and_evaluation(
 }
 
 // Test 3: FoldedConstantClosure structural validation and plan-input commitment verification.
-machine test_folded_constant_closure_validation_and_plan_inputs(
+public machine test_folded_constant_closure_validation_and_plan_inputs(
     bufs: @mutable TestBufs
 )
     satisfies PsiScalarsTests::run
