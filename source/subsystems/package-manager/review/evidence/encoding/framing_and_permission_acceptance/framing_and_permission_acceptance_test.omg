@@ -1,5 +1,6 @@
 use bounded_reader_and_escaped_atoms.omg as bre;
 use permission_acceptance_and_locators.omg as pal;
+use framing_and_permission_acceptance_entrypoints.omg as ep;
 
 public trait FramingAndPermissionAcceptanceTests {
     machine run()
@@ -225,4 +226,22 @@ public machine test_foreign_locators_and_permission_acceptance()
     mutable s2_tiny: [|pal|::PermissionRowKey; 1] = [sentinel];
     require_true(|pal|::compare_permission_rows(@unsorted_cab[..], @unsorted_bca[..], @mutable s1_check[..], @mutable s2_tiny[..]) == 3u8);
     require_true(s1_check[0u64].key_digest_lo == 999u64);
+}
+
+public machine test_wired_framing_and_permission_acceptance_entrypoints()
+    satisfies FramingAndPermissionAcceptanceTests::run
+    crashes? Trap
+{
+    require_true(|ep|::framing_matches_escaped_bytes("abc", "abc"));
+    require_true(!|ep|::framing_matches_escaped_bytes("abc", "xyz"));
+
+    let row_a: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 1u64, meaning_id: 2u64, is_component: false };
+    let row_b: |pal|::PermissionRowKey = |pal|::PermissionRowKey { key_digest_lo: 3u64, meaning_id: 4u64, is_component: false };
+    let checked_ok: [|pal|::PermissionRowKey; 1] = [row_a];
+    let accepted_ok: [|pal|::PermissionRowKey; 1] = [row_a];
+    let accepted_bad: [|pal|::PermissionRowKey; 1] = [row_b];
+    mutable sc1: [|pal|::PermissionRowKey; 2];
+    mutable sc2: [|pal|::PermissionRowKey; 2];
+    require_true(|ep|::framing_compare_permission_rows(@checked_ok[..], @accepted_ok[..], @mutable sc1[..], @mutable sc2[..]) == 0u8);
+    require_true(|ep|::framing_compare_permission_rows(@checked_ok[..], @accepted_bad[..], @mutable sc1[..], @mutable sc2[..]) == 2u8);
 }

@@ -1,0 +1,19 @@
+use boundary_shape_graph.omg as bsg;
+use policy_validation_helpers.omg as pvh;
+
+public machine shapes_validate_boundary_shape_graph(
+    shapes: @[|bsg|::BoundaryShape],
+    fields: @[|bsg|::BoundaryField],
+    roots: @[u64],
+    colors: @mutable [u8],
+    frames: @mutable [|bsg|::ShapeFrame],
+    occupied: @mutable [|bsg|::ByteRange]
+) -> u8 {
+    |bsg|::validate_boundary_shape_graph(shapes, fields, roots, colors, frames, occupied)
+}
+
+public machine shapes_is_normalized_lifetime_partition(
+    partition: @[u32]
+) -> bool {
+    |pvh|::is_normalized_lifetime_partition(partition)
+}

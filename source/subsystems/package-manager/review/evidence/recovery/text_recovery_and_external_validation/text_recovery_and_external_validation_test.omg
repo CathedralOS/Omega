@@ -1,5 +1,6 @@
 use text_framing_scanner.omg as tfs;
 use external_lifetime_partition.omg as elp;
+use text_recovery_and_external_validation_entrypoints.omg as ep;
 
 public trait TextRecoveryAndExternalValidationTests {
     machine run()
@@ -227,4 +228,18 @@ public machine test_external_lifetime_partition_validation()
     require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_bad[..], @mutable seen[..]) == 2u8 && seen[0u64] == 99u32);
     // Length mismatch -> status 2.
     require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_short[..], @mutable seen[..]) == 2u8);
+}
+
+public machine test_wired_text_recovery_and_external_validation_entrypoints()
+    satisfies TextRecoveryAndExternalValidationTests::run
+    crashes? Trap
+{
+    let args: [u32; 2] = [0u32, 1u32];
+    let part_ok: [u32; 2] = [0u32, 1u32];
+    mutable seen: [u32; 2];
+    require_true(|ep|::text_recovery_validate_external_lifetime_partition(2u64, @args[..], @part_ok[..], @mutable seen[..]) == 0u8);
+    require_true(|ep|::text_recovery_validate_external_lifetime_partition(1u64, @args[..], @part_ok[..], @mutable seen[..]) == 1u8);
+
+    require_true(|ep|::text_recovery_hex_nibble(97u8) == 10u8);
+    require_true(|ep|::text_recovery_hex_nibble(65u8) > 15u8);
 }

@@ -1,5 +1,6 @@
 use audit.omg as au;
 use snapshot.omg as sn;
+use audit_entrypoints.omg as ep;
 
 public data ReviewAuditTestBufs {
     out_buf: [u8; 4096];
@@ -518,4 +519,35 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         machine done() {
         }
     }
+}
+
+public machine test_wired_review_audit_entrypoints(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+{
+    let bad_utf8: [u8; 2] = [255u8, 254u8];
+    assert_true(|ep|::review_audit_is_model_text("hello\n"));
+    assert_true(!|ep|::review_audit_is_model_text(@bad_utf8[..]));
+
+    let same_entry: |sn|::SnapshotEntry = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 1u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 0u64,
+        payload_len: 3u64
+    };
+    let diff_entry: |sn|::SnapshotEntry = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 1u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 0u64,
+        payload_len: 2u64
+    };
+    assert_true(|ep|::review_audit_classify_file_content_review("abc", true, same_entry, "abc", true, same_entry) == |sn|::CONTENT_REVIEW_UNCHANGED);
+    assert_true(|ep|::review_audit_classify_file_content_review("abc", true, same_entry, "xy", true, diff_entry) == |sn|::CONTENT_REVIEW_COMPLETE_TEXT_PATCH);
+    let _bufs_used: u64 = bufs.out_buf.length;
 }

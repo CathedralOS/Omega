@@ -1,0 +1,19 @@
+use audit.omg as au;
+use snapshot.omg as sn;
+
+public machine review_audit_is_model_text(
+    bytes: @[u8]
+) -> bool {
+    |au|::is_model_text(bytes)
+}
+
+public machine review_audit_classify_file_content_review(
+    base_pool: @[u8],
+    has_base: bool,
+    base_e: |sn|::SnapshotEntry,
+    cand_pool: @[u8],
+    has_cand: bool,
+    cand_e: |sn|::SnapshotEntry
+) -> u8 {
+    |sn|::classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e)
+}

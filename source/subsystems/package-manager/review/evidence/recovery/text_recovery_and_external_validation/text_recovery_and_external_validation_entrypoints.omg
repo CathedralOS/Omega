@@ -1,0 +1,17 @@
+use external_lifetime_partition.omg as elp;
+use text_framing_scanner.omg as tfs;
+
+public machine text_recovery_validate_external_lifetime_partition(
+    lifetime_parameter_count: u64,
+    trait_lifetime_arguments: @[u32],
+    requirement_lifetime_partition: @[u32],
+    seen_scratch: @mutable [u32]
+) -> u8 {
+    |elp|::validate_external_lifetime_partition(lifetime_parameter_count, trait_lifetime_arguments, requirement_lifetime_partition, seen_scratch)
+}
+
+public machine text_recovery_hex_nibble(
+    b: u8
+) -> u8 {
+    |tfs|::hex_nibble(b)
+}

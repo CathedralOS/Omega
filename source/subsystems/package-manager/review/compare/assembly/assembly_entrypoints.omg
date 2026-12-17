@@ -1,0 +1,23 @@
+use candidate_projection.omg as cp;
+use package_change_assembly.omg as pca;
+
+public machine assembly_validate_candidate_reviews(
+    reviews: @mutable [|cp|::CandidateReviewRow; 16],
+    review_count: u64,
+    custodies: @mutable [|cp|::CustodyRow; 16],
+    custody_count: u64,
+    roster_occurrence_count: u64,
+    target_profile: u64,
+    maximum_packages: u64
+) -> |cp|::ProjectionOutcome {
+    |cp|::validate_candidate_reviews(reviews, review_count, custodies, custody_count, roster_occurrence_count, target_profile, maximum_packages)
+}
+
+public machine assembly_count_shared_sorted_packages(
+    old_pkgs: @[|pca|::PackageSnapshotRow; 16],
+    old_count: u64,
+    new_pkgs: @[|pca|::PackageSnapshotRow; 16],
+    new_count: u64
+) -> |pca|::UnionCountOutcome {
+    |pca|::count_shared_sorted_packages(old_pkgs, old_count, new_pkgs, new_count)
+}
