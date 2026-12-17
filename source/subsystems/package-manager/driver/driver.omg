@@ -2133,17 +2133,35 @@ public machine verify_review_decisions(
             };
             match |review_decision|::all_required_changes_accepted(@recovered.resolution) {
                 true -> {
-                    _ = |facade_policy|::advance_command_transaction(@mutable transaction_state, |facade_policy|::COMMAND_ADMISSION_INTERACTIVE);
-                    ReviewVerificationSummary {
-                        status: ReviewVerificationStatus::Accepted,
-                        decision_count: recovered.resolution.decisions_len
+                    let advance_status: u8 = |facade_policy|::advance_command_transaction(
+                        @mutable transaction_state,
+                        |facade_policy|::COMMAND_ADMISSION_INTERACTIVE
+                    );
+                    match advance_status == |facade_policy|::FACADE_OK && transaction_state.status == |facade_policy|::COMMAND_STATUS_COMMITTED
+                            && !transaction_state.has_review_pending {
+                        true -> ReviewVerificationSummary {
+                                status: ReviewVerificationStatus::Accepted,
+                                decision_count: recovered.resolution.decisions_len
+                            },
+                        false -> ReviewVerificationSummary {
+                                status: ReviewVerificationStatus::Failed,
+                                decision_count: 0u64
+                            }
                     }
                 },
                 false -> {
-                    _ = |facade_policy|::advance_command_transaction(@mutable transaction_state, |facade_policy|::COMMAND_ADMISSION_REJECT);
-                    ReviewVerificationSummary {
-                        status: ReviewVerificationStatus::RejectedByReviewer,
-                        decision_count: recovered.resolution.decisions_len
+                    let advance_status: u8 = |facade_policy|::advance_command_transaction(@mutable transaction_state, |facade_policy|::COMMAND_ADMISSION_REJECT);
+                    match advance_status == |facade_policy|::FACADE_OK && transaction_state.status == |facade_policy|::COMMAND_STATUS_DISCARDED
+                            && !transaction_state.has_review_pending {
+                        true ->
+                            ReviewVerificationSummary {
+                                status: ReviewVerificationStatus::RejectedByReviewer,
+                                decision_count: recovered.resolution.decisions_len
+                            },
+                        false -> ReviewVerificationSummary {
+                                status: ReviewVerificationStatus::Failed,
+                                decision_count: 0u64
+                            }
                     }
                 }
             }
