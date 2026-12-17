@@ -1,5 +1,6 @@
 use scalar_float_promotion.omg as sfp;
 use block_params_and_dead_pruning.omg as bp;
+use scalar_float_promotion_entrypoints.omg as entry;
 
 public trait ScalarFloatPromotionTests {
     machine run()
@@ -782,4 +783,13 @@ public machine test_boundary_settlements_gate_for_scalar_float_promotion()
     require_true(|bp|::can_promote_scalar_floats_in_function(0u64, true));
     require_true(!|bp|::can_promote_scalar_floats_in_function(1u64, true));
     require_true(!|bp|::can_promote_scalar_floats_in_function(0u64, false));
+}
+
+public machine test_wired_all_scalar_float_promotion_entrypoints()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    require_true(|entry|::scalar_float_promotion_can_promote_in_function(0u64, true));
+    require_true(!|entry|::scalar_float_promotion_can_promote_in_function(1u64, true));
+    require_true(|entry|::scalar_float_promotion_is_supported_binary(|sfp|::OP_ADD));
 }

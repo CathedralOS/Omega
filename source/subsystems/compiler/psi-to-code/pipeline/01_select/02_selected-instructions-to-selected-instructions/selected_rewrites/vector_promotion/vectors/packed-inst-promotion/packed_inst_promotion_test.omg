@@ -1,5 +1,6 @@
 use aarch64_bitops_pack.omg as bitops;
 use packed_inst_promotion.omg as promo;
+use packed_inst_promotion_entrypoints.omg as entry;
 
 public trait PackedInstPromotionTests {
     machine run()
@@ -563,4 +564,16 @@ public machine test_packed_fusion_and_promotion_plans()
     // 5. Memory access update classification.
     require_true(|promo|::classify_memory_access_update(0u64, false) == |promo|::MEM_UPDATE_DELETE_ORIGINAL);
     require_true(|promo|::classify_memory_access_update(1u64, false) == |promo|::MEM_UPDATE_REMAP_ENTRIES);
+}
+
+public machine test_wired_all_packed_inst_promotion_entrypoints()
+    satisfies PackedInstPromotionTests::run
+    crashes? Trap
+{
+    require_true(|entry|::packed_inst_promotion_is_bitops_xor_kind(|bitops|::BITOPS_KIND_XOR_U32X4));
+    require_true(!|entry|::packed_inst_promotion_is_bitops_xor_kind(0u8));
+
+    mutable keys: |promo|::PackedKeyAvailability;
+    keys.has_concat_u8x8_reg = true;
+    require_true(|entry|::packed_inst_promotion_can_promote_packed_keys(keys, |promo|::PACKED_OP_CONCAT_U8X8));
 }

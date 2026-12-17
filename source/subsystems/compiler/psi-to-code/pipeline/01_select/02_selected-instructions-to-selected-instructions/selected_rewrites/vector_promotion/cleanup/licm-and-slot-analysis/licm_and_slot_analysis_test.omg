@@ -1,5 +1,6 @@
 use licm.omg as lc;
 use slot_analysis.omg as sa;
+use licm_and_slot_analysis_entrypoints.omg as entry;
 
 public trait LicmAndSlotAnalysisTests {
     machine run()
@@ -543,4 +544,15 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         is_preheader_settled: false,
         is_loop_block_settled: false
     }));
+}
+
+public machine test_wired_all_licm_and_slot_analysis_entrypoints()
+    satisfies LicmAndSlotAnalysisTests::run
+    crashes? Trap
+{
+    let hr: |lc|::Headroom = |entry|::licm_compute_hoist_headroom(16u64, 4u64, 16u64, 4u64);
+    require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 6u64);
+
+    let bs: |sa|::PackedIdBitset = |entry|::licm_packed_bitset_new();
+    require_true(!|entry|::licm_packed_bitset_contains(@bs, 0u32));
 }

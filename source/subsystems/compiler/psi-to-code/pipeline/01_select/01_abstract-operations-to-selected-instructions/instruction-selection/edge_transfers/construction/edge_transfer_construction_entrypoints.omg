@@ -1,0 +1,22 @@
+// Canonical facade entrypoints for the edge_transfer_construction package.
+// Wires both sibling modules (edge_transfer_construction, scalar_bindings).
+
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use edge_transfer_construction.omg as etc;
+use scalar_bindings.omg as sb;
+
+public machine edge_transfer_invert_branch_kind(
+    kind: |etc|::ConditionalBranchKind
+) -> |etc|::ConditionalBranchKind {
+    |etc|::invert_branch_kind(kind)
+}
+
+public machine edge_transfer_scalar_branch_targets(
+    term: |ir|::AbstractTerminatorEntry,
+    slot: u64
+) -> |ir|::AbstractTerminatorEntry
+    requires slot < |selected|::MAX_SELECTED_BLOCKS
+{
+    |sb|::branch_targets(term, slot)
+}

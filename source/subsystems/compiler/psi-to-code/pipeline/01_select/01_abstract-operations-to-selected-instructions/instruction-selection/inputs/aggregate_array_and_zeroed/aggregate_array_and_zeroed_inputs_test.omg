@@ -1,5 +1,6 @@
 use aggregate_array_and_zeroed_inputs.omg as az;
 use aggregate_result_input.omg as ari;
+use aggregate_array_and_zeroed_entrypoints.omg as entry;
 
 public trait AggregateArrayAndZeroedInputsTests {
     machine run()
@@ -316,4 +317,15 @@ public machine test_aggregate_result_placements_and_home_forwarding()
     assert_true(|ari|::argument_transport_requires_home(true, true, 0u64, 16u64, shape_vec, @vec_reg[..], shape16, @two_regs[..]));
     // Non-owned access always requires a home.
     assert_true(|ari|::argument_transport_requires_home(false, true, 0u64, 16u64, shape16, @two_regs[..], shape16, @two_regs[..]));
+}
+
+public machine test_wired_all_aggregate_array_and_zeroed_entrypoints()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::aggregate_array_compute_aligned_stride(9u64, 8u64) == 16u64);
+    mutable shape: |ari|::PlacementShape;
+    let no_locs: [|ari|::PlacementLocation; 0] = [];
+    let ind: |ari|::IndirectArgumentMatch = |entry|::aggregate_array_indirect_argument(shape, @no_locs[..]);
+    assert_true(!ind.matched);
 }

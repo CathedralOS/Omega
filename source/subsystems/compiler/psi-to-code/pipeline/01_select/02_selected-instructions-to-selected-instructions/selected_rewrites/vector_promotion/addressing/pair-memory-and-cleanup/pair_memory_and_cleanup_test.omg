@@ -1,5 +1,6 @@
 use cleanup.omg as cl;
 use pair_memory.omg as pm;
+use pair_memory_and_cleanup_entrypoints.omg as entry;
 
 public trait PairMemoryAndCleanupTests {
     machine run()
@@ -647,4 +648,14 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         @mutable dirty_short_removed[..]
     );
     require_true(aborted == 0u64 && !dirty_short_removed[0u64]);
+}
+
+public machine test_wired_all_pair_memory_and_cleanup_entrypoints()
+    satisfies PairMemoryAndCleanupTests::run
+    crashes? Trap
+{
+    require_true(|entry|::pair_memory_cleanup_is_materialize_bool(1u8));
+    require_true(!|entry|::pair_memory_cleanup_is_materialize_bool(0u8));
+    require_true(|entry|::pair_memory_is_pair_candidate_kind(1u8));
+    require_true(!|entry|::pair_memory_is_pair_candidate_kind(9u8));
 }
