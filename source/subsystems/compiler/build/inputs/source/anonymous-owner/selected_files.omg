@@ -1,0 +1,98 @@
+// A selected capture contains the files reached by import discovery and
+// their parent directories. Keep path order independent of source IDs.
+// All spans borrow the original pool, including the directory prefixes.
+use {build_input_trees}/staged_output_tree.omg as tree;
+
+public data Selection {
+    rows: [|tree|::TreeEntryRef; 4096];
+    count: u64;
+}
+
+// The caller supplies admitted relative paths. Discard the selection on
+// failure, including any parents inserted before a capacity refusal.
+public machine retain_file(
+    pool: @[u8],
+    file: |tree|::TreeEntryRef,
+    capture: @mutable Selection
+) -> bool {
+    let start: u64 = file.path_start;
+    let body: u64 = file.payload_start;
+    transition {
+        file.kind != |tree|::ENTRY_FILE || file.path_len == 0 || start > pool.length || file.path_len > pool.length - start -> false,
+        body > pool.length || file.payload_len > pool.length - body -> false,
+        _ -> parents(pool, file, @pool[start..start + file.path_len], capture, 0)
+    }
+}
+
+machine parents(
+    pool: @[u8],
+    file: |tree|::TreeEntryRef,
+    name: @[u8],
+    capture: @mutable Selection,
+    index: u64
+) -> bool
+    requires index <= name.length
+    terminates by name.length - index
+{
+    transition {
+        index == name.length -> insert(pool, name, file, capture),
+        name[index] != 47 -> parents(pool, file, name, capture, index + 1),
+        index == 0 || index + 1 == name.length || name[index - 1] == 47 -> false,
+        _ -> {
+            let parent: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+                kind: |tree|::ENTRY_DIRECTORY,
+                path_start: file.path_start,
+                path_len: index,
+                ..
+            };
+            transition {
+                !insert(pool, @name[..index], parent, capture) -> false,
+                _ -> parents(pool, file, name, capture, index + 1)
+            }
+        }
+    }
+}
+
+machine insert(
+    pool: @[u8],
+    path: @[u8],
+    entry: |tree|::TreeEntryRef,
+    capture: @mutable Selection
+) -> bool {
+    let n: u64 = capture.count;
+    transition {
+        n > capture.rows.length -> false,
+        _ -> {
+            let slot: |tree|::LookupResult = |tree|::lookup_entry(@capture.rows[..n], pool, path);
+            let at: u64 = slot.index;
+            transition {
+                at > n || at >= capture.rows.length -> false,
+                slot.found -> at < n && entry.kind == |tree|::ENTRY_DIRECTORY && capture.rows[at].kind == |tree|::ENTRY_DIRECTORY,
+                n == capture.rows.length -> false,
+                _ -> {
+                    shift(@mutable capture.rows[..], at, n);
+                    capture.rows[at] = entry;
+                    capture.count = n + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine shift(
+        rows: @mutable [|tree|::TreeEntryRef],
+        at: u64,
+        end: u64
+    )
+        requires at <= end, end < rows.length
+        terminates by end - at
+    {
+        transition end > at {
+            true -> {
+                rows[end] = rows[end - 1];
+                shift(rows, at, end - 1)
+            },
+            false -> {}
+        }
+    }
+}

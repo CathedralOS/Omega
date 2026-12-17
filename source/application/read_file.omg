@@ -181,6 +181,30 @@ public machine read_to_end(
     }
 }
 
+machine open(
+    path: @[u8]
+) -> |fs|::OpenResult
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? open_path(path)
+    }
+
+    machine open_path(
+        path: @[u8]
+    ) -> |fs|::OpenResult
+        requires |bytes|::no_nul(path)
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        blocks?
+        terminates?
+    {
+        blocks? |fs|::Filesystem::open(path as + |paths|::Path)
+    }
+}
+
 machine read_open(
     file: |fs|::File
 ) -> Result
@@ -196,6 +220,20 @@ machine read_open(
     }
 }
 
+machine read_and_close(
+    file: |fs|::File
+) -> Result
+    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: Result = blocks? read_open(file);
+    _ = blocks? |fs|::Filesystem::close(file);
+    result
+}
+
 public machine read(
     path: @[u8]
 ) -> Result
@@ -205,28 +243,39 @@ public machine read(
     crashes? Trap
     crashes? Abort
 {
-    transition |bytes|::no_nul(path) {
-        false -> Result::Failed { kind: |fs|::ErrorKind::InvalidInput },
-        true -> blocks? open_path(path)
+    transition blocks? open(path) {
+        |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
+        |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
     }
+}
 
-    machine open_path(
-        path: @[u8]
-    ) -> Result
-        requires |bytes|::no_nul(path)
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-        blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort
-    {
-        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
-        transition opened {
-            |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
-            |fs|::OpenResult::Ok { file } -> {
-                let result: Result = blocks? read_open(file);
-                _ = blocks? |fs|::Filesystem::close(file);
-                result
+// The selected source tree commits the mode together with the bytes.
+// Query the open file so path replacement cannot change the owner input.
+public machine read_source(
+    path: @[u8],
+    executable: @mutable bool
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? open(path) {
+        |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
+        |fs|::OpenResult::Ok { file } -> {
+            transition blocks? |fs|::Filesystem::metadata(file) {
+                |fs|::MetadataResult::Error { kind } -> {
+                    _ = blocks? |fs|::Filesystem::close(file);
+                    Result::Failed { kind: kind }
+                },
+                |fs|::MetadataResult::Ok { meta } -> {
+                    $executable = match meta.permissions {
+                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                        _ -> false
+                    };
+                    blocks? read_and_close(file)
+                }
             }
         }
     }

@@ -1,0 +1,259 @@
+// Seal a direct Product with the same source inputs as the default Build.
+// The selected user files and the installed snapshot already own their
+// bytes. Tree entries below are views and never reopen a selected path.
+use project_build/bundled_input.omg as bundled;
+use project_build/build_sources.omg as sources;
+use commands/packages/toolchain.omg;
+use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
+use {compiler_build_inputs_anonymous_owner}/selected_files.omg as selected;
+use {build_input_trees}/staged_output_tree.omg as tree;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+use {omega_source}/source.omg as src;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public data Workspace {
+    snapshot: |selected|::Selection;
+    revisions: |owner|::SemanticInputs;
+    encoder: |dde|::DomainDigestEncoder;
+}
+
+// The installed inventory is sorted by relative path. Removing the same
+// prefix from each descendant preserves order, including empty directories.
+machine core_entries(
+    bytes: @[u8],
+    rows: @[|member|::Entry],
+    tree_rows: @mutable |selected|::Selection,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> tree_rows.count > 0,
+        _ -> {
+            let row: |member|::Entry = rows[index];
+            let base: u64 = row.start;
+            let end: u64 = row.end;
+            let slot: u64 = tree_rows.count;
+            transition {
+                base >= end || end > bytes.length || row.body > row.limit || row.limit > bytes.length -> false,
+                end - base <= 5 || |tree|::cmp_bytes(@bytes[base..base + 5], "core/") != 0 -> core_entries(bytes, rows, tree_rows, index + 1),
+                slot >= tree_rows.rows.length -> false,
+                _ -> {
+                    tree_rows.rows[slot] = |tree|::TreeEntryRef {
+                        path_start: base + 5,
+                        path_len: end - base - 5,
+                        kind: match row.directory {
+                            true -> |tree|::ENTRY_DIRECTORY,
+                            false -> |tree|::ENTRY_FILE
+                        },
+                        executable: row.executable,
+                        payload_start: row.body,
+                        payload_len: row.limit - row.body
+                    };
+                    tree_rows.count = slot + 1;
+                    core_entries(bytes, rows, tree_rows, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// defaults/build.omg is admitted again under the virtual default Build
+// path. Its revision uses the same canonical entry as any toolchain file.
+machine default_build(
+    bytes: @[u8],
+    rows: @[|tree|::TreeEntryRef],
+    workspace: @mutable |owner|::SemanticInputs,
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    buffer: @mutable [u8]
+) -> bool {
+    let slot: |tree|::LookupResult = |tree|::lookup_entry(rows, bytes, "defaults/build.omg");
+    transition {
+        !slot.found || slot.index >= rows.length -> false,
+        _ -> {
+            let entry: |tree|::TreeEntryRef = rows[slot.index];
+            let start: u64 = entry.payload_start;
+            let size: u64 = entry.payload_len;
+            let offset: u64 = |src|::append_bytes(buffer, 0, @|custody|::DEFAULT_BUILD_PATH[..]);
+            transition {
+                entry.kind != |tree|::ENTRY_FILE || start > bytes.length || size > bytes.length - start -> false,
+                offset != |custody|::DEFAULT_BUILD_PATH.length || offset > buffer.length || size > buffer.length - offset -> false,
+                |src|::append_bytes(buffer, offset, @bytes[start..start + size]) != offset + size -> false,
+                _ -> {
+                    mutable encoded: [u8; 128];
+                    mutable starts: [u64; 1];
+                    mutable lengths: [u64; 1];
+                    let file: |custody|::SourceFile = |custody|::SourceFile {
+                        origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+                        path: |custody|::TextSpan { start: 0, len: offset },
+                        source: |custody|::TextSpan { start: offset, len: size },
+                        ..
+                    };
+                    let revision: |custody|::DigestResult = |custody|::toolchain_source_identity_digest(
+                        encoder,
+                        file,
+                        @buffer[..offset + size],
+                        @mutable encoded[..],
+                        @mutable starts[..],
+                        @mutable lengths[..]
+                    );
+                    revision.status == |custody|::CUSTODY_OK && |owner|::retain_revision(workspace, revision.digest)
+                }
+            }
+        }
+    }
+}
+
+machine begin(
+    library: @mutable |bundled|::Workspace,
+    workspace: @mutable Workspace
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    workspace.snapshot.count = 0;
+    workspace.revisions.count = 0;
+    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_linux("", @mutable library.bytes[..], @mutable library.audit);
+    transition opened {
+        |toolchain|::Snapshot::Verified { count, used,.. } -> {
+            transition {
+                used > library.bytes.length || count > library.audit.records.length -> false,
+                !core_entries(@library.bytes[..used], @library.audit.records[..count], @mutable workspace.snapshot, 0) -> false,
+                workspace.snapshot.count > workspace.snapshot.rows.length -> false,
+                _ -> {
+                    let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
+                    let core: |owner|::OwnerDigestResult = |owner|::core_snapshot_identity(@mutable workspace.encoder, @library.bytes[..used], rows);
+                    let saved: bool = core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision(@mutable workspace.revisions, core.digest)
+                        && default_build(
+                        @library.bytes[..used],
+                        rows,
+                        @mutable workspace.revisions,
+                        @mutable workspace.encoder,
+                        @mutable library.audit.lockfile_bytes[..]
+                    );
+                    workspace.snapshot.count = 0;
+                    saved
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine add_members(
+    inputs: @|sources|::Workspace,
+    selection: @mutable |selected|::Selection,
+    bytes: @[u8],
+    index: u64,
+    entry_mode: bool
+) -> bool
+    requires index <= inputs.retained
+    terminates by inputs.retained - index
+{
+    transition {
+        index == inputs.retained -> true,
+        index >= inputs.files.length || index > inputs.captured.executable.length -> false,
+        _ -> {
+            let file: |custody|::SourceFile = inputs.files[index];
+            let mode: bool = match index == 0 {
+                true -> entry_mode,
+                false -> inputs.captured.executable[index - 1]
+            };
+            let entry: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+                path_start: file.path.start,
+                path_len: file.path.len,
+                payload_start: file.source.start,
+                payload_len: file.source.len,
+                executable: mode,
+                kind: |tree|::ENTRY_FILE
+            };
+            transition {
+                file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity || file.source_id.index != index -> false,
+                !|selected|::retain_file(bytes, entry, selection) -> false,
+                _ -> add_members(inputs, selection, bytes, index + 1, entry_mode)
+            }
+        }
+    }
+}
+
+machine seal(
+    bytes: @[u8],
+    workspace: @mutable Workspace,
+    output: @mutable [u8; 32]
+) -> bool {
+    let n: u64 = workspace.snapshot.count;
+    let revisions: u64 = workspace.revisions.count;
+    mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
+    transition {
+        n == 0 || n > workspace.snapshot.rows.length || revisions == 0 || revisions > workspace.revisions.rows.length -> false,
+        _ -> {
+            let sealed: |owner|::OwnerDigestResult = |owner|::derive_anonymous_content_owner(
+                @mutable workspace.encoder,
+                bytes,
+                @workspace.snapshot.rows[..n],
+                @edges[..],
+                @workspace.revisions.rows[..revisions]
+            );
+            transition sealed.status == |owner|::ANON_OWNER_OK {
+                true -> {
+                    $output = sealed.digest;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine direct(
+    logical_path: @[u8],
+    source: @[u8],
+    executable: bool,
+    imported: bool,
+    inputs: @mutable |sources|::Workspace,
+    library: @mutable |bundled|::Workspace,
+    workspace: @mutable Workspace,
+    output: @mutable [u8; 32]
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition {
+        !blocks? begin(library, workspace) -> false,
+        imported -> {
+            let used: u64 = inputs.prepared.byte_count;
+            transition {
+                used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> false,
+                !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> false,
+                _ -> seal(@inputs.pool[..used], workspace, output)
+            }
+        },
+        // The single-file checker borrowed the source directly. Use its
+        // idle input pool to present the path and body as one snapshot.
+        _ -> {
+            let start: u64 = logical_path.length;
+            let used: u64 = start +| source.length;
+            let entry: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+                path_start: 0,
+                path_len: start,
+                payload_start: start,
+                payload_len: source.length,
+                executable: executable,
+                kind: |tree|::ENTRY_FILE
+            };
+            transition {
+                start > used || used > inputs.pool.length || used - start != source.length -> false,
+                |src|::append_bytes(@mutable inputs.pool[..], 0, logical_path) != start -> false,
+                |src|::append_bytes(@mutable inputs.pool[..], start, source) != used -> false,
+                !|selected|::retain_file(@inputs.pool[..used], entry, @mutable workspace.snapshot) -> false,
+                _ -> seal(@inputs.pool[..used], workspace, output)
+            }
+        }
+    }
+}

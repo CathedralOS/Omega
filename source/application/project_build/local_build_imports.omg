@@ -14,6 +14,7 @@ use {omega_source}/source.omg as src;
 public data Captured {
     product: bool;
     files: [|custody|::SourceFile; |authored|::IMPORT_CAPACITY];
+    executable: [bool; |authored|::IMPORT_CAPACITY];
     used: u64;
 }
 
@@ -49,7 +50,8 @@ public machine read_file(
                 |inventory|::Member::Unsupported -> Stored::Unavailable,
                 |inventory|::Member::Absent { length } -> Stored::Absent { length: length },
                 |inventory|::Member::File -> {
-                    let loaded: |input|::Result = blocks? |input|::read(@path[..end]);
+                    mutable executable: bool = false;
+                    let loaded: |input|::Result = blocks? |input|::read_source(@path[..end], @mutable executable);
                     transition loaded {
                         |input|::Result::Failed { kind as _ } -> Stored::Unavailable,
                         |input|::Result::OutOfMemory -> Stored::Capacity,
@@ -59,6 +61,7 @@ public machine read_file(
                                 true -> store(name, @storage[..length], pool, captured, slot),
                                 false -> Stored::Unavailable
                             };
+                            captured.executable[slot] = executable;
                             |input|::release(move buffer);
                             result
                         }
@@ -88,6 +91,7 @@ public machine store(
                     transition limit >= body && limit <= pool.length && limit - body == source.length {
                         false -> Stored::Capacity,
                         true -> {
+                            captured.executable[slot] = false;
                             captured.files[slot] = |custody|::SourceFile {
                                 path: |custody|::TextSpan { start: offset, len: name.length },
                                 source: |custody|::TextSpan { start: body, len: source.length },
