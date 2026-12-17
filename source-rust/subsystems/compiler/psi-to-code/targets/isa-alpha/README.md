@@ -91,9 +91,13 @@ and element-view fields inside records/arrays (`length`, `read`, `write`, `store
 output via Alpha `WRITE` (`0x12`), control flow, direct calls, first-class
 machine callables (`SelectMachine`, `MachineAddress`, `Callable` scalar values
 in locals/fields/arrays/parameters, and indirect calls via closed-world
-binary-search dispatch), edge and return cleanup calls, no-normal calls,
-empty-type elimination, returns and traps. Foreign calls and runtime services
-remain unsupported. A full compiler build requires more than this subset.
+binary-search dispatch), storage location queries (`ObserveStorageLocation`
+`Address` and `Alignment`), single-threaded atomic cells (`AtomicAccess`
+`Load`/`Store`/`Swap`/`ReadModifyWrite`/`CompareExchange`/`CompareExchangeOnce`
+over 1/2/4/8-byte integers and Booleans, plus `AtomicFence`), edge and return
+cleanup calls, no-normal calls, empty-type elimination, returns and traps.
+Foreign calls and runtime services remain unsupported. A full compiler build
+requires more than this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and

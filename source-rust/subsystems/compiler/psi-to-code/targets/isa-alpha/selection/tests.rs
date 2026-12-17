@@ -8,6 +8,7 @@ fn selector() -> Selector<'static> {
     Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: None,
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![],
@@ -2804,6 +2805,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
@@ -2918,6 +2920,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel_proj = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![
@@ -3087,6 +3090,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let mut sel_param = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(view_resolver),
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![
@@ -3313,6 +3317,7 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(resolver),
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)],
@@ -3802,6 +3807,7 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     let mut sel = Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(resolver),
+        native_geometry: None,
         result_passing: AlphaResultPassing::NoneOrZeroSized,
         sret_slot: None,
         locals: vec![(p(1), 0), (p(2), holder_words), (p(3), holder_words + 4)],
@@ -3952,4 +3958,282 @@ fn indirect_dispatch_stub_routes_and_traps_on_alpha_vm() {
             "expected trap for unknown target {unknown}"
         );
     }
+}
+
+#[test]
+fn atomics_and_storage_location_execute_on_alpha_vm() {
+    use semantic_vocabulary::{
+        AtomicCellType, ClosedIntegerType, ClosedScalarType, ScalarType, StructuralTypeId,
+    };
+    use terminal_psi::{
+        AtomicAccessEvent, AtomicReadModifyWrite, MemoryOrdering, StorageLocationQuery,
+        StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let ty = |n: u64| StructuralTypeId::new(n).unwrap();
+    let u64_closed = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let i32_closed = ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let u64_scalar = ClosedScalarType::Integer(u64_closed);
+    let addr_scalar = ClosedScalarType::Integer(ClosedIntegerType::address(64).unwrap());
+
+    let decls = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            id: ty(1),
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::AtomicCell(
+                AtomicCellType::from_scalar(ScalarType::Integer(u64_closed.as_checking())).unwrap(),
+            ),
+            requires: vec![],
+            scalar_restriction: None,
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(2),
+            quotient_carrier: None,
+            id: ty(2),
+            identity: TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::AtomicCell(
+                AtomicCellType::from_scalar(ScalarType::Integer(i32_closed.as_checking())).unwrap(),
+            ),
+            requires: vec![],
+            scalar_restriction: None,
+        },
+    ];
+    let resolver = StructuralLayoutResolver::new(&decls).unwrap();
+    let native_geometry =
+        NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
+
+    let mut sel = Selector {
+        machine: MachineId::new(1).unwrap(),
+        descriptors: &[],
+        resolver: Some(resolver),
+        native_geometry: Some(native_geometry),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
+        locals: vec![(p(1), 0), (p(2), 1)],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
+        block_structural_params: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
+        place_types: vec![(p(1), ty(1)), (p(2), ty(2))],
+        array_locals: vec![],
+        structural_arrays: vec![],
+        element_views: vec![],
+        record_fields: vec![],
+        sum_cases: vec![],
+        byte_locals: vec![],
+        value_types: vec![],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
+        code: vec![],
+        next_label: 0,
+    };
+
+    let loc1 = StructuralArgument {
+        place: p(1),
+        path: vec![],
+        access: StructuralAccess::Owned,
+    };
+    let loc2 = StructuralArgument {
+        place: p(2),
+        path: vec![],
+        access: StructuralAccess::Owned,
+    };
+
+    // Observe Address & Alignment of p(1).
+    sel.observe_storage_location(
+        StorageLocationQuery::Address,
+        p(1),
+        &[],
+        &[],
+        v(10),
+        addr_scalar,
+    )
+    .unwrap();
+    sel.observe_storage_location(
+        StorageLocationQuery::Alignment,
+        p(1),
+        &[],
+        &[],
+        v(11),
+        u64_scalar,
+    )
+    .unwrap();
+
+    // Store 40 into AtomicU64, fetch_add 2 -> old 40, fetch_xor 0x0f -> old 42, now 37,
+    // compare_exchange(37, 99) -> old 37, load -> 99.
+    sel.atomic_access(
+        &loc1,
+        u64_closed,
+        0,
+        AtomicAccessEvent::Store {
+            value: v(1),
+            ordering: MemoryOrdering::Publish,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc1,
+        u64_closed,
+        0,
+        AtomicAccessEvent::ReadModifyWrite {
+            operation: AtomicReadModifyWrite::FetchAdd,
+            operand: v(2),
+            ordering: MemoryOrdering::ReceivePublish,
+        },
+        None,
+        Some(v(12)),
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc1,
+        u64_closed,
+        0,
+        AtomicAccessEvent::ReadModifyWrite {
+            operation: AtomicReadModifyWrite::FetchXor,
+            operand: v(3),
+            ordering: MemoryOrdering::GlobalOrder,
+        },
+        None,
+        Some(v(13)),
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc1,
+        u64_closed,
+        0,
+        AtomicAccessEvent::CompareExchange {
+            expected: v(4),
+            replacement: v(5),
+            success: MemoryOrdering::GlobalOrder,
+            failure: MemoryOrdering::Receive,
+        },
+        None,
+        Some(v(14)),
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc1,
+        u64_closed,
+        0,
+        AtomicAccessEvent::Load {
+            ordering: MemoryOrdering::Receive,
+        },
+        None,
+        Some(v(15)),
+    )
+    .unwrap();
+
+    // Signed i32 atomic: store -10, fetch_sub 5 -> old -10, load -> -15.
+    sel.atomic_access(
+        &loc2,
+        i32_closed,
+        0,
+        AtomicAccessEvent::Store {
+            value: v(6),
+            ordering: MemoryOrdering::Publish,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc2,
+        i32_closed,
+        0,
+        AtomicAccessEvent::ReadModifyWrite {
+            operation: AtomicReadModifyWrite::FetchSub,
+            operand: v(7),
+            ordering: MemoryOrdering::ReceivePublish,
+        },
+        None,
+        Some(v(16)),
+    )
+    .unwrap();
+    sel.atomic_access(
+        &loc2,
+        i32_closed,
+        0,
+        AtomicAccessEvent::Load {
+            ordering: MemoryOrdering::Receive,
+        },
+        None,
+        Some(v(17)),
+    )
+    .unwrap();
+
+    let inputs = [
+        (v(1), 40u64),
+        (v(2), 2u64),
+        (v(3), 0x0fu64),
+        (v(4), 37u64),
+        (v(5), 99u64),
+        (v(6), (-10i64) as u64),
+        (v(7), 5u64),
+        (v(10), 0),
+        (v(11), 0),
+        (v(12), 0),
+        (v(13), 0),
+        (v(14), 0),
+        (v(15), 0),
+        (v(16), 0),
+        (v(17), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(10), 2).unwrap(),
+        256
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(11), 2).unwrap(),
+        8
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(12), 2).unwrap(),
+        40
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(13), 2).unwrap(),
+        42
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(14), 2).unwrap(),
+        37
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(15), 2).unwrap(),
+        99
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(16), 2).unwrap() as i64,
+        -10
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(17), 2).unwrap() as i64,
+        -15
+    );
 }

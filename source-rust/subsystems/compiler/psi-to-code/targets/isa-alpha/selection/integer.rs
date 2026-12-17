@@ -6,8 +6,8 @@ use semantic_vocabulary::{ClosedScalarType, IntegerSign, ScalarBitOperation};
 use target_vocabulary::{SaturatingCarrier, TrappingForm, TrappingOperation};
 
 use super::{
-    AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, SCRATCH, Selector, TEMP1, TEMP2, TEMP3,
-    TEMP4, TEMP5, TEMP6, TEMP7, Value, ValueId,
+    AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, Register, SCRATCH, Selector, TEMP1, TEMP2,
+    TEMP3, TEMP4, TEMP5, TEMP6, TEMP7, Value, ValueId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,14 +175,25 @@ impl Selector<'_> {
         let _bits = width(integer)?;
         // Canonically sign- or zero-extended narrow operands already agree
         // on all upper bits, so 64-bit bitwise AND/OR/XOR preserves extension.
+        self.bitwise_regs(op, Value(result), Value(left), Value(right));
+        Ok(())
+    }
+
+    pub(super) fn bitwise_regs(
+        &mut self,
+        op: BitwiseOp,
+        destination: Register,
+        left: Register,
+        right: Register,
+    ) {
         let loop_head = self.label();
         let left_is_zero = self.label();
         let right_is_zero = self.label();
         let skip_set = self.label();
         let done = self.label();
         self.code.extend([
-            Instruction::Mov(SCRATCH, Value(left)),
-            Instruction::Mov(RIGHT_SCRATCH, Value(right)),
+            Instruction::Mov(SCRATCH, left),
+            Instruction::Mov(RIGHT_SCRATCH, right),
             Instruction::Imm(TEMP1, 0),
             Instruction::Imm(TEMP2, 64),
             Instruction::Imm(TEMP3, 0),
@@ -233,9 +244,8 @@ impl Selector<'_> {
             Instruction::Sub(TEMP2, TEMP4),
             Instruction::Jump(loop_head),
             Instruction::Label(done),
-            Instruction::Mov(Value(result), TEMP1),
+            Instruction::Mov(destination, TEMP1),
         ]);
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -383,7 +393,7 @@ impl Selector<'_> {
         ]);
     }
 
-    fn wrap(&mut self, bits: u16, signed: bool) {
+    pub(super) fn wrap(&mut self, bits: u16, signed: bool) {
         // MOD leaves a dividend-signed remainder. First lift it into [0,2^n),
         // then sign extend from bit n-1 if the destination is signed.
         // For 63 bits every signed input already lies in [-2^63, 2^63), so
