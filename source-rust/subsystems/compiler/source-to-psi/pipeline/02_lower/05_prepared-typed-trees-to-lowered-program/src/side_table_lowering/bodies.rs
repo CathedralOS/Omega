@@ -2067,6 +2067,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             local.initial_value,
                             local.type_reference,
                             Some(value_type),
+                            true,
                         )?,
                     };
                     if !local.type_reference.is_valid()
@@ -2433,7 +2434,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if self.try_lower_reflection_field_visit(call.expression, out)? {
                     return Ok(());
                 }
-                let expression = self.lower_expression(call.expression)?;
+                let expression = self.lower_suspension_root(call.expression)?;
                 let is_tail_unit_call = is_tail
                     && !self.has_result
                     && expression.result.is_none()
@@ -2454,7 +2455,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::ProofOutputBindingStatement(proof_stmt) => {
-                let expression = self.lower_expression(proof_stmt.call)?;
+                let expression = self.lower_suspension_root(proof_stmt.call)?;
                 out.push(Statement::Evaluate {
                     expression,
                     discards_result: false,
@@ -2478,9 +2479,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.syntax.expressions.expression(expr_handle),
                         ExpressionNode::StructLiteral(_)
                     ) {
-                    self.lower_expression_into(expr_handle, self.return_type, self.result_type)?
+                    self.lower_expression_into(
+                        expr_handle,
+                        self.return_type,
+                        self.result_type,
+                        true,
+                    )?
                 } else {
-                    self.lower_expression(expr_handle)?
+                    self.lower_suspension_root(expr_handle)?
                 };
                 if is_tail {
                     let source = expression.source;
@@ -2576,7 +2582,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 if subjects.len() == 1 {
-                    let mut subject_expr = self.lower_expression(subjects[0])?;
+                    let mut subject_expr = self.lower_suspension_root(subjects[0])?;
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
@@ -2807,7 +2813,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // per-subject patterns into a conjoined guard + payload bindings.
                 let mut lowered_subjects = Vec::with_capacity(subjects.len());
                 for subject_handle in subjects {
-                    lowered_subjects.push(self.lower_expression(subject_handle)?);
+                    lowered_subjects.push(self.lower_suspension_root(subject_handle)?);
                 }
                 let arm_count = dispatch.arms.len();
                 for (arm_index, arm) in dispatch.arms.iter().enumerate() {
@@ -3021,8 +3027,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if !expr_handle.is_valid() {
                     return Ok(Target::Unit);
                 }
-                let mut expr =
-                    self.lower_expression_into(expr_handle, self.return_type, self.result_type)?;
+                let mut expr = self.lower_expression_into(
+                    expr_handle,
+                    self.return_type,
+                    self.result_type,
+                    true,
+                )?;
                 if let Some(expected_ret) = self
                     .signatures
                     .get(self.machine_id)
@@ -3097,7 +3107,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(Target::Value(call_expr));
                     }
                 }
-                let expr = self.lower_expression(expr_handle)?;
+                let expr = self.lower_suspension_root(expr_handle)?;
                 if expr.result.is_none()
                     && matches!(
                         &expr.kind,
@@ -3116,7 +3126,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     pub(super) fn lower_expression(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
-        self.lower_expression_into(handle, Default::default(), None)
+        self.lower_expression_into(handle, Default::default(), None, false)
+    }
+
+    // Only the outer call at a statement, binding, transition subject or
+    // terminal position may suspend. Its operands are ordinary expressions.
+    fn lower_suspension_root(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
+        self.lower_expression_into(handle, Default::default(), None, true)
     }
 
     // A shared loan needs a stable root even when folding produced a value.
@@ -3183,6 +3199,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         handle: ExpressionHandle,
         destination: syntax_trees::types::TypeReferenceHandle,
         expected: Option<ValueType>,
+        suspension_position: bool,
     ) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let node = self.context.syntax.expressions.expression(handle).clone();
@@ -5292,8 +5309,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .as_ref()
                         .and_then(|(parameters, _)| parameters.get(arg_pos))
                         .copied();
-                    let arg_expr =
-                        self.lower_expression_into(arg_handle, Default::default(), expected)?;
+                    let arg_expr = self.lower_expression_into(
+                        arg_handle,
+                        Default::default(),
+                        expected,
+                        false,
+                    )?;
                     if selected_constant && arg_expr.result != expected {
                         return Err(refuse(
                             self.machine_id,
@@ -5497,14 +5518,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     });
                 }
-                let call_context = Some(terminal_psi::CallAcknowledgement {
-                    origin: terminal_psi::CallOrigin::Authored,
-                    suspend_modality: call.operational_acknowledgement.suspend_modality,
-                    block_modality: call.operational_acknowledgement.block_modality,
-                    suspension_position: true,
-                });
-                Ok(Expression {
-                    call_context,
+                let mut expression = Expression {
+                    call_context: None,
                     kind: ExpressionKind::Call {
                         callee,
                         required_contract: None,
@@ -5517,7 +5532,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                     result: callee_result_type.or(result_type),
                     source,
-                })
+                };
+                crate::lower::operational::retain(
+                    &mut expression,
+                    call.operational_acknowledgement,
+                    suspension_position,
+                );
+                Ok(expression)
             }
             ExpressionNode::StructLiteral(literal) => {
                 let Some(ValueType::Record(record_id, _, _)) = result_type else {

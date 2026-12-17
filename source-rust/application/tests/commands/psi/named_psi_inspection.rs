@@ -496,6 +496,12 @@ fn selected_machine_precedes_peers_in_their_original_order() {
     assert_eq!(selected.get(), 1);
     assert_eq!(source_machine(module, "main.omg::left").id.get(), 2);
     assert_eq!(source_machine(module, "main.omg::right").id.get(), 3);
+    let positions = source_machine(module, "main.omg::compute")
+        .call_formations
+        .iter()
+        .map(|call| call.acknowledgement.suspension_position)
+        .collect::<Vec<_>>();
+    assert_eq!(positions, [false, true], "only the outer call is terminal");
 }
 
 #[test]
