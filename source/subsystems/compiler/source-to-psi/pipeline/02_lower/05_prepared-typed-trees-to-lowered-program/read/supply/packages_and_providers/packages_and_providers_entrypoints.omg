@@ -1,0 +1,41 @@
+// Unified package entrypoints for stage05 supply packages and providers.
+use packages.omg;
+use provider_methods.omg;
+use providers.omg;
+
+public machine sym_key(
+    arena_index: u32,
+    generation: u32
+) -> |packages|::SymbolKey {
+    |packages|::sym_key(arena_index, generation)
+}
+
+public machine sym_key_eq(
+    a: |packages|::SymbolKey,
+    b: |packages|::SymbolKey
+) -> bool {
+    |packages|::sym_key_eq(a, b)
+}
+
+public machine selected_member_instance(
+    target_has_closed_req: bool,
+    member_is_generic: bool,
+    member: |packages|::SymbolKey,
+    requirement: |packages|::SymbolKey,
+    target: |packages|::SymbolKey,
+    receipts: @[|provider_methods|::SpecializationReceipt],
+    receipt_count: u64
+) -> |provider_methods|::SelectedMemberResult {
+    |provider_methods|::selected_member_instance(target_has_closed_req, member_is_generic, member, requirement, target, receipts, receipt_count)
+}
+
+public machine empty_provider_row(
+) -> |providers|::ExternalProviderRow {
+    |providers|::empty_provider_row()
+}
+
+public machine has_native_provider_owner(
+    machine_info: @|providers|::NativeProviderMachine
+) -> bool {
+    |providers|::has_native_provider_owner(machine_info)
+}

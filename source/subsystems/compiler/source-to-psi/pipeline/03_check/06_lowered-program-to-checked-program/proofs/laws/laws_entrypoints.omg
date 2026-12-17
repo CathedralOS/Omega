@@ -1,0 +1,40 @@
+// Unified package entrypoints for stage06 mathematical law proofs.
+use citations.omg;
+use judgment.omg;
+use proving_and_family.omg;
+
+public machine schedule_citations(
+    citation_rows: @[|citations|::CitationSpec],
+    premises: @[|citations|::PremiseOracleRow],
+    initial_evidence_mask: u64,
+    has_fuel_hypothesis: bool,
+    waiting_scratch: @mutable [u64],
+    evidence_out: @mutable [u64]
+) -> |citations|::CitationScheduleResult {
+    |citations|::schedule_citations(citation_rows, premises, initial_evidence_mask, has_fuel_hypothesis, waiting_scratch, evidence_out)
+}
+
+public machine cause_is_incomplete(
+    cause: u8
+) -> bool {
+    |judgment|::cause_is_incomplete(cause)
+}
+
+public machine refusal_kind_for_cause(
+    cause: u8
+) -> u8 {
+    |judgment|::refusal_kind_for_cause(cause)
+}
+
+public machine make_variable_node(
+    variable_index: u64
+) -> |proving_and_family|::LawTermNode {
+    |proving_and_family|::make_variable_node(variable_index)
+}
+
+public machine make_constant_node(
+    declaration_id: u64,
+    universe_level: u64
+) -> |proving_and_family|::LawTermNode {
+    |proving_and_family|::make_constant_node(declaration_id, universe_level)
+}

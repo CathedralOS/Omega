@@ -1,5 +1,6 @@
-use shapes.omg as shp;
 use services.omg as svc;
+use shapes.omg as shp;
+use shapes_and_witness_stubs_entrypoints.omg as entrypoints;
 use witness_stubs.omg as stub;
 
 public trait Stage05StorageShapesAndWitnessStubsTests {
@@ -227,4 +228,27 @@ public machine test_witness_stub_envelope_upgrade_and_policy_elision()
     cand_auth.fixed_inputs_and_full_write_ceiling = true;
     let out_auth: |stub|::StubOutcome = |stub|::evaluate_stub_witness_callee(cand_auth, @recs[..], 1u64);
     assert_true(out_auth.stubbed && (!out_auth.cloned_signature) && out_auth.cloned_existing_policy);
+}
+
+public machine test_wired_shapes_and_witness_stubs_entrypoints()
+    satisfies Stage05StorageShapesAndWitnessStubsTests::run
+    crashes? Trap
+{
+    let reach_rows: [|svc|::ServiceReachRowSpec; 1] = [|svc|::ServiceReachRowSpec { has_abstract_bound: false, abstract_bound_row: 0u64, concrete_service_id: 7u64 }];
+    let reach_ok: |svc|::FiniteReachResult = |entrypoints|::finite_reach(@reach_rows[..], 1u64, 1u64);
+    let reach_bad: |svc|::FiniteReachResult = |entrypoints|::finite_reach(@reach_rows[..], 1u64, 9u64);
+    assert_true(reach_ok.error_code == 0u64 && reach_ok.service_id == 7u64);
+    assert_true(reach_bad.error_code != 0u64);
+
+    let binders_ok: [u64; 2] = [1u64, 2u64];
+    let binders_dup: [u64; 2] = [1u64, 1u64];
+    assert_true(|entrypoints|::lifetime_binders_check(@binders_ok[..], 2u64) == 0u64);
+    assert_true(|entrypoints|::lifetime_binders_check(@binders_dup[..], 2u64) == 1u64);
+
+    let shapes: [|stub|::RecordShapeRow; 2] = [
+        |stub|::RecordShapeRow { kind: 0u64, child_a: 0u64, child_b: 0u64 },
+        |stub|::RecordShapeRow { kind: 2u64, child_a: 0u64, child_b: 0u64 }
+    ];
+    assert_true(!|entrypoints|::record_has_borrowed_leaf(@shapes[..], 2u64, 1u64));
+    assert_true(|entrypoints|::record_has_borrowed_leaf(@shapes[..], 2u64, 2u64));
 }

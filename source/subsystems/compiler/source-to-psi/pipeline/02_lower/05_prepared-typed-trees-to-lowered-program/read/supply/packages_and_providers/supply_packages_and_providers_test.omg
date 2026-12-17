@@ -1,6 +1,7 @@
 use packages.omg as pkg;
-use providers.omg as prov;
+use packages_and_providers_entrypoints.omg as entrypoints;
 use provider_methods.omg as pm;
+use providers.omg as prov;
 
 public trait Stage05SupplyPackagesAndProvidersTests {
     machine run()
@@ -568,4 +569,23 @@ public machine test_requirement_table_and_visited_handle_set_rehash()
     verify_req_take_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
     let missing: |pkg|::RequirementTakeResult = |pkg|::requirement_table_take(@mutable requirements, |pkg|::sym_key(99u32, 1u32));
     assert_true(!missing.found);
+}
+
+public machine test_wired_packages_and_providers_entrypoints()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+{
+    let k1: |pkg|::SymbolKey = |entrypoints|::sym_key(4u32, 1u32);
+    let k2: |pkg|::SymbolKey = |entrypoints|::sym_key(4u32, 2u32);
+    assert_true(|entrypoints|::sym_key_eq(k1, k1));
+    assert_true(!|entrypoints|::sym_key_eq(k1, k2));
+
+    let empty_receipts: [|pm|::SpecializationReceipt; 0] = [];
+    let sel_ok: |pm|::SelectedMemberResult = |entrypoints|::selected_member_instance(false, false, k1, k2, k2, @empty_receipts[..], 0u64);
+    let sel_fallback: |pm|::SelectedMemberResult = |entrypoints|::selected_member_instance(true, true, k1, k2, k2, @empty_receipts[..], 0u64);
+    assert_true(sel_ok.status == |pm|::pm_ok() && |entrypoints|::sym_key_eq(sel_ok.selected, k1));
+    assert_true(sel_fallback.status == |pm|::pm_ok() && |entrypoints|::sym_key_eq(sel_fallback.selected, k1));
+
+    let empty_row: |prov|::ExternalProviderRow = |entrypoints|::empty_provider_row();
+    assert_true(!empty_row.has_boundary && empty_row.service_reach_count == 0u64);
 }
