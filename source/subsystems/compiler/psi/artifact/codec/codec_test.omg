@@ -334,6 +334,198 @@ public machine test_manifest_and_closed_module_custody(
     require_ok(|cm|::closed_contained_admit(invalid, 0).status == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
 }
 
+// Mirrors Rust `#18944`, `#19068`, and `#19349`: direct suspension call-graph
+// verification for Build dependency waits and closed calling-policy body review.
+public machine test_build_wait_direct_graph_and_published_policy_review(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+{
+    bufs.buf_a[0u64] = 0u8;
+    let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 33u8);
+    let inv_scope: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: true, owner_token: 9u64 };
+    let port_scope: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+    let local_inv: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, inv_scope, 0u64, 4u64);
+    let local_port: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, port_scope, 0u64, 4u64);
+    let recv_inv: |cm|::ClosedTerminalModuleMeta = |cm|::closed_received(sem_id, inv_scope, 0u64, 4u64, |cm|::LoadAccount { limit: 10u64, used: 0u64 }, true);
+
+    // 1. Positive #19068 Build wait: machine 1 calls helper machine 2 (crossing 10),
+    //    machine 2 calls issued provider boundary 7 returning Unit (crossing 20).
+    let globals: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 2u64,
+        task_activation_demand_count: 0u64,
+        callable_descriptor_count: 0u64,
+        provider_candidate_count: 0u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 0u64
+    };
+    let machines: [|cm|::DirectGraphMachineRow; 2] = [
+        |cm|::DirectGraphMachineRow {
+            machine_id: 1u64,
+            published_may_suspend: true,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            has_external_completion: false,
+            op_start: 0u64,
+            op_len: 1u64
+        },
+        |cm|::DirectGraphMachineRow {
+            machine_id: 2u64,
+            published_may_suspend: true,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            has_external_completion: false,
+            op_start: 1u64,
+            op_len: 1u64
+        }
+    ];
+    let ops: [|cm|::DirectGraphOpRow; 2] = [
+        |cm|::DirectGraphOpRow {
+            operation_id: 100u64,
+            row_kind: |cm|::SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC,
+            direct_or_boundary_id: 2u64,
+            has_suspension_crossing: true,
+            suspension_crossing_id: 10u64,
+            boundary_result_is_unit: false,
+            boundary_is_provider: false
+        },
+        |cm|::DirectGraphOpRow {
+            operation_id: 200u64,
+            row_kind: |cm|::SYNC_OP_BOUNDARY_CALL,
+            direct_or_boundary_id: 7u64,
+            has_suspension_crossing: true,
+            suspension_crossing_id: 20u64,
+            boundary_result_is_unit: true,
+            boundary_is_provider: true
+        }
+    ];
+    let plans: [|cm|::SuspensionPlanRow; 2] = [
+        |cm|::SuspensionPlanRow {
+            operation_id: 100u64,
+            crossing_id: 10u64,
+            target_kind: |cm|::SUSP_TARGET_MACHINE,
+            target_id: 2u64
+        },
+        |cm|::SuspensionPlanRow {
+            operation_id: 200u64,
+            crossing_id: 20u64,
+            target_kind: |cm|::SUSP_TARGET_BOUNDARY,
+            target_id: 7u64
+        }
+    ];
+    let waits: [|cm|::BuildCallSite; 1] = [|cm|::BuildCallSite { machine_id: 2u64, operation_id: 200u64, boundary_id: 7u64 }];
+    mutable covered: [bool; 4];
+    let graph_ok: bool = |cm|::direct_suspension_graph_admits_waits(globals, @machines[..], @ops[..], @plans[..], @plans[..], @waits[..], @mutable covered[..]);
+    require_ok(graph_ok);
+    require_ok(|cm|::review_build_waits_for_module(@local_inv, true, true, 1u64, graph_ok, true) == |cm|::CLOSED_OK);
+
+    // Negative twins for #19068: received module, portable scope, non-unit boundary, or unissued wait fail closed.
+    require_ok(|cm|::review_build_waits_for_module(@recv_inv, true, true, 1u64, graph_ok, true) == |cm|::CLOSED_ERR_PREP_FAILED);
+    require_ok(|cm|::review_build_waits_for_module(@local_port, true, true, 1u64, graph_ok, true) == |cm|::CLOSED_ERR_REQUIRES_INVOCATION);
+    mutable non_unit_ops: [|cm|::DirectGraphOpRow; 2] = ops;
+    non_unit_ops[1u64].boundary_result_is_unit = false;
+    require_ok(!|cm|::direct_suspension_graph_admits_waits(globals, @machines[..], @non_unit_ops[..], @plans[..], @plans[..], @waits[..], @mutable covered[..]));
+    let empty_waits: [|cm|::BuildCallSite; 0] = [];
+    require_ok(!|cm|::direct_suspension_graph_admits_waits(globals, @machines[..], @ops[..], @plans[..], @plans[..], @empty_waits[..], @mutable covered[..]));
+
+    // 2. Positive #18944: empty plans with activation-local claim op on a may_suspend machine passes.
+    let zero_globals: |cm|::DirectGraphGlobals = |cm|::DirectGraphGlobals {
+        suspension_call_plan_count: 0u64,
+        task_activation_demand_count: 0u64,
+        callable_descriptor_count: 0u64,
+        provider_candidate_count: 0u64,
+        callback_application_count: 0u64,
+        installed_interrupt_count: 0u64
+    };
+    let claim_op: [|cm|::DirectGraphOpRow; 1] = [|cm|::DirectGraphOpRow { operation_id: 50u64, row_kind: |cm|::SYNC_OP_LOCAL_OR_CLAIM_OR_ATOMIC, direct_or_boundary_id: 0u64, has_suspension_crossing: false, suspension_crossing_id: 0u64, boundary_result_is_unit: false, boundary_is_provider: false }];
+    let empty_plans: [|cm|::SuspensionPlanRow; 0] = [];
+    require_ok(|cm|::direct_suspension_graph_admits_waits(
+        zero_globals,
+        @machines[..1u64],
+        @claim_op[..],
+        @empty_plans[..],
+        @empty_plans[..],
+        @empty_waits[..],
+        @mutable covered[..]
+    ));
+
+    // 3. #19349 Published calling policy review: declared policy calling pure helper succeeds;
+    //    undeclared helper entry or policy reaching prohibited op / received module fails closed.
+    let policy_machines: [|cm|::PolicyMachineRow; 3] = [
+        |cm|::PolicyMachineRow {
+            machine_id: 10u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: false,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false,
+            has_assembly_exit: false,
+            has_unsupported_terminator: false,
+            has_cleanup_call: false,
+            op_start: 0u64,
+            op_len: 1u64
+        },
+        |cm|::PolicyMachineRow {
+            machine_id: 20u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: false,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false,
+            has_assembly_exit: false,
+            has_unsupported_terminator: false,
+            has_cleanup_call: false,
+            op_start: 1u64,
+            op_len: 1u64
+        },
+        |cm|::PolicyMachineRow {
+            machine_id: 30u64,
+            block_count: 1u64,
+            published_may_block: false,
+            published_may_suspend: false,
+            declared_must_block: false,
+            declared_must_suspend: false,
+            is_callback_registrar_or_body: false,
+            has_assembly_exit: false,
+            has_unsupported_terminator: false,
+            has_cleanup_call: false,
+            op_start: 2u64,
+            op_len: 1u64
+        }
+    ];
+    let policy_ops: [|cm|::PolicyOpRow; 3] = [
+        |cm|::PolicyOpRow {
+            has_suspension_crossing: false,
+            is_policy_allowed_op: true,
+            direct_callee_id: 20u64
+        },
+        |cm|::PolicyOpRow {
+            has_suspension_crossing: false,
+            is_policy_allowed_op: true,
+            direct_callee_id: 0u64
+        },
+        |cm|::PolicyOpRow {
+            has_suspension_crossing: false,
+            is_policy_allowed_op: false,
+            direct_callee_id: 0u64
+        }
+    ];
+    let good_roots: [u64; 1] = [10u64];
+    let bad_roots: [u64; 1] = [30u64];
+    mutable seen: [bool; 4];
+    mutable wl: [u64; 4];
+    let good_policy_ok: bool = |cm|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @good_roots[..], @mutable seen[..], @mutable wl[..]);
+    require_ok(good_policy_ok);
+    require_ok(|cm|::admits_published_policy(@local_port, true, 10u64, @good_roots[..], true, good_policy_ok));
+    // Undeclared helper 20, received module, or policy reaching prohibited op 30 fail closed.
+    require_ok(!|cm|::admits_published_policy(@local_port, true, 20u64, @good_roots[..], true, good_policy_ok));
+    require_ok(!|cm|::admits_published_policy(@recv_inv, true, 10u64, @good_roots[..], true, good_policy_ok));
+    require_ok(!|cm|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @bad_roots[..], @mutable seen[..], @mutable wl[..]));
+}
+
 public machine test_entry_receipt_and_application_custody(
     bufs: @mutable CodecTestBufs
 )

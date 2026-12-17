@@ -904,4 +904,11 @@ public machine test_program_facade_lookups_entry_layouts_and_preconditions()
     require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[0u64..0u64], false) == |pfac|::PRECOND_UNDECIDED);
     require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[..], false) == |pfac|::PRECOND_TRUE);
     require_true(|pfac|::evaluate_entry_precondition(@clauses[..], @established[..], true) == |pfac|::PRECOND_UNDECIDED);
+
+    // 5. Compile-time vs runtime synchronization row admission (#19068, #19349).
+    require_true(|pexec|::admits_synchronization_rows_check(true, true, false, true, false, false));
+    require_true(|pexec|::admits_synchronization_rows_check(true, true, false, false, true, false));
+    require_true(!|pexec|::admits_synchronization_rows_check(true, false, true, true, true, false));
+    require_true(!|pexec|::admits_synchronization_rows_check(false, true, true, true, true, false));
+    require_true(|pexec|::admits_synchronization_rows_check(false, false, false, false, false, true));
 }
