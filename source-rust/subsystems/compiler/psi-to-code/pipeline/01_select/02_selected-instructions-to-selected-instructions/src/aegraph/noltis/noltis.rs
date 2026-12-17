@@ -6,10 +6,15 @@ use super::*;
 use register_environment::baseline_target_register_environment;
 use target::NativeTarget;
 
+const EMPTY_COVER_NODE: u32 = u32::MAX;
+const NO_INTERIOR: u32 = u32::MAX;
+
 struct Tiling {
     costs: Vec<i64>,
     plan: Vec<Option<usize>>,
-    covering: Vec<Vec<usize>>,
+    cover_head: Vec<u32>,
+    cover_counts: Vec<u32>,
+    cover_nodes: Vec<(u32, u32)>,
 }
 
 // Each class starts with the unfused source operation. Interior entries
@@ -17,18 +22,29 @@ struct Tiling {
 // are in producer-first order. No choice can cut through two operations.
 struct Problem {
     graph: Graph,
-    interior: Vec<Vec<Option<usize>>>,
+    interior_offsets: Vec<u32>,
+    interior_entries: Vec<u32>,
 }
 
 impl Problem {
+    #[inline]
+    fn interior_of(&self, root: usize, choice_index: usize) -> Option<usize> {
+        let raw = self.interior_entries[self.interior_offsets[root] as usize + choice_index];
+        (raw != NO_INTERIOR).then_some(raw as usize)
+    }
+
     fn tile(&self, fixed: &[bool], reverse_ties: bool) -> Tiling {
-        let mut costs = Vec::new();
-        let mut best = Vec::new();
+        let class_count = self.graph.classes.len();
+        let mut costs = Vec::with_capacity(class_count);
+        let mut best = Vec::with_capacity(class_count);
         for (root, choices) in self.graph.classes.iter().enumerate() {
             let (index, (cost, _)) = choices
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| self.interior[root][*index].is_none_or(|node| !fixed[node]))
+                .filter(|(index, _)| {
+                    self.interior_of(root, *index)
+                        .is_none_or(|node| !fixed[node])
+                })
                 .map(|(index, tile)| {
                     let inputs = tile.children.iter().map(|&child| costs[child]).sum::<i64>();
                     let priority = if reverse_ties {
@@ -43,33 +59,55 @@ impl Problem {
             costs.push(cost);
             best.push(index);
         }
-        let mut plan = vec![None; best.len()];
-        let mut covering = vec![Vec::new(); best.len()];
-        let mut pending = self.graph.roots.clone();
-        while let Some(root) = pending.pop() {
+        let mut plan = vec![None; class_count];
+        let mut cover_head = vec![EMPTY_COVER_NODE; class_count];
+        let mut cover_counts = vec![0u32; class_count];
+        let mut cover_nodes: Vec<(u32, u32)> = Vec::with_capacity(class_count * 2);
+        let mut push_cover = |target: usize, root: usize| {
+            let node_id =
+                u32::try_from(cover_nodes.len()).expect("noltis cover node count fits in u32");
+            assert!(
+                node_id != EMPTY_COVER_NODE,
+                "noltis cover node sentinel overflow"
+            );
+            let prev = cover_head[target];
+            cover_nodes.push((root as u32, prev));
+            cover_head[target] = node_id;
+            cover_counts[target] += 1;
+        };
+        let mut pending: Vec<u32> = self.graph.roots.iter().map(|&r| r as u32).collect();
+        while let Some(root_u32) = pending.pop() {
+            let root = root_u32 as usize;
             if plan[root].is_some() {
                 continue;
             }
             let index = best[root];
             plan[root] = Some(index);
-            covering[root].push(root);
-            if let Some(node) = self.interior[root][index] {
-                covering[node].push(root);
+            push_cover(root, root);
+            if let Some(node) = self.interior_of(root, index) {
+                push_cover(node, root);
             }
-            pending.extend_from_slice(&self.graph.classes[root][index].children);
+            pending.extend(
+                self.graph.classes[root][index]
+                    .children
+                    .iter()
+                    .map(|&child| child as u32),
+            );
         }
         Tiling {
             costs,
             plan,
-            covering,
+            cover_head,
+            cover_counts,
+            cover_nodes,
         }
     }
 
     fn noltis(&self, reverse_ties: bool) -> (Vec<Option<usize>>, Vec<bool>) {
         let mut fixed = vec![false; self.graph.classes.len()];
         let first = self.tile(&fixed, reverse_ties);
-        for (node, covers) in first.covering.iter().enumerate() {
-            if covers.len() < 2 {
+        for (node, &count) in first.cover_counts.iter().enumerate() {
+            if count < 2 {
                 continue;
             }
             // Listing 3 reduces to this sum. Descendants of an overlapped
@@ -77,7 +115,11 @@ impl Problem {
             // is already one of the covers and needs no cut.
             let mut overlap = 0;
             let mut separate = first.costs[node];
-            for &root in covers {
+            let mut cursor = first.cover_head[node];
+            while cursor != EMPTY_COVER_NODE {
+                let (root_u32, next) = first.cover_nodes[cursor as usize];
+                cursor = next;
+                let root = root_u32 as usize;
                 let choices = &self.graph.classes[root];
                 let selected = &choices[first.plan[root].unwrap()];
                 overlap += i64::from(selected.bytes.unwrap());
@@ -131,12 +173,8 @@ fn paper_figure_three_removes_the_shared_literal_overlap() {
                 vec![tile(1, &[1, 2])],
             ],
         },
-        interior: vec![
-            vec![None],
-            vec![None, Some(0)],
-            vec![None, Some(0)],
-            vec![None],
-        ],
+        interior_offsets: vec![0, 1, 3, 5, 6],
+        interior_entries: vec![NO_INTERIOR, NO_INTERIOR, 0, NO_INTERIOR, 0, NO_INTERIOR],
     };
     let first = problem.tile(&[false; 4], false);
     assert_eq!(verify(&problem.graph, &first.plan), Ok(11));
@@ -144,6 +182,57 @@ fn paper_figure_three_removes_the_shared_literal_overlap() {
     assert_eq!(fixed, [true, false, false, false]);
     assert_eq!(verify(&problem.graph, &plan), Ok(8));
     assert_eq!(solve(&problem.graph, 100).unwrap().bytes, 8);
+}
+
+#[test]
+fn noltis_intrusive_u32_handles_forty_eight_classes() {
+    let tile = |bytes, children: &[usize]| Choice {
+        name: String::new(),
+        bytes: Some(bytes),
+        children: children.to_vec(),
+    };
+    // 12 independent Figure-3 4-class gadgets => 48 classes total (> 32).
+    let mut classes = Vec::with_capacity(48);
+    let mut roots = Vec::with_capacity(12);
+    let mut interior_offsets = Vec::with_capacity(49);
+    let mut interior_entries = Vec::with_capacity(72);
+    interior_offsets.push(0);
+    for gadget in 0..12usize {
+        let base = gadget * 4;
+        classes.push(vec![tile(5, &[])]);
+        interior_entries.push(NO_INTERIOR);
+        interior_offsets.push(interior_entries.len() as u32);
+
+        classes.push(vec![tile(1, &[base]), tile(5, &[])]);
+        interior_entries.push(NO_INTERIOR);
+        interior_entries.push(base as u32);
+        interior_offsets.push(interior_entries.len() as u32);
+
+        classes.push(vec![tile(1, &[base]), tile(5, &[])]);
+        interior_entries.push(NO_INTERIOR);
+        interior_entries.push(base as u32);
+        interior_offsets.push(interior_entries.len() as u32);
+
+        classes.push(vec![tile(1, &[base + 1, base + 2])]);
+        interior_entries.push(NO_INTERIOR);
+        interior_offsets.push(interior_entries.len() as u32);
+        roots.push(base + 3);
+    }
+    let problem = Problem {
+        graph: Graph { roots, classes },
+        interior_offsets,
+        interior_entries,
+    };
+    let first = problem.tile(&[false; 48], false);
+    assert_eq!(verify(&problem.graph, &first.plan), Ok(12 * 11));
+    let (plan, fixed) = problem.noltis(false);
+    for gadget in 0..12usize {
+        assert!(fixed[gadget * 4]);
+        assert!(!fixed[gadget * 4 + 1]);
+        assert!(!fixed[gadget * 4 + 2]);
+        assert!(!fixed[gadget * 4 + 3]);
+    }
+    assert_eq!(verify(&problem.graph, &plan), Ok(12 * 8));
 }
 
 pub(super) mod cover;
@@ -197,12 +286,13 @@ impl<const WIDTH: usize> Case<WIDTH> {
                 roots.push(graph.add(ENode::Xor(operand, input)));
             }
         }
-        let mut classes = Vec::new();
-        let mut interior = Vec::new();
+        let mut classes = Vec::with_capacity(graph.class_count());
+        let mut interior_offsets = Vec::with_capacity(graph.class_count() + 1);
+        let mut interior_entries = Vec::new();
+        interior_offsets.push(0);
         for index in 0..graph.class_count() {
             let class = EClassId(index as u32);
             let mut choices = Vec::new();
-            let mut covered = Vec::new();
             for &node_id in graph.class_nodes(class) {
                 let node = graph.node(node_id);
                 assert!(rows.can_emit_node(node, &[]));
@@ -219,19 +309,20 @@ impl<const WIDTH: usize> Case<WIDTH> {
                 let swallowed = absorbed
                     .iter()
                     .find(|&&(root, tile, _)| root == class && tile == node)
-                    .map(|&(_, _, child)| child.0 as usize);
+                    .map(|&(_, _, child)| child.0);
                 assert_eq!(swallowed.is_some(), choices.len() > 1);
-                covered.push(swallowed);
+                interior_entries.push(swallowed.unwrap_or(NO_INTERIOR));
             }
             classes.push(choices);
-            interior.push(covered);
+            interior_offsets.push(interior_entries.len() as u32);
         }
         let problem = Problem {
             graph: Graph {
                 roots: roots.iter().map(|root| root.0 as usize).collect(),
                 classes,
             },
-            interior,
+            interior_offsets,
+            interior_entries,
         };
         (graph, roots, problem)
     }

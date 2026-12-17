@@ -3467,3 +3467,233 @@ public machine test_wired_all_dp_extract_entrypoints(
         @mutable bufs.noltis_ws
     ));
 }
+
+machine build_twelve_fig3_gadgets_loop(
+    gadget: u64,
+    classes: @mutable [|bo|::OracleClassSpan],
+    choices: @mutable [|bo|::OracleChoice],
+    child_edges: @mutable [u32],
+    interior: @mutable [u32],
+    roots: @mutable [u32]
+)
+    requires gadget <= 12u64 && 48u64 <= classes.length && 72u64 <= choices.length
+    requires 48u64 <= child_edges.length && 72u64 <= interior.length && 12u64 <= roots.length
+    terminates by 12u64 - gadget
+{
+    transition gadget < 12u64 {
+        false -> {},
+        true -> {
+            let base: u64 = gadget * 4u64;
+            let c_base: u64 = gadget * 6u64;
+            let e_base: u64 = gadget * 4u64;
+            // Edges: [base, base, base+1, base+2]
+            child_edges[e_base] = base as u32;
+            child_edges[e_base + 1u64] = base as u32;
+            child_edges[e_base + 2u64] = (base + 1u64) as u32;
+            child_edges[e_base + 3u64] = (base + 2u64) as u32;
+
+            // Class base: [tile(5, [])]
+            classes[base] = |bo|::OracleClassSpan { choices_start: c_base as u32, choices_len: 1u32 };
+            choices[c_base] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 5u32,
+                children_start: 0u32,
+                children_len: 0u32
+            };
+            interior[c_base] = |nc|::NOLTIS_NONE_U32;
+
+            // Class base+1: [tile(1, [base]), tile(5, []) swallowing base]
+            classes[base + 1u64] = |bo|::OracleClassSpan { choices_start: (c_base + 1u64) as u32, choices_len: 2u32 };
+            choices[c_base + 1u64] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 1u32,
+                children_start: e_base as u32,
+                children_len: 1u32
+            };
+            interior[c_base + 1u64] = |nc|::NOLTIS_NONE_U32;
+            choices[c_base + 2u64] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 5u32,
+                children_start: 0u32,
+                children_len: 0u32
+            };
+            interior[c_base + 2u64] = base as u32;
+
+            // Class base+2: [tile(1, [base]), tile(5, []) swallowing base]
+            classes[base + 2u64] = |bo|::OracleClassSpan { choices_start: (c_base + 3u64) as u32, choices_len: 2u32 };
+            choices[c_base + 3u64] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 1u32,
+                children_start: (e_base + 1u64) as u32,
+                children_len: 1u32
+            };
+            interior[c_base + 3u64] = |nc|::NOLTIS_NONE_U32;
+            choices[c_base + 4u64] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 5u32,
+                children_start: 0u32,
+                children_len: 0u32
+            };
+            interior[c_base + 4u64] = base as u32;
+
+            // Class base+3 (root): [tile(1, [base+1, base+2])]
+            classes[base + 3u64] = |bo|::OracleClassSpan { choices_start: (c_base + 5u64) as u32, choices_len: 1u32 };
+            choices[c_base + 5u64] = |bo|::OracleChoice {
+                has_bytes: true,
+                bytes: 1u32,
+                children_start: (e_base + 2u64) as u32,
+                children_len: 2u32
+            };
+            interior[c_base + 5u64] = |nc|::NOLTIS_NONE_U32;
+
+            roots[gadget] = (base + 3u64) as u32;
+            build_twelve_fig3_gadgets_loop(gadget + 1u64, classes, choices, child_edges, interior, roots)
+        }
+    }
+}
+
+machine verify_twelve_fig3_fixed_loop(
+    gadget: u64,
+    fixed: @[bool]
+) -> bool
+    requires gadget <= 12u64 && 48u64 <= fixed.length
+    terminates by 12u64 - gadget
+{
+    transition gadget < 12u64 {
+        false -> true,
+        true -> {
+            let base: u64 = gadget * 4u64;
+            match fixed[base] && !fixed[base + 1u64] && !fixed[base + 2u64] && !fixed[base + 3u64] {
+                false -> false,
+                true -> verify_twelve_fig3_fixed_loop(gadget + 1u64, fixed)
+            }
+        }
+    }
+}
+
+public machine test_noltis_intrusive_u32_forty_eight_classes_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. 12 independent Figure-3 gadgets => 48 classes (> NOLTIS_MAX_CLASSES=32).
+    mutable classes: [|bo|::OracleClassSpan; 48];
+    mutable choices: [|bo|::OracleChoice; 72];
+    mutable child_edges: [u32; 48];
+    mutable interior: [u32; 72];
+    mutable roots: [u32; 12];
+    build_twelve_fig3_gadgets_loop(0u64, @mutable classes[..], @mutable choices[..], @mutable child_edges[..], @mutable interior[..], @mutable roots[..]);
+
+    mutable fixed: [bool; 48];
+    mutable costs: [i64; 48];
+    mutable best_choice: [u32; 48];
+    mutable plan_choice: [u32; 48];
+    mutable cover_head: [u32; 48];
+    mutable cover_counts: [u32; 48];
+    mutable cover_nodes: [|nc|::NoltisCoverNode; 96];
+    mutable pending: [u32; 96];
+
+    // Initial unconstrained tiling hits overlap on every gadget: 12 * 11 = 132B.
+    let first: |nc|::NoltisIntrusiveResult = |nc|::noltis_tile_intrusive_u32(
+        48u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        @fixed[..],
+        false,
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(first.ok && first.total_bytes == 132u64 && cover_counts[0u64] == 2u32 && cover_counts[44u64] == 2u32);
+
+    // Full NOLTIS run removes all 12 overlaps: 12 * 8 = 96B.
+    let solved: |nc|::NoltisIntrusiveResult = |nc|::noltis_run_intrusive_u32(
+        48u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        false,
+        @mutable fixed[..],
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(solved.ok && solved.total_bytes == 96u64 && verify_twelve_fig3_fixed_loop(0u64, @fixed[..]));
+
+    // 2. Negative twin 1: undersized cover_nodes arena fails closed.
+    mutable tiny_nodes: [|nc|::NoltisCoverNode; 8];
+    let bad_nodes: |nc|::NoltisIntrusiveResult = |nc|::noltis_run_intrusive_u32(
+        48u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        false,
+        @mutable fixed[..],
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable tiny_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(!bad_nodes.ok);
+
+    // 3. Negative twin 2: undersized pending stack fails closed.
+    mutable tiny_pending: [u32; 4];
+    let bad_pending: |nc|::NoltisIntrusiveResult = |nc|::noltis_run_intrusive_u32(
+        48u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        false,
+        @mutable fixed[..],
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable tiny_pending[..]
+    );
+    require_true(!bad_pending.ok);
+
+    // 4. Negative twin 3: out-of-range root fails closed.
+    roots[0u64] = 99u32;
+    let bad_root: |nc|::NoltisIntrusiveResult = |nc|::noltis_run_intrusive_u32(
+        48u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        false,
+        @mutable fixed[..],
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(!bad_root.ok);
+}
