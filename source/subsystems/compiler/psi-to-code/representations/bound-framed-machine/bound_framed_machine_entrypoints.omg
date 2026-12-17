@@ -1,0 +1,44 @@
+// Canonical facade entrypoints for the bound-framed-machine representation package.
+// Wires all 4 sibling modules (bound_framed_machine, bound_framed_machine_program,
+// entries, issuer).
+
+use bound_framed_machine.omg as bfm;
+use bound_framed_machine_program.omg as bfp;
+use entries.omg as ent;
+use issuer.omg as iss;
+
+public machine bound_framed_machine_body_is_valid(
+    body: |bfm|::BoundFunctionBody,
+    fixed_activations: @[|ent|::BoundFixedActivationCall]
+) -> bool {
+    |bfm|::bound_function_body_is_valid(body, fixed_activations)
+}
+
+public machine bound_framed_machine_program_frames_aligned_16(
+    program: @|bfp|::BoundFramedMachineProgram
+) -> bool {
+    |bfp|::bound_program_frames_aligned_16(program)
+}
+
+public machine bound_framed_machine_fixed_activation_is_valid(
+    call: |ent|::BoundFixedActivationCall
+) -> bool {
+    |ent|::bound_fixed_activation_is_valid(call)
+}
+
+public machine bound_framed_machine_binder(
+) -> |iss|::BindingIssuer {
+    |iss|::binder()
+}
+
+public machine bound_framed_machine_binding_origin(
+    issuer: |iss|::BindingIssuer
+) -> |iss|::BindingOrigin {
+    |iss|::binding_origin(issuer)
+}
+
+public machine bound_framed_machine_origin_is_valid(
+    origin: |iss|::BindingOrigin
+) -> bool {
+    |iss|::origin_is_valid(origin)
+}

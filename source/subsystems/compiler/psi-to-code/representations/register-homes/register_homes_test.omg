@@ -13,6 +13,7 @@ use literal_fold.omg as lf;
 use post_allocation_manifest.omg as man;
 use recovery.omg as rec;
 use register_homes.omg as rh;
+use register_homes_entrypoints.omg as entry;
 
 public data RegisterHomesTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -627,4 +628,28 @@ public machine test_legality_callee_saved_and_publication_plans(
     mutable w_bad: |rec|::CalleeSavedModificationWitness = w_clobber_a;
     w_bad.kind = 99u8;
     require_true(!|rh|::callee_saved_witness_eq(@w_bad, @w_bad));
+}
+
+public machine test_wired_all_register_homes_entrypoints(
+    bufs: @mutable RegisterHomesTestBufs
+)
+    satisfies RegisterHomesTests::run
+    crashes? Trap
+{
+    mutable plan: |con|::AllocationLegalityPlan;
+    require_true(|entry|::register_homes_count_legality_virtual_registers(@plan, @bufs.legality_funcs[..0], 0u64) == 0u64);
+
+    let empty_pol: |lf|::LiteralFoldPolicy = |entry|::register_homes_literal_fold_policy_empty();
+    let single_pol: |lf|::LiteralFoldPolicy = |entry|::register_homes_literal_fold_policy_single(1u32);
+    require_true(!|entry|::register_homes_literal_fold_policy_contains(empty_pol, single_pol));
+    require_true(|entry|::register_homes_literal_fold_policy_contains(single_pol, single_pol));
+
+    mutable z: [u8; 32];
+    require_true(|entry|::register_homes_manifest_digest32_eq(@z, @z));
+
+    mutable dest: |rec|::FixedViewCopyDestination;
+    require_true(|entry|::register_homes_fixed_view_copy_destination_eq(@dest, @dest));
+
+    let handle: |rh|::RegisterHomePlanHandle = |entry|::register_homes_plan_handle_of(7u64, true);
+    require_true(|entry|::register_homes_plan_handle_names(handle, 7u64, false));
 }

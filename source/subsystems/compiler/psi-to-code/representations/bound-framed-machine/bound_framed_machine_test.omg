@@ -6,6 +6,7 @@ use issuer.omg as iss;
 use entries.omg as ent;
 use bound_framed_machine.omg as bfm;
 use bound_framed_machine_program.omg as bfp;
+use bound_framed_machine_entrypoints.omg as entry;
 
 public trait BoundFramedMachineTests {
     machine run()
@@ -269,4 +270,26 @@ public machine test_bound_entries()
     prog.functions[0u64].frame_size_bytes = 32u64;
     prog.function_count = |bfp|::MAX_BOUND_FUNCTIONS + 1u64;
     require_true(!|bfp|::bound_program_frames_aligned_16(@prog));
+}
+
+public machine test_wired_all_bound_framed_machine_entrypoints()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap
+{
+    let binder_iss: |iss|::BindingIssuer = |entry|::bound_framed_machine_binder();
+    let origin: |iss|::BindingOrigin = |entry|::bound_framed_machine_binding_origin(binder_iss);
+    require_true(|entry|::bound_framed_machine_origin_is_valid(origin));
+
+    mutable body: |bfm|::BoundFunctionBody;
+    body.origin = origin;
+    body.program.frame_origin_valid = true;
+    body.program.import_origin_valid = true;
+    let no_acts: [|ent|::BoundFixedActivationCall; 0] = [];
+    require_true(|entry|::bound_framed_machine_body_is_valid(body, @no_acts[..]));
+
+    mutable prog: |bfp|::BoundFramedMachineProgram;
+    require_true(|entry|::bound_framed_machine_program_frames_aligned_16(@prog));
+
+    mutable call: |ent|::BoundFixedActivationCall;
+    require_true(!|entry|::bound_framed_machine_fixed_activation_is_valid(call));
 }
