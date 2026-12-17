@@ -513,7 +513,7 @@ impl SideTableBuildInterval {
             &program.resolved,
             &prepared,
             files.as_ref(),
-            Some(entry_name.as_str()),
+            crate::driver::declaration_usage::AdvisoryRoots::Build(entry_span.source_id),
         );
 
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
@@ -598,7 +598,7 @@ impl SideTableBuildInterval {
             program,
             files,
             build_sources: _,
-            entry: _,
+            entry,
         } = self;
 
         let prepared =
@@ -641,7 +641,7 @@ impl SideTableBuildInterval {
             &program.resolved,
             &prepared,
             files.as_ref(),
-            None,
+            crate::driver::declaration_usage::AdvisoryRoots::Build(entry.source_id),
         );
 
         let publication = terminal_codec::TerminalPublication::Invocation;

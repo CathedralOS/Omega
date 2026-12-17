@@ -625,7 +625,7 @@ pub fn compile_product_via_side_tables(
             &typed.resolved,
             &prepared_side_table,
             &source.parsed.files,
-            entry_machine_name.as_deref(),
+            crate::driver::declaration_usage::AdvisoryRoots::Product(entry_machine_name.as_deref()),
         );
     }
 

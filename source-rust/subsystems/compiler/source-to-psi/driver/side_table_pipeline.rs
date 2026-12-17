@@ -960,7 +960,9 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             &typed_program.resolved,
             &prepared,
             sources,
-            entry_name_for_usage.as_deref(),
+            crate::driver::declaration_usage::AdvisoryRoots::Product(
+                entry_name_for_usage.as_deref(),
+            ),
         );
     }
 
