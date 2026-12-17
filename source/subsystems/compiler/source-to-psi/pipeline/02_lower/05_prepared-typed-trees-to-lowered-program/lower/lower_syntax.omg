@@ -2506,7 +2506,9 @@ machine finish_lower_expr(
                                                     lhs_policy,
                                                 _ -> 0u64
                                             };
-                                            val_map.expr_policy[slot] = match expr_ty == |tside|::TYPE_BOOL {
+                                            // A written suffix selects this instruction only. Its
+                                            // normal result carries no policy domain.
+                                            val_map.expr_policy[slot] = match suffix != 0 || expr_ty == |tside|::TYPE_BOOL {
                                                 true -> 0u8,
                                                 false -> effective_suffix as u8
                                             };
