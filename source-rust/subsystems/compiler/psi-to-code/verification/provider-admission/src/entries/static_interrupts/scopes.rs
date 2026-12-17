@@ -1179,8 +1179,9 @@ fn require_authorized_post_publication_enablement(
     let Some(enabling_site) = enabling_site else {
         return Ok(());
     };
-    let canonical_interrupt_control =
-        terminal_psi::core_marker_service_application("InterruptControl");
+    let canonical_interrupt_control = terminal_psi::core_marker_service_application(
+        language_core::static_interrupts::ControlService::Interrupt.name(),
+    );
     let interrupt_control = module
         .interfaces
         .services
@@ -1234,8 +1235,9 @@ fn require_authorized_handler_privilege_exit(
     let Some(exit_site) = exit_site else {
         return Ok(());
     };
-    let canonical_interrupt_control =
-        terminal_psi::core_marker_service_application("InterruptControl");
+    let canonical_interrupt_control = terminal_psi::core_marker_service_application(
+        language_core::static_interrupts::ControlService::Interrupt.name(),
+    );
     let interrupt_control = module
         .interfaces
         .services
@@ -1266,13 +1268,23 @@ fn require_authorized_handler_privilege_exit(
 
 fn is_interrupt_control_service_identity(name: &str, canonical: &str) -> bool {
     name == canonical
-        || name == r"nominal\(toolchain-owner\,path\(InterruptControl\)\)"
-        || name == "toolchain::InterruptControl"
-        || name == "{omega}/language/core/hardware/assembly.omg::InterruptControl"
-        || name.ends_with("/core/assembly.omg::InterruptControl")
+        || name == language_core::static_interrupts::ControlService::Interrupt.identity()
         || name == "omega::assembly::InterruptControl"
-        || name == "core::assembly::InterruptControl"
-        || name == "InterruptControl"
+}
+
+#[test]
+fn interrupt_authority_requires_a_complete_core_identity() {
+    let canonical = terminal_psi::core_marker_service_application("InterruptControl");
+    assert!(is_interrupt_control_service_identity(
+        &canonical, &canonical
+    ));
+    for forged in [
+        "InterruptControl",
+        "user/core/assembly.omg::InterruptControl",
+        "other::InterruptControl",
+    ] {
+        assert!(!is_interrupt_control_service_identity(forged, &canonical));
+    }
 }
 
 fn changes_configuration(operation: RegisterOperation) -> bool {

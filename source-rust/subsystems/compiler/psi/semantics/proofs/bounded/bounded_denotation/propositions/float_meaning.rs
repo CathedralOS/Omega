@@ -1171,7 +1171,9 @@ impl Denotation {
                 };
                 if let (Some(d1), Some(d2)) = (decode_finite_nonzero(v1), decode_finite_nonzero(v2))
                 {
-                    let dir = rounding_dir_for_name(name);
+                    let dir = rounding_dir_for_name(name).ok_or(
+                        BoundedDenotationError::Unsupported("unknown float rounding operation"),
+                    )?;
                     self.prove_closed_finite_div(format, dir, d1, d2, closed_app_term, result_term)
                 } else {
                     Ok(self.refl(res_carrier, result_term))
@@ -1191,7 +1193,9 @@ impl Denotation {
                 if let Some(d1) = decode_finite_nonzero(v1)
                     && !d1.neg
                 {
-                    let dir = rounding_dir_for_name(name);
+                    let dir = rounding_dir_for_name(name).ok_or(
+                        BoundedDenotationError::Unsupported("unknown float rounding operation"),
+                    )?;
                     self.prove_closed_positive_sqrt(format, dir, d1, closed_app_term, result_term)
                 } else {
                     Ok(self.refl(res_carrier, result_term))
@@ -1532,15 +1536,13 @@ impl RoundingDir {
     }
 }
 
-fn rounding_dir_for_name(name: &str) -> RoundingDir {
-    if name.ends_with("_toward_zero") {
-        RoundingDir::Rtz
-    } else if name.ends_with("_toward_positive") {
-        RoundingDir::Rtp
-    } else if name.ends_with("_toward_negative") {
-        RoundingDir::Rtn
-    } else {
-        RoundingDir::Rne
+fn rounding_dir_for_name(name: &str) -> Option<RoundingDir> {
+    match name {
+        "divide" | "square_root" => Some(RoundingDir::Rne),
+        "divide_toward_zero" | "square_root_toward_zero" => Some(RoundingDir::Rtz),
+        "divide_toward_positive" | "square_root_toward_positive" => Some(RoundingDir::Rtp),
+        "divide_toward_negative" | "square_root_toward_negative" => Some(RoundingDir::Rtn),
+        _ => None,
     }
 }
 

@@ -403,7 +403,8 @@ pub struct ErasedField {
     /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
     /// rather than an authored `[erased]` field. Construction supplies it
     /// from the type application's argument rather than a literal field.
-    pub value_index: bool,
+    /// Ordinal in the owning data declaration, absent for ordinary erased fields.
+    pub value_parameter: Option<usize>,
     /// The case whose payload it belongs to, or `None` for a record field.
     pub case: Option<usize>,
     /// Its position among the authored members of its record or payload,

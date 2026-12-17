@@ -7,6 +7,8 @@
 //! `SideTableCallSite` entries.
 
 use language_core::build_operations::BuildOperation;
+use language_core::build_protocol::SelectionProtocolOperation as Selection;
+use symbol_resolved_trees::side_table::{BuildCall, CallRouteKind};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
 use terminal_check_tables::program::BuildRequestOperation;
@@ -51,8 +53,33 @@ pub(super) fn request_operation(name: &str) -> Option<BuildRequestOperation> {
     })
 }
 
-pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExpression) -> bool {
-    designated_statement_operation(syntax, call).is_some()
+fn binding_boundary(
+    context: &super::context::SideTableContext<'_>,
+    selected: Selection,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    use terminal_check_tables::program::BuildProtocolOperation;
+    let mut boundaries = context
+        .build_protocols
+        .iter()
+        .filter_map(|&(boundary, operation)| {
+            (operation == BuildProtocolOperation::Selection(selected)).then_some(boundary)
+        });
+    let boundary = boundaries.next()?;
+    boundaries.next().is_none().then_some(boundary)
+}
+
+pub(super) fn designated_call(
+    context: &super::context::SideTableContext<'_>,
+    handle: ExpressionHandle,
+) -> Option<BuildCall> {
+    match context
+        .resolved
+        .call_route_for_expression(context.dense_index, handle)?
+        .kind
+    {
+        CallRouteKind::DesignatedBuild(operation) => Some(operation),
+        _ => None,
+    }
 }
 
 fn try_lower_build_facet_statement(
@@ -144,57 +171,6 @@ fn try_lower_build_facet_statement(
     Ok(Some(true))
 }
 
-fn designated_statement_operation<'a>(
-    syntax: &'a SyntaxTrees,
-    call: &'a TableCallExpression,
-) -> Option<&'a str> {
-    // Registration is executable even when its receipt is discarded. Keep
-    // every argument reachable and lower the same call as a bound receipt.
-    extract_build_operation_name(syntax, call).filter(|name| *name != "dependency")
-}
-
-fn extract_build_operation_name<'a>(
-    syntax: &'a SyntaxTrees,
-    call: &'a TableCallExpression,
-) -> Option<&'a str> {
-    if call.target_is_static && call.receiver.is_valid() {
-        let receiver_leaf = match syntax.expressions.expression(call.receiver) {
-            ExpressionNode::Name { members, .. } => syntax
-                .expressions
-                .identifier_path_members(*members)
-                .last()
-                .map(|ident| ident.as_str(syntax)),
-            ExpressionNode::TypeExpression(type_ref) => {
-                match syntax.type_references.type_reference(*type_ref) {
-                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                        Some(ident.as_str(syntax))
-                    }
-                    syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                        Some(base_name.as_str(syntax))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if receiver_leaf == Some("Build") {
-            return Some(call.target.as_str(syntax));
-        }
-    }
-    if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
-    {
-        let parts = syntax.expressions.identifier_path_members(*members);
-        if parts.len() >= 2 {
-            let head = parts[parts.len() - 2].as_str(syntax);
-            if head == "Build" {
-                return Some(parts[parts.len() - 1].as_str(syntax));
-            }
-        }
-    }
-    None
-}
-
 fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) -> Option<String> {
     if !handle.is_valid() {
         return None;
@@ -250,7 +226,7 @@ pub(super) fn try_lower_designated_build_statement(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
         return Ok(false);
     };
-    let Some(operation_name) = designated_statement_operation(syntax, call) else {
+    let Some(operation) = designated_call(lowerer.context, expr_handle) else {
         if let Some(handled) =
             try_lower_build_facet_statement(lowerer, expr_handle, call, is_tail, out)?
         {
@@ -258,7 +234,7 @@ pub(super) fn try_lower_designated_build_statement(
         }
         return Ok(false);
     };
-    let operation_name = operation_name.to_owned();
+    let operation_name = call.target.as_str(syntax);
     let call_span = syntax.expressions.source_span(expr_handle);
     let call_origin = lowerer.origin_for_expression(expr_handle);
     let arguments: Vec<ExpressionHandle> = syntax
@@ -266,8 +242,8 @@ pub(super) fn try_lower_designated_build_statement(
         .expression_handles(call.arguments)
         .to_vec();
 
-    match operation_name.as_str() {
-        "bind" => {
+    match operation {
+        BuildCall::Bind => {
             if arguments.len() != 3 {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -310,7 +286,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        "service" => {
+        BuildCall::Service => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -354,12 +330,8 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
-        "select_provider" | "bind_native" | "export_native" => {
-            let operation = match operation_name.as_str() {
-                "select_provider" => BuildOperation::ProviderSelection,
-                "export_native" => BuildOperation::NativeExport,
-                _ => BuildOperation::NativeBinding,
-            };
+        BuildCall::SelectProvider | BuildCall::BindNative | BuildCall::ExportNative => {
+            let operation = operation.selection().expect("targeted Build selection");
             let expression =
                 lower_targeted_selection(lowerer, expr_handle, call, operation, &arguments)?;
             out.push(Statement::Evaluate {
@@ -372,22 +344,12 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        "select"
-        | "select_representation"
-        | "accept_boundary"
-        | "exclude"
-        | "exclude_service"
-        | "exclude_crash"
-        | "exclude_authority"
-        | "enable_unsafe"
-        | "require_wire_compatibility"
-        | "audit_service"
-        | "describe_service"
-        | "validate"
-        | "complete_artifact"
-        | "fail_artifact"
-        | "require_artifact"
-        | "application" => {
+        BuildCall::SelectRepresentation
+        | BuildCall::AcceptBoundary
+        | BuildCall::ExcludeService
+        | BuildCall::EnableUnsafe
+        | BuildCall::RequireWireCompatibility
+        | BuildCall::AuditService => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -402,7 +364,7 @@ pub(super) fn try_lower_designated_build_statement(
                 span: call_span,
             });
         }
-        _ => {
+        BuildCall::Unsupported => {
             return Err(refuse(
                 lowerer.machine_id,
                 Construct::Machine,
@@ -481,15 +443,13 @@ pub(super) fn emit_root_binding(
         None
     };
 
-    let prepare_boundary = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare");
-    let commit_name = if delegated {
-        "BuildBindingOperations::bind_description"
+    let prepare_boundary = binding_boundary(lowerer.context, Selection::Prepare);
+    let commit = if delegated {
+        Selection::BindDescription
     } else {
-        "BuildBindingOperations::bind"
+        Selection::Bind
     };
-    let commit_boundary = lowerer.context.boundary_for_name(commit_name);
+    let commit_boundary = binding_boundary(lowerer.context, commit);
 
     if let (Some(builder_expr), Some(prepare_boundary), Some(commit_boundary)) =
         (builder_expr, prepare_boundary, commit_boundary)
@@ -659,18 +619,13 @@ pub(super) fn try_lower_designated_build_expression(
             source,
         )));
     }
-    if extract_build_operation_name(syntax, call) != Some("service") {
+    if designated_call(lowerer.context, expr_handle) != Some(BuildCall::Service) {
         return Ok(None);
     }
-    let Some(prepare_boundary) = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare")
-    else {
+    let Some(prepare_boundary) = binding_boundary(lowerer.context, Selection::Prepare) else {
         return Ok(None);
     };
-    let Some(describe_boundary) = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::describe_service")
+    let Some(describe_boundary) = binding_boundary(lowerer.context, Selection::DescribeService)
     else {
         return Ok(None);
     };
@@ -913,11 +868,12 @@ fn native_locator(
 // A user trait with the same spelling cannot issue a selection.
 fn specialized_protocol(
     lowerer: &mut BodyLowerer<'_, '_>,
-    method: &str,
+    operation: Selection,
     carrier: TypeId,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
     let context = &mut *lowerer.context;
-    let owner = "BuildBindingOperations";
+    let owner = language_core::build_protocol::SELECTION_PROTOCOL;
+    let method = operation.requirement_name();
     let syntax = context.syntax;
     let mut signatures =
         context
@@ -1042,11 +998,15 @@ fn lower_targeted_selection(
         }
         _ => return Err(invalid("invalid targeted Build selection arguments")),
     };
-    let commit = specialized_protocol(lowerer, operation.authored_spelling(), carrier)
+    let selection = match operation {
+        BuildOperation::ProviderSelection => Selection::SelectProvider,
+        BuildOperation::NativeBinding => Selection::BindNative,
+        BuildOperation::NativeExport => Selection::ExportNative,
+        _ => return Err(invalid("unrecognized targeted Build selection")),
+    };
+    let commit = specialized_protocol(lowerer, selection, carrier)
         .ok_or_else(|| invalid("missing specialized Build binding boundary"))?;
-    let prepare = lowerer
-        .context
-        .boundary_for_name("BuildBindingOperations::prepare")
+    let prepare = binding_boundary(lowerer.context, Selection::Prepare)
         .ok_or_else(|| invalid("missing Build binding preparation"))?;
     let designated = Some(designated_selection(
         lowerer, operation, span, operands, locator,

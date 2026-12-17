@@ -529,10 +529,7 @@ fn case_parts<'a>(
     context: &str,
 ) -> Result<(&'a str, &'a [(String, BuildTimeValue)]), String> {
     match value {
-        BuildTimeValue::Case { variant, payload } => Ok((
-            variant.rsplit("::").next().unwrap_or(variant),
-            payload.as_slice(),
-        )),
+        BuildTimeValue::Case { variant, payload } => Ok((variant.as_str(), payload.as_slice())),
         other => Err(format!("{context} is not a case value: {other:?}")),
     }
 }

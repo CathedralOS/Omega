@@ -160,7 +160,7 @@ fn reviewed_darwin_clock_symbol(
     method: &ServiceMethod,
 ) -> Option<ReviewedDarwinClockSymbol> {
     if schema.identity_text(schema.declaration.trait_name) != DARWIN_CLOCK_TRAIT
-        || method.requirement_owner.rsplit("::").next() != Some(DARWIN_CLOCK_TRAIT)
+        || method.requirement_owner != schema.identity_text(schema.declaration.trait_name)
     {
         return None;
     }

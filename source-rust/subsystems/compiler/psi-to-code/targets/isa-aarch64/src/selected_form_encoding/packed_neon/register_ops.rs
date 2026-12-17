@@ -1,8 +1,8 @@
 use super::{
-    Encoded, Error, Fam, Fast, Kind, MachineAlternativeKey, MemEff, RegisterViewId, Trap,
-    ValidatedPhysicalRegisterModel, append_fast_shuffle, append_shuffle_u32x4, check_alt, enc,
-    encode_vector_mem_word, make_encoded, make_encoded_bytes, neon_rr, neon_rrr,
-    resolve_exact_gprs, resolve_float64, resolve_gpr, resolve_vec,
+    Encoded, Error, Fam, Fast, Kind, MachineAlternativeKey, MemEff, RegisterViewId,
+    ScratchRegisters, Trap, ValidatedPhysicalRegisterModel, append_fast_shuffle,
+    append_shuffle_u32x4, check_alt, enc, encode_vector_mem_word, make_encoded, make_encoded_bytes,
+    neon_rr, neon_rrr, resolve_exact_gprs, resolve_float64, resolve_gpr, resolve_vec,
 };
 use register_model::RegisterUnitId;
 
@@ -172,7 +172,7 @@ pub(super) fn encode(
                 operands,
                 reads,
                 writes,
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 mem,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -223,7 +223,7 @@ pub(super) fn encode(
                 operands,
                 reads,
                 writes,
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 mem,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -280,7 +280,7 @@ pub(super) fn encode(
                 operands,
                 reads,
                 writes,
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 mem,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -345,7 +345,7 @@ pub(super) fn encode(
                 operands,
                 reads,
                 writes,
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 mem,
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -362,7 +362,7 @@ pub(super) fn encode(
                 operands,
                 Vec::new(),
                 vec![0],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -380,7 +380,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -411,7 +411,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -429,7 +429,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -447,7 +447,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -478,7 +478,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -508,7 +508,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -536,7 +536,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -574,7 +574,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -610,7 +610,7 @@ pub(super) fn encode(
                 operands,
                 vec![],
                 vec![0],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -629,7 +629,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -656,7 +656,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q29", "q30", "q31"],
+                ScratchRegisters::vectors(29, 3),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -942,7 +942,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             );
@@ -977,7 +977,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(28, 4),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1013,7 +1013,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(28, 4),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1056,7 +1056,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1, 2],
-                &["x9"],
+                ScratchRegisters::X9,
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1086,7 +1086,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["x9"],
+                ScratchRegisters::X9,
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1108,7 +1108,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q26", "q27", "q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(26, 6),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1146,7 +1146,7 @@ pub(super) fn encode(
                     operands,
                     vec![0, 1, 2],
                     vec![3],
-                    &["q28", "q29", "q30", "q31"],
+                    ScratchRegisters::vectors(28, 4),
                     MemEff::NoneV1,
                     Trap::NeverV1,
                 ))
@@ -1178,7 +1178,7 @@ pub(super) fn encode(
                     operands,
                     vec![0, 1, 2],
                     vec![3],
-                    &["q27", "q28", "q29", "q30", "q31"],
+                    ScratchRegisters::vectors(27, 5),
                     MemEff::NoneV1,
                     Trap::NeverV1,
                 ))
@@ -1216,7 +1216,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1249,7 +1249,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1282,7 +1282,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1324,7 +1324,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![],
-                &["q0", "q1", "q2", "q3"],
+                ScratchRegisters::vectors(0, 4),
                 MemEff::PackedBinary16BytesV1 {
                     left_pointer_operand: 0,
                     right_pointer_operand: 1,
@@ -1383,7 +1383,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(28, 4),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1410,7 +1410,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![],
-                &["q0", "q1", "q2", "q3"],
+                ScratchRegisters::vectors(0, 4),
                 MemEff::PackedBinary16BytesV1 {
                     left_pointer_operand: 0,
                     right_pointer_operand: 1,
@@ -1460,7 +1460,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(28, 4),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1489,7 +1489,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1511,7 +1511,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1535,7 +1535,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23"],
+                ScratchRegisters::vectors(16, 8),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1565,7 +1565,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23"],
+                ScratchRegisters::vectors(16, 8),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1586,7 +1586,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1615,7 +1615,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1652,7 +1652,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q30", "q31"],
+                ScratchRegisters::vectors(30, 2),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1674,7 +1674,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1695,7 +1695,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1976,7 +1976,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2010,7 +2010,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q31"],
+                ScratchRegisters::vectors(31, 1),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2046,7 +2046,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2065,7 +2065,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2090,7 +2090,7 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -2125,20 +2125,20 @@ pub(super) fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
-                &[],
+                ScratchRegisters::vectors(0, 0),
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
         }
         Kind::PackedDeinterleave3U8x16MemToRegs | Kind::PackedDeinterleave4U8x16MemToRegs => {
-            let (fam, op, count, byte_count, clobbers): (Fam, u32, usize, u16, &[&str]) =
+            let (fam, op, count, byte_count, clobbers): (Fam, u32, usize, u16, ScratchRegisters) =
                 if matches!(kind, Kind::PackedDeinterleave3U8x16MemToRegs) {
                     (
                         Fam::PackedDeinterleave3U8x16MemToRegs,
                         0x4c40_4000,
                         3,
                         48,
-                        &["q28", "q29", "q30"],
+                        ScratchRegisters::vectors(28, 3),
                     )
                 } else {
                     (
@@ -2146,7 +2146,7 @@ pub(super) fn encode(
                         0x4c40_0000,
                         4,
                         64,
-                        &["q28", "q29", "q30", "q31"],
+                        ScratchRegisters::vectors(28, 4),
                     )
                 };
             check_alt(physical, alternative, fam)?;
@@ -2229,7 +2229,7 @@ pub(super) fn encode(
                 operands,
                 (0..=count as u16).collect(),
                 Vec::new(),
-                &["q27", "q28", "q29", "q30", "q31"],
+                ScratchRegisters::vectors(27, 5),
                 MemEff::PackedVectorStoreBytesV1 {
                     pointer_operand: 0,
                     byte_count,

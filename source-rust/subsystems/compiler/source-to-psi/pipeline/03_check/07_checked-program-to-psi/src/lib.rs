@@ -93,8 +93,7 @@ pub use production::custody::{
 };
 pub use provider_supply::{
     PreparedTargetSupply, ProviderSupply, PublishedTargetProviders, SideTableMachineProvenance,
-    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceNativeBinding,
-    SourceNativeBindingInventory, SourcePackageReviewRequirements, SourceProviderDemand,
+    SideTableTargetSupplyContext, SourceFreeTargetSupplyContext, SourceProviderDemand,
     SupplyAuthority, SupplyPurpose, SupplySelection, TargetSupplyRequest,
     TargetSupplySourceContext, UnchosenSupply, choose_supply,
 };

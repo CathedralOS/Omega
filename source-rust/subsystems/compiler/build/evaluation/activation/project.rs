@@ -46,7 +46,7 @@ pub(super) fn destination(
     let BuildTimeValue::Case { variant, payload } = selected else {
         return Err("BuildPlan.product did not produce a BuildProduct".into());
     };
-    let mut product = match variant.rsplit("::").next().unwrap_or(&variant) {
+    let mut product = match variant.as_str() {
         "Unselected" if payload.is_empty() => return Ok(None),
         "Package" => Destination::Project(BuildDeclaration::Package(PackageDeclaration {
             name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
@@ -167,9 +167,9 @@ pub(super) fn successor_directory(
     let BuildTimeValue::Case { variant, .. } = selected else {
         return Err("BuildPlan.package_root requires a BuildPackageRoot".into());
     };
-    match variant.rsplit("::").next() {
-        Some("Current") => Ok(None),
-        Some("Directory") => {
+    match variant.as_str() {
+        "Current" => Ok(None),
+        "Directory" => {
             let handle = returned_case_handle(instance, field, &variant, "path")?;
             host.successor_directory(&handle).map(Some)
         }

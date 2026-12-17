@@ -62,6 +62,39 @@ fn check_additive_pipeline(
     check_syntax_via_side_tables(request)
 }
 
+#[test]
+fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
+    use syntax_trees::item::Item;
+    let source = include_str!("../../tests/fixtures/cleanup/tier1/distinct_owner/main.omg");
+    let (syntax, sources) = parse_fixture(source);
+    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+    request.resolution.sources = Some(sources);
+    let program = super::resolve_to_side_table(request.resolution);
+    assert!(program.is_ok(), "{:?}", program.side_table.refusals());
+    let handles = program.ast.root_item_handles();
+    let Item::Data(ticket) = program.ast.root_item(handles[0]) else {
+        panic!("expected Ticket")
+    };
+    let selection = ticket.cleanup_selection.as_ref().unwrap();
+    let span = selection.path.last().unwrap().source_span();
+    let target = program.side_table.static_machine_argument(span).unwrap();
+    assert_eq!(
+        Some(target),
+        program
+            .side_table
+            .item_symbol(&program.dense_index, handles[2])
+    );
+    assert_ne!(
+        Some(target),
+        program
+            .side_table
+            .item_symbol(&program.dense_index, handles[1])
+    );
+    check_additive_pipeline(source).expect("valid cleanup declaration");
+    let wrong_owner = source.replace("dropped by finish", "dropped by Unknown::finish");
+    assert!(check_additive_pipeline(&wrong_owner).is_err());
+}
+
 fn publish_additive_portable(
     source_text: &str,
     include_core: bool,
@@ -2008,13 +2041,16 @@ fn gui_samples_stage02_resolution_is_clean() {
     let mut neg_roots = super::SideTableImportRoots::with_library_root(&library_root);
     neg_roots.register_build_manifest_paths(&root.join("samples/programs/gui/dungeon_crawler"));
     assert!(
-        super::read_package_product_name(&root.join("samples/programs/gui/dungeon_crawler/engine"))
-            .as_deref()
+        super::manifest::read_package_product_name(
+            &root.join("samples/programs/gui/dungeon_crawler/engine")
+        )
+        .as_deref()
             == Some("dungeon_core"),
         "engine/build.omg must declare BuildProduct::Package name `dungeon_core`"
     );
     assert!(
-        super::read_package_product_name(&root.join("samples/programs/gui/window_app")).is_none(),
+        super::manifest::read_package_product_name(&root.join("samples/programs/gui/window_app"))
+            .is_none(),
         "Application manifest must not be misread as BuildProduct::Package"
     );
     let (neg_syntax, neg_sources) = parse_fixture_raw("machine main(x: MissingGuiType) {}");

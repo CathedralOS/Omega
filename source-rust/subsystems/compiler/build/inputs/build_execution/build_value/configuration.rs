@@ -47,7 +47,7 @@ pub fn extract_build_settings(
                 "Build.x86_deployment_features case `{variant}` unexpectedly carries a payload"
             ));
         }
-        match variant.rsplit("::").next().unwrap_or(variant) {
+        match variant.as_str() {
             "Baseline" => X86DeploymentClaim::Baseline,
             "AvxFma3" => X86DeploymentClaim::AvxFma3,
             "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
@@ -67,27 +67,25 @@ pub fn extract_build_settings(
     };
 
     let (application_intent, subsystem) = match field("subsystem")? {
-        BuildTimeValue::Case { variant, payload } => {
-            match variant.rsplit("::").next().unwrap_or(variant) {
-                "Console" => (Some(HostedApplicationIntent::Console), 3u16),
-                "Gui" => (Some(HostedApplicationIntent::Gui), 2),
-                "EfiApplication" => (None, 10),
-                "Unspecified" => match payload.iter().find(|(name, _)| name == "value") {
-                    Some((_, BuildTimeValue::Int(value))) => (
-                        None,
-                        u16::try_from(*value).map_err(|_| {
-                            format!("Unspecified subsystem value {value} exceeds a u16")
-                        })?,
-                    ),
-                    other => {
-                        return Err(format!(
-                            "Unspecified subsystem must not carry an integer value, got {other:?}"
-                        ));
-                    }
-                },
-                other => return Err(format!("unknown Subsystem case `{other}`")),
-            }
-        }
+        BuildTimeValue::Case { variant, payload } => match variant.as_str() {
+            "Console" => (Some(HostedApplicationIntent::Console), 3u16),
+            "Gui" => (Some(HostedApplicationIntent::Gui), 2),
+            "EfiApplication" => (None, 10),
+            "Unspecified" => match payload.iter().find(|(name, _)| name == "value") {
+                Some((_, BuildTimeValue::Int(value))) => (
+                    None,
+                    u16::try_from(*value).map_err(|_| {
+                        format!("Unspecified subsystem value {value} exceeds a u16")
+                    })?,
+                ),
+                other => {
+                    return Err(format!(
+                        "Unspecified subsystem must not carry an integer value, got {other:?}"
+                    ));
+                }
+            },
+            other => return Err(format!("unknown Subsystem case `{other}`")),
+        },
         other => {
             return Err(format!(
                 "Build.subsystem must be a Subsystem variant, got {other:?}"

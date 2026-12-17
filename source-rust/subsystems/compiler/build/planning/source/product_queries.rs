@@ -152,15 +152,6 @@ impl PlanningSource {
     }
 }
 
-fn split_qualified_path(raw: &str) -> (Option<&str>, &str) {
-    if let Some(rest) = raw.strip_prefix('|')
-        && let Some((alias, tail)) = rest.split_once("|::")
-    {
-        return (Some(alias), tail);
-    }
-    (None, raw)
-}
-
 fn resolve_target_source(
     files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
@@ -277,13 +268,10 @@ fn describe_from_syntax(
 ) -> Result<BuildProductDescription, String> {
     let path_str = std::str::from_utf8(&query.path)
         .map_err(|_| "Product query path is not valid UTF-8".to_owned())?;
-    let (qualifier, unqualified_path) = split_qualified_path(path_str);
+    let path = semantic_vocabulary::SourceLocator::parse(path_str)
+        .ok_or_else(|| format!("invalid Product query path `{path_str}`"))?;
     let target_source =
-        resolve_target_source(files, bindings, authors, query.occurrence, qualifier)?;
-    let leaf = unqualified_path
-        .rsplit("::")
-        .next()
-        .unwrap_or(unqualified_path);
+        resolve_target_source(files, bindings, authors, query.occurrence, path.alias)?;
     match query.operation {
         TerminalBuildQueryOperation::Entry => {
             let slot_bytes = query
@@ -297,7 +285,7 @@ fn describe_from_syntax(
                 let Item::Machine(machine) = syntax.root_item(handle) else {
                     continue;
                 };
-                if machine.name.as_str(syntax) != leaf {
+                if machine.name.as_str(syntax) != path.declaration {
                     continue;
                 }
                 let span = machine.name.source_span();
@@ -348,7 +336,7 @@ fn describe_from_syntax(
                     Item::TypeAlias(alias) => (alias.name.as_str(syntax), alias.name.source_span()),
                     _ => continue,
                 };
-                if name != leaf {
+                if name != path.declaration {
                     continue;
                 }
                 if let Some(required_source) = target_source
@@ -406,7 +394,7 @@ fn describe_from_syntax(
                     ),
                     _ => continue,
                 };
-                if name != leaf {
+                if name != path.declaration {
                     continue;
                 }
                 if let Some(required_source) = target_source

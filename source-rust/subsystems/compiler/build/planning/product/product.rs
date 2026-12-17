@@ -276,10 +276,8 @@ impl PlannedProduct {
             include_profile(profile);
         }
         for binding in entries.iter() {
-            if let Some((owner, _)) = binding.slot.rsplit_once("::")
-                && let Ok(profile) = TargetProfile::from_root_slot_owner(owner)
-            {
-                include_profile(profile);
+            if let Ok(declaration) = target::ProgramEntrySlots::resolve(&binding.slot) {
+                include_profile(declaration.owner);
             }
         }
         let configuration = &self.evaluated().configuration;
@@ -589,29 +587,12 @@ impl<'a> ProductStage<'a> {
             &mut timings,
         )?;
         let module = compiled.psi.semantic_module();
-        let requested_leaf = declaration_path
-            .rsplit("::")
-            .next()
-            .unwrap_or(declaration_path);
-        let export = module
-            .interfaces
-            .provider_exports
-            .iter()
-            .find(|entry| {
-                module
-                    .identities
-                    .text(entry.provider_identity)
-                    .is_some_and(|text| {
-                        text == declaration_path || text.rsplit("::").next() == Some(requested_leaf)
-                    })
-                    || module
-                        .identities
-                        .text(entry.provider_declaration)
-                        .is_some_and(|text| {
-                            text == declaration_path
-                                || text.rsplit("::").next() == Some(requested_leaf)
-                        })
-            })
+        let requested = module.identities.index_of(declaration_path);
+        let mut exports = module.interfaces.provider_exports.iter().filter(|entry| {
+            Some(entry.provider_identity) == requested
+                || Some(entry.provider_declaration) == requested
+        });
+        let export = exports.next().filter(|_| exports.next().is_none())
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error(format!(
@@ -674,13 +655,8 @@ impl<'a> ProductStage<'a> {
 
     /// Whether the Build binds a program entry for `profile`.
     fn binds_entry(&self, profile: TargetProfile) -> bool {
-        let slots = profile.entry_slots();
         self.entries.iter().any(|entry| {
-            entry.slot.rsplit_once("::").is_some_and(|(owner, name)| {
-                slots.iter().any(|slot| {
-                    slot.owner.root_slot_owner_name() == owner && slot.slot_name == name
-                })
-            })
+            target::ProgramEntrySlots::resolve(&entry.slot).is_ok_and(|slot| slot.owner == profile)
         })
     }
 

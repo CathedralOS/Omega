@@ -171,6 +171,7 @@ pub(super) fn declare(
     let mut cases = Vec::new();
     let mut shape = Vec::new();
     let mut metadata = LoweredRecordMetadata {
+        owner: symbol_resolved_trees::SymbolId::new(symbol),
         field_names: Vec::new(),
         case_names: Vec::new(),
         case_field_names: Vec::new(),

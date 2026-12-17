@@ -314,6 +314,32 @@ fn trait_application(
     })
 }
 
+/// Recover the entire declared path only after validating its callable and
+/// matching its exact nominal owner, including the package or source digest.
+pub fn declared_callable_path<'text>(
+    callable: &str,
+    nominal: &'text str,
+) -> Option<std::borrow::Cow<'text, str>> {
+    let mut syntax = DeclarationIdentitySyntax::default();
+    let (selected, _) = callable_coordinates(callable, &mut syntax).ok()?;
+    if selected != nominal {
+        return None;
+    }
+    let mut reader = framing::Reader::new(nominal);
+    reader.expect_tag(vocabulary::NameForm::Nominal).ok()?;
+    let (owner, digest, path) =
+        grammar::compound(&mut reader, &mut syntax, grammar::nominal_coordinates).ok()?;
+    reader.finish().ok()?;
+    matches!(
+        (owner, digest),
+        (
+            vocabulary::OwnerForm::Package | vocabulary::OwnerForm::ToolchainSource,
+            Some(_)
+        ) | (vocabulary::OwnerForm::Toolchain, None)
+    )
+    .then_some(path)
+}
+
 /// Checks that `callable` is well-framed and belongs to `nominal`.
 pub fn callable_belongs_to_declaration(callable: &str, nominal: &str) -> bool {
     callable_coordinates(callable, &mut DeclarationIdentitySyntax::default())

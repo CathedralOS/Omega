@@ -359,11 +359,11 @@ fn expected_call_mechanics(
     let aggregate = matches!(kind, Kind::CallAggregate { .. });
     let float_scalar = !unit
         && !aggregate
-        && views.iter().any(|&id| {
-            physical
-                .model()
-                .view(id)
-                .is_some_and(|v| v.name.starts_with('d') || v.name.starts_with('q'))
+        && views.iter().any(|&view| {
+            use target_aarch64::Aarch64RegisterBank;
+            [Aarch64RegisterBank::D, Aarch64RegisterBank::Q]
+                .into_iter()
+                .any(|bank| bank.encoding(physical, view).is_some())
         });
     let catalog = aarch64_register_constraint_catalog_for(physical);
     if unit || aggregate || float_scalar {

@@ -45,14 +45,14 @@ fn resolve_float64(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(view_id)
-        .ok_or(Error::UnknownOrNonGpr64View(view_id))?;
-    view.name
-        .strip_prefix('d')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 64 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::D
+        .encoding(physical, view_id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(view_id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::EncodedFormMismatch)
 }
 

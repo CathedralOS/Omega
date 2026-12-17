@@ -92,8 +92,10 @@ impl<'syntax> BoundaryServices<'syntax> {
         target: Option<SourceId>,
         path: &str,
     ) -> Result<ResolvedRequirement, &'static str> {
-        let (owner, member) = path
-            .split_once("::")
+        let semantic_vocabulary::RequirementName {
+            owner,
+            method: member,
+        } = semantic_vocabulary::RequirementName::parse(path)
             .ok_or("expected a boundary requirement")?;
         self.resolve(target, |name, signature, _| {
             name == owner && signature == member

@@ -10,13 +10,8 @@ fn resolve_zmm(
     physical: &ValidatedPhysicalRegisterModel,
     register: RegisterViewId,
 ) -> Result<u8, Error> {
-    physical
-        .model()
-        .view(register)
-        .filter(|view| view.bits == 512 && view.allocatable)
-        .and_then(|view| view.name.strip_prefix("zmm"))
-        .and_then(|number| number.parse::<u8>().ok())
-        .filter(|&index| index < 32)
+    target_x86_64::X86VectorBank::Zmm
+        .encoding(physical, register)
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -24,17 +19,8 @@ fn resolve_ymm(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(view_id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    if view.bits != 256 || !view.allocatable {
-        return Err(Error::EncodedFormMismatch);
-    }
-    view.name
-        .strip_prefix("ymm")
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i < 16)
+    target_x86_64::X86VectorBank::Ymm
+        .encoding(physical, view_id)
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -110,31 +96,13 @@ fn ymm0_to_3_units(
 fn xmm0_to_1_units(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<RegisterUnitId>, Error> {
-    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
-        static CANONICAL_XMM0_TO_1_UNITS: std::sync::OnceLock<Vec<RegisterUnitId>> =
-            std::sync::OnceLock::new();
-        let units = CANONICAL_XMM0_TO_1_UNITS.get_or_init(|| {
-            let mut out = Vec::with_capacity(2);
-            for name in ["xmm0", "xmm1"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .expect("canonical x86-64 xmm view");
-                out.extend(view.units.iter().copied());
-            }
-            register_model::sorted_units(out)
-        });
-        return Ok(units.clone());
-    }
-    let mut clobbers = Vec::with_capacity(2);
-    for name in ["xmm0", "xmm1"] {
-        let view = physical
-            .model()
-            .view_named(name)
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
-        clobbers.extend(view.units.iter().copied());
-    }
-    Ok(register_model::sorted_units(clobbers))
+    super::resolve_clobber_units(
+        physical,
+        &[
+            calling_conventions::MachineRegister::X86Xmm(0),
+            calling_conventions::MachineRegister::X86Xmm(1),
+        ],
+    )
 }
 
 pub(super) fn handles(kind: Kind) -> bool {

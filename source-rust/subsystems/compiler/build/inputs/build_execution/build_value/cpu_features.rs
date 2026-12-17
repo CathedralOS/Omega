@@ -96,7 +96,7 @@ fn case(value: &BuildTimeValue) -> Result<(&str, &[(String, BuildTimeValue)]), S
     let BuildTimeValue::Case { variant, payload } = value else {
         return Err("CPU feature policy must be a case".to_owned());
     };
-    Ok((variant.rsplit("::").next().unwrap_or(variant), payload))
+    Ok((variant, payload))
 }
 
 fn unit_case(value: &BuildTimeValue) -> Result<&str, String> {
@@ -138,6 +138,19 @@ mod tests {
                 .map(|(name, policies)| (name.to_string(), BuildTimeValue::Array(policies.clone())))
                 .collect(),
         }
+    }
+
+    #[test]
+    fn foreign_policy_name_cannot_select_a_build_policy() {
+        let baseline = target_profile_baseline_features(TargetProfile::LinuxX64).unwrap();
+        assert!(
+            extract_setting(&setting("Avx2", "Runtime"), baseline)
+                .unwrap()
+                .is_some()
+        );
+        let value = setting("Avx2", "Other::Runtime");
+        assert!(extract_setting(&value, baseline).is_err());
+        assert!(extract_setting(&unit("Other::Unset"), baseline).is_err());
     }
 
     #[test]

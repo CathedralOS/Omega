@@ -69,7 +69,7 @@ fn planned_frames(
     frames: &mut Vec<PeFunctionFrame>,
 ) -> Result<(), String> {
     let readback = body.emission_input.readback();
-    let model = readback.physical().model();
+    let physical = readback.physical();
     frames.reserve(readback.frame.functions.len());
     for layout in &readback.frame.functions {
         if layout.unwind.released_bytes == 0 && layout.unwind.restores.is_empty() {
@@ -94,11 +94,13 @@ fn planned_frames(
             .ok_or("function lies beyond a 32-bit RVA")?;
         let mut saved = Vec::with_capacity(layout.unwind.restores.len());
         for restore in &layout.unwind.restores {
-            let name = model
-                .view(restore.view)
-                .map(|view| view.name.as_str())
-                .ok_or("frame plan restores an unknown register")?;
-            saved.push((machine_register(name)?, restore.frame_offset_bytes));
+            let register = target_x86_64::x86_64_machine_register(physical, restore.view)
+                .or_else(|| target_aarch64::aarch64_machine_register(physical, restore.view))
+                .filter(|register| *register != MachineRegister::X86Rsp)
+                .ok_or_else(|| {
+                    format!("frame plan restores unsupported view {:?}", restore.view)
+                })?;
+            saved.push((register, restore.frame_offset_bytes));
         }
         if !saved.is_sorted() {
             saved.sort_unstable();
@@ -112,50 +114,4 @@ fn planned_frames(
         });
     }
     Ok(())
-}
-
-fn machine_register(name: &str) -> Result<MachineRegister, String> {
-    use MachineRegister as R;
-    Ok(match name {
-        "rax" => R::X86Rax,
-        "rcx" => R::X86Rcx,
-        "rdx" => R::X86Rdx,
-        "rbx" => R::X86Rbx,
-        "rbp" => R::X86Rbp,
-        "rsi" => R::X86Rsi,
-        "rdi" => R::X86Rdi,
-        "r8" => R::X86R8,
-        "r9" => R::X86R9,
-        "r10" => R::X86R10,
-        "r11" => R::X86R11,
-        "r12" => R::X86R12,
-        "r13" => R::X86R13,
-        "r14" => R::X86R14,
-        "r15" => R::X86R15,
-        _ => {
-            if let Some(number) = name
-                .strip_prefix("xmm")
-                .and_then(|rest| rest.parse::<u8>().ok())
-                .filter(|&number| number < 16)
-            {
-                R::X86Xmm(number)
-            } else if let Some(number) = name
-                .strip_prefix('x')
-                .and_then(|rest| rest.parse::<u8>().ok())
-                .filter(|&number| number < 31)
-            {
-                R::Aarch64X(number)
-            } else if let Some(number) = name
-                .strip_prefix('d')
-                .and_then(|rest| rest.parse::<u8>().ok())
-                .filter(|&number| number < 32)
-            {
-                R::Aarch64V(number)
-            } else {
-                return Err(format!(
-                    "frame plan restores `{name}`, which no unwind record names"
-                ));
-            }
-        }
-    })
 }

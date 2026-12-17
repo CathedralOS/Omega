@@ -280,7 +280,7 @@ pub(crate) fn lower_declarations_and_signatures(
             && Some(machine_decl.name.source_span().source_id) != primary_source_id;
         if is_imported_boundary
             && let Some(ref info) = reachable_info
-            && !info.references_boundary_machine(symbol_id, &boundary_name)
+            && !info.symbols.contains(&symbol_id)
         {
             continue;
         }
@@ -301,27 +301,14 @@ pub(crate) fn lower_declarations_and_signatures(
         let first_state = states
             .first()
             .map(|&state_handle| context.syntax.items.state(state_handle));
-        let mut signature = match lower_machine_signature(
+        let mut signature = lower_machine_signature(
             context,
             bootstrap_machine,
-            None,
             None,
             symbol_id,
             machine_decl,
             first_state,
-        ) {
-            Ok(signature) => signature,
-            Err(err) => {
-                if is_imported_boundary
-                    && reachable_info
-                        .as_ref()
-                        .is_some_and(|info| !info.symbols.contains(&symbol_id))
-                {
-                    continue;
-                }
-                return Err(err);
-            }
-        };
+        )?;
         // Boundaries require closed crash/reach/invoke ceilings for outcome computation.
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
@@ -340,6 +327,16 @@ pub(crate) fn lower_declarations_and_signatures(
                 machine_decl.name.source_span().source_id,
             ),
         );
+        if context
+            .resolved
+            .core_float_operation_sources
+            .contains(&machine_decl.name.source_span().source_id)
+            && let Some(operation) = language_core::float_operations::canonical_exact_entry(
+                machine_decl.name.as_str(context.syntax),
+            )
+        {
+            context.numeric_boundaries.push((boundary_id, operation));
+        }
         if is_exit_primitive && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
             boundary.completion = terminal_psi::BoundaryCompletion::External(
                 semantic_vocabulary::ExternalCompletionKind::ProcessExit,
@@ -655,20 +652,10 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             };
             let is_operator = decl.spelling.is_some();
-            let decl_name = decl.name.as_str(context.syntax);
-            let is_pending_cleanup = context.pending_cleanups.iter().any(|(_, _, sel)| {
-                let full_path: String = sel
-                    .path
-                    .iter()
-                    .map(|ident| ident.as_str(context.syntax))
-                    .collect::<Vec<_>>()
-                    .join("::");
-                full_path == decl_name
-                    || sel
-                        .path
-                        .last()
-                        .is_some_and(|last| last.as_str(context.syntax) == decl_name)
-            });
+            let is_pending_cleanup = context
+                .pending_cleanups
+                .iter()
+                .any(|&(_, cleanup, _)| cleanup.raw() == symbol_id);
             if (!is_operator && !is_pending_cleanup)
                 || !decl.type_parameters.is_empty()
                 || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
@@ -739,102 +726,35 @@ pub(crate) fn lower_declarations_and_signatures(
     // after all machine signatures have been lowered, enforcing the spec cleanup signature
     // contract (exactly one owned value of the selected type and Unit return).
     let pending_cleanups = std::mem::take(&mut context.pending_cleanups);
-    for (record_id, _owner_symbol, cleanup_selection) in pending_cleanups {
-        let full_path: String = cleanup_selection
-            .path
-            .iter()
-            .map(|ident| ident.as_str(context.syntax))
-            .collect::<Vec<_>>()
-            .join("::");
-        let leaf_name = cleanup_selection
-            .path
-            .last()
-            .map(|ident| ident.as_str(context.syntax))
-            .unwrap_or("");
-        let cleanup_machine = context
-            .machine_for_name(&full_path)
-            .or_else(|| context.machine_for_name(leaf_name));
-        let Some(cleanup_machine_id) = cleanup_machine else {
-            continue;
-        };
-        let Some(signature) = signatures.get(cleanup_machine_id) else {
-            continue;
-        };
-        if !matches!(
-            signature.parameters.as_slice(),
-            [crate::body::ValueType::Record(owner, ..)] if *owner == record_id
-        ) || !signature.borrowed.is_empty()
-            || !signature.erased.is_empty()
-            || signature.result.is_some()
-        {
-            return Err(crate::reject(
-                cleanup_machine_id,
-                crate::SourceOrigin::of(
-                    cleanup_selection
-                        .path
-                        .first()
-                        .map(|ident| ident.source_span())
-                        .unwrap_or_default(),
-                ),
-                "a cleanup machine must take exactly one owned value of the selected type and return Unit",
-            ));
-        }
-        if let Some(record_row) = context.records.get_mut(record_id) {
-            record_row.cleanup = Some(crate::body::RecordCleanup {
-                declaration_identity: record_row.identity.clone(),
-                machine: cleanup_machine_id,
-            });
-        }
-    }
-
-    for &(symbol, item) in &data_items {
-        let Item::Data(definition) = context.syntax.items.item(item) else {
-            continue;
-        };
-        let Some(selection) = definition.cleanup_selection.as_deref() else {
-            continue;
-        };
-        let Some(record) = context.record_for_symbol(symbol) else {
-            continue;
-        };
+    for (record, symbol, span) in pending_cleanups {
         let invalid = || {
-            refuse(
+            crate::reject(
                 bootstrap_machine,
-                Construct::Machine,
-                Unserved::Declaration(
-                    "cleanup needs one owned parameter of the selected type and no result",
-                ),
+                crate::SourceOrigin::of(span),
+                "a cleanup machine must take exactly one owned value of the selected type and return Unit",
             )
         };
-        let name = selection
-            .selected_members(context.syntax)
-            .last()
-            .ok_or_else(invalid)?
-            .as_str(context.syntax);
-        let mut candidates = context.machine_plans.iter().filter(|plan| {
-            context.machine_decl(plan.source).is_some_and(|machine| {
-                machine.name.as_str(context.syntax) == name
-                    && machine.name.source_span().source_id
-                        == definition.name.source_span().source_id
-            })
+        let source = context
+            .machine_source_for_symbol(symbol.raw())
+            .ok_or_else(invalid)?;
+        let mut matches = context.machine_plans.iter().filter(|plan| {
+            plan.source == source
+                && plan.state_index == 0
+                && signatures.get(plan.machine_id).is_some_and(|signature| {
+                    matches!(signature.parameters.as_slice(),
+                        [crate::body::ValueType::Record(owner, ..)] if *owner == record)
+                        && signature.borrowed.is_empty()
+                        && signature.erased.is_empty()
+                        && signature.result.is_none()
+                })
         });
-        let Some(target) = candidates.next() else {
-            continue;
-        };
-        let machine = target.machine_id;
-        let signature = signatures.get(machine).ok_or_else(invalid)?;
-        if candidates.next().is_some()
-            || !matches!(signature.parameters.as_slice(),[crate::body::ValueType::Record(owner,..)] if *owner==record)
-            || !signature.borrowed.is_empty()
-            || !signature.erased.is_empty()
-            || signature.result.is_some()
-        {
+        let (Some(plan), None) = (matches.next(), matches.next()) else {
             return Err(invalid());
-        }
+        };
         let declaration = context.records.get_mut(record).ok_or_else(invalid)?;
         declaration.cleanup = Some(crate::body::RecordCleanup {
             declaration_identity: declaration.identity.clone(),
-            machine,
+            machine: plan.machine_id,
         });
     }
     // Primary-file helpers stay checked even when folding has erased their
@@ -1379,11 +1299,17 @@ fn plan_machine_states(
     for state_index in 0..state_count {
         let machine_id = MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id");
         let state = context.machine_state(source, state_index);
-        let mut signature = lower_machine_signature(
-            context,
+        let plan = LoweredMachinePlan {
             machine_id,
             spec_id,
             synthetic_spec,
+            source,
+            state_index,
+        };
+        let mut signature = lower_machine_signature(
+            context,
+            machine_id,
+            Some(plan),
             declaration_symbol_id,
             machine_decl,
             state,
@@ -1461,13 +1387,7 @@ fn plan_machine_states(
             let state_name = state_node.name.as_str(context.syntax).to_owned();
             context.bind_state_machine(source, spec_id, state_name, machine_id);
         }
-        context.machine_plans.push(LoweredMachinePlan {
-            machine_id,
-            spec_id,
-            synthetic_spec,
-            source,
-            state_index,
-        });
+        context.machine_plans.push(plan);
     }
     Ok(())
 }
@@ -1492,8 +1412,7 @@ fn parameter_carrier(context: &SideTableContext<'_>, concrete_type_id: TypeId) -
 fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
-    spec_id: Option<SpecId>,
-    synthetic_spec: Option<usize>,
+    plan: Option<LoweredMachinePlan>,
     declaration_symbol_id: u32,
     machine_decl: &Machine,
     state: Option<&State>,
@@ -1506,8 +1425,7 @@ fn lower_machine_signature(
         machine_decl,
         declaration_symbol_id,
         state,
-        spec_id,
-        synthetic_spec,
+        plan,
     );
     context.active_type_parameters = prev_active_tparams;
     result
@@ -1520,9 +1438,10 @@ fn lower_machine_signature_inner(
     machine_decl: &Machine,
     declaration_symbol_id: u32,
     state: Option<&State>,
-    spec_id: Option<SpecId>,
-    synthetic_spec: Option<usize>,
+    plan: Option<LoweredMachinePlan>,
 ) -> Checked<Signature> {
+    let spec_id = plan.and_then(|plan| plan.spec_id);
+    let synthetic_spec = plan.and_then(|plan| plan.synthetic_spec);
     let spec_type_args: Vec<u32> = if let Some(id) = spec_id {
         context.prepared.specialization_type_args(id).to_vec()
     } else if let Some(synth_idx) = synthetic_spec {
@@ -1818,7 +1737,7 @@ fn lower_machine_signature_inner(
         .iter()
         .copied()
         .filter(|&raw_arg| (raw_arg & 0x4000_0000) != 0)
-        .filter_map(|tag| super::contracts::find_machine_by_fnv_tag(context, tag))
+        .filter_map(|tag| super::contracts::static_callback(context, tag))
         .collect();
 
     let is_nested_spec = spec_id
@@ -1906,6 +1825,7 @@ fn lower_machine_signature_inner(
     lower_machine_contracts(
         context,
         machine_id,
+        plan.and_then(|plan| plan.source.conformance()),
         &spec_type_args,
         machine_decl,
         state,
@@ -2149,62 +2069,35 @@ struct ReachableProgramInfo {
     inactive_specs: Vec<bool>,
     sources: Vec<MachineSource>,
     symbols: Vec<u32>,
-    names: Vec<String>,
-}
-
-impl ReachableProgramInfo {
-    fn references_boundary_machine(&self, symbol_id: u32, name: &str) -> bool {
-        if symbol_id != 0 && self.symbols.contains(&symbol_id) {
-            return true;
-        }
-        self.names.iter().any(|entry| entry == name)
-    }
 }
 
 /// Only an operator trait bound to the selected const argument can justify
 /// an index equality. Reachability and index matching must agree on its owner.
 pub(super) fn operator_supplier<'syntax>(
-    syntax: &'syntax syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'syntax>,
     parameter: &syntax_trees::item::TypeParameter,
     argument: u32,
 ) -> Option<(ItemHandle, &'syntax syntax_trees::item::TraitDefinition)> {
-    if argument & 0xc000_0000 != 0x4000_0000 {
-        return None;
-    }
+    let syntax = context.syntax;
     let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
         return None;
     };
-    let syntax_trees::types::TypeReferenceNode::Named(bound) =
-        syntax.type_references.type_reference(type_reference)
-    else {
+    let bound = context
+        .resolved
+        .type_symbol(context.dense_index, type_reference)?;
+    let Item::Trait(definition) = syntax.items.item(context.item_for_symbol(bound.raw())?) else {
         return None;
     };
-    let mut definitions = syntax.root_items().filter_map(|item| match item {
-        Item::Trait(definition) if definition.name.as_str(syntax) == bound.as_str(syntax) => {
-            Some(definition)
-        }
-        _ => None,
-    });
-    let definition = definitions.next()?;
-    if definitions.next().is_some()
-        || !syntax
-            .items
-            .state_signatures(definition.machines)
-            .iter()
-            .any(|&method| syntax.items.state_signature(method).spelling.is_some())
+    if !syntax
+        .items
+        .state_signatures(definition.machines)
+        .iter()
+        .any(|&method| syntax.items.state_signature(method).spelling.is_some())
     {
         return None;
     }
-    let mut conformances = syntax.root_item_handles().iter().copied().filter(|&handle| {
-        matches!(syntax.items.item(handle), Item::Conformance(conf)
-            if conf.trait_name.as_str(syntax) == definition.name.as_str(syntax)
-                && conf.alias.as_ref().is_some_and(|alias| super::contracts::fnv1a_static_tag(alias.as_str(syntax)) == argument))
-    });
-    let conformance = conformances.next()?;
-    conformances
-        .next()
-        .is_none()
-        .then_some((conformance, definition))
+    let conformance = context.static_conformance(argument)?;
+    (context.conformance_owner(conformance)? == bound).then_some((conformance, definition))
 }
 
 fn collect_reachable_machine_sources(
@@ -2219,7 +2112,6 @@ fn collect_reachable_machine_sources(
     let mut reachable: Vec<MachineSource> = Vec::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
     let mut all_symbols: Vec<u32> = Vec::new();
-    let mut all_names: Vec<String> = Vec::new();
 
     let mut seed_source_id = primary_source_id;
     if let Some(spec) = entry_spec
@@ -2234,24 +2126,12 @@ fn collect_reachable_machine_sources(
         {
             seed_source_id = Some(entry_decl.name.source_span().source_id);
         }
-        // Also seed any static callback machines passed as FNV-1a tags in `entry_spec`'s
-        // type arguments (e.g. `const BOUND = |compact_binary|::scalar_bound::<inspect>()`).
-        for &raw_arg in context.prepared.specialization_type_args(spec) {
-            if (raw_arg & 0x4000_0000) != 0
-                && let Some(cb_decl) = super::contracts::find_machine_by_fnv_tag(context, raw_arg)
+        for &argument in context.prepared.specialization_type_args(spec) {
+            if let Some(candidate) = context.static_machine_source(argument)
+                && !reachable.contains(&candidate)
             {
-                let cb_name = cb_decl.name.as_str(context.syntax);
-                let cb_span = cb_decl.name.source_span();
-                for &(_, candidate) in all_sources {
-                    if let Some(cand_decl) = context.machine_decl(candidate)
-                        && cand_decl.name.as_str(context.syntax) == cb_name
-                        && cand_decl.name.source_span() == cb_span
-                        && !reachable.contains(&candidate)
-                    {
-                        reachable.push(candidate);
-                        worklist.push(candidate);
-                    }
-                }
+                reachable.push(candidate);
+                worklist.push(candidate);
             }
         }
     }
@@ -2307,37 +2187,29 @@ fn collect_reachable_machine_sources(
     // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
     // (`data T dropped by drop_t`) so they are not pruned as unreachable when lowering
     // from an explicit entry specialization.
-    let mut cleanup_names: Vec<String> = Vec::new();
-    for item in context.syntax.root_items() {
-        if let Item::Data(definition) = item
-            && let Some(ref cleanup_selection) = definition.cleanup_selection
-        {
-            let full_path: String = cleanup_selection
-                .path
-                .iter()
-                .map(|ident| ident.as_str(context.syntax))
-                .collect::<Vec<_>>()
-                .join("::");
-            if !full_path.is_empty() && !cleanup_names.contains(&full_path) {
-                cleanup_names.push(full_path);
-            }
-            if let Some(last) = cleanup_selection.path.last() {
-                let leaf = last.as_str(context.syntax).to_owned();
-                if !leaf.is_empty() && !cleanup_names.contains(&leaf) {
-                    cleanup_names.push(leaf);
-                }
-            }
-        }
-    }
-    for &(_, candidate) in all_sources {
+    let cleanup_symbols: Vec<_> = context
+        .syntax
+        .root_items()
+        .filter_map(|item| {
+            let Item::Data(definition) = item else {
+                return None;
+            };
+            let member = definition.cleanup_selection.as_ref()?.path.last()?;
+            context
+                .resolved
+                .static_machine_argument(member.source_span())
+        })
+        .collect();
+    for &(symbol, candidate) in all_sources {
         if let Some(cand_decl) = context.machine_decl(candidate)
             && cand_decl.type_parameters.is_empty()
             && !reachable.contains(&candidate)
         {
             let is_operator_in_primary = cand_decl.spelling.is_some()
                 && seed_source_id.is_none_or(|sid| cand_decl.name.source_span().source_id == sid);
-            let cand_name = cand_decl.name.as_str(context.syntax);
-            let is_cleanup = cleanup_names.iter().any(|name| name == cand_name);
+            let is_cleanup = cleanup_symbols
+                .iter()
+                .any(|cleanup| cleanup.raw() == symbol);
             if is_operator_in_primary || is_cleanup {
                 reachable.push(candidate);
                 worklist.push(candidate);
@@ -2350,7 +2222,6 @@ fn collect_reachable_machine_sources(
             inactive_specs: Vec::new(),
             sources: all_sources.iter().map(|&(_, src)| src).collect(),
             symbols: Vec::new(),
-            names: Vec::new(),
         };
     }
 
@@ -2423,7 +2294,7 @@ fn collect_reachable_machine_sources(
                 }
             }
         }
-        // Any static callback machine passed as an FNV-1a tag in a specialization of this
+        // Any static callback machine passed by symbol in a specialization of this
         // reachable machine (e.g. `scalar_bound::<inspect>`, `compact_length_field::<Measure, Write>`)
         // is reachable from this machine.
         for spec_slot in 0..context.prepared.specialization_count() {
@@ -2463,7 +2334,7 @@ fn collect_reachable_machine_sources(
                 // Even erased operator calls need the selected supplier's law checked.
                 if let Some((selected, _)) = parameters
                     .get(position)
-                    .and_then(|parameter| operator_supplier(context.syntax, parameter, raw_arg))
+                    .and_then(|parameter| operator_supplier(context, parameter, raw_arg))
                 {
                     for &(_, candidate) in all_sources {
                         if matches!(candidate, MachineSource::ConformanceMember { conformance_item, .. }
@@ -2473,20 +2344,8 @@ fn collect_reachable_machine_sources(
                         }
                     }
                 }
-                if (raw_arg & 0x4000_0000) != 0
-                    && let Some(cb_decl) =
-                        super::contracts::find_machine_by_fnv_tag(context, raw_arg)
-                {
-                    let cb_name = cb_decl.name.as_str(context.syntax);
-                    let cb_span = cb_decl.name.source_span();
-                    for &(_, candidate) in all_sources {
-                        if let Some(cand_decl) = context.machine_decl(candidate)
-                            && cand_decl.name.as_str(context.syntax) == cb_name
-                            && cand_decl.name.source_span() == cb_span
-                        {
-                            enqueue(candidate, &mut reachable, &mut worklist);
-                        }
-                    }
+                if let Some(candidate) = context.static_machine_source(raw_arg) {
+                    enqueue(candidate, &mut reachable, &mut worklist);
                 }
             }
         }
@@ -2501,16 +2360,10 @@ fn collect_reachable_machine_sources(
             }
         }
         let mut referenced_symbols: Vec<u32> = Vec::new();
-        let mut referenced_names: Vec<String> = Vec::new();
 
         for state in (0..).map_while(|index| context.machine_state(source, index)) {
             for &stmt_handle in context.syntax.items.statements(state.statements) {
-                collect_machine_refs_in_stmt(
-                    context,
-                    stmt_handle,
-                    &mut referenced_symbols,
-                    &mut referenced_names,
-                );
+                collect_machine_refs_in_stmt(context, stmt_handle, &mut referenced_symbols);
             }
         }
 
@@ -2545,12 +2398,7 @@ fn collect_reachable_machine_sources(
                 }
                 // The initializer has its own lexical scope. Only carry
                 // resolved symbols into the referencing machine's closure.
-                collect_machine_refs_in_expr(
-                    context,
-                    value,
-                    &mut referenced_symbols,
-                    &mut all_names,
-                );
+                collect_machine_refs_in_expr(context, value, &mut referenced_symbols);
             }
         }
         while let Some(slot) = pending.pop() {
@@ -2566,18 +2414,12 @@ fn collect_reachable_machine_sources(
                 }
             }
         }
-        for name in &referenced_names {
-            if !all_names.iter().any(|existing| existing == name) {
-                all_names.push(name.clone());
-            }
-        }
     }
 
     ReachableProgramInfo {
         inactive_specs,
         sources: reachable,
         symbols: all_symbols,
-        names: all_names,
     }
 }
 
@@ -2585,7 +2427,6 @@ fn collect_machine_refs_in_stmt(
     context: &SideTableContext<'_>,
     stmt_handle: syntax_trees::statement::StatementHandle,
     symbols: &mut Vec<u32>,
-    names: &mut Vec<String>,
 ) {
     use syntax_trees::statement::{StatementNode, TransitionGuardNode};
     if !stmt_handle.is_valid() {
@@ -2593,24 +2434,24 @@ fn collect_machine_refs_in_stmt(
     }
     match context.syntax.statements.statement(stmt_handle) {
         StatementNode::LocalData(local) => {
-            collect_machine_refs_in_expr(context, local.initial_value, symbols, names);
+            collect_machine_refs_in_expr(context, local.initial_value, symbols);
         }
         StatementNode::Assignment(assignment) => {
-            collect_machine_refs_in_expr(context, assignment.target, symbols, names);
-            collect_machine_refs_in_expr(context, assignment.value, symbols, names);
+            collect_machine_refs_in_expr(context, assignment.target, symbols);
+            collect_machine_refs_in_expr(context, assignment.value, symbols);
         }
         StatementNode::Call(call) => {
-            collect_machine_refs_in_expr(context, call.expression, symbols, names);
+            collect_machine_refs_in_expr(context, call.expression, symbols);
         }
         StatementNode::ProofOutputBindingStatement(proof_stmt) => {
-            collect_machine_refs_in_expr(context, proof_stmt.call, symbols, names);
+            collect_machine_refs_in_expr(context, proof_stmt.call, symbols);
         }
         StatementNode::Expression(expr) => {
-            collect_machine_refs_in_expr(context, *expr, symbols, names);
+            collect_machine_refs_in_expr(context, *expr, symbols);
         }
         StatementNode::Transition(transition) => {
             if let TransitionGuardNode::When(expr) = transition.guard {
-                collect_machine_refs_in_expr(context, expr, symbols, names);
+                collect_machine_refs_in_expr(context, expr, symbols);
             }
             if let Some(expr) = context
                 .syntax
@@ -2618,7 +2459,7 @@ fn collect_machine_refs_in_stmt(
                 .transition_target(transition.target)
                 .expression()
             {
-                collect_machine_refs_in_expr(context, expr, symbols, names);
+                collect_machine_refs_in_expr(context, expr, symbols);
             }
         }
         StatementNode::Dispatch(dispatch_handle) => {
@@ -2628,14 +2469,14 @@ fn collect_machine_refs_in_stmt(
                 .statements
                 .expression_handles(dispatch.subjects)
             {
-                collect_machine_refs_in_expr(context, subject, symbols, names);
+                collect_machine_refs_in_expr(context, subject, symbols);
             }
             for arm in &dispatch.arms {
                 for pattern in &arm.patterns {
-                    collect_machine_refs_in_pattern(context, pattern.pattern, symbols, names);
+                    collect_machine_refs_in_pattern(context, pattern.pattern, symbols);
                 }
                 if let TransitionGuardNode::When(expr) = arm.guard {
-                    collect_machine_refs_in_expr(context, expr, symbols, names);
+                    collect_machine_refs_in_expr(context, expr, symbols);
                 }
                 if let Some(expr) = context
                     .syntax
@@ -2643,7 +2484,7 @@ fn collect_machine_refs_in_stmt(
                     .transition_target(arm.target)
                     .expression()
                 {
-                    collect_machine_refs_in_expr(context, expr, symbols, names);
+                    collect_machine_refs_in_expr(context, expr, symbols);
                 }
             }
         }
@@ -2655,21 +2496,20 @@ fn collect_machine_refs_in_pattern(
     context: &SideTableContext<'_>,
     pattern: syntax_trees::expression::MatchPattern,
     symbols: &mut Vec<u32>,
-    names: &mut Vec<String>,
 ) {
     use syntax_trees::expression::{MatchFieldAction, MatchPattern};
     match pattern {
         MatchPattern::Wildcard => {}
         MatchPattern::Value(value) => {
-            collect_machine_refs_in_expr(context, value, symbols, names);
+            collect_machine_refs_in_expr(context, value, symbols);
         }
         MatchPattern::Destructure(pattern) => {
             for field in context.syntax.expressions.match_fields(pattern.fields) {
                 if let MatchFieldAction::Equal(value) = field.action {
-                    collect_machine_refs_in_expr(context, value, symbols, names);
+                    collect_machine_refs_in_expr(context, value, symbols);
                 }
             }
-            collect_machine_refs_in_expr(context, pattern.guard, symbols, names);
+            collect_machine_refs_in_expr(context, pattern.guard, symbols);
         }
     }
 }
@@ -2678,7 +2518,6 @@ fn collect_machine_refs_in_expr(
     context: &SideTableContext<'_>,
     expr_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,
-    names: &mut Vec<String>,
 ) {
     use syntax_trees::expression::ExpressionNode;
     if !expr_handle.is_valid() {
@@ -2716,7 +2555,7 @@ fn collect_machine_refs_in_expr(
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Call(call) => {
-            if super::build_ops::is_designated_build_call(context.syntax, call) {
+            if super::build_ops::designated_call(context, expr_handle).is_some() {
                 // Designated `Build::*` operations name product declarations as
                 // Build metadata (`scoped_execution.md`); never pull product
                 // machines into Build-time reachability.
@@ -2726,7 +2565,7 @@ fn collect_machine_refs_in_expr(
                     .expression_handles(call.arguments)
                     .first()
                 {
-                    collect_machine_refs_in_expr(context, builder_arg, symbols, names);
+                    collect_machine_refs_in_expr(context, builder_arg, symbols);
                 }
                 return;
             }
@@ -2752,91 +2591,116 @@ fn collect_machine_refs_in_expr(
                     record_static_arg(arg);
                 }
             }
-            collect_machine_refs_in_expr(context, call.receiver, symbols, names);
-            collect_machine_refs_in_expr(context, call.callee, symbols, names);
+            collect_machine_refs_in_expr(context, call.receiver, symbols);
+            collect_machine_refs_in_expr(context, call.callee, symbols);
             for &arg in context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments)
             {
-                collect_machine_refs_in_expr(context, arg, symbols, names);
+                collect_machine_refs_in_expr(context, arg, symbols);
             }
         }
         ExpressionNode::Binary(bin) => {
-            collect_machine_refs_in_expr(context, bin.left, symbols, names);
-            collect_machine_refs_in_expr(context, bin.right, symbols, names);
+            collect_machine_refs_in_expr(context, bin.left, symbols);
+            collect_machine_refs_in_expr(context, bin.right, symbols);
         }
         ExpressionNode::Unary(unary) => {
-            collect_machine_refs_in_expr(context, unary.operand, symbols, names);
+            collect_machine_refs_in_expr(context, unary.operand, symbols);
         }
         ExpressionNode::Cast(cast) => {
-            if cast.target_type.is_valid()
-                && let syntax_trees::types::TypeReferenceNode::Named(ident) = context
-                    .syntax
-                    .type_references
-                    .type_reference(cast.target_type)
+            use numerics::intrinsics::{NumericIntrinsic, NumericType};
+            let numeric = |id| match id {
+                TypeId::F32 => Some(NumericType::F32),
+                TypeId::F64 => Some(NumericType::F64),
+                _ => semantic_vocabulary::fixed_integer_type(context.integer_type(id)?)
+                    .ok()
+                    .map(NumericType::Integer),
+            };
+            if let Some(source) = context
+                .effective_expression_type(None, cast.value)
+                .and_then(numeric)
+                && let Some(target) = context
+                    .effective_expression_type(None, expr_handle)
+                    .and_then(numeric)
+                && (source.is_float() || target.is_float())
+                && let Ok(path) = terminal_semantics::numeric_primitives::declaration_path(
+                    NumericIntrinsic::Conversion {
+                        source,
+                        target,
+                        domain: numerics::arithmetic::ArithmeticDomain::Exact,
+                    },
+                )
             {
-                let target_name = ident.as_str(context.syntax);
-                if matches!(target_name, "f32" | "f64") {
-                    let prefix = if target_name == "f32" { "F32" } else { "F64" };
-                    for suffix in [
-                        "from_i8", "from_i16", "from_i32", "from_i64", "from_u8", "from_u16",
-                        "from_u32", "from_u64", "from_f32", "from_f64",
-                    ] {
-                        let conversion_name = format!("{prefix}::{suffix}");
-                        if !names.contains(&conversion_name) {
-                            names.push(conversion_name);
-                        }
-                    }
+                let mut declarations =
+                    context
+                        .syntax
+                        .root_item_handles()
+                        .iter()
+                        .filter_map(|&item| {
+                            let Item::Machine(machine) = context.syntax.root_item(item) else {
+                                return None;
+                            };
+                            (machine.boundary
+                                && context
+                                    .resolved
+                                    .core_float_operation_sources
+                                    .contains(&machine.name.source_span().source_id)
+                                && machine.name.as_str(context.syntax) == path)
+                                .then(|| context.resolved.item_symbol(context.dense_index, item))
+                                .flatten()
+                        });
+                if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+                    symbols.push(declaration.raw());
                 }
             }
-            collect_machine_refs_in_expr(context, cast.value, symbols, names);
+            collect_machine_refs_in_expr(context, cast.value, symbols);
         }
         ExpressionNode::Borrow(borrow) => {
-            collect_machine_refs_in_expr(context, borrow.target, symbols, names);
+            collect_machine_refs_in_expr(context, borrow.target, symbols);
         }
         ExpressionNode::Member(member) => {
-            collect_machine_refs_in_expr(context, member.receiver, symbols, names);
+            collect_machine_refs_in_expr(context, member.receiver, symbols);
         }
         ExpressionNode::Indexed(indexed) => {
-            collect_machine_refs_in_expr(context, indexed.collection, symbols, names);
-            collect_machine_refs_in_expr(context, indexed.index, symbols, names);
+            collect_machine_refs_in_expr(context, indexed.collection, symbols);
+            collect_machine_refs_in_expr(context, indexed.index, symbols);
         }
         ExpressionNode::ArrayLiteral(elements) => {
             for &elem in context.syntax.expressions.expression_handles(*elements) {
-                collect_machine_refs_in_expr(context, elem, symbols, names);
+                collect_machine_refs_in_expr(context, elem, symbols);
             }
         }
         ExpressionNode::StructLiteral(lit) => {
             for field in context.syntax.expressions.struct_fields(lit.fields) {
-                collect_machine_refs_in_expr(context, field.value, symbols, names);
+                collect_machine_refs_in_expr(context, field.value, symbols);
             }
         }
         ExpressionNode::Block(block) => {
             for &stmt in context.syntax.statements.block_statements(block.statements) {
-                collect_machine_refs_in_stmt(context, stmt, symbols, names);
+                collect_machine_refs_in_stmt(context, stmt, symbols);
             }
-            collect_machine_refs_in_expr(context, block.tail, symbols, names);
+            collect_machine_refs_in_expr(context, block.tail, symbols);
         }
         ExpressionNode::Match(match_expr) => {
             for &capture_handle in context.syntax.expressions.match_captures(*match_expr) {
                 let capture = context.syntax.expressions.match_subject(capture_handle);
-                collect_machine_refs_in_expr(context, capture.subject, symbols, names);
+                collect_machine_refs_in_expr(context, capture.subject, symbols);
             }
             for arm in context.syntax.expressions.match_arms(match_expr.arms) {
                 for &pattern in context.syntax.expressions.match_patterns(arm.patterns) {
-                    collect_machine_refs_in_pattern(context, pattern, symbols, names);
+                    collect_machine_refs_in_pattern(context, pattern, symbols);
                 }
-                collect_machine_refs_in_expr(context, arm.guard, symbols, names);
-                collect_machine_refs_in_expr(context, arm.value, symbols, names);
+                collect_machine_refs_in_expr(context, arm.guard, symbols);
+                collect_machine_refs_in_expr(context, arm.value, symbols);
             }
         }
         ExpressionNode::Membership(membership) => {
-            collect_machine_refs_in_expr(context, membership.value, symbols, names);
+            collect_machine_refs_in_expr(context, membership.value, symbols);
         }
         ExpressionNode::Range(range) => {
-            collect_machine_refs_in_expr(context, range.start, symbols, names);
-            collect_machine_refs_in_expr(context, range.end, symbols, names);
+            collect_machine_refs_in_expr(context, range.start, symbols);
+            collect_machine_refs_in_expr(context, range.end, symbols);
         }
         _ => {}
     }
@@ -2992,6 +2856,7 @@ fn preregister_builtin_atomic_in_type_ref(
             });
             context.bind_symbol_record(symbol_id, record_id);
             context.record_metadata.push(LoweredRecordMetadata {
+                owner: None,
                 field_names: Vec::new(),
                 case_names: Vec::new(),
                 case_field_names: Vec::new(),
@@ -3059,36 +2924,12 @@ fn preregister_builtin_atomic_records(
     }
     // Also scan generic type references to record builtin generic owner symbols
     // (`Atomic<T>`, `u<N>`, `i<N>`) that have no user `Item::Data` declaration.
-    let generic_refs: Vec<(syntax_trees::types::TypeReferenceHandle, String)> = context
-        .syntax
-        .type_references
-        .iter_type_references()
-        .filter_map(|(tr_handle, tr_node)| match tr_node {
-            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                let name = base_name.as_str(context.syntax);
-                matches!(name, "Atomic" | "u" | "i").then(|| (tr_handle, name.to_owned()))
-            }
-            _ => None,
-        })
-        .collect();
-    for (tr_handle, leaf) in generic_refs {
-        let Some(type_id) = context.type_reference_type(tr_handle) else {
-            continue;
-        };
-        let Some(row) = context.typed.type_pool.row(type_id) else {
-            continue;
-        };
-        if row.kind != typed_trees::side_table::TypeKind::GenericInstance {
-            continue;
-        }
-        let owner_symbol = row.data_first;
-        if context.item_for_symbol(owner_symbol).is_some() {
-            continue;
-        }
-        match leaf.as_str() {
-            "Atomic" => context.register_builtin_atomic_generic_symbol(owner_symbol),
-            "u" => context.register_builtin_unsigned_width_symbol(owner_symbol),
-            "i" => context.register_builtin_signed_width_symbol(owner_symbol),
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+    for &(owner, kind) in &context.resolved.intrinsics {
+        match kind {
+            Intrinsic::Atomic => context.register_builtin_atomic_generic_symbol(owner.raw()),
+            Intrinsic::Unsigned => context.register_builtin_unsigned_width_symbol(owner.raw()),
+            Intrinsic::Signed => context.register_builtin_signed_width_symbol(owner.raw()),
             _ => {}
         }
     }
@@ -3276,7 +3117,51 @@ pub(super) fn register_boundary_trait_method(
     request: Option<(SymbolId, BuildRequestOperation)>,
     description: Option<language_core::build_operations::BuildOperation>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    use language_core::bundled_files::BuildCompanionFile;
+    use terminal_check_tables::program::{
+        BuildProtocolOperation, TerminalBuildFilesystemOperation as Filesystem,
+    };
     let state_sig = context.syntax.items.state_signature(sig_handle);
+    let source = state_sig.name.source_span().source_id;
+    let companion = context
+        .resolved
+        .build_companions
+        .iter()
+        .find_map(|&(owner, file)| (owner == source).then_some(file));
+    let request = match (companion, trait_name, method_name) {
+        (Some(BuildCompanionFile::SandboxStreams), "SandboxOutput", "write") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::SandboxWrite,
+        )),
+        _ => request,
+    };
+    let filesystem = match (companion, trait_name) {
+        (
+            Some(BuildCompanionFile::BuildFilesystem | BuildCompanionFile::SystemFilesystem),
+            "Filesystem",
+        ) => match method_name {
+            "open" => Some(Filesystem::OpenFile),
+            "read" => Some(Filesystem::ReadFile),
+            "close" => Some(Filesystem::CloseFile),
+            "read_all" => Some(Filesystem::ReadAll),
+            "write_all" => Some(Filesystem::WriteAll),
+            "create_dir" => Some(Filesystem::CreateDirectory),
+            _ => None,
+        },
+        (Some(BuildCompanionFile::BuildFilesystem), "MemoryFilesystemOperations") => {
+            match method_name {
+                "create" => Some(Filesystem::MemoryCreate),
+                "write" => Some(Filesystem::MemoryWrite),
+                "read" => Some(Filesystem::MemoryRead),
+                "into_view" => Some(Filesystem::MemoryIntoView),
+                "borrow_view" => Some(Filesystem::MemoryBorrowView),
+                "borrow_mutable_view" => Some(Filesystem::MemoryBorrowMutableView),
+                "directory_view" => Some(Filesystem::DirectoryView),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
         .syntax
         .items
@@ -3425,6 +3310,22 @@ pub(super) fn register_boundary_trait_method(
     } else {
         context.register_boundary(0, None, qualified, signature, Default::default())
     };
+    if context
+        .resolved
+        .build_prelude_members
+        .iter()
+        .any(|&(handle, _)| handle == sig_handle)
+        && let Some(operation) = terminal_check_tables::program::BuildProtocolOperation::installed(
+            trait_name,
+            method_name,
+        )
+    {
+        context.build_protocols.push((boundary_id, operation));
+    } else if let Some(operation) = filesystem {
+        context
+            .build_protocols
+            .push((boundary_id, BuildProtocolOperation::Filesystem(operation)));
+    }
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
         if type_args.is_empty() && request.is_none() && description.is_none() {
@@ -3887,25 +3788,14 @@ fn register_specialized_generic_boundary_methods(
                         continue;
                     }
                 }
-                // Non-integer `const` static argument (e.g. callable machine `::<identity>` or
-                // forwarded callable parameter `::<Callback>`): encode its FNV-1a callable tag
-                // so specialized provider conformance members resolve the concrete callback target.
                 if is_const_param
-                    && (!static_arg.path.is_empty() || static_arg.type_reference.is_valid())
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_arg)
+                    && let Some(argument) =
+                        prepared_source::side_table::encode_spec_symbol(symbol.raw())
                 {
-                    if let Some(leaf_name) = static_arg
-                        .path
-                        .last()
-                        .map(|ident| ident.as_str(context.syntax))
-                        .or(arg_ident_name)
-                    {
-                        let mut hash: u32 = 2_166_136_261;
-                        for byte in leaf_name.as_bytes() {
-                            hash ^= u32::from(*byte);
-                            hash = hash.wrapping_mul(16_777_619);
-                        }
-                        type_args[idx] = (hash & 0x3fff_ffff) | 0x4000_0000;
-                    }
+                    type_args[idx] = argument;
                     satisfied_erased_const[idx] = true;
                 }
             }
@@ -4636,14 +4526,13 @@ mod decl_tests {
         let context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
 
         let mut syms = Vec::new();
-        let mut names = Vec::new();
-        collect_machine_refs_in_expr(&context, call_expr, &mut syms, &mut names);
+        collect_machine_refs_in_expr(&context, call_expr, &mut syms);
         assert_eq!(syms, vec![stage03_three_arg.raw()]);
         assert!(!syms.contains(&stage02_two_arg.raw()));
 
         // Negative twin: without a Stage 03 overload override, falls back to Stage 02 symbol.
         syms.clear();
-        collect_machine_refs_in_expr(&context, plain_expr, &mut syms, &mut names);
+        collect_machine_refs_in_expr(&context, plain_expr, &mut syms);
         assert_eq!(syms, vec![stage02_two_arg.raw()]);
     }
 

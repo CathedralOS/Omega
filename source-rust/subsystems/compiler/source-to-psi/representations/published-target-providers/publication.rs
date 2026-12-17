@@ -37,6 +37,32 @@ pub enum SourceProviderDemand {
     },
 }
 
+impl SourceProviderDemand {
+    /// Assemble the reachable bindings and optional package-wide review for this target.
+    pub fn for_target(
+        closed: ClosedLogicalProviderReach,
+        labels: Vec<(BoundaryMachineId, String)>,
+        bindings: Vec<NativeBindingMaterialization>,
+        review_paths: Option<Vec<psi_provider_selections::dependency_reach::AdmittedUnsafeCall>>,
+        applications: Vec<(BoundaryMachineId, NativeBindingMaterialization)>,
+        unused_generic_imports: Vec<NativeBindingMaterialization>,
+    ) -> Self {
+        Self::Target {
+            closed,
+            labels,
+            bindings: bindings.into_iter().map(Ok).collect(),
+            review: review_paths.map(|admitted_paths| SourcePackageReviewRequirements {
+                admitted_paths,
+                numeric: Ok(Vec::new()),
+                bindings: Ok(SourceNativeBindingInventory {
+                    applications,
+                    unused_generic_imports,
+                }),
+            }),
+        }
+    }
+}
+
 /// One publication's selected deployment. Receiving it requires the same program and target.
 #[derive(Clone)]
 pub struct PublishedTargetProviders {

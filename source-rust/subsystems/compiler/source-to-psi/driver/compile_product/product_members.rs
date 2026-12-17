@@ -67,11 +67,10 @@ impl SideTablePipelineRequest {
                 "Product description needs a direct authored operand".to_owned(),
             ));
         }
-        let Some((alias, path)) = operand
-            .path
-            .strip_prefix('|')
-            .and_then(|path| path.split_once("|::"))
-        else {
+        let Some(path) = semantic_vocabulary::SourceLocator::parse(&operand.path) else {
+            return Err(invalid("invalid Product member path".to_owned()));
+        };
+        let Some(alias) = path.alias else {
             return Err(invalid(
                 "Product description requires a file-qualified name".to_owned(),
             ));
@@ -91,7 +90,7 @@ impl SideTablePipelineRequest {
         let target_source = targets
             .next()
             .ok_or_else(|| invalid("Product description has no selected module".to_owned()))?;
-        if alias.is_empty() || targets.next().is_some() {
+        if targets.next().is_some() {
             return Err(invalid(
                 "Product declaration lost its unique imported file".to_owned(),
             ));
@@ -151,7 +150,7 @@ impl MemberFrontier<'_> {
         &self,
         syntax: &SyntaxTrees,
         operation: BuildOperation,
-        path: &str,
+        operand: semantic_vocabulary::SourceLocator<'_>,
     ) -> Result<SelectedMember, String> {
         let target = self
             .files
@@ -161,8 +160,20 @@ impl MemberFrontier<'_> {
             .files
             .product_owner_at(self.occurrence)
             .ok_or("Product description has no named package")?;
-        let mut segments = path.split("::");
-        let owner_name = segments.next().ok_or("Product member has no owner")?;
+        let path = operand.declaration;
+        let (parent, member) = operand.member().ok_or("Product member has no owner")?;
+        let (owner_name, requirement) = match operation {
+            BuildOperation::ParameterDescription => {
+                let (owner, machine) = parent
+                    .direct_member()
+                    .ok_or("Product parameter requires one requirement owner")?;
+                (owner, Some(machine))
+            }
+            BuildOperation::FieldDescription if parent.member().is_none() => {
+                (parent.declaration, None)
+            }
+            _ => return Err("Product member has an invalid owner".into()),
+        };
         let mut owners = syntax
             .root_item_handles()
             .iter()
@@ -206,14 +217,9 @@ impl MemberFrontier<'_> {
         {
             return Err("Product declaration is not visible from this Build occurrence".into());
         }
-        match (operation, segments.next(), segments.next(), segments.next()) {
-            (BuildOperation::ParameterDescription, Some(machine), Some(formal), None) => {
-                Self::parameter(syntax, owner, machine, formal)
-            }
-            (BuildOperation::FieldDescription, Some(field), None, None) => {
-                Self::field(syntax, owner, field)
-            }
-            _ => Err(missing()),
+        match requirement {
+            Some(machine) => Self::parameter(syntax, owner, machine, member),
+            None => Self::field(syntax, owner, member),
         }
     }
 

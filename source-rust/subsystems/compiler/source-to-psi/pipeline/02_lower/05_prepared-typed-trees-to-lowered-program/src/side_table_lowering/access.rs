@@ -740,7 +740,15 @@ pub(super) fn application(
                 .ok_or_else(|| unsupported(machine))?;
             if !needs_membership(context, declaration) {
                 let marker = context
-                    .nominal_instance(machine, record, &name, arena::HandleSpan::empty(), &[])?
+                    .nominal_instance(
+                        machine,
+                        record,
+                        domain_symbol(context, declaration)
+                            .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+                            .ok_or_else(|| unsupported(machine))?,
+                        arena::HandleSpan::empty(),
+                        &[],
+                    )?
                     .ok_or_else(|| unsupported(machine))?;
                 set = set.with(marker).ok_or_else(|| unsupported(machine))?;
             }
@@ -754,16 +762,33 @@ pub(super) fn carrier_domain<'a>(
     carrier: ValueType,
     name: &str,
 ) -> Option<&'a DomainDefinition> {
-    if !name.contains("::")
-        && let ValueType::Record(record, _, _) = carrier
-        && let Some(record) = context.records.get(record)
-        && let Some((owner, _)) = record.identity.rsplit_once('@')
+    if let ValueType::Record(record, _, _) = carrier
+        && let Some(owner) = context.record_metadata_for(record)?.owner
     {
-        let qualified = format!("{owner}::{name}");
-        if let Some(definition) = context.domain_definition_by_name(&qualified)
-            && definition.name.as_str(context.syntax) == qualified
-        {
-            return Some(definition);
+        let mut matches = context
+            .domain_items
+            .iter()
+            .filter_map(|(symbol, declared, item)| {
+                let syntax_trees::declarations::Item::Domain(domain) =
+                    context.syntax.items.item(*item)
+                else {
+                    return None;
+                };
+                let target = context.type_reference_type(domain.target_type)?;
+                let pool = &context.typed.type_pool;
+                let row = pool.row(pool.peel_references(target))?;
+                if !matches!(
+                    row.kind,
+                    typed_trees::side_table::TypeKind::Data
+                        | typed_trees::side_table::TypeKind::GenericInstance
+                ) || row.data_first != owner.raw()
+                {
+                    return None;
+                }
+                (declared == name || context.resolved.domain_named(*symbol, name)).then_some(domain)
+            });
+        if let Some(domain) = matches.next() {
+            return matches.next().is_none().then_some(domain);
         }
     }
     context.domain_definition_by_name(name)

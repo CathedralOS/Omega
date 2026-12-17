@@ -299,6 +299,29 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.types.structural_types.iter().map(|d| d.id),
         "structural types by StructuralTypeId"
     );
+    for declaration in &module.types.structural_types {
+        let StructuralTypeShape::Record {
+            fields,
+            storage: terminal_psi::StructuralRecordStorage::FiniteFamily,
+        } = &declaration.shape
+        else {
+            continue;
+        };
+        if !declaration.requires.is_empty()
+            || fields.is_empty()
+            || fields.iter().any(|field| {
+                field.relevance.is_erased()
+                    || !matches!(
+                        field.field_type,
+                        StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::Callable(_))
+                    )
+            })
+        {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "finite family requires callable rows",
+            ));
+        }
+    }
     check_order!(
         module
             .proofs

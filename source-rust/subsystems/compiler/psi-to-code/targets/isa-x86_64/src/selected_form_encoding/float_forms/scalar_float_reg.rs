@@ -61,20 +61,9 @@ fn resolve_xmm(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(view_id)
-        .ok_or(Error::UnknownOrNonGpr64View(view_id))?;
-    let reg = view
-        .name
-        .strip_prefix("xmm")
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&n| n <= 15)
-        .ok_or(Error::UnknownOrNonGpr64View(view_id))?;
-    if view.bits != 128 || !view.allocatable {
-        return Err(Error::UnknownOrNonGpr64View(view_id));
-    }
-    Ok(reg)
+    target_x86_64::X86VectorBank::Xmm
+        .encoding(physical, view_id)
+        .ok_or(Error::UnknownOrNonGpr64View(view_id))
 }
 
 struct CanonicalFloatRegUnits {

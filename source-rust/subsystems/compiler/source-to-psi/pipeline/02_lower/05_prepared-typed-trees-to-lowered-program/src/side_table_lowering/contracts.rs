@@ -490,7 +490,7 @@ fn pure_boolean_literal_body(
 
 /// Lowers `requires`, `ensures`, and `crashes` clauses on `machine_decl` and `state` into `signature`.
 fn indexed_signature(context: &SideTableContext<'_>, signature: &Signature) -> bool {
-    signature.parameters.iter().chain(signature.result.iter()).any(|value|matches!(value,ValueType::Record(record,..) if context.records.get(*record).is_some_and(|row|row.erased.iter().any(|field|field.value_index))))
+    signature.parameters.iter().chain(signature.result.iter()).any(|value|matches!(value,ValueType::Record(record,..) if context.records.get(*record).is_some_and(|row|row.erased.iter().any(|field|field.value_parameter.is_some()))))
 }
 
 fn bind_signature_indices(
@@ -533,7 +533,11 @@ fn bind_value_indices(
     };
     let syntax = context.syntax;
     let definition = context.records.get(record).ok_or_else(invalid)?;
-    for field in definition.erased.iter().filter(|field| field.value_index) {
+    for field in definition
+        .erased
+        .iter()
+        .filter(|field| field.value_parameter.is_some())
+    {
         if !reference.is_valid() {
             return Err(invalid());
         }
@@ -547,19 +551,16 @@ fn bind_value_indices(
             .and_then(|ty| context.typed.type_pool.row(ty))
             .and_then(|row| context.item_for_symbol(row.data_first))
             .ok_or_else(invalid)?;
-        let Item::Data(data) = syntax.items.item(owner) else {
+        let position = field.value_parameter.ok_or_else(invalid)?;
+        if context
+            .record_metadata_for(record)
+            .and_then(|metadata| metadata.owner)
+            .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+            != Some(owner)
+            || context.value_parameter(record, position).is_none()
+        {
             return Err(invalid());
-        };
-        let name = field
-            .identity
-            .strip_prefix("value_index::")
-            .ok_or_else(invalid)?;
-        let position = syntax
-            .items
-            .type_parameters(data.type_parameters)
-            .iter()
-            .position(|parameter| parameter.name.as_str(syntax) == name)
-            .ok_or_else(invalid)?;
+        }
         let argument = *syntax
             .type_references
             .type_reference_handles(*arguments)
@@ -616,6 +617,7 @@ fn bind_value_indices(
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
+    conformance: Option<syntax_trees::item::ItemHandle>,
     spec_type_args: &[u32],
     machine_decl: &Machine,
     state: Option<&State>,
@@ -873,6 +875,7 @@ pub(crate) fn lower_machine_contracts(
     inherit_enclosing_conformance_trait_contracts(
         context,
         machine_id,
+        conformance,
         machine_decl,
         &requires_scope,
         &ensures_scope,
@@ -1495,11 +1498,13 @@ fn expand_type_ref_domain_constraints(
     else {
         return Ok(());
     };
-    for constraint in context.syntax.type_references.constraints(*constraints) {
-        let domain_name = constraint.name.as_str(context.syntax);
-        let Some(domain_def) =
-            context.domain_for_type(domain_name, context.type_reference_type(type_reference))
-        else {
+    for ordinal in 0..context
+        .syntax
+        .type_references
+        .constraints(*constraints)
+        .len()
+    {
+        let Some(domain_def) = context.constraint_definition(type_reference, ordinal) else {
             continue;
         };
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
@@ -1581,7 +1586,7 @@ fn lower_signature_fact(
         .collect::<Vec<_>>()
         .join("::");
     let Some(definition) = context
-        .domain_definition_by_name(&path)
+        .domain_for_subject(&path, value)
         .filter(|definition| super::access::needs_membership(context, definition))
     else {
         return lower_proof_fact(context, scope, fact, out);
@@ -1675,20 +1680,21 @@ fn lower_membership_fact_into(
             .identifier_path_members(membership.domain)
     };
     let domain_name = domain_members
-        .last()
-        .map(|ident| ident.as_str(context.syntax).to_owned())
-        .unwrap_or_default();
-    if let Some(domain_def) = context.domain_for_type(
-        &domain_name,
-        context.effective_expression_type(None, membership.value),
-    ) {
+        .iter()
+        .map(|ident| ident.as_str(context.syntax))
+        .collect::<Vec<_>>()
+        .join("::");
+    if let Some(domain_def) = context.domain_for_subject(&domain_name, membership.value) {
         return expand_domain_facts(context, scope, membership.value, domain_def, out);
     }
     if context.is_declared_domain_name(&domain_name) {
         return Ok(());
     }
+    let symbol = domain_members
+        .last()
+        .and_then(|member| context.proof_symbol(member.source_span()));
     if let Some(prop) =
-        try_lower_structural_case_membership(context, scope, membership.value, &domain_name)
+        try_lower_structural_case_membership(context, scope, membership.value, &domain_name, symbol)
     {
         out.push(prop);
         return Ok(());
@@ -1705,13 +1711,10 @@ fn try_lower_structural_case_membership(
     scope: &ClauseScope<'_>,
     value_expr: ExpressionHandle,
     case_name: &str,
+    symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
 ) -> Option<Proposition> {
     let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expr)?;
-    let metadata = context.record_metadata_for(record_id)?;
-    let case_index = metadata
-        .case_names
-        .iter()
-        .position(|name| name == case_name)?;
+    let case_index = context.case_index(record_id, symbol, case_name)?;
     let record = context.records.get(record_id)?;
     let StorageShape::Sum(cases) = &record.shape else {
         return None;
@@ -1807,12 +1810,13 @@ fn type_reference_has_non_policy_domain(
         .type_references
         .constraints(constraints)
         .iter()
-        .any(|constraint| {
-            let raw = constraint.name.as_str(context.syntax);
-            !is_arithmetic_policy_name(raw)
-                && context
-                    .domain_for_type(raw, context.type_reference_type(type_ref))
-                    .is_some()
+        .enumerate()
+        .any(|(ordinal, _)| {
+            context
+                .constraint_definition(type_ref, ordinal)
+                .is_some_and(|domain| {
+                    !is_arithmetic_policy_name(domain.name.as_str(context.syntax))
+                })
         })
 }
 
@@ -1833,27 +1837,22 @@ fn expand_domain_constraints_on_scope(
         .type_references
         .constraints(constraints)
         .to_vec();
-    for constraint in constraint_list {
-        let raw = constraint.name.as_str(context.syntax);
+    for (ordinal, constraint) in constraint_list.into_iter().enumerate() {
+        let Some(domain_def) = context.constraint_definition(type_ref, ordinal) else {
+            continue;
+        };
+        let raw = domain_def.name.as_str(context.syntax);
         if is_arithmetic_policy_name(raw) {
             continue;
         }
-        let Some(domain_def) = context.domain_for_type(raw, context.type_reference_type(type_ref))
-        else {
-            continue;
-        };
+        let domain_symbol = super::access::domain_symbol(context, domain_def);
         if let Some((_, record)) = self_structural {
             let carrier = match context.records.get(record).map(|row| &row.shape) {
                 Some(StorageShape::Reference { referent, .. }) => *referent,
                 _ => record,
             };
             if context.views.iter().any(|view| {
-                view.carrier == carrier
-                    && context
-                        .domain_name_for_symbol(view.domain.identity.0)
-                        .is_some_and(|declaration| {
-                            super::context::domain_spelling(declaration, raw)
-                        })
+                view.carrier == carrier && Some(view.domain.identity.0) == domain_symbol
             }) {
                 continue;
             }
@@ -1871,11 +1870,45 @@ fn expand_domain_constraints_on_scope(
                     return false;
                 };
                 machine.spelling.is_some()
-                    && machine
-                        .name
-                        .as_str(context.syntax)
-                        .split("::")
-                        .any(|component| component == raw)
+                    && domain_symbol.is_some()
+                    && context
+                        .syntax
+                        .items
+                        .state_handles(machine.states)
+                        .iter()
+                        .any(|&state| {
+                            let parameters = context.syntax.items.state(state).parameters;
+                            context
+                                .syntax
+                                .items
+                                .state_parameters(parameters)
+                                .iter()
+                                .any(|&parameter| {
+                                    let reference = context
+                                        .syntax
+                                        .items
+                                        .state_parameter(parameter)
+                                        .type_reference;
+                                    let Some(constraints) =
+                                        unwrap_constrained_type_reference(context, reference)
+                                    else {
+                                        return false;
+                                    };
+                                    (0..context
+                                        .syntax
+                                        .type_references
+                                        .constraints(constraints)
+                                        .len())
+                                        .any(|ordinal| {
+                                            context
+                                                .constraint_definition(reference, ordinal)
+                                                .and_then(|domain| {
+                                                    super::access::domain_symbol(context, domain)
+                                                })
+                                                == domain_symbol
+                                        })
+                                })
+                        })
             });
             let declared_on_carrier = self_structural.is_some_and(|(_, carrier)| {
                 context.nominal.iter().any(|application| {
@@ -1883,11 +1916,7 @@ fn expand_domain_constraints_on_scope(
                         && qualified.is_some_and(|ty| {
                             ty.qualification().domains.contains(application.instance)
                         })
-                        && context
-                            .domain_name_for_symbol(application.instance.declaration.arena_index())
-                            .is_some_and(|declaration| {
-                                super::context::domain_spelling(declaration, raw)
-                            })
+                        && Some(application.instance.declaration.arena_index()) == domain_symbol
                 })
             });
             if !declared_on_carrier && !has_domain_operator {
@@ -2214,24 +2243,23 @@ fn lower_ensures_for_result_case(
         ));
     };
     let case_name = case_ident.as_str(context.syntax);
-    let case_leaf = context.case_name(record_id, case_name).ok_or_else(|| {
-        refuse(
+    let selected = context.proof_symbol(case_ident.source_span());
+    if selected.is_none()
+        && context
+            .syntax
+            .items
+            .identifier_path_members(result_case)
+            .len()
+            > 1
+    {
+        return Err(refuse(
             machine_id,
             Construct::Machine,
-            Unserved::Contract("ensures case owner does not match result"),
-        )
-    })?;
-    let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
-        refuse(
-            machine_id,
-            Construct::Machine,
-            Unserved::Contract("outcome-specific ensures missing sum metadata"),
-        )
-    })?;
-    let case_index = metadata
-        .case_names
-        .iter()
-        .position(|name| name == case_leaf)
+            Unserved::Contract("unresolved qualified result case"),
+        ));
+    }
+    let case_index = context
+        .case_index(record_id, selected, case_name)
         .ok_or_else(|| {
             refuse(
                 machine_id,
@@ -2304,8 +2332,27 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
             let TypeParameterKind::Const { type_reference } = type_param.kind else {
                 continue;
             };
-            if (raw_arg & 0x4000_0000) == 0 || !type_reference.is_valid() {
+            if !type_reference.is_valid() {
                 continue;
+            }
+            let Some(implementation) = context.static_conformance(raw_arg) else {
+                continue;
+            };
+            let Some(trait_symbol) = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)
+            else {
+                continue;
+            };
+            let Some(trait_def) = context.trait_definition(trait_symbol) else {
+                continue;
+            };
+            if context.conformance_owner(implementation) != Some(trait_symbol) {
+                return Err(crate::refuse(
+                    caller_plan.machine_id,
+                    Construct::Machine,
+                    crate::Unserved::Contract("static argument does not implement the bound trait"),
+                ));
             }
             let trait_args_handles = match context
                 .syntax
@@ -2319,16 +2366,6 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     .to_vec(),
                 syntax_trees::types::TypeReferenceNode::Named(_) => Vec::new(),
                 _ => continue,
-            };
-            let Some(owner) = context
-                .resolved
-                .type_symbol(context.dense_index, type_reference)
-                .and_then(|symbol| context.item_for_symbol(symbol.raw()))
-            else {
-                continue;
-            };
-            let Item::Trait(trait_def) = context.syntax.items.item(owner) else {
-                continue;
             };
             let caller_const_bindings = const_bindings_from_type_params(
                 context,
@@ -2355,8 +2392,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     continue;
                 }
                 let method_name = state_sig.name.as_str(context.syntax);
-                let Some(method_machine) =
-                    find_conformance_method_by_fnv_tag(context, raw_arg, method_name)
+                let Some(method_machine) = static_conformance_method(context, raw_arg, method_name)
                 else {
                     continue;
                 };
@@ -2795,6 +2831,7 @@ fn lookup_const_item_scalar(
 fn inherit_enclosing_conformance_trait_contracts(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
+    conformance: Option<syntax_trees::item::ItemHandle>,
     machine_decl: &Machine,
     requires_scope: &ClauseScope<'_>,
     ensures_scope: &ClauseScope<'_>,
@@ -2803,50 +2840,25 @@ fn inherit_enclosing_conformance_trait_contracts(
     ensures_clauses: &mut Vec<Proposition>,
     authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
 ) -> Checked<()> {
-    let target_span = machine_decl.name.source_span();
     let machine_name = machine_decl.name.as_str(context.syntax);
-    let mut enclosing_conf = None;
-    for &handle in context.syntax.root_item_handles() {
-        let item = context.syntax.root_item(handle);
-        let Item::Conformance(conf) = item else {
-            continue;
-        };
-        for member in context.syntax.items.conformance_members(conf.members) {
-            let member_machine = match member {
-                syntax_trees::item::ConformanceMember::Machine(m)
-                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
-                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                syntax_trees::item::ConformanceMember::Selection { .. } => None,
-            };
-            if let Some(member_machine) = member_machine
-                && member_machine.name.source_span() == target_span
-            {
-                enclosing_conf = Some((handle, conf));
-                break;
-            }
-        }
-        if enclosing_conf.is_some() {
-            break;
-        }
-    }
-    let Some((handle, conf)) = enclosing_conf else {
+    let Some(item) = conformance else {
         return Ok(());
     };
-    let Some(owner) = context
-        .conformance_owner(handle)
-        .and_then(|symbol| context.item_for_symbol(symbol.raw()))
-    else {
-        return Err(refuse(
+    let Item::Conformance(conf) = context.syntax.items.item(item) else {
+        return Err(crate::refuse(
             machine_id,
             Construct::Machine,
-            Unserved::Contract("missing enclosing conformance trait"),
+            crate::Unserved::Contract("invalid conformance owner"),
         ));
     };
-    let Item::Trait(trait_def) = context.syntax.items.item(owner) else {
-        return Err(refuse(
+    let Some(trait_def) = context
+        .conformance_owner(item)
+        .and_then(|symbol| context.trait_definition(symbol))
+    else {
+        return Err(crate::refuse(
             machine_id,
             Construct::Machine,
-            Unserved::Contract("invalid enclosing conformance trait"),
+            crate::Unserved::Contract("missing resolved trait for conformance"),
         ));
     };
     let mut matched_sig = None;
@@ -3317,10 +3329,7 @@ fn lower_proposition(
                 .last()
                 .map(|ident| ident.as_str(context.syntax).to_owned())
                 .unwrap_or_default();
-            if let Some(domain_def) = context.domain_for_type(
-                &domain_name,
-                context.effective_expression_type(None, membership.value),
-            ) {
+            if let Some(domain_def) = context.domain_for_subject(&domain_name, membership.value) {
                 let mut parts = Vec::new();
                 expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
                 return if parts.is_empty() {
@@ -3332,9 +3341,15 @@ fn lower_proposition(
             if context.is_declared_domain_name(&domain_name) {
                 return Ok(Proposition::Truth);
             }
-            if let Some(prop) =
-                try_lower_structural_case_membership(context, scope, membership.value, &domain_name)
-            {
+            if let Some(prop) = try_lower_structural_case_membership(
+                context,
+                scope,
+                membership.value,
+                &domain_name,
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, expr_handle),
+            ) {
                 return Ok(prop);
             }
             Err(refuse(
@@ -4283,8 +4298,12 @@ fn lookup_record_or_sum_field(
     match &record.shape {
         StorageShape::Record(fields) => {
             if let Some(field) = record.erased.iter().find(|field| {
-                if field.value_index {
-                    field.identity.strip_prefix("value_index::") == Some(field_name)
+                if let Some(ordinal) = field.value_parameter {
+                    context
+                        .value_parameter(record_id, ordinal)
+                        .is_some_and(|parameter| {
+                            parameter.name.as_str(context.syntax) == field_name
+                        })
                 } else {
                     field.identity == field_name
                 }
@@ -4495,7 +4514,10 @@ fn const_bindings_from_type_params(
     for (param_idx, (param, &raw_arg)) in params.iter().zip(spec_type_args.iter()).enumerate() {
         // `TypeParameterKind::Value` binders are lowered as real runtime formals in
         // `declarations.rs` / `bodies.rs` / `ClauseScope::formal_names`, not compile-time literals.
-        if matches!(param.kind, TypeParameterKind::Value { .. }) {
+        if matches!(param.kind, TypeParameterKind::Value { .. })
+            || matches!(param.kind, TypeParameterKind::Const { type_reference }
+                if context.service_implementation(raw_arg, type_reference).is_some())
+        {
             continue;
         }
         let carrier_from_param = match param.kind {
@@ -4565,7 +4587,7 @@ fn const_bindings_from_type_params(
             continue;
         }
         // Stage 04 encodes `const_literal` static arguments directly as `(value as u32).max(1)`
-        // (never setting the 0x4000_0000 FNV-1a symbol-tag bit).
+        // (never setting the 0x4000_0000 symbol-tag bit).
         if matches!(
             param.kind,
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
@@ -4684,8 +4706,8 @@ fn type_param_bindings_from_type_params(
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
         if matches!(param.kind, TypeParameterKind::Value { .. })
-            || (matches!(param.kind, TypeParameterKind::Const { .. })
-                && (raw_arg & 0x4000_0000) == 0)
+            || matches!(param.kind, TypeParameterKind::Const { type_reference }
+                if (raw_arg & 0x4000_0000) == 0 && context.service_implementation(raw_arg, type_reference).is_none())
         {
             continue;
         }
@@ -4803,55 +4825,14 @@ fn math_integer_cast_target(
     }
 }
 
-fn is_core_nat_constructor(
-    context: &SideTableContext<'_>,
-    constructor: &Identifier,
-    case_name: &str,
-) -> bool {
-    let raw = constructor.as_str(context.syntax);
-    let Some((prefix, last)) = raw.rsplit_once("::") else {
-        return false;
-    };
-    if last != case_name {
-        return false;
-    }
-    let Some((alias, owner)) = prefix.split_once("::") else {
-        return false;
-    };
-    owner == "Nat"
-        && context.syntax.root_items().any(|item| {
-            let Item::Use(import) = item else {
-                return false;
-            };
-            import.span.source_id == constructor.source_span().source_id
-                && import.alias.as_str(context.syntax) == alias.trim_matches('|')
-                && import
-                    .root
-                    .as_ref()
-                    .is_some_and(|root| root.as_str(context.syntax) == "omega")
-                && context
-                    .syntax
-                    .items
-                    .identifier_path_members(import.components)
-                    .iter()
-                    .map(|part| part.as_str(context.syntax))
-                    .eq(CORE_NAT_MODULE.iter().copied())
-        })
-}
+use symbol_resolved_trees::side_table::IntrinsicDeclaration;
 
-fn is_core_nat_case_path(
+fn intrinsic_expression(
     context: &SideTableContext<'_>,
-    path: &[Identifier],
-    case_name: &str,
-) -> bool {
-    match path {
-        [single] => is_core_nat_constructor(context, single, case_name),
-        [base @ .., last] => {
-            last.as_str(context.syntax) == case_name
-                && super::access::library_member(context, base, CORE_NAT_MODULE, "Nat")
-        }
-        [] => false,
-    }
+    expression: ExpressionHandle,
+) -> Option<IntrinsicDeclaration> {
+    let symbol = context.effective_expression_symbol(None, expression)?;
+    context.resolved.intrinsic(symbol.raw())
 }
 
 fn is_non_negative_integer_math_term(term: &IntegerMathTerm) -> bool {
@@ -4902,10 +4883,10 @@ fn is_integer_math_expr(
                 || is_integer_math_expr(context, scope, bin.right)
         }
         ExpressionNode::Unary(unary) => is_integer_math_expr(context, scope, unary.operand),
-        ExpressionNode::StructLiteral(literal) => {
-            is_core_nat_constructor(context, &literal.constructor_name, "Zero")
-                || is_core_nat_constructor(context, &literal.constructor_name, "Succ")
-        }
+        ExpressionNode::StructLiteral(_) => matches!(
+            intrinsic_expression(context, expr_handle),
+            Some(IntrinsicDeclaration::NaturalZero | IntrinsicDeclaration::NaturalSuccessor)
+        ),
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1
@@ -4914,7 +4895,7 @@ fn is_integer_math_expr(
             {
                 return is_integer_math_expr(context, &caller_scope, substituted);
             }
-            is_core_nat_case_path(context, idents, "Zero")
+            intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
         }
         _ => false,
     }
@@ -5062,12 +5043,13 @@ fn lower_integer_math_term(
         }
         ExpressionNode::StructLiteral(literal) => {
             let fields = context.syntax.expressions.struct_fields(literal.fields);
-            if is_core_nat_constructor(context, &literal.constructor_name, "Zero")
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
                 && fields.is_empty()
             {
                 return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
             }
-            if is_core_nat_constructor(context, &literal.constructor_name, "Succ")
+            if intrinsic_expression(context, expr_handle)
+                == Some(IntrinsicDeclaration::NaturalSuccessor)
                 && let [previous] = fields
                 && previous.name.as_str(context.syntax) == "prev"
             {
@@ -5132,7 +5114,8 @@ fn lower_integer_math_term(
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(members);
-            if is_core_nat_case_path(context, idents, "Zero") {
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
+            {
                 return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(0)));
             }
             if idents.len() == 1 {
@@ -5475,105 +5458,39 @@ fn try_eval_carrier_or_bounds_member(
     None
 }
 
-pub(super) fn fnv1a_static_tag(name: &str) -> u32 {
-    let mut hash: u32 = 2_166_136_261;
-    for byte in name.as_bytes() {
-        hash ^= u32::from(*byte);
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    (hash & 0x3fff_ffff) | 0x4000_0000
+pub(super) fn static_callback<'syntax>(
+    context: &SideTableContext<'syntax>,
+    argument: u32,
+) -> Option<&'syntax Machine> {
+    context.machine_decl(context.static_machine_source(argument)?)
 }
 
-pub(super) fn find_machine_by_fnv_tag<'a>(
-    context: &'a SideTableContext<'a>,
-    tag: u32,
-) -> Option<&'a Machine> {
-    if let Some(target) = prepared_source::side_table::decode_spec_callable(tag) {
-        let symbol = context
-            .prepared
-            .specialization(target)?
-            .declaration_symbol_id;
-        return context.machine_decl(context.machine_source_for_symbol(symbol)?);
-    }
-    fn search_machine<'a>(
-        context: &'a SideTableContext<'a>,
-        machine: &'a Machine,
-        tag: u32,
-    ) -> Option<&'a Machine> {
-        if fnv1a_static_tag(machine.name.as_str(context.syntax)) == tag {
-            return Some(machine);
-        }
-        for nested_handle in machine.nested_machines.handles() {
-            if let Item::Machine(nested) = context.syntax.items.item(nested_handle)
-                && let Some(found) = search_machine(context, nested, tag)
-            {
-                return Some(found);
-            }
-        }
-        None
-    }
-    for &item_handle in context.syntax.root_item_handles() {
-        match context.syntax.items.item(item_handle) {
-            Item::Machine(machine) => {
-                if let Some(found) = search_machine(context, machine, tag) {
-                    return Some(found);
-                }
-            }
-            Item::Conformance(conf) => {
-                for member in context.syntax.items.conformance_members(conf.members) {
-                    let member_machine = match member {
-                        syntax_trees::item::ConformanceMember::Machine(m)
-                        | syntax_trees::item::ConformanceMember::TraitDefault {
-                            machine: m, ..
-                        }
-                        | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                        syntax_trees::item::ConformanceMember::Selection { .. } => None,
-                    };
-                    if let Some(machine) = member_machine
-                        && let Some(found) = search_machine(context, machine, tag)
-                    {
-                        return Some(found);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn find_conformance_method_by_fnv_tag<'a>(
-    context: &'a SideTableContext<'a>,
-    tag: u32,
+fn static_conformance_method<'syntax>(
+    context: &SideTableContext<'syntax>,
+    argument: u32,
     method_name: &str,
-) -> Option<&'a Machine> {
-    for &item_handle in context.syntax.root_item_handles() {
-        let Item::Conformance(conf) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        let alias_matches = conf
-            .alias
-            .as_ref()
-            .is_some_and(|alias| fnv1a_static_tag(alias.as_str(context.syntax)) == tag);
-        let trait_matches = fnv1a_static_tag(conf.trait_name.as_str(context.syntax)) == tag;
-        if !alias_matches && !trait_matches {
-            continue;
-        }
-        for member in context.syntax.items.conformance_members(conf.members) {
-            let member_machine = match member {
-                syntax_trees::item::ConformanceMember::Machine(m)
-                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
-                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                syntax_trees::item::ConformanceMember::Selection { .. } => None,
-            };
-            if let Some(machine) = member_machine
-                && machine.name.as_str(context.syntax) == method_name
+) -> Option<&'syntax Machine> {
+    let item = context.static_conformance(argument)?;
+    let Item::Conformance(definition) = context.syntax.items.item(item) else {
+        return None;
+    };
+    let mut methods = context
+        .syntax
+        .items
+        .conformance_members(definition.members)
+        .iter()
+        .filter_map(|member| match member {
+            syntax_trees::item::ConformanceMember::Machine(machine)
+            | syntax_trees::item::ConformanceMember::TraitDefault { machine, .. }
+            | syntax_trees::item::ConformanceMember::Synthesized(machine)
+                if machine.name.as_str(context.syntax) == method_name =>
             {
-                return Some(machine);
+                Some(machine)
             }
-        }
-    }
-    None
+            _ => None,
+        });
+    let selected = methods.next()?;
+    methods.next().is_none().then_some(selected)
 }
 
 fn try_lower_callback_contract_call(
@@ -5622,14 +5539,10 @@ fn try_lower_callback_contract_call(
         return Ok(None);
     };
     let raw_arg = callback_ty.raw();
-    // 1. Conformance method call in contract (`Proof::holds(kept)`): resolve FNV-1a tagged
+    // 1. Conformance method call in contract (`Proof::holds(kept)`): resolve the resolved
     //    conformance and inline its pure method body.
     if !matches!(kind_name, "ensures" | "requires") {
-        if (raw_arg & 0x4000_0000) == 0 {
-            return Ok(None);
-        }
-        let Some(method_machine) = find_conformance_method_by_fnv_tag(context, raw_arg, kind_name)
-        else {
+        let Some(method_machine) = static_conformance_method(context, raw_arg, kind_name) else {
             return Ok(None);
         };
         let call_args = context
@@ -5640,7 +5553,7 @@ fn try_lower_callback_contract_call(
     }
     let want_ensures = kind_name == "ensures";
     let callee_machine = if (raw_arg & 0x4000_0000) != 0 {
-        find_machine_by_fnv_tag(context, raw_arg)
+        static_callback(context, raw_arg)
     } else if let Some(row) = context.typed.type_pool.row(callback_ty)
         && matches!(row.kind, TypeKind::Machine | TypeKind::Data)
         && let Some(machine_source) = context.machine_source_for_symbol(row.data_first)
@@ -5738,105 +5651,38 @@ fn is_float_meaning_wrapper(
     if !state_node.return_type.is_valid() {
         return false;
     }
-    let name = machine_decl.name.as_str(context.syntax);
-    if !matches!(name, "meaning" | "meaning32" | "meaning64") {
-        return false;
-    }
-    match context
-        .syntax
-        .type_references
-        .type_reference(state_node.return_type)
-    {
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            super::context::module_path(ident.as_str(context.syntax)) == "FloatMeaning"
-        }
-        _ => false,
-    }
+    context
+        .resolved
+        .core_float_operation_sources
+        .contains(&machine_decl.name.source_span().source_id)
+        && matches!(
+            machine_decl.name.as_str(context.syntax),
+            "Float::meaning32" | "Float::meaning64" | "F32::meaning" | "F64::meaning"
+        )
+        && context
+            .resolved
+            .type_symbol(context.dense_index, state_node.return_type)
+            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+            == Some(IntrinsicDeclaration::FloatMeaning)
 }
 
 fn is_float_semantics_int_conversion_call(
     context: &SideTableContext<'_>,
     expr_handle: ExpressionHandle,
 ) -> bool {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle) else {
-        return false;
-    };
-    let leaf = call_leaf_name(context, call);
-    matches!(
-        leaf,
-        "to_i8"
-            | "to_i16"
-            | "to_i32"
-            | "to_i64"
-            | "to_u8"
-            | "to_u16"
-            | "to_u32"
-            | "to_u64"
-            | "to_i8_saturating"
-            | "to_i16_saturating"
-            | "to_i32_saturating"
-            | "to_i64_saturating"
-            | "to_u8_saturating"
-            | "to_u16_saturating"
-            | "to_u32_saturating"
-            | "to_u64_saturating"
-            | "equal"
-            | "not_equal"
-            | "less"
-            | "less_or_equal"
-            | "greater"
-            | "greater_or_equal"
-            | "is_finite"
-            | "is_nan"
-            | "is_infinite"
-            | "is_normal"
-            | "is_subnormal"
-    ) && (expr_path_contains_any(context, call.callee, &["FloatSemantics"])
-        || expr_path_contains_any(context, call.receiver, &["FloatSemantics"]))
-}
-
-fn expr_path_contains_any(
-    context: &SideTableContext<'_>,
-    expr_handle: ExpressionHandle,
-    needles: &[&str],
-) -> bool {
-    if !expr_handle.is_valid() {
-        return false;
-    }
-    match context.syntax.expressions.expression(expr_handle) {
-        ExpressionNode::Name { members, .. } => context
-            .syntax
-            .expressions
-            .identifier_path_members(*members)
-            .iter()
-            .any(|ident| {
-                let text = ident.as_str(context.syntax);
-                needles
-                    .iter()
-                    .any(|needle| text.split("::").any(|segment| segment == *needle))
-            }),
-        ExpressionNode::Member(member) => {
-            let member_text = member.member.as_str(context.syntax);
-            needles.contains(&member_text)
-                || expr_path_contains_any(context, member.receiver, needles)
-        }
-        _ => false,
-    }
+    intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::FloatComparison)
 }
 
 fn is_float_meaning_term(context: &SideTableContext<'_>, expr_handle: ExpressionHandle) -> bool {
-    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle) else {
-        return false;
-    };
-    if expr_path_contains_any(context, call.callee, &["FloatSemantics"])
-        || expr_path_contains_any(context, call.receiver, &["FloatSemantics"])
-    {
-        return true;
-    }
-    let leaf = call_leaf_name(context, call);
-    matches!(leaf, "meaning" | "meaning32" | "meaning64")
-        && (expr_path_contains_any(context, call.callee, &["Float", "F32", "F64"])
-            || expr_path_contains_any(context, call.receiver, &["Float", "F32", "F64"]))
+    matches!(
+        intrinsic_expression(context, expr_handle),
+        Some(
+            IntrinsicDeclaration::FloatSemantics
+                | IntrinsicDeclaration::FloatComparison
+                | IntrinsicDeclaration::FloatProjection32
+                | IntrinsicDeclaration::FloatProjection64
+        )
+    )
 }
 
 fn enclosing_conformance_type_parameters(
@@ -6314,7 +6160,7 @@ fn can_narrow_generic_callback_crash(
         if (raw & 0x4000_0000) == 0 {
             continue;
         }
-        let Some(callback_machine) = find_machine_by_fnv_tag(context, raw) else {
+        let Some(callback_machine) = static_callback(context, raw) else {
             return false;
         };
         found_callback = true;
@@ -7200,15 +7046,9 @@ fn float_projection(
     else {
         return Ok(None);
     };
-    let qualified = |owner| {
-        expr_path_contains_any(context, call.callee, &[owner])
-            || expr_path_contains_any(context, call.receiver, &[owner])
-    };
-    let format = match call_leaf_name(context, call) {
-        "meaning" if qualified("F32") => IeeeFloatFormat::Binary32,
-        "meaning" if qualified("F64") => IeeeFloatFormat::Binary64,
-        "meaning32" if qualified("Float") => IeeeFloatFormat::Binary32,
-        "meaning64" if qualified("Float") => IeeeFloatFormat::Binary64,
+    let format = match intrinsic_expression(context, expression) {
+        Some(IntrinsicDeclaration::FloatProjection32) => IeeeFloatFormat::Binary32,
+        Some(IntrinsicDeclaration::FloatProjection64) => IeeeFloatFormat::Binary64,
         _ => return Ok(None),
     };
     let expected = ScalarType::IeeeFloat(format);
@@ -7259,9 +7099,10 @@ fn float_meaning_row(
         let ExpressionNode::Call(call) = context.syntax.expressions.expression(expression) else {
             return Ok(None);
         };
-        if !expr_path_contains_any(context, call.callee, &["FloatSemantics"])
-            && !expr_path_contains_any(context, call.receiver, &["FloatSemantics"])
-        {
+        if !matches!(
+            intrinsic_expression(context, expression),
+            Some(IntrinsicDeclaration::FloatSemantics | IntrinsicDeclaration::FloatComparison)
+        ) {
             return Ok(None);
         }
         let arguments = context
@@ -7397,8 +7238,15 @@ fn try_lower_identity_call(
             }
             return Ok(None);
         }
-        if matches!(base_leaf, "FloatMeaning" | "FloatClass") {
-            if base_leaf == "FloatMeaning"
+        let intrinsic = context
+            .resolved
+            .static_argument_symbol(context.dense_index, first_type_arg)
+            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()));
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::FloatMeaning | IntrinsicDeclaration::FloatClass)
+        ) {
+            if intrinsic == Some(IntrinsicDeclaration::FloatMeaning)
                 && let Some(identity) = float_identity(context, scope, args[0], args[1])?
             {
                 return Ok(Some(identity));
@@ -8587,8 +8435,8 @@ mod contract_tests {
     }
 
     #[test]
-    fn lowers_fnv_tagged_conformance_method_holds_and_preserves_false_twin() {
-        let build_case = |conf_name: &str| {
+    fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
+        let build_case = |selected: u32| {
             let mut syntax = SyntaxTrees::new(SourceId(1));
             let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
 
@@ -8630,6 +8478,12 @@ mod contract_tests {
             };
             make_conf(&mut syntax, "YesKept", true, 10);
             make_conf(&mut syntax, "NoKept", false, 40);
+            let trait_item = super::super::tests::test_trait(
+                &mut syntax,
+                ident("Kept", 65),
+                ident("holds", 70),
+                bool_ty,
+            );
 
             let proof_param =
                 syntax
@@ -8699,6 +8553,23 @@ mod contract_tests {
             let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
             let sym = SymbolId::new(2).unwrap();
             resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            resolved.bind_item_symbol(
+                &dense_index,
+                syntax.root_item_handles()[0],
+                SymbolId::new(3).unwrap(),
+            );
+            resolved.bind_item_symbol(
+                &dense_index,
+                syntax.root_item_handles()[1],
+                SymbolId::new(4).unwrap(),
+            );
+            let trait_symbol = SymbolId::new(5).unwrap();
+            resolved.bind_item_symbol(&dense_index, trait_item, trait_symbol);
+            for symbol in [3, 4] {
+                resolved
+                    .conformance_traits
+                    .push((SymbolId::new(symbol).unwrap(), trait_symbol));
+            }
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(bool_ty).unwrap(),
                 TypeId::BOOL,
@@ -8712,7 +8583,7 @@ mod contract_tests {
                     sym.raw(),
                     0,
                     false,
-                    &[super::fnv1a_static_tag(conf_name)],
+                    &[prepared_source::side_table::encode_spec_symbol(selected).unwrap()],
                     0,
                     dense_index.expressions.len() as u32,
                 )
@@ -8727,13 +8598,13 @@ mod contract_tests {
             })
         };
 
-        let positive = build_case("YesKept").expect("YesKept::holds(flag) should lower to Truth");
+        let positive = build_case(3).expect("YesKept::holds(flag) should lower to Truth");
         assert!(
             positive.module.machines[0].contract.requires.is_empty(),
             "Truth requires should flatten cleanly"
         );
 
-        let negative = build_case("NoKept").expect("NoKept::holds(flag) should lower to Falsehood");
+        let negative = build_case(4).expect("NoKept::holds(flag) should lower to Falsehood");
         assert!(
             negative.module.machines[0]
                 .contract
@@ -9151,6 +9022,20 @@ mod contract_tests {
             let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
             let sym = SymbolId::new(2).unwrap();
             resolved.bind_item_symbol(&dense_index, item, sym);
+            use symbol_resolved_trees::side_table::{IntrinsicDeclaration, StaticDescriptor};
+            let projection = SymbolId::new(3).unwrap();
+            let meaning = SymbolId::new(4).unwrap();
+            resolved.intrinsics.extend([
+                (projection, IntrinsicDeclaration::FloatProjection64),
+                (meaning, IntrinsicDeclaration::FloatMeaning),
+            ]);
+            for expression in [lhs_call, rhs_call] {
+                resolved.bind_expression_symbol(&dense_index, expression, projection);
+            }
+            assert!(resolved.bind_static_descriptor(
+                ident("FloatMeaning", 70).source_span(),
+                StaticDescriptor::Data(meaning),
+            ));
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(f64_ty).unwrap(),
                 TypeId::F64,
@@ -9620,7 +9505,7 @@ mod contract_tests {
                     apply_sym.raw(),
                     0,
                     false,
-                    &[super::fnv1a_static_tag("step_cb")],
+                    &[prepared_source::side_table::encode_spec_symbol(cb_sym.raw()).unwrap()],
                     0,
                     dense_index.expressions.len() as u32,
                 )
@@ -10288,7 +10173,7 @@ mod contract_tests {
             ..Default::default()
         });
         let safe_states = push_states(&mut syntax, &[safe_state]);
-        syntax.push_root_item(Item::Machine(Machine {
+        let safe_item = syntax.push_root_item(Item::Machine(Machine {
             name: ident("safe_step", 2),
             is_public: false,
             declares_no_crash_route: true,
@@ -10317,7 +10202,7 @@ mod contract_tests {
             ..Default::default()
         });
         let abort_states = push_states(&mut syntax, &[abort_state]);
-        syntax.push_root_item(Item::Machine(Machine {
+        let abort_item = syntax.push_root_item(Item::Machine(Machine {
             name: ident("aborting_step", 3),
             is_public: false,
             contracts: HandleSpan::from_parts(abort_contract, 1),
@@ -10326,11 +10211,14 @@ mod contract_tests {
         }));
 
         let (dense_index, resolved, typed, prepared) = build_tables(&syntax);
-        let context =
+        let mut context =
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
-
-        let safe_tag = TypeId::new(super::fnv1a_static_tag("safe_step")).unwrap();
-        let abort_tag = TypeId::new(super::fnv1a_static_tag("aborting_step")).unwrap();
+        context.bind_symbol_item(1, safe_item);
+        context.bind_symbol_item(2, abort_item);
+        let safe_tag =
+            TypeId::new(prepared_source::side_table::encode_spec_symbol(1).unwrap()).unwrap();
+        let abort_tag =
+            TypeId::new(prepared_source::side_table::encode_spec_symbol(2).unwrap()).unwrap();
 
         let safe_args = [safe_tag.raw()];
         let mut safe_scope = super::ClauseScope::for_domain_entry(

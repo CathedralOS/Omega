@@ -176,6 +176,26 @@ pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
         .flatten()
 }
 
+/// Static declarations and unevaluated syntax occupy disjoint parts of the
+/// non-type argument range. Never mask a declaration into another symbol.
+pub fn encode_spec_symbol(symbol: u32) -> Option<u32> {
+    (1..0x2000_0000)
+        .contains(&symbol)
+        .then_some(0x4000_0000 | symbol)
+}
+
+pub fn decode_spec_symbol(argument: u32) -> Option<u32> {
+    (0x4000_0001..0x6000_0000)
+        .contains(&argument)
+        .then_some(argument & 0x1fff_ffff)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticSyntaxArgument {
+    TypeReference(u32),
+    Projection { call_slot: u32, ordinal: u32 },
+}
+
 /// Applied callable arguments occupy the remaining two-bit namespace.
 const SPEC_CALLABLE: u32 = 0xc000_0000;
 
@@ -579,6 +599,7 @@ pub fn hash_specialization_key(declaration_symbol_id: u32, type_args: &[u32]) ->
 /// `HashMap`/`BTreeMap` and pure `u32` slot indexing.
 #[derive(Debug, Clone, Default)]
 pub struct PreparedSideTable {
+    syntax_arguments: Vec<StaticSyntaxArgument>,
     /// Callable TypeId, closed unsigned argument and its encoded specialization argument.
     pub finite_callable_rows: Vec<(u32, u64, u32)>,
     /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
@@ -641,7 +662,8 @@ pub struct PreparedSideTable {
 
 impl PartialEq for PreparedSideTable {
     fn eq(&self, other: &Self) -> bool {
-        self.const_values == other.const_values
+        self.syntax_arguments == other.syntax_arguments
+            && self.const_values == other.const_values
             && self.evaluated_constants == other.evaluated_constants
             && self.symbol_consts == other.symbol_consts
             && self.expression_consts == other.expression_consts
@@ -665,6 +687,19 @@ impl PartialEq for PreparedSideTable {
 impl Eq for PreparedSideTable {}
 
 impl PreparedSideTable {
+    pub fn syntax_argument(&mut self, key: StaticSyntaxArgument) -> Option<u32> {
+        let index = self
+            .syntax_arguments
+            .iter()
+            .position(|candidate| *candidate == key)
+            .unwrap_or_else(|| {
+                let next = self.syntax_arguments.len();
+                self.syntax_arguments.push(key);
+                next
+            });
+        (index < 0x2000_0000).then_some(0x6000_0000 | index as u32)
+    }
+
     /// Creates an empty [`PreparedSideTable`].
     pub fn new() -> Self {
         Self::default()

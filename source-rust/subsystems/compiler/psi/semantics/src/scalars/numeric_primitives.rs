@@ -76,16 +76,50 @@ pub fn comparison_predicate(
 /// Returns the Core declaration path for a supported numeric intrinsic;
 /// callers verify its source and signature separately.
 pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static str> {
+    Ok(float_declaration(meaning)?.name.to_owned())
+}
+
+/// Derive the catalog row from the admitted scalar operation. A terminal
+/// callable identity is an output of this choice, never its input.
+pub fn float_declaration(
+    meaning: NumericIntrinsic,
+) -> Result<language_core::float_operations::FloatDeclaration, &'static str> {
+    use language_core::float_operations::{CANONICAL_FLOAT_DECLARATIONS, FloatCarrier};
     use numerics::arithmetic::ArithmeticDomain;
-    let declaration = match meaning {
+    use numerics::intrinsics::NumericType;
+    let carrier = |numeric| match numeric {
+        NumericType::F32 => Ok(FloatCarrier::F32),
+        NumericType::F64 => Ok(FloatCarrier::F64),
+        NumericType::Integer(integer) => match (integer.is_signed(), integer.width()) {
+            (true, 8) => Ok(FloatCarrier::I8),
+            (true, 16) => Ok(FloatCarrier::I16),
+            (true, 32) => Ok(FloatCarrier::I32),
+            (true, 64) => Ok(FloatCarrier::I64),
+            (false, 8) => Ok(FloatCarrier::U8),
+            (false, 16) => Ok(FloatCarrier::U16),
+            (false, 32) => Ok(FloatCarrier::U32),
+            (false, 64) => Ok(FloatCarrier::U64),
+            _ => Err("unsupported float conversion carrier"),
+        },
+    };
+    let (owner, member, conversion_source) = match meaning {
         NumericIntrinsic::FloatBinary { operation, .. } => {
-            Ok(format!("Float::{}", operation.name()))
+            (FloatCarrier::Float, Some(operation.name()), None)
         }
         NumericIntrinsic::Builtin { format, .. } | NumericIntrinsic::Negation(format) => {
-            let name = meaning
-                .float_operation_name()
-                .ok_or("unknown named float operation")?;
-            Ok(format!("{}::{name}", format.name().to_ascii_uppercase()))
+            let owner = match format {
+                numeric_literals::FloatFormat::F32 => FloatCarrier::F32,
+                numeric_literals::FloatFormat::F64 => FloatCarrier::F64,
+            };
+            (
+                owner,
+                Some(
+                    meaning
+                        .float_operation_name()
+                        .ok_or("unknown named float operation")?,
+                ),
+                None,
+            )
         }
         NumericIntrinsic::Conversion {
             source,
@@ -96,21 +130,21 @@ pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static st
                 domain,
                 ArithmeticDomain::Saturating | ArithmeticDomain::Trapping
             ) && source.is_float()
-                && matches!(target, numerics::intrinsics::NumericType::Integer(_))) =>
+                && matches!(target, NumericType::Integer(_))) =>
         {
-            Ok(format!(
-                "{}::from_{}",
-                carrier_name(target).to_ascii_uppercase(),
-                carrier_name(source)
-            ))
+            (carrier(target)?, None, Some(carrier(source)?))
         }
-        _ => Err("numeric primitive is outside the supported catalog"),
-    }?;
-    if !language_core::float_operations::CANONICAL_FLOAT_OPERATIONS.contains(&declaration.as_str())
-    {
-        return Err("numeric primitive is outside the authored Core operation roster");
-    }
-    Ok(declaration)
+        _ => return Err("numeric primitive is outside the supported catalog"),
+    };
+    CANONICAL_FLOAT_DECLARATIONS
+        .iter()
+        .copied()
+        .find(|declaration| {
+            declaration.owner == owner
+                && declaration.conversion_source == conversion_source
+                && member.is_none_or(|name| name == declaration.member)
+        })
+        .ok_or("numeric primitive is outside the authored Core operation roster")
 }
 
 /// Verifies and returns the unique checked Omega machine implementing a float
@@ -1083,10 +1117,9 @@ fn coordinates(
         } else {
             exact(&format!(
                 "{declaration}::{}",
-                declaration
-                    .rsplit("::")
-                    .next()
+                language_core::float_operations::canonical_exact_entry(declaration)
                     .ok_or("numeric declaration has no entry member")?
+                    .member
             ))
         },
         if kind == semantic_vocabulary::BoundaryRequirementKind::Machine {

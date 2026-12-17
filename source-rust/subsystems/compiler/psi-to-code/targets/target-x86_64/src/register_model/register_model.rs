@@ -81,6 +81,7 @@ mod operation_keys;
 mod packed_constraints;
 mod packed_memory;
 mod physical_model;
+pub use physical_model::{X86VectorBank, x86_64_machine_register};
 #[path = "calling/system_calls/system_calls.rs"]
 mod system_calls;
 #[path = "calling/vector_calls.rs"]

@@ -135,23 +135,64 @@ pub(crate) fn canonical_view_id_named(name: &str) -> Option<RegisterViewId> {
         "control_flags" => VIEW_CONTROL_FLAGS,
         "rip" => VIEW_RIP,
         "mxcsr" => VIEW_MXCSR,
-        other => {
-            if let Some(rest) = other.strip_prefix("xmm") {
-                let index = rest.parse::<u16>().ok()?;
-                return (index < 16).then_some(RegisterViewId(VIEW_XMM0_BASE + index));
-            }
-            if let Some(rest) = other.strip_prefix("ymm") {
-                let index = rest.parse::<u16>().ok()?;
-                return (index < 16).then_some(RegisterViewId(VIEW_YMM0_BASE + index));
-            }
-            if let Some(suffix) = other.strip_prefix("zmm") {
-                let index = suffix.parse::<u16>().ok()?;
-                return (16..32)
-                    .contains(&index)
-                    .then(|| RegisterViewId(VIEW_YMM0_BASE + index));
-            }
+        other => x86_64_physical_register_model_ref().view_named(other)?.id,
+    })
+}
+
+/// Decode canonical view IDs at the target boundary. Display names are never operands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum X86VectorBank {
+    Xmm,
+    Ymm,
+    Zmm,
+}
+
+impl X86VectorBank {
+    pub fn encoding(
+        self,
+        model: &ValidatedPhysicalRegisterModel,
+        id: RegisterViewId,
+    ) -> Option<u8> {
+        if model.identity() != canonical_x86_64_physical_register_model_identity() {
             return None;
         }
+        let view = model.model().view(id)?;
+        let (class, base, indices) = match self {
+            Self::Xmm => (VECTOR128, VIEW_XMM0_BASE, 0..16),
+            Self::Ymm => (VECTOR256, VIEW_YMM0_BASE, 0..16),
+            Self::Zmm => (VECTOR512, VIEW_YMM0_BASE, 16..32),
+        };
+        let index = u8::try_from(id.0.checked_sub(base)?).ok()?;
+        (view.class == class && view.allocatable && indices.contains(&index)).then_some(index)
+    }
+}
+
+/// The inverse of x86_64_fixed_register_view, including the stack pointer.
+pub fn x86_64_machine_register(
+    model: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Option<MachineRegister> {
+    if model.identity() != canonical_x86_64_physical_register_model_identity() {
+        return None;
+    }
+    Some(match id {
+        VIEW_RAX => MachineRegister::X86Rax,
+        VIEW_RCX => MachineRegister::X86Rcx,
+        VIEW_RDX => MachineRegister::X86Rdx,
+        VIEW_RBX => MachineRegister::X86Rbx,
+        VIEW_RSP => MachineRegister::X86Rsp,
+        VIEW_RBP => MachineRegister::X86Rbp,
+        VIEW_RSI => MachineRegister::X86Rsi,
+        VIEW_RDI => MachineRegister::X86Rdi,
+        VIEW_R8 => MachineRegister::X86R8,
+        VIEW_R9 => MachineRegister::X86R9,
+        VIEW_R10 => MachineRegister::X86R10,
+        VIEW_R11 => MachineRegister::X86R11,
+        VIEW_R12 => MachineRegister::X86R12,
+        VIEW_R13 => MachineRegister::X86R13,
+        VIEW_R14 => MachineRegister::X86R14,
+        VIEW_R15 => MachineRegister::X86R15,
+        _ => MachineRegister::X86Xmm(X86VectorBank::Xmm.encoding(model, id)?),
     })
 }
 

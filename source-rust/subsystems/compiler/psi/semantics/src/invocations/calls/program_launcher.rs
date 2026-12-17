@@ -262,6 +262,36 @@ fn has_exact_program_launch_service(
         })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchOperation {
+    Program,
+    Captured,
+}
+
+fn launch_operation(path: &str) -> Option<LaunchOperation> {
+    match path {
+        "ProgramLauncher::launch_program" => Some(LaunchOperation::Program),
+        "ProgramLauncher::launch_captured" => Some(LaunchOperation::Captured),
+        _ => None,
+    }
+}
+
+#[test]
+fn launch_requires_the_complete_trait_path() {
+    assert_eq!(
+        launch_operation("ProgramLauncher::launch_program"),
+        Some(LaunchOperation::Program)
+    );
+    assert_eq!(
+        launch_operation("Other::ProgramLauncher::launch_program"),
+        None
+    );
+    assert_eq!(
+        launch_operation("Other::ProgramLauncher::launch_captured"),
+        None
+    );
+}
+
 /// Match `ProgramLauncher::launch_program` or `ProgramLauncher::launch_captured`
 /// by exact `core/program_launch.omg::ProgramLaunch` service reach, declaration
 /// path, parameter contract, and `RunResult` / `CapturedRunResult` result shape.
@@ -298,21 +328,21 @@ pub fn hosted_program_launcher(
     {
         return None;
     }
-    let display = application_identity::type_identity::callable_display_path(
-        module.identities.text(boundary.identity)?,
-    );
-    let is_launch_program = display.as_ref() == "ProgramLauncher::launch_program"
-        || display
-            .as_ref()
-            .ends_with("::ProgramLauncher::launch_program");
-    let is_launch_captured = !is_launch_program
-        && (display.as_ref() == "ProgramLauncher::launch_captured"
-            || display
-                .as_ref()
-                .ends_with("::ProgramLauncher::launch_captured"));
-    if !is_launch_program && !is_launch_captured {
+    if checked.source.callable != boundary.identity
+        || checked.source.machine != boundary.owner
+        || checked.source.specialization.is_some()
+        || !checked.method_arguments.is_empty()
+    {
         return None;
     }
+    let callable = module.identities.text(checked.source.callable)?;
+    let operation = if checked.source.machine.identity() == checked.source.callable {
+        launch_operation(callable)?
+    } else {
+        let nominal = module.identities.text(checked.source.machine.identity())?;
+        let path = application_identity::type_identity::declared_callable_path(callable, nominal)?;
+        launch_operation(&path)?
+    };
     if !has_exact_program_launch_service(module, boundary) {
         return None;
     }
@@ -330,7 +360,7 @@ pub fn hosted_program_launcher(
                 && p1.projected_qualifications.is_empty()
                 && is_byte_view_slice(module, p1.structural_type)
         };
-    if is_launch_program {
+    if operation == LaunchOperation::Program {
         if boundary.parameter_order
             != [
                 BoundaryParameterKind::Structural,
@@ -349,7 +379,7 @@ pub fn hosted_program_launcher(
         let shape = match_run_result(module, result_decl.structural_type)?;
         return Some(HostedProgramLauncherShape::LaunchProgram(shape));
     }
-    if is_launch_captured {
+    if operation == LaunchOperation::Captured {
         if boundary.parameter_order
             != [
                 BoundaryParameterKind::Structural,

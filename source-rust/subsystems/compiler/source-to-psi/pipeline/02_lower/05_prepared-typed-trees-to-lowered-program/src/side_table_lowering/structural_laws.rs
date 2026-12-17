@@ -307,22 +307,15 @@ impl Reader<'_, '_> {
                 Some(Value::Term(fields.get(index)?.clone()))
             }
             ExpressionNode::StructLiteral(literal) => {
-                let path = super::context::module_path(literal.constructor_name.as_str(syntax));
-                let name = if let Some((owner, member)) = path.split_once("::") {
-                    let Item::Data(declaration) = syntax
-                        .items
-                        .item(context.item_for_symbol(self.carrier.symbol)?)
-                    else {
-                        return None;
-                    };
-                    if declaration.name.as_str(syntax) != owner {
-                        return None;
-                    }
-                    member
-                } else {
-                    path
-                };
-                let case = self.carrier.cases.iter().position(|case| case == name)?;
+                let symbol = context
+                    .resolved
+                    .expression_symbol(context.dense_index, expression)?;
+                let (owner, ordinal) = context.resolved.variant_owner(symbol)?;
+                if owner.raw() != self.carrier.symbol {
+                    return None;
+                }
+                let case = ordinal as usize;
+                self.carrier.cases.get(case)?;
                 let fields = syntax.expressions.struct_fields(literal.fields);
                 if fields.len() != self.carrier.shape.arity(case) as usize {
                     return None;

@@ -73,14 +73,14 @@ fn resolve_vec_reg(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    view.name
-        .strip_prefix('q')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 128 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::Q
+        .encoding(physical, id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -88,14 +88,14 @@ fn resolve_float64_reg(
     physical: &ValidatedPhysicalRegisterModel,
     id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    view.name
-        .strip_prefix('d')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i <= 31 && view.bits == 64 && view.allocatable)
+    target_aarch64::Aarch64RegisterBank::D
+        .encoding(physical, id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::EncodedFormMismatch)
 }
 

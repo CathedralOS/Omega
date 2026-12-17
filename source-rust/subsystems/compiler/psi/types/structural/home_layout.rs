@@ -246,7 +246,10 @@ fn field_nonzero_info<'types>(
             };
             // Explicit authored record layouts (e.g. C ABI / custom FixedLayout)
             // commit their own geometry and cannot be assumed to be a bare scalar.
-            if !matches!(storage, StructuralRecordStorage::Packed) {
+            if !matches!(
+                storage,
+                StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily
+            ) {
                 return None;
             }
             let mut live_fields = fields.iter().filter(|f| !f.relevance.is_erased());

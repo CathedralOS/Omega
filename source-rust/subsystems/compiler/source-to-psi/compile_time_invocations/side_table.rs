@@ -745,6 +745,18 @@ mod tests {
         assert!(decoded_plan.allows_direct_read);
         assert!(!decoded_plan.allows_direct_write);
 
+        let mut unrelated = returned_access;
+        let BuildTimeValue::Struct { fields, .. } = &mut unrelated else {
+            unreachable!()
+        };
+        let BuildTimeValue::Case { variant, .. } = &mut fields[0].1 else {
+            unreachable!()
+        };
+        *variant = "Other::Only".into();
+        assert!(
+            decode_returned_access_plan_from_side_tables(sym_domain.raw(), &unrelated).is_err()
+        );
+
         // 4. Planned calls + source-free invocation lowering
         assert_eq!(evaluated.planned_calls.len(), 1);
         assert_eq!(evaluated.planned_calls[0].caller_symbol_id, sym_main.raw());

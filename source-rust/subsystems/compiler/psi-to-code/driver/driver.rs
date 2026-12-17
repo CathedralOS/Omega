@@ -128,7 +128,7 @@ pub(crate) fn compile(
     use optimization_core::Optimization;
     let proposal = retained.native_realization_proposal();
     let selected = proposal.post_terminal_optimizations().selections();
-    let enabled = proposal.target_profile().target_name().ends_with("x86_64")
+    let enabled = proposal.native_target().architecture == target::Architecture::X86_64
         && selected.as_slice().iter().any(|o| {
             matches!(
                 o,

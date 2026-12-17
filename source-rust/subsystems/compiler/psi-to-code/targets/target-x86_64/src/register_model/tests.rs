@@ -590,8 +590,27 @@ fn x86_64_catalog_validation_rejects_same_architecture_forged_physical_model() {
     let canonical = crate::validated_x86_64_physical_register_model();
     let catalog = x86_64_register_constraint_catalog(canonical);
     let mut forged = x86_64_physical_register_model();
-    forged.views[0].name = "forged.rax".into();
+    forged.views[0].name = "xmm00".into();
     let forged = validate_physical_register_model(forged).unwrap();
+    use crate::X86VectorBank;
+    for index in 0..16 {
+        let register = MachineRegister::X86Xmm(index);
+        let view = x86_64_fixed_register_view(canonical, register).unwrap();
+        assert_eq!(
+            crate::x86_64_machine_register(canonical, view),
+            Some(register)
+        );
+        assert_eq!(X86VectorBank::Ymm.encoding(canonical, view), None);
+        assert_eq!(X86VectorBank::Zmm.encoding(canonical, view), None);
+        assert_eq!(crate::x86_64_machine_register(&forged, view), None);
+    }
+    assert_eq!(
+        super::physical_model::canonical_view_id_named("xmm00"),
+        None
+    );
+    let upper = canonical.model().view_named("zmm16").unwrap().id;
+    assert_eq!(X86VectorBank::Zmm.encoding(canonical, upper), Some(16));
+    assert_eq!(X86VectorBank::Ymm.encoding(canonical, upper), None);
     assert_eq!(
         x86_64_fixed_register_view(&forged, MachineRegister::X86Rax),
         None

@@ -32,6 +32,45 @@ pub struct ProgramEntrySourceContract {
     pub visible_parameters: &'static [ProgramEntryArgument],
 }
 
+/// The two components admitted by the Build grammar for a target root.
+/// A nested declaration path cannot designate a root of its first component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgramEntrySlotName<'source> {
+    pub owner: &'source str,
+    pub name: &'source str,
+}
+
+impl<'source> ProgramEntrySlotName<'source> {
+    pub fn parse(source: &'source str) -> Option<Self> {
+        let (owner, name) = source.split_once("::")?;
+        if owner.is_empty() || name.is_empty() || owner.contains(':') || name.contains(':') {
+            return None;
+        }
+        Some(Self { owner, name })
+    }
+}
+
 pub trait ProgramEntrySourceCatalog: Sync {
     fn source_contract(&self, slot: &str) -> Result<ProgramEntrySourceContract, String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProgramEntrySlotName;
+
+    #[test]
+    fn entry_slot_requires_exactly_one_owner_and_one_member() {
+        let entry = ProgramEntrySlotName::parse("windows_x86_64::ProgramEntry").unwrap();
+        assert_eq!(entry.owner, "windows_x86_64");
+        assert_eq!(entry.name, "ProgramEntry");
+        for invalid in [
+            "windows_x86_64::nested::ProgramEntry",
+            "windows_x86_64::",
+            "::ProgramEntry",
+            "target:::entry",
+            "entry",
+        ] {
+            assert_eq!(ProgramEntrySlotName::parse(invalid), None);
+        }
+    }
 }

@@ -634,7 +634,7 @@ fn require_reached_providers(
                 // A canonical float operation is never Build-selected; when the
                 // target's realization table declares it unsupported, say so.
                 if let Some(target::CanonicalFloatRealization::Unsupported { constraint }) =
-                    target_profile.canonical_float_realization(requirement)
+                    declaration.numeric_intrinsic.and_then(|meaning| terminal_semantics::numeric_primitives::float_declaration(meaning).ok()).map(|operation| target_profile.float_realization(operation))
                 {
                     return Diagnostic::error(format!(
                         "canonical float operation `{}` has no realization on target `{}`: {constraint}",

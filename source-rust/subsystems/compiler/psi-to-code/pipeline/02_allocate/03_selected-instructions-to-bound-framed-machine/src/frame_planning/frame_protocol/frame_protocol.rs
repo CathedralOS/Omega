@@ -139,7 +139,7 @@ fn plan_frame_protocol_effects(
     use calling_conventions::MachineRegister as R;
     use post_allocation_machine::adapters::AdapterOperation as Op;
     let architecture = environment.target().architecture;
-    let model = environment.physical().model();
+    let physical = environment.physical();
     let committed = committed_extent(function)
         .and_then(|bytes| u32::try_from(bytes).ok())
         .ok_or("frame effect has an invalid committed extent")?;
@@ -152,46 +152,11 @@ fn plan_frame_protocol_effects(
     }
     .effects(architecture);
     for restore in &function.unwind.restores {
-        let name = model
-            .view(restore.view)
-            .ok_or("frame effect names an unknown register")?
-            .name
-            .as_str();
         let register = match architecture {
-            Architecture::X86_64 => match name {
-                "rax" => Some(R::X86Rax),
-                "rcx" => Some(R::X86Rcx),
-                "rdx" => Some(R::X86Rdx),
-                "rbx" => Some(R::X86Rbx),
-                "rsp" => Some(R::X86Rsp),
-                "rbp" => Some(R::X86Rbp),
-                "rsi" => Some(R::X86Rsi),
-                "rdi" => Some(R::X86Rdi),
-                "r8" => Some(R::X86R8),
-                "r9" => Some(R::X86R9),
-                "r10" => Some(R::X86R10),
-                "r11" => Some(R::X86R11),
-                "r12" => Some(R::X86R12),
-                "r13" => Some(R::X86R13),
-                "r14" => Some(R::X86R14),
-                "r15" => Some(R::X86R15),
-                _ => name
-                    .strip_prefix("xmm")
-                    .and_then(|number| number.parse::<u8>().ok())
-                    .filter(|number| *number < 16)
-                    .map(R::X86Xmm),
-            },
-            Architecture::Aarch64 => name
-                .strip_prefix('x')
-                .and_then(|number| number.parse::<u8>().ok())
-                .filter(|number| *number < 31)
-                .map(R::Aarch64X)
-                .or_else(|| {
-                    name.strip_prefix('d')
-                        .and_then(|number| number.parse::<u8>().ok())
-                        .filter(|number| *number < 32)
-                        .map(R::Aarch64V)
-                }),
+            Architecture::X86_64 => target_x86_64::x86_64_machine_register(physical, restore.view),
+            Architecture::Aarch64 => {
+                target_aarch64::aarch64_machine_register(physical, restore.view)
+            }
             Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
         .ok_or("frame effect has an unsupported preserved register")?;

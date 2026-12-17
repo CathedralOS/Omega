@@ -6,6 +6,7 @@ use super::{
     X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
 };
 use crate::x86_64_encoding::packed_integer::Instruction as Insn;
+use calling_conventions::MachineRegister;
 use selected_instructions::PackedShuffleFastPattern as Fast;
 
 mod avx2_vector256;
@@ -19,7 +20,7 @@ struct PackedSpec {
     writes: Vec<RegisterViewId>,
     ext_reads: Vec<u16>,
     ext_writes: Vec<u16>,
-    clobbers: &'static [&'static str],
+    clobbers: &'static [MachineRegister],
     memory: MemEff,
     trap: Trap,
 }
@@ -47,17 +48,8 @@ fn resolve_xmm(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
 ) -> Result<u8, Error> {
-    let view = physical
-        .model()
-        .view(view_id)
-        .ok_or(Error::EncodedFormMismatch)?;
-    if view.bits != 128 || !view.allocatable {
-        return Err(Error::EncodedFormMismatch);
-    }
-    view.name
-        .strip_prefix("xmm")
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|&i| i < 16)
+    target_x86_64::X86VectorBank::Xmm
+        .encoding(physical, view_id)
         .ok_or(Error::EncodedFormMismatch)
 }
 
@@ -165,7 +157,7 @@ fn pure_spec(instructions: Vec<Insn>, operands: &[RegisterViewId], inputs: usize
 fn mem_spec(
     instructions: Vec<Insn>,
     operands: &[RegisterViewId],
-    clobbers: &'static [&'static str],
+    clobbers: &'static [MachineRegister],
     memory: MemEff,
 ) -> PackedSpec {
     PackedSpec {
@@ -395,8 +387,8 @@ fn spec(
         source_pointer_operand: 0,
         destination_pointer_operand: 1,
     };
-    const XMM0: &[&str] = &["xmm0"];
-    const XMM01: &[&str] = &["xmm0", "xmm1"];
+    const XMM0: &[MachineRegister] = &[MachineRegister::X86Xmm(0)];
+    const XMM01: &[MachineRegister] = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
     use super::request_validation::byte_loop_registers as loop_regs;
 
     match kind {
@@ -1116,7 +1108,7 @@ fn spec(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1"],
+                &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)],
                 BINARY_MEM,
             ))
         }
@@ -1154,7 +1146,11 @@ fn spec(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1", "xmm2"],
+                &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                ],
                 MemEff::PackedTernary16BytesV1 {
                     a_pointer_operand: 0,
                     b_pointer_operand: 1,
@@ -1193,7 +1189,11 @@ fn spec(
             Ok(mem_spec(
                 instructions,
                 operands,
-                &["xmm0", "xmm1", "xmm2"],
+                &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                ],
                 BINARY_MEM,
             ))
         }
@@ -1265,7 +1265,11 @@ fn spec(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1", "xmm2"],
+                &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                ],
                 BINARY_MEM,
             ))
         }
@@ -1324,12 +1328,22 @@ fn spec(
                     },
                 ],
                 operands,
-                &["xmm0", "xmm1", "xmm2"],
+                &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                ],
                 BINARY_MEM,
             ))
         }
         Kind::PackedUdotU8x16ToU32x4 | Kind::PackedUdotU8x16ToU32x4Reg => {
-            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
+            const CLOBBERS: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+            ];
             if kind == Kind::PackedUdotU8x16ToU32x4 {
                 let [left, right, dst] = loop_regs::<3>(
                     physical,
@@ -1385,7 +1399,14 @@ fn spec(
         | Kind::PackedUdotAddU8x16ToU32x4Reg
         | Kind::PackedSdotAddI8x16ToI32x4Reg
         | Kind::PackedUsdotAddU8I8x16ToI32x4Reg => {
-            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            const CLOBBERS: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+                MachineRegister::X86Xmm(5),
+            ];
             let signed = matches!(
                 kind,
                 Kind::PackedSdotAddI8x16ToI32x4 | Kind::PackedSdotAddI8x16ToI32x4Reg
@@ -1699,7 +1720,14 @@ fn spec(
             Ok(mem_spec(instructions, operands, XMM01, BINARY_MEM))
         }
         Kind::PackedTableLookup2U8x16 => {
-            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            const CLOBBERS: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+                MachineRegister::X86Xmm(3),
+                MachineRegister::X86Xmm(4),
+                MachineRegister::X86Xmm(5),
+            ];
             let [t0_ptr, t1_ptr, idx_ptr, dst_ptr] = loop_regs::<4>(
                 physical,
                 alternative,
@@ -1792,7 +1820,11 @@ fn spec(
             })
         }
         Kind::PackedBitSelectF32x4 => {
-            const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
+            const XMM012: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+            ];
             const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1850,7 +1882,11 @@ fn spec(
             ))
         }
         Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
-            const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
+            const XMM012: &[MachineRegister] = &[
+                MachineRegister::X86Xmm(0),
+                MachineRegister::X86Xmm(1),
+                MachineRegister::X86Xmm(2),
+            ];
             const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1982,7 +2018,11 @@ fn spec(
                 writes: vec![operands[3]],
                 ext_reads: vec![0, 1, 2],
                 ext_writes: vec![3],
-                clobbers: &["xmm0", "xmm1", "xmm2"],
+                clobbers: &[
+                    MachineRegister::X86Xmm(0),
+                    MachineRegister::X86Xmm(1),
+                    MachineRegister::X86Xmm(2),
+                ],
                 memory: BINARY_MEM,
                 trap: Trap::MayArchitecturalFaultV1,
             })
@@ -2167,7 +2207,12 @@ fn spec(
                 }
                 Kind::PackedConvertF32x4ToI32x4Saturating => (
                     Family::PackedConvertF32x4ToI32x4Saturating,
-                    &["xmm0", "xmm1", "xmm2", "xmm3"][..],
+                    &[
+                        MachineRegister::X86Xmm(0),
+                        MachineRegister::X86Xmm(1),
+                        MachineRegister::X86Xmm(2),
+                        MachineRegister::X86Xmm(3),
+                    ][..],
                     UNARY_16_16,
                 ),
                 Kind::PackedWidenU8x8ToI16x8 => (
@@ -2460,97 +2505,45 @@ fn encode_spec(spec: &PackedSpec) -> Result<Vec<u8>, Error> {
 
 fn resolve_clobber_units(
     physical: &ValidatedPhysicalRegisterModel,
-    names: &[&str],
+    registers: &[MachineRegister],
 ) -> Result<Vec<register_model::RegisterUnitId>, Error> {
-    if names.is_empty() {
+    if registers.is_empty() {
         return Ok(Vec::new());
     }
-    const XMM_PREFIX_NAMES: [&str; 6] = ["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
-    struct CanonicalClobberUnits {
-        xmm: [Vec<register_model::RegisterUnitId>; 16],
-        xmm_prefixes: [Vec<register_model::RegisterUnitId>; 7],
-        rax: Vec<register_model::RegisterUnitId>,
-        r10: Vec<register_model::RegisterUnitId>,
+    if physical.identity() != crate::canonical_x86_64_physical_register_model_identity() {
+        return Err(Error::NonCanonicalPhysicalModel);
     }
-    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
-        static CANONICAL_UNITS: std::sync::OnceLock<CanonicalClobberUnits> =
+    let units_for = |register| {
+        let id = target_x86_64::x86_64_fixed_register_view(physical, register)?;
+        Some(physical.model().view(id)?.units.as_slice())
+    };
+    if registers.len() <= 8
+        && registers
+            .iter()
+            .enumerate()
+            .all(|(index, &register)| register == MachineRegister::X86Xmm(index as u8))
+    {
+        static PREFIXES: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 9]> =
             std::sync::OnceLock::new();
-        let units = CANONICAL_UNITS.get_or_init(|| {
-            const XMM_NAMES: [&str; 16] = [
-                "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
-                "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
-            ];
-            let model = physical.model();
-            let xmm: [Vec<register_model::RegisterUnitId>; 16] = std::array::from_fn(|i| {
-                model
-                    .view_named(XMM_NAMES[i])
-                    .expect("canonical x86-64 xmm view")
-                    .units
-                    .clone()
-            });
-            let xmm_prefixes = std::array::from_fn(|prefix_count| {
-                let mut combined = Vec::with_capacity(prefix_count);
-                for slot in xmm.iter().take(prefix_count) {
-                    combined.extend_from_slice(slot);
+        let prefixes = PREFIXES.get_or_init(|| {
+            std::array::from_fn(|count| {
+                let mut units = Vec::with_capacity(count);
+                for index in 0..count {
+                    units.extend_from_slice(
+                        units_for(MachineRegister::X86Xmm(index as u8))
+                            .expect("canonical XMM view"),
+                    );
                 }
-                register_model::sorted_units(combined)
-            });
-            let rax = model
-                .view_named("rax")
-                .expect("canonical x86-64 rax view")
-                .units
-                .clone();
-            let r10 = model
-                .view_named("r10")
-                .expect("canonical x86-64 r10 view")
-                .units
-                .clone();
-            CanonicalClobberUnits {
-                xmm,
-                xmm_prefixes,
-                rax,
-                r10,
-            }
+                register_model::sorted_units(units)
+            })
         });
-        if names.len() <= XMM_PREFIX_NAMES.len()
-            && names
-                .iter()
-                .enumerate()
-                .all(|(slot_index, &name)| name == XMM_PREFIX_NAMES[slot_index])
-        {
-            return Ok(units.xmm_prefixes[names.len()].clone());
-        }
-        let mut clobbers = Vec::with_capacity(names.len());
-        for &name in names {
-            if let Some(idx) = name
-                .strip_prefix("xmm")
-                .and_then(|s| s.parse::<usize>().ok())
-                .filter(|&i| i < 16)
-            {
-                clobbers.extend_from_slice(&units.xmm[idx]);
-            } else if name == "rax" {
-                clobbers.extend_from_slice(&units.rax);
-            } else if name == "r10" {
-                clobbers.extend_from_slice(&units.r10);
-            } else {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend_from_slice(&view.units);
-            }
-        }
-        return Ok(register_model::sorted_units(clobbers));
+        return Ok(prefixes[registers.len()].clone());
     }
-    let mut clobbers = Vec::with_capacity(names.len());
-    for &name in names {
-        let view = physical
-            .model()
-            .view_named(name)
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
-        clobbers.extend_from_slice(&view.units);
+    let mut units = Vec::with_capacity(registers.len());
+    for &register in registers {
+        units.extend_from_slice(units_for(register).ok_or(Error::NonCanonicalPhysicalModel)?);
     }
-    Ok(register_model::sorted_units(clobbers))
+    Ok(register_model::sorted_units(units))
 }
 
 fn build_validated(

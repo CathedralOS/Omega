@@ -90,12 +90,13 @@ fn collect_layout_target_scopes<Symbol: Copy + PartialEq>(
 
     let mut scopes: Vec<ScopeRow<Symbol>> = Vec::with_capacity(targets.len());
     for &(slot, implementation_symbol) in root_bindings {
-        let (owner, _) = slot.rsplit_once("::").ok_or_else(|| {
-            vec![
-                Diagnostic::error("fixed representation scope has an invalid Build root slot")
-                    .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
-            ]
-        })?;
+        let semantic_vocabulary::ProgramEntrySlotName { owner, .. } =
+            semantic_vocabulary::ProgramEntrySlotName::parse(slot).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("fixed representation scope has an invalid Build root slot")
+                        .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+                ]
+            })?;
         let profile = target_owner(targets, owner).map_err(|error| vec![error])?;
         let scope = include_profile(&mut scopes, profile, checked_targets);
         include_entry(&mut scope.3, implementation_symbol);

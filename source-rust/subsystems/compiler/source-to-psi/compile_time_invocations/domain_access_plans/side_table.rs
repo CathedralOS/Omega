@@ -149,7 +149,7 @@ pub fn decode_returned_access_plan_from_side_tables(
         ["issuance", "allows_direct_read", "allows_direct_write"],
     )?;
     let (variant, payload) = returned_plan::case(issuance_val)?;
-    let issuance = match variant.rsplit("::").next().unwrap_or(variant) {
+    let issuance = match variant {
         "Unrestricted" => {
             if !payload.is_empty() {
                 return Err("Unrestricted issuance carries no payload".into());

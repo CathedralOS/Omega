@@ -26,6 +26,7 @@ const RECORD_WITH_REQUIRES: u8 = 17;
 const SUM_WITH_REQUIRES: u8 = 18;
 const TARGET_SUM: u8 = 22;
 const TARGET_SUM_WITH_REQUIRES: u8 = 23;
+const FINITE_FAMILY: u8 = 24;
 
 delegated_fields! {
     FieldDecl: StructuralFieldDeclaration => encode_structural_field, decode_structural_field;
@@ -187,6 +188,7 @@ pub(crate) fn encode_structural_type(
             }
             writer.u8(match storage {
                 StructuralRecordStorage::Packed => 1,
+                StructuralRecordStorage::FiniteFamily => FINITE_FAMILY,
                 StructuralRecordStorage::Authored(_) => 10,
                 StructuralRecordStorage::TargetLayout(_) => 13,
                 StructuralRecordStorage::AccessView(_) => 14,
@@ -203,7 +205,7 @@ pub(crate) fn encode_structural_type(
                     RecordGeometry::write(writer, geometry)?;
                     true
                 }
-                StructuralRecordStorage::Packed => false,
+                StructuralRecordStorage::Packed | StructuralRecordStorage::FiniteFamily => false,
             };
             writer.counted("structural fields", fields, encode_structural_field)?;
             if has_authored_fields {
@@ -295,6 +297,10 @@ pub(crate) fn decode_structural_type(
         tag
     };
     let shape = match shape_tag {
+        FINITE_FAMILY => StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::FiniteFamily,
+            fields: List::<FieldDecl>::read(reader)?,
+        },
         1 => StructuralTypeShape::Record {
             storage: StructuralRecordStorage::Packed,
             fields: List::<FieldDecl>::read(reader)?,

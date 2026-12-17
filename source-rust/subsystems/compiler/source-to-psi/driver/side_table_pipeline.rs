@@ -47,6 +47,7 @@ pub struct SideTablePipelineRequest {
         Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
     pub entry_specialization: Option<SpecId>,
     pub entry_machine_name: Option<String>,
+    pub entry_binding: Option<crate::declaration_selection::ProductEntryBinding>,
     pub optimization: PsiOptimizationSelections,
     pub proof_policy: ProofWorkPolicy,
 }
@@ -168,15 +169,7 @@ pub struct SideTableImportRoots {
     pub named_packages: Vec<(String, PathBuf)>,
 }
 
-fn read_package_product_name(pkg_dir: &Path) -> Option<String> {
-    let manifest_text = std::fs::read_to_string(pkg_dir.join("build.omg")).ok()?;
-    let after_pkg = manifest_text.split_once("BuildProduct::Package")?.1;
-    let after_name = after_pkg.split_once("name:")?.1.trim_start();
-    let after_quote = after_name.strip_prefix('"')?;
-    let end_quote = after_quote.find('"')?;
-    let name = &after_quote[..end_quote];
-    (!name.is_empty()).then(|| name.to_owned())
-}
+mod manifest;
 
 impl SideTableImportRoots {
     pub fn with_library_root(library_root: impl Into<PathBuf>) -> Self {
@@ -186,101 +179,14 @@ impl SideTableImportRoots {
         }
     }
 
-    /// Scans an optional sibling `build.omg` in `entry_dir` for local
-    /// `Source::Path { location: "..." }` package roots and registers each
-    /// resolved directory by its directory stem and declared `BuildProduct::Package` name.
-    pub fn register_build_manifest_paths(&mut self, entry_dir: &Path) {
-        let manifest_path = entry_dir.join("build.omg");
-        let Ok(manifest_text) = std::fs::read_to_string(&manifest_path) else {
-            return;
-        };
-        let mut var_paths: Vec<(String, PathBuf)> = Vec::new();
-        let mut cursor = manifest_text.as_str();
-        while let Some(pos) = cursor.find("location:") {
-            let prefix = &cursor[..pos];
-            let line_prefix = prefix.rsplit('\n').next().unwrap_or(prefix).trim_start();
-            let bound_var = line_prefix
-                .strip_prefix("mutable ")
-                .or_else(|| line_prefix.strip_prefix("let "))
-                .and_then(|rest| rest.split([':', '=', ' ']).next())
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned);
-            cursor = &cursor[pos + "location:".len()..];
-            let trimmed = cursor.trim_start();
-            let Some(after_quote) = trimmed.strip_prefix('"') else {
-                continue;
-            };
-            let Some(end_quote) = after_quote.find('"') else {
-                break;
-            };
-            let rel_location = &after_quote[..end_quote];
-            cursor = &after_quote[end_quote + 1..];
-            let candidate = entry_dir.join(rel_location);
-            let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-            if let Some(var_name) = bound_var {
-                var_paths.push((var_name, resolved.clone()));
-            }
-            if let Some(pkg_name) = resolved.file_name().and_then(|name| name.to_str())
-                && !self
-                    .named_packages
-                    .iter()
-                    .any(|(existing, _)| existing == pkg_name)
-            {
-                self.named_packages
-                    .push((pkg_name.to_owned(), resolved.clone()));
-            }
-            if let Some(declared_name) = read_package_product_name(&resolved)
-                && !self
-                    .named_packages
-                    .iter()
-                    .any(|(existing, _)| existing == &declared_name)
-            {
-                self.named_packages.push((declared_name, resolved.clone()));
-            }
-        }
-        let mut alias_cursor = manifest_text.as_str();
-        while let Some(pos) = alias_cursor.find("with_alias(") {
-            alias_cursor = &alias_cursor[pos + "with_alias(".len()..];
-            let Some(close_paren) = alias_cursor.find(')') else {
-                break;
-            };
-            let args_text = &alias_cursor[..close_paren];
-            alias_cursor = &alias_cursor[close_paren + 1..];
-            let Some((target_arg, alias_arg)) = args_text.split_once(',') else {
-                continue;
-            };
-            let target_var = target_arg
-                .trim()
-                .trim_start_matches("@mutable")
-                .trim_start_matches('@')
-                .trim();
-            let alias_trimmed = alias_arg.trim();
-            let Some(alias_name) = alias_trimmed
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-            else {
-                continue;
-            };
-            if let Some((_, resolved)) = var_paths.iter().find(|(var, _)| var == target_var)
-                && !self
-                    .named_packages
-                    .iter()
-                    .any(|(existing, _)| existing == alias_name)
-            {
-                self.named_packages
-                    .push((alias_name.to_owned(), resolved.clone()));
-            }
-        }
-    }
-
     fn resolve_import_path(
         &self,
         importer_path: &Path,
         importer_pkg_root: &Path,
         target: &crate::SourceImportTarget,
     ) -> Option<(PathBuf, source_admission::SourceOrigin, PathBuf)> {
-        let rel = target.path.trim_start_matches("./");
+        let relative = Path::new(&target.path);
+        let rel = relative.components().as_path();
         match target.root.as_deref() {
             None => {
                 let importer_dir = importer_path.parent()?;
@@ -297,22 +203,17 @@ impl SideTableImportRoots {
                 Some((canonical, origin, importer_pkg_root.to_path_buf()))
             }
             Some("omega") => {
-                let stripped = rel
-                    .strip_prefix("language/")
-                    .or_else(|| rel.strip_prefix("build/"))
-                    .unwrap_or(rel);
-                let candidate = if rel.starts_with("build/") {
-                    self.library_root.join("build").join(stripped)
+                let mut components = rel.components();
+                let first = components.next()?;
+                let package = if first.as_os_str() == "language" {
+                    components.next()?
                 } else {
-                    self.library_root.join(stripped)
+                    first
                 };
+                let pkg_root = self.library_root.join(package);
+                let candidate = pkg_root.join(components.as_path());
                 if candidate.is_file() {
                     let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-                    let pkg_root = stripped
-                        .split('/')
-                        .next()
-                        .map(|pkg| self.library_root.join(pkg))
-                        .unwrap_or_else(|| self.library_root.clone());
                     Some((
                         canonical,
                         source_admission::SourceOrigin::Toolchain,
@@ -323,11 +224,14 @@ impl SideTableImportRoots {
                 }
             }
             Some(pkg_name) => {
-                if let Some((_, pkg_dir)) = self
+                let mut named = self
                     .named_packages
                     .iter()
-                    .find(|(name, _)| name == pkg_name)
-                {
+                    .filter(|(name, _)| name == pkg_name);
+                if let Some((_, pkg_dir)) = named.next() {
+                    if named.next().is_some() {
+                        return None;
+                    }
                     for candidate in [
                         pkg_dir.join(rel),
                         pkg_dir.parent().map(|p| p.join(rel)).unwrap_or_default(),
@@ -606,6 +510,7 @@ impl SideTablePipelineRequest {
             compile_time_requests: Vec::new(),
             entry_specialization: None,
             entry_machine_name: None,
+            entry_binding: None,
             optimization: PsiOptimizationSelections::default(),
             proof_policy: ProofWorkPolicy::default(),
         }
@@ -865,6 +770,30 @@ fn lower_syntax_to_psi_via_side_tables_inner(
 
     let entry_specialization = match request.entry_specialization {
         Some(spec_id) => Some(spec_id),
+        None if request.entry_binding.is_some() => {
+            let files = sources_for_usage.as_deref().ok_or_else(|| {
+                vec![Diagnostic::error("entry binding requires selected sources")]
+            })?;
+            let bindings = crate::compile_product::collect_root_bindings_from_side_tables(
+                &typed_program.ast,
+                &typed_program.dense_index,
+                &typed_program.resolved,
+                crate::compile_product::ProductNames {
+                    sources: files,
+                    resolved: &typed_program.resolved,
+                },
+                request.entry_binding.as_slice(),
+            )?;
+            let [binding] = bindings.as_slice() else {
+                return Err(vec![Diagnostic::error(
+                    "entry slot requires one implementation",
+                )]);
+            };
+            Some(entry_specialization_for_symbol(
+                &prepared,
+                binding.implementation_symbol,
+            )?)
+        }
         None => match request.entry_machine_name.as_deref() {
             Some(entry_name) => {
                 let matched = find_entry_specialization_by_name(
@@ -1068,6 +997,21 @@ pub fn publish_modular_psi_via_side_tables(
     })
 }
 
+pub(crate) fn entry_specialization_for_symbol(
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    symbol: symbol_resolved_trees::side_table::SymbolId,
+) -> Result<SpecId, Vec<Diagnostic>> {
+    let mut entries = prepared.specs.iter().enumerate().filter(|(_, spec)| {
+        !spec.is_nested && spec.declaration_symbol_id == symbol.raw() && spec.type_args.is_empty()
+    });
+    match (entries.next(), entries.next()) {
+        (Some((index, _)), None) => Ok(SpecId::from_zero_based(index)),
+        _ => Err(vec![Diagnostic::error(
+            "bound entry has no unique monomorphic specialization",
+        )]),
+    }
+}
+
 fn find_entry_specialization_by_name(
     syntax: &syntax_trees::SyntaxTrees,
     dense_index: &syntax_trees::DenseSyntaxIndex,
@@ -1127,86 +1071,23 @@ pub(crate) fn is_product_side_table_eligible(
     true
 }
 
-fn infer_stage_source_top_level_bindings(
-    syntax: &syntax_trees::SyntaxTrees,
-    files: &crate::source_inputs::SourceMap,
-    existing: &[crate::source_symbols::SourceScopedTopLevelBinding],
-) -> Vec<crate::source_symbols::SourceScopedTopLevelBinding> {
-    let mut bindings = existing.to_vec();
-    for item in syntax.root_items() {
-        let syntax_trees::item::Item::Use(use_item) = item else {
-            continue;
+fn selected_root_binding<'product>(
+    product: &'product crate::compile_product::ProductSourceInputs<'_>,
+) -> Option<&'product crate::declaration_selection::ProductEntryBinding> {
+    let bindings = product.root_binding_requests;
+    let Some(preferred) = product.realization_targets.first() else {
+        return match bindings {
+            [binding] => Some(binding),
+            _ => None,
         };
-        let importer_id = use_item.span.source_id;
-        let alias = use_item.alias.as_str(syntax);
-        let components: Vec<&str> = syntax
-            .tables
-            .items
-            .identifier_path_members(use_item.components)
-            .iter()
-            .map(|ident| ident.as_str(syntax))
-            .collect();
-        let root_name = use_item.root.as_ref().map(|ident| ident.as_str(syntax));
-        let target_id = files.files().find_map(|file| {
-            if file.source_id == importer_id {
-                return None;
-            }
-            let stem = file.path.file_stem().and_then(|s| s.to_str())?;
-            let path_str = file.path.to_string_lossy().replace('\\', "/");
-            if let Some(last) = components.last().copied() {
-                if stem == last || path_str.ends_with(&format!("/{last}/mod.omg")) {
-                    if let Some(root) = root_name {
-                        let root_matches = path_str.contains(&format!("/{root}/"))
-                            || path_str.starts_with(&format!("{root}/"))
-                            || root == "omega";
-                        if !root_matches {
-                            return None;
-                        }
-                    }
-                    return Some(file.source_id);
-                }
-            } else if stem == alias {
-                return Some(file.source_id);
-            }
-            None
-        });
-        if let Some(target_source_id) = target_id {
-            let binding = crate::source_symbols::SourceScopedTopLevelBinding::new(
-                importer_id,
-                target_source_id,
-                alias.to_owned(),
-            );
-            if !bindings.contains(&binding) {
-                bindings.push(binding);
-            }
-        }
-    }
-    bindings
-}
-
-fn entry_machine_name_from_root_bindings(
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-) -> Option<String> {
-    let preferred_target = product.realization_targets.first().copied();
-    let selected = preferred_target
-        .and_then(|target_name| {
-            product
-                .root_binding_requests
-                .iter()
-                .find(|binding| binding.slot.starts_with(&format!("{target_name}::")))
-        })
-        .or_else(|| {
-            (product.root_binding_requests.len() == 1).then(|| &product.root_binding_requests[0])
-        })?;
-    let name = match &selected.implementation {
-        crate::declaration_selection::RootBindingSelection::AuthoredPath(path) => {
-            path.rsplit("::").next().unwrap_or(path.as_str())
-        }
-        crate::declaration_selection::RootBindingSelection::Described(described) => {
-            described.machine_name.as_str()
-        }
     };
-    Some(name.to_owned())
+    let profile = product
+        .targets
+        .iter()
+        .find(|target| target.name == *preferred)?;
+    bindings
+        .iter()
+        .find(|binding| profile.entry_slot_for_binding(&binding.slot).is_some())
 }
 
 /// Builds a [`SideTablePipelineRequest`] from already-parsed [`crate::ParsedStageSources`]
@@ -1223,8 +1104,7 @@ pub(crate) fn side_table_request_from_stage_source(
     let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
     syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
     let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
-    let top_level_bindings =
-        infer_stage_source_top_level_bindings(&syntax, &parsed.files, &parsed.imports);
+    let top_level_bindings = parsed.imports.clone();
     let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
     request.resolution.sources = Some(Arc::clone(&parsed.files));
     request.resolution.top_level_bindings = top_level_bindings;
@@ -1232,9 +1112,10 @@ pub(crate) fn side_table_request_from_stage_source(
     request.proof_policy =
         ProofWorkPolicy::with_index_expansion_terms(product.proof_index_expansion_terms)
             .with_automatic_discharge(product.automatic_discharge);
-    request.entry_machine_name = entry_machine_name
-        .map(str::to_owned)
-        .or_else(|| entry_machine_name_from_root_bindings(product));
+    request.entry_machine_name = entry_machine_name.map(str::to_owned);
+    if entry_machine_name.is_none() {
+        request.entry_binding = selected_root_binding(product).cloned();
+    }
     Ok(request)
 }
 
@@ -1404,7 +1285,7 @@ mod policy_settlement_tests {
     };
 
     #[test]
-    fn side_table_pipeline_auto_settles_const_helper_calls_and_refuses_unsettled_const() {
+    fn side_table_pipeline_settles_const_helper_calls_and_checks_exact_addition() {
         let positive_request = SideTablePipelineRequest::from_cached_bundled_core_files(
             &[],
             &[(
@@ -1437,10 +1318,13 @@ mod policy_settlement_tests {
             Err(diagnostics) => diagnostics,
         };
         assert!(
-            diagnostics.iter().any(|diagnostic| diagnostic
-                .message
-                .contains("has no evaluated side-table value")),
-            "expected unevaluated constant diagnostic, got: {diagnostics:?}"
+            diagnostics.iter().any(|diagnostic| matches!(
+                diagnostic.refusal_kind,
+                Some(diagnostics::RefusalKind::Checking(
+                    diagnostics::CheckingRefusalKind::UnprovedOperationSafety
+                ))
+            )),
+            "expected exact addition to require an overflow proof, got: {diagnostics:?}"
         );
     }
 

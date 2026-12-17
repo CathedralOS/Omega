@@ -6,28 +6,8 @@ fn slot_identity_matches(
     declaration_identity: &str,
     fingerprint: u64,
 ) -> bool {
-    let Some(rest) = slot_identity
-        .strip_prefix(declaration_identity)
-        .and_then(|tail| tail.strip_prefix('#'))
-    else {
-        return false;
-    };
-    let bytes = rest.as_bytes();
-    if bytes.len() != 16 {
-        return false;
-    }
-    for (index, &byte) in bytes.iter().enumerate() {
-        let nibble = ((fingerprint >> (60 - index * 4)) & 0xf) as u8;
-        let expected = if nibble < 10 {
-            b'0' + nibble
-        } else {
-            b'a' + (nibble - 10)
-        };
-        if byte != expected {
-            return false;
-        }
-    }
-    true
+    // The wire spelling is the canonical encoding of both typed coordinates.
+    slot_identity == format!("{declaration_identity}#{fingerprint:016x}")
 }
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {

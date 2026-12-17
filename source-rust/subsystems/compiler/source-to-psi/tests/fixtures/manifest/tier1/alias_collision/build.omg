@@ -1,0 +1,17 @@
+use {omega}/build/dependency.omg as packages;
+
+// Source::Path { location: "comment" }
+machine build(builder: @mutable BuildPlan) {
+    mutable library: DependencyDescription = |packages|::from_source(
+        Source::Path {
+            location: "local_package"
+        }
+    );
+    |packages|::with_alias(@mutable library, "kit");
+    _ = |packages|::add(builder, library);
+    _ = |unrelated|::from_source(Source::Path { location: "unrelated" });
+}
+
+machine unrelated() {
+    _ = |packages|::from_source(Source::Path { location: "helper" });
+}

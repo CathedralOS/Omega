@@ -17,6 +17,60 @@ use syntax_trees::{DenseSentinelTable, DenseSyntaxIndex, SyntaxTableCounts, Synt
 #[cfg(test)]
 mod tests;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedProductLocator<'text> {
+    pub source: Option<SourceId>,
+    pub declaration: &'text str,
+}
+
+impl<'text> ResolvedProductLocator<'text> {
+    pub fn names(self, source: SourceId, name: &str) -> bool {
+        self.source.is_none_or(|selected| selected == source) && self.declaration == name
+    }
+
+    pub fn member(self) -> Option<(Self, &'text str)> {
+        let (owner, member) =
+            semantic_vocabulary::SourceLocator::parse(self.declaration)?.member()?;
+        Some((
+            Self {
+                declaration: owner.declaration,
+                ..self
+            },
+            member,
+        ))
+    }
+}
+
+impl ResolvedSideTable {
+    /// Decode the authored Build operand at the source boundary. A missing or
+    /// ambiguous file alias never falls back to an unqualified declaration.
+    pub fn product_path<'text>(
+        &self,
+        importer: SourceId,
+        path: &'text str,
+    ) -> Option<ResolvedProductLocator<'text>> {
+        let parsed = semantic_vocabulary::SourceLocator::parse(path)?;
+        let source = if let Some(alias) = parsed.alias {
+            let mut sources = self
+                .product_aliases
+                .iter()
+                .filter(|row| row.0 == importer && row.1 == alias)
+                .map(|row| row.2);
+            let source = sources.next()?;
+            if sources.any(|other| other != source) {
+                return None;
+            }
+            Some(source)
+        } else {
+            None
+        };
+        Some(ResolvedProductLocator {
+            source,
+            declaration: parsed.declaration,
+        })
+    }
+}
+
 /// Dense 1-based symbol identifier (`0` is reserved as [`Self::NONE`] in sentinel tables).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct SymbolId(u32);
@@ -61,6 +115,58 @@ impl SymbolId {
     }
 }
 
+/// An operation whose static receiver resolved to the installed Build declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum BuildCall {
+    Bind,
+    Service,
+    SelectProvider,
+    BindNative,
+    ExportNative,
+    SelectRepresentation,
+    AcceptBoundary,
+    ExcludeService,
+    EnableUnsafe,
+    RequireWireCompatibility,
+    AuditService,
+    Unsupported,
+}
+
+impl BuildCall {
+    pub fn from_member(name: &str) -> Option<Self> {
+        Some(match name {
+            "bind" => Self::Bind,
+            "service" => Self::Service,
+            "select_provider" => Self::SelectProvider,
+            "bind_native" => Self::BindNative,
+            "export_native" => Self::ExportNative,
+            "select_representation" => Self::SelectRepresentation,
+            "accept_boundary" => Self::AcceptBoundary,
+            "exclude_service" => Self::ExcludeService,
+            "enable_unsafe" => Self::EnableUnsafe,
+            "require_wire_compatibility" => Self::RequireWireCompatibility,
+            "audit_service" => Self::AuditService,
+            "await_provider" | "export_provider" => Self::Unsupported,
+            _ => return None,
+        })
+    }
+
+    pub const fn selection(self) -> Option<BuildOperation> {
+        match self {
+            Self::SelectProvider => Some(BuildOperation::ProviderSelection),
+            Self::BindNative => Some(BuildOperation::NativeBinding),
+            Self::ExportNative => Some(BuildOperation::NativeExport),
+            Self::Service => Some(BuildOperation::ServiceDescription),
+            Self::SelectRepresentation => Some(BuildOperation::RepresentationSelection),
+            Self::ExcludeService => Some(BuildOperation::ServiceExclusion),
+            Self::AuditService => Some(BuildOperation::ServiceAudit),
+            Self::AcceptBoundary => Some(BuildOperation::BoundaryAcceptance),
+            Self::RequireWireCompatibility => Some(BuildOperation::WireCompatibilityRequest),
+            _ => None,
+        }
+    }
+}
+
 /// Dispatch route kind for a call expression (mirrors `CALL_*` in `resolved_syntax_side_table.omg`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 #[repr(u8)]
@@ -73,10 +179,12 @@ pub enum CallRouteKind {
     Product = 4,
     /// The installed Build operation selected by an authenticated declaration.
     InstalledBuild(BuildOperation),
+    DesignatedBuild(BuildCall),
     /// A sealed CPU query with a resolved case of the corresponding hardware module.
     CpuSupports(language_core::cpu_features::CpuFeature),
     /// A root layout builtin selected after lexical and overload resolution.
     DataLayout(language_core::data_layout_queries::DataLayoutQueryKind),
+    ContractPredicate,
 }
 
 /// Call dispatch route recorded for a call expression on a frozen syntax page.
@@ -320,6 +428,7 @@ impl SparseKeyIndex {
 /// records the trait selected at its own declaration, in its own file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum StaticDescriptor {
+    Declaration(SymbolId),
     Data(SymbolId),
     Machine(SymbolId),
     Conformance {
@@ -342,6 +451,46 @@ pub enum CoreObservation {
     SwapBytes(u16),
 }
 
+/// Classification at declaration admission. References to a user declaration
+/// with the same spelling never inherit compiler-defined typing rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum IntrinsicDeclaration {
+    TypeWitness,
+    Strict,
+    NaturalZero,
+    NaturalSuccessor,
+    FloatMeaning,
+    FloatClass,
+    FloatProjection32,
+    FloatProjection64,
+    FloatSemantics,
+    FloatComparison,
+    Proposition,
+    Identity,
+    Atomic,
+    Unsigned,
+    Signed,
+    Accessor,
+    LayoutStorage,
+    CodeLayout,
+    Predicate,
+    Snapshot,
+    Embed,
+    Extent,
+    Address,
+    Reflection,
+    InspectRecordFields,
+    VisitRuntimeFields,
+    VisitRuntimeFieldsMut,
+    VisitActiveFields,
+    VisitActiveFieldsMut,
+    FieldInfo,
+    CaseInfo,
+    AtomicFence,
+    CountedQuantity,
+    IntervalSet,
+}
+
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].
 ///
 /// Dense per-node symbol bindings (`expr_syms`, `type_syms`, `item_syms`, `local_syms`)
@@ -356,7 +505,7 @@ pub struct ResolvedSideTable {
     pub item_syms: DenseSentinelTable,
     pub local_syms: DenseSentinelTable,
     /// Case declarations in increasing symbol order, paired with their data declaration.
-    variant_owners: Vec<(SymbolId, SymbolId)>,
+    variant_owners: Vec<(SymbolId, SymbolId, u32)>,
     pub call_routes: Vec<CallRouteEntry>,
     constraint_domains: Vec<ConstraintDomain>,
     static_descriptors: Vec<(SourceSpan, StaticDescriptor)>,
@@ -364,26 +513,39 @@ pub struct ResolvedSideTable {
     /// by the enclosing conformance and the ordinal in its frozen member list.
     conformance_members: Vec<(u64, SymbolId)>,
     pub file_aliases: Vec<FileAliasEntry>,
+    pub product_aliases: Vec<(SourceId, String, SourceId)>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
-    pub static_conformances: Vec<(source_text::SourceSpan, SymbolId)>,
     pub build_sources: Vec<SourceId>,
+    /// Selected Build-scoped files authenticated against the installed source bytes.
+    pub build_companions: Vec<(SourceId, language_core::bundled_files::BuildCompanionFile)>,
     /// Mathematical declarations live outside the ordinary item table.
     pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
+    pub domain_names: Vec<(SymbolId, String)>,
+    pub intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>,
+    pub attached_owners: Vec<(SymbolId, SymbolId)>,
+    pub proof_memberships: Vec<(SourceSpan, SymbolId)>,
     pub core_exit_sources: Vec<SourceId>,
     pub core_exit_primitive_sources: Vec<SourceId>,
     /// Selected, authenticated Core float declarations, including integer destinations.
     pub core_float_operation_sources: Vec<SourceId>,
+    pub core_float_meaning_sources: Vec<SourceId>,
     pub prelude_sources: Vec<SourceId>,
     pub external_binding_sources: Vec<SourceId>,
-    /// Build operands retain file aliases as text after the symbol interner is dropped.
-    pub product_aliases: Vec<(SourceId, String, SourceId)>,
     /// Authenticated core LayoutStorage declarations, including imported aliases' targets.
     pub layout_storage_symbols: Vec<SymbolId>,
     /// Stage 02 alone allocates method symbols. Keep them for exact call and
     /// Build joins, including two identical headers from different packages.
     pub boundary_members: Vec<(StateSignatureHandle, SymbolId)>,
+    /// The owner and signature ordinal identify a nominal method, even
+    /// when another trait has an identical signature.
+    pub trait_members: Vec<(SymbolId, SymbolId, u32)>,
+    /// A projected slot and the concrete machine it selects have distinct identities.
+    pub selected_machines: Vec<(SymbolId, SymbolId)>,
     pub conformance_traits: Vec<(SymbolId, SymbolId)>,
     pub satisfied_traits: Vec<(SourceSpan, SymbolId)>,
+    pub parameter_symbols: Vec<(SourceSpan, SymbolId)>,
+    pub parameter_bounds: Vec<(SymbolId, SymbolId)>,
+    pub nominal_contracts: Vec<(SymbolId, SymbolId)>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     /// At most one row per selected core observation, in declaration order.
@@ -409,26 +571,36 @@ impl PartialEq for ResolvedSideTable {
             && self.type_syms == other.type_syms
             && self.item_syms == other.item_syms
             && self.local_syms == other.local_syms
-            && self.variant_owners == other.variant_owners
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
             && self.static_descriptors == other.static_descriptors
             && self.conformance_members == other.conformance_members
             && self.file_aliases == other.file_aliases
+            && self.product_aliases == other.product_aliases
             && self.machine_overloads == other.machine_overloads
-            && self.static_conformances == other.static_conformances
             && self.build_sources == other.build_sources
+            && self.build_companions == other.build_companions
             && self.mathematical_definitions == other.mathematical_definitions
+            && self.intrinsics == other.intrinsics
+            && self.attached_owners == other.attached_owners
+            && self.domain_names == other.domain_names
+            && self.proof_memberships == other.proof_memberships
+            && self.variant_owners == other.variant_owners
             && self.core_exit_sources == other.core_exit_sources
             && self.core_exit_primitive_sources == other.core_exit_primitive_sources
             && self.core_float_operation_sources == other.core_float_operation_sources
+            && self.core_float_meaning_sources == other.core_float_meaning_sources
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
-            && self.product_aliases == other.product_aliases
             && self.layout_storage_symbols == other.layout_storage_symbols
             && self.boundary_members == other.boundary_members
+            && self.trait_members == other.trait_members
+            && self.selected_machines == other.selected_machines
             && self.conformance_traits == other.conformance_traits
             && self.satisfied_traits == other.satisfied_traits
+            && self.parameter_symbols == other.parameter_symbols
+            && self.parameter_bounds == other.parameter_bounds
+            && self.nominal_contracts == other.nominal_contracts
             && self.build_prelude_members == other.build_prelude_members
             && self.core_observations == other.core_observations
             && self.resolve_refusals == other.resolve_refusals
@@ -445,26 +617,36 @@ impl ResolvedSideTable {
             type_syms: DenseSentinelTable::new(counts.type_reference_count),
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
-            variant_owners: Vec::new(),
             call_routes: Vec::new(),
             constraint_domains: Vec::new(),
             static_descriptors: Vec::new(),
             conformance_members: Vec::new(),
             file_aliases: Vec::new(),
+            product_aliases: Vec::new(),
             machine_overloads: Vec::new(),
-            static_conformances: Vec::new(),
             build_sources: Vec::new(),
+            build_companions: Vec::new(),
             mathematical_definitions: Vec::new(),
+            domain_names: Vec::new(),
+            intrinsics: Vec::new(),
+            attached_owners: Vec::new(),
+            proof_memberships: Vec::new(),
+            variant_owners: Vec::new(),
             core_exit_sources: Vec::new(),
             core_exit_primitive_sources: Vec::new(),
             core_float_operation_sources: Vec::new(),
+            core_float_meaning_sources: Vec::new(),
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
-            product_aliases: Vec::new(),
             layout_storage_symbols: Vec::new(),
             boundary_members: Vec::new(),
+            trait_members: Vec::new(),
+            selected_machines: Vec::new(),
             conformance_traits: Vec::new(),
             satisfied_traits: Vec::new(),
+            parameter_symbols: Vec::new(),
+            parameter_bounds: Vec::new(),
+            nominal_contracts: Vec::new(),
             build_prelude_members: Vec::new(),
             core_observations: Vec::new(),
             resolve_refusals: Vec::new(),
@@ -478,17 +660,9 @@ impl ResolvedSideTable {
     }
 
     /// Register each case as the resolver allocates its symbol.
-    pub fn record_variant_owner(&mut self, variant: SymbolId, owner: SymbolId) {
+    pub fn record_variant_owner(&mut self, variant: SymbolId, owner: SymbolId, ordinal: u32) {
         debug_assert!(self.variant_owners.last().is_none_or(|row| row.0 < variant));
-        self.variant_owners.push((variant, owner));
-    }
-
-    pub fn variant_owner(&self, variant: SymbolId) -> Option<SymbolId> {
-        let index = self
-            .variant_owners
-            .binary_search_by_key(&variant, |row| row.0)
-            .ok()?;
-        Some(self.variant_owners[index].1)
+        self.variant_owners.push((variant, owner, ordinal));
     }
 
     pub fn core_observation(&self, symbol: SymbolId) -> Option<CoreObservation> {
@@ -601,6 +775,60 @@ impl ResolvedSideTable {
         Some(self.static_descriptors[position].1)
     }
 
+    pub fn intrinsic(&self, symbol: u32) -> Option<IntrinsicDeclaration> {
+        let index = self
+            .intrinsics
+            .binary_search_by_key(&symbol, |entry| entry.0.raw())
+            .ok()?;
+        Some(self.intrinsics[index].1)
+    }
+
+    pub fn is_strict_type(&self, dense: &DenseSyntaxIndex, reference: TypeReferenceHandle) -> bool {
+        self.type_symbol(dense, reference)
+            .and_then(|symbol| self.intrinsic(symbol.raw()))
+            == Some(IntrinsicDeclaration::Strict)
+    }
+
+    pub fn attached_owner(&self, machine: SymbolId) -> Option<SymbolId> {
+        let index = self
+            .attached_owners
+            .binary_search_by_key(&machine, |entry| entry.0)
+            .ok()?;
+        Some(self.attached_owners[index].1)
+    }
+
+    pub fn domain_named(&self, symbol: u32, name: &str) -> bool {
+        self.domain_names
+            .binary_search_by_key(&symbol, |row| row.0.raw())
+            .is_ok_and(|index| self.domain_names[index].1 == name)
+    }
+
+    pub fn variant_owner(&self, symbol: SymbolId) -> Option<(SymbolId, u32)> {
+        let index = self
+            .variant_owners
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()?;
+        let (_, owner, ordinal) = self.variant_owners[index];
+        Some((owner, ordinal))
+    }
+
+    pub fn static_argument_symbol(
+        &self,
+        dense: &DenseSyntaxIndex,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+    ) -> Option<SymbolId> {
+        if argument.type_reference.is_valid() {
+            return self.type_symbol(dense, argument.type_reference);
+        }
+        let span = argument.path.last()?.source_span();
+        match self.static_descriptor(span)? {
+            StaticDescriptor::Data(symbol)
+            | StaticDescriptor::Machine(symbol)
+            | StaticDescriptor::Declaration(symbol)
+            | StaticDescriptor::Conformance { symbol, .. } => Some(symbol),
+        }
+    }
+
     pub fn static_data_argument(&self, span: SourceSpan) -> Option<SymbolId> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Data(symbol) => Some(symbol),
@@ -634,6 +862,34 @@ impl ResolvedSideTable {
         self.static_descriptors
             .iter()
             .any(|(_, descriptor)| *descriptor == expected)
+    }
+
+    pub fn parameter_symbol(&self, span: SourceSpan) -> Option<SymbolId> {
+        self.parameter_symbols
+            .iter()
+            .find_map(|&(declaration, symbol)| (declaration == span).then_some(symbol))
+    }
+
+    pub fn trait_method(&self, member: SymbolId) -> Option<(SymbolId, u32)> {
+        self.trait_members
+            .iter()
+            .find_map(|&(candidate, owner, ordinal)| {
+                (candidate == member).then_some((owner, ordinal))
+            })
+    }
+
+    pub fn conformance_member_owner(&self, member: SymbolId) -> Option<SymbolId> {
+        let &(key, _) = self
+            .conformance_members
+            .iter()
+            .find(|(_, candidate)| *candidate == member)?;
+        SymbolId::new((key >> 32) as u32)
+    }
+
+    pub fn selected_machine(&self, member: SymbolId) -> Option<SymbolId> {
+        self.selected_machines
+            .iter()
+            .find_map(|&(candidate, target)| (candidate == member).then_some(target))
     }
 
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {
@@ -804,7 +1060,10 @@ impl ResolvedSideTable {
         dense_index: &DenseSyntaxIndex,
         expression: ExpressionHandle,
     ) -> Option<CallRoute> {
-        let expression_slot = dense_index.expression_slot(expression)?;
+        self.call_route_for_slot(dense_index.expression_slot(expression)?)
+    }
+
+    pub fn call_route_for_slot(&self, expression_slot: u32) -> Option<CallRoute> {
         let position = self.call_route_index.find(
             &self.call_routes,
             expression_slot,

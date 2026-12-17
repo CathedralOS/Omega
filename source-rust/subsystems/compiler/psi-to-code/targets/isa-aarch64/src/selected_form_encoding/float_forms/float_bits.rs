@@ -31,16 +31,14 @@ pub(in crate::selected_form_encoding) fn encode(
     } else {
         (*destination, *source)
     };
-    let float_view = physical
-        .model()
-        .view(float_id)
-        .ok_or(Error::UnknownOrNonGpr64View(float_id))?;
-    let float_reg = float_view
-        .name
-        .strip_prefix('d')
-        .and_then(|s| s.parse::<u8>().ok())
-        .filter(|n| *n <= 31)
-        .filter(|_| float_view.bits == 64 && float_view.allocatable)
+    let float_reg = target_aarch64::Aarch64RegisterBank::D
+        .encoding(physical, float_id)
+        .filter(|_| {
+            physical
+                .model()
+                .view(float_id)
+                .is_some_and(|view| view.allocatable)
+        })
         .ok_or(Error::UnknownOrNonGpr64View(float_id))?;
     let bits_reg = resolve_gpr64(physical, bits_id)?;
     let word = if to_bits {

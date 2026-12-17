@@ -2760,6 +2760,7 @@ bound strictly ordered.
 | 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
 | 22 | Sum (target layout) | `u32` layout application + counted common structural fields + counted structural cases |
 | 23 | Sum (target layout) with requires | tag 22's fields + nonempty counted propositions |
+| 24 | Finite callable family | Nonempty counted runtime callable fields with packed storage. The family has no record predicates. Build checks that each descriptor selects the same uncaptured template. |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no
@@ -3662,10 +3663,14 @@ bytes of record-storage encoded `PublishedEntryMetadata`. Within that record,
 sequence and string lengths use unsigned LEB128. The outer section length
 and metadata byte length remain fixed-width `u64` fields. The record holds machine
 provenance, whether the program has bound applications, custody for entry and
-calling declarations, calling relationship locations, and an optional trailing
-extension (`u8` tag `1` followed by a non-empty list of target-scoped
-`ExportedDataObject` records with evaluated `CLayout`/`LayoutStorage` bytes and
-`PrivateCallbackSlot` machine relocations; omitted when empty). Any bytes
+calling declarations, calling relationship locations, and optional extensions
+in ascending tag order. Each extension has a `u8` tag and a non-empty list.
+Tag `1` stores target-scoped `ExportedDataObject` records with evaluated
+`CLayout`/`LayoutStorage` bytes and `PrivateCallbackSlot` machine relocations.
+Tag `2` stores `ExportedMachine` records with a target string, the complete
+Build declaration path and the resolved `MachineId`. Each list is sorted
+by target and path. Each key denotes one object or one checked machine.
+Omit empty lists and their tags. Any bytes
 remaining in the section form one complete `PSIOEVD\0` operation-evidence
 record for the same semantic module. Ending the section immediately after the
 metadata encodes absent evidence. The receiver checks the declarations against

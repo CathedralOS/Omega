@@ -41,6 +41,50 @@ pub(crate) const fn view_d(index: u8) -> RegisterViewId {
     RegisterViewId(67 + (index as u16) * 3)
 }
 
+/// Decode a view only within its canonical register class. The Q and D views
+/// alias storage but have different instruction and preservation rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Aarch64RegisterBank {
+    X,
+    Q,
+    D,
+}
+
+impl Aarch64RegisterBank {
+    pub fn encoding(
+        self,
+        model: &ValidatedPhysicalRegisterModel,
+        id: RegisterViewId,
+    ) -> Option<u8> {
+        if model.identity() != canonical_aarch64_physical_register_model_identity() {
+            return None;
+        }
+        let view = model.model().view(id)?;
+        let (class, base, stride, count) = match self {
+            Self::X => (GPR64, view_x(0), 2, 31),
+            Self::Q => (VECTOR128, view_q(0), 3, 32),
+            Self::D => (FLOAT64, view_d(0), 3, 32),
+        };
+        let offset = id.0.checked_sub(base.0)?;
+        let index = u8::try_from(offset / stride).ok()?;
+        (view.class == class && offset % stride == 0 && index < count).then_some(index)
+    }
+}
+
+pub fn aarch64_machine_register(
+    model: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Option<MachineRegister> {
+    Aarch64RegisterBank::X
+        .encoding(model, id)
+        .map(MachineRegister::Aarch64X)
+        .or_else(|| {
+            Aarch64RegisterBank::D
+                .encoding(model, id)
+                .map(MachineRegister::Aarch64V)
+        })
+}
+
 pub fn aarch64_fixed_register_view(
     model: &ValidatedPhysicalRegisterModel,
     register: MachineRegister,

@@ -272,7 +272,7 @@ pub fn populate_side_table_proof_scope(
         scope.callable_headers.insert(ProofCallableHeader {
             declaration: id,
             callable: Ok(saved.callable),
-            package: None,
+            package: custody.package_identity(),
             product_eligible: true,
             supplies_checked_body: false,
             type_parameter_count: 0,
@@ -323,7 +323,7 @@ pub fn populate_side_table_proof_scope(
         scope.callable_headers.insert(ProofCallableHeader {
             declaration: id,
             callable: Ok(saved.source.callable),
-            package: None,
+            package: policy_custody.package_identity(),
             product_eligible: true,
             supplies_checked_body: false,
             type_parameter_count: 0,
@@ -502,20 +502,16 @@ pub fn attach_side_table_program_entry_contracts(
             .iter()
             .any(|row| row.declaration == declaration_id && row.application == application_id)
         {
-            let owner_package = match entry.custody {
-                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(owner) => {
-                    Some(owner)
-                }
-                _ => None,
-            };
+            let owner_package = entry.custody.package_identity();
             let mut surface = service_surface::ServiceSurface::default();
             let trait_name = surface.identities.intern(entry.boundary_schema);
             surface.trait_name = trait_name;
             surface.trait_package_identity = owner_package;
             for (requirement, params, result) in arrivals.clone() {
-                let (owner, name) = requirement
-                    .rsplit_once("::")
-                    .filter(|(owner, name)| !owner.is_empty() && !name.is_empty())
+                let semantic_vocabulary::RequirementName {
+                    owner,
+                    method: name,
+                } = semantic_vocabulary::RequirementName::parse(requirement)
                     .ok_or("program entry lost its declared requirement identity")?;
                 let req_id = surface.identities.intern(requirement);
                 if surface
@@ -565,9 +561,9 @@ pub fn attach_side_table_program_entry_contracts(
         {
             let mut signature_ids = Vec::new();
             for (requirement, names, result) in arrivals {
-                let declaring_owner = requirement
-                    .rsplit_once("::")
-                    .map_or(entry.boundary_schema, |(owner, _)| owner);
+                let declaring_owner = semantic_vocabulary::RequirementName::parse(requirement)
+                    .ok_or("program entry lost its declared requirement identity")?
+                    .owner;
                 let id = semantic_vocabulary::CallingAbiIdentity {
                     requirement_identity: requirement.to_owned(),
                     declaring_application: declaring_owner.to_owned(),
@@ -1055,11 +1051,23 @@ pub fn lower_from_side_tables_with_extra_roots(
 /// A plan and the helper machines it invokes may come from different packages.
 /// Keep their declaration origins until the proof scope has been published.
 pub struct SideTableLoweredRoots {
+    service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     machines: Vec<(u32, MachineId)>,
     machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>,
 }
 
 impl SideTableLoweredRoots {
+    pub fn service_for_symbol(
+        &self,
+        owner: symbol_resolved_trees::side_table::SymbolId,
+    ) -> Option<semantic_vocabulary::ServiceId> {
+        let index = self
+            .service_owners
+            .iter()
+            .position(|candidate| *candidate == Some(owner))?;
+        semantic_vocabulary::ServiceId::new(index as u64 + 1)
+    }
+
     /// Once proof scopes have their source identities, consumers that only
     /// need declaration-to-body bindings can release the source table.
     pub fn into_machines(self) -> Vec<(u32, MachineId)> {
@@ -1067,9 +1075,12 @@ impl SideTableLoweredRoots {
     }
 
     pub fn machine_for_symbol(&self, symbol: u32) -> Option<MachineId> {
-        self.machines
+        let mut targets = self
+            .machines
             .iter()
-            .find_map(|&(candidate, machine)| (candidate == symbol).then_some(machine))
+            .filter_map(|&(candidate, machine)| (candidate == symbol).then_some(machine));
+        let selected = targets.next()?;
+        targets.all(|other| other == selected).then_some(selected)
     }
 }
 
@@ -1261,10 +1272,11 @@ pub fn lower_with_mathematics_and_sources(
 
 fn resolve_side_table_numeric_intrinsic(
     result_policy: Option<crate::body::Policy>,
-    name: &str,
+    declaration: language_core::float_operations::FloatDeclaration,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
 ) -> Option<numerics::intrinsics::NumericIntrinsic> {
-    use numerics::integer_carrier::{FixedInteger, IntegerSign};
+    use language_core::float_operations::FloatCarrier;
+    use numerics::integer_carrier::FixedInteger;
     use numerics::intrinsics::{
         FloatBuiltin, NumericIntrinsic, NumericResult, NumericType, PrimitiveFloatBinaryOperation,
     };
@@ -1303,10 +1315,11 @@ fn resolve_side_table_numeric_intrinsic(
                 .copied()
                 .map(scalar_to_numeric),
             result,
-        ) && terminal_semantics::numeric_primitives::declaration_path(meaning).ok()? == name)
+        ) && terminal_semantics::numeric_primitives::float_declaration(meaning).ok()?
+            == declaration)
             .then_some(meaning)
     };
-    if let Some(operation) = match name {
+    if let Some(operation) = match declaration.name {
         "Float::add" => Some(PrimitiveFloatBinaryOperation::Add),
         "Float::subtract" => Some(PrimitiveFloatBinaryOperation::Subtract),
         "Float::multiply" => Some(PrimitiveFloatBinaryOperation::Multiply),
@@ -1331,25 +1344,25 @@ fn resolve_side_table_numeric_intrinsic(
         return validate_signature(NumericIntrinsic::FloatBinary { operation, format });
     }
 
-    let (namespace, method_name) = name.rsplit_once("::")?;
-    let target = match namespace {
-        "F32" => NumericType::F32,
-        "F64" => NumericType::F64,
-        _ => {
-            let (sign, digits) = if let Some(digits) = namespace.strip_prefix('I') {
-                (IntegerSign::Signed, digits)
-            } else {
-                (IntegerSign::Unsigned, namespace.strip_prefix('U')?)
-            };
-            NumericType::Integer(FixedInteger::from_decimal_digits(sign, digits)?)
-        }
+    let numeric_type = |carrier| {
+        Some(match carrier {
+            FloatCarrier::Float => return None,
+            FloatCarrier::F32 => NumericType::F32,
+            FloatCarrier::F64 => NumericType::F64,
+            FloatCarrier::I8 => NumericType::Integer(FixedInteger::signed(8)),
+            FloatCarrier::I16 => NumericType::Integer(FixedInteger::signed(16)),
+            FloatCarrier::I32 => NumericType::Integer(FixedInteger::signed(32)),
+            FloatCarrier::I64 => NumericType::Integer(FixedInteger::signed(64)),
+            FloatCarrier::U8 => NumericType::Integer(FixedInteger::unsigned(8)),
+            FloatCarrier::U16 => NumericType::Integer(FixedInteger::unsigned(16)),
+            FloatCarrier::U32 => NumericType::Integer(FixedInteger::unsigned(32)),
+            FloatCarrier::U64 => NumericType::Integer(FixedInteger::unsigned(64)),
+        })
     };
-    let meaning = if let Some(source_name) = method_name.strip_prefix("from_") {
-        let source = match source_name {
-            "f32" => NumericType::F32,
-            "f64" => NumericType::F64,
-            _ => NumericType::Integer(FixedInteger::from_decimal_spelling(source_name)?),
-        };
+    let target = numeric_type(declaration.owner)?;
+    let method_name = declaration.member;
+    let meaning = if let Some(source) = declaration.conversion_source {
+        let source = numeric_type(source)?;
         NumericIntrinsic::Conversion {
             source,
             target,
@@ -1442,37 +1455,44 @@ fn lower_from_side_tables_internal(
         ));
     }
 
-    let entry = if let Some(entry_spec) = input.entry_specialization {
-        context.machine_for_spec(entry_spec).ok_or_else(|| {
+    let program_entry = if let Some(entry_spec) = input.entry_specialization {
+        Some(context.machine_for_spec(entry_spec).ok_or_else(|| {
             refuse(
                 entry_fallback,
                 Construct::Machine,
                 Unserved::Machine("requested entry specialization was not lowered"),
             )
-        })?
+        })?)
     } else {
         // Conformance members are planned to implement selected requirements.
         // Only an authored free machine may become an implicit program entry.
-        context
-            .machine_plans
-            .iter()
-            .find_map(|plan| {
-                let context::MachineSource::Item(handle) = plan.source else {
-                    return None;
-                };
-                input
-                    .syntax
-                    .root_item_handles()
-                    .contains(&handle)
-                    .then_some(plan.machine_id)
-            })
-            .ok_or_else(|| {
-                refuse(
-                    entry_fallback,
-                    Construct::Machine,
-                    Unserved::Machine("no free machine available as a program entry"),
-                )
-            })?
+        context.machine_plans.iter().find_map(|plan| {
+            let context::MachineSource::Item(handle) = plan.source else {
+                return None;
+            };
+            input
+                .syntax
+                .root_item_handles()
+                .contains(&handle)
+                .then_some(plan.machine_id)
+        })
+    };
+    // Declaration products can contain only conformance methods. They need
+    // a diagnostic anchor while checking bodies but have no executable entry.
+    let entry = match program_entry {
+        Some(entry) => entry,
+        None if publication == terminal_codec::TerminalPublication::Portable
+            && !extra_root_symbols.is_empty() =>
+        {
+            entry_fallback
+        }
+        None => {
+            return Err(refuse(
+                entry_fallback,
+                Construct::Machine,
+                Unserved::Machine("no free machine available as a program entry"),
+            ));
+        }
     };
 
     let mut collected_calls = Vec::new();
@@ -1565,8 +1585,48 @@ fn lower_from_side_tables_internal(
         declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
     }
     access::separate_boundary_grants(&domains, &mut signatures)?;
+    let mut declarations = Vec::with_capacity(signatures.len());
+    for plan in &context.machine_plans {
+        let machine = context.machine_decl(plan.source).ok_or_else(|| {
+            refuse(
+                plan.machine_id,
+                Construct::Machine,
+                Unserved::Machine("planned machine has no source declaration"),
+            )
+        })?;
+        let name = machine.name.as_str(context.syntax);
+        let state = context
+            .machine_state(plan.source, plan.state_index)
+            .map(|state| state.name.as_str(context.syntax))
+            .unwrap_or("entry");
+        let nominal = sources
+            .map(|sources| {
+                declarations::nominal_source(
+                    sources,
+                    machine.name.source_span().source_id,
+                    name,
+                    plan.machine_id,
+                )
+            })
+            .transpose()?;
+        declarations.push(PlannedDeclaration {
+            machine: plan.machine_id,
+            name,
+            state,
+            nominal,
+        });
+    }
+    if let Some(name) = initializer_name {
+        declarations.push(PlannedDeclaration {
+            machine: entry,
+            name,
+            state: "initializer",
+            nominal: None,
+        });
+    }
     let mut elaboration = crate::elaboration::lower_side_table_program(
-        entry,
+        program_entry.map(|_| entry),
+        &declarations,
         &context.scalar_applications,
         &bodies,
         &signatures,
@@ -1582,7 +1642,30 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    for &(record, _) in &context.finite_contracts {
+        let declarations = &mut elaboration.module.types.structural_types;
+        let missing = || {
+            refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Declaration("missing finite callable family record"),
+            )
+        };
+        let index = declarations
+            .binary_search_by_key(&record, |declaration| declaration.id)
+            .map_err(|_| missing())?;
+        let terminal_psi::StructuralTypeShape::Record { storage, .. } =
+            &mut declarations[index].shape
+        else {
+            return Err(missing());
+        };
+        if *storage != terminal_psi::StructuralRecordStorage::Packed {
+            return Err(missing());
+        }
+        *storage = terminal_psi::StructuralRecordStorage::FiniteFamily;
+    }
     if publication == terminal_codec::TerminalPublication::Invocation {
+        elaboration.build_protocol_boundaries = std::mem::take(&mut context.build_protocols);
         elaboration.build_request_boundaries = context
             .build_requests
             .iter()
@@ -1721,10 +1804,11 @@ fn lower_from_side_tables_internal(
         let mut invocations = Vec::new();
         let mut pending_service_invocations: Vec<symbol_resolved_trees::side_table::SymbolId> =
             Vec::new();
-        let declaration = if let Some(plan) = context
+        if let Some((plan_index, plan)) = context
             .machine_plans
             .iter()
-            .find(|plan| plan.machine_id == machine_id)
+            .enumerate()
+            .find(|(_, plan)| plan.machine_id == machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
             if !machine_decl.service_reach_keyword_source_spans.is_empty() {
@@ -1879,24 +1963,21 @@ fn lower_from_side_tables_internal(
                     &mut invocations,
                 )?;
             }
-            let machine_name = machine_decl.name.as_str(context.syntax);
-            let state_name = context
-                .machine_state(plan.source, plan.state_index)
-                .map(|state| state.name.as_str(context.syntax))
-                .unwrap_or("entry");
-            let source = sources
-                .map(|files| {
-                    declarations::nominal_source(
-                        files,
-                        machine_decl.name.source_span().source_id,
-                        machine_name,
+            let declaration = declarations
+                .get(plan_index)
+                .filter(|owner| owner.machine == machine_id)
+                .ok_or_else(|| {
+                    refuse(
                         machine_id,
+                        Construct::Machine,
+                        Unserved::Machine("missing planned machine owner"),
                     )
-                })
-                .transpose()?;
+                })?;
+            let source = declaration.nominal.as_ref();
+            let state_name = declaration.state;
             // Only a free, closed state can use its own path directly.
             // An applied member also needs the identity of its application.
-            let scalar = source.as_ref().and_then(|source| {
+            let scalar = source.and_then(|source| {
                 let context::MachineSource::Item(item) = plan.source else {
                     return None;
                 };
@@ -1930,104 +2011,30 @@ fn lower_from_side_tables_internal(
                     signature,
                 )
             });
-            Some((machine_name, state_name, source, scalar))
-        } else {
-            initializer_name
-                .filter(|_| machine_id == entry)
-                .map(|name| (name, "initializer", None, None))
-        };
-        if let Some((_, _, _, Some(source))) = &declaration
-            && let Some(machine) = elaboration
-                .module
-                .machines
-                .iter_mut()
-                .find(|machine| machine.id == machine_id)
-            && machine.published_service_ceiling.is_empty()
-            && machine.published_synchronous_entries.is_empty()
-            && pending_service_invocations.is_empty()
-            && invocations.is_empty()
-        {
-            machine.declaration = Some(
-                crate::declare::boundary_sources::checked_declaration(
-                    source,
-                    signature,
-                    &machine.contract,
-                    &elaboration.module.types.structural_types,
-                    &mut identities,
-                    true,
-                )
-                .map_err(|detail| {
-                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
-                })?,
-            );
-        } else if let Some((machine_name, state_name, source, _)) = declaration {
-            let (machine_identity, state_identity) = match source {
-                Some(source) => (
-                    identities.intern(&source.identity(None)),
-                    identities.intern(&source.identity(Some(state_name))),
-                ),
-                None => (
-                    identities.intern(machine_name),
-                    identities.intern(&format!("{machine_name}::{state_name}")),
-                ),
-            };
-            // The proof roster names a concrete callable. Distinct methods,
-            // states and specializations can all share the written name.
-            let path = format!("side_table::{machine_name}#{}", machine_id.get());
-            let semantic_identity = identities.intern(&path);
-            let callable_identity = identities.intern(&format!("machine {path}"));
-            // Saved scalar bodies are checked against the declaration's wire
-            // types. Use the same atom encoding as the terminal consumer.
-            let result_identity = match signature.result {
-                None => identities.intern("unit"),
-                Some(result) => {
-                    identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
-                }
-            };
-            if let Some(terminal_machine) = elaboration
-                .module
-                .machines
-                .iter_mut()
-                .find(|machine| machine.id == machine_id)
+            if let Some(source) = &scalar
+                && let Some(machine) = elaboration
+                    .module
+                    .machines
+                    .iter_mut()
+                    .find(|machine| machine.id == machine_id)
+                && machine.published_service_ceiling.is_empty()
+                && machine.published_synchronous_entries.is_empty()
+                && pending_service_invocations.is_empty()
+                && invocations.is_empty()
             {
-                let parameter_types = signature
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .filter(|(position, _)| !signature.is_erased(*position))
-                    .enumerate()
-                    .map(|(index, (position, &ty))| {
-                        // A borrowed scalar travels as a place. Keep the
-                        // existing opaque slot for non-scalar transport.
-                        if signature.borrowed(position).is_none()
-                            && let Some(identity) = scalar_identity(ty)
-                        {
-                            return identities.intern(&identity);
-                        }
-                        identities.intern(&format!("param_{index}"))
-                    })
-                    .collect();
-                let contract = side_table_machine_contract_commitment(
-                    machine_id,
-                    machine_name,
-                    state_name,
-                    terminal_machine.parameter_order.len(),
-                    suspends,
-                    blocks,
+                machine.declaration = Some(
+                    crate::declare::boundary_sources::checked_declaration(
+                        source,
+                        signature,
+                        &machine.contract,
+                        &elaboration.module.types.structural_types,
+                        &mut identities,
+                        true,
+                    )
+                    .map_err(|detail| {
+                        refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
+                    })?,
                 );
-                terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
-                    crypto_round: None,
-                    machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
-                    state: terminal_psi::NominalDeclarationIdentity::new(state_identity),
-                    semantic_declaration: semantic_identity,
-                    parameter_types,
-                    callable: callable_identity,
-                    result_type: result_identity,
-                    contract,
-                    published_may_suspend: suspends,
-                    published_may_block: blocks,
-                    specialization: None,
-                });
             }
         }
         for owner in pending_service_invocations {
@@ -2675,9 +2682,10 @@ fn lower_from_side_tables_internal(
         let Some(source) = context.boundaries.row(boundary.id) else {
             continue;
         };
-        let Some(name) = source
-            .declaration
-            .numeric_name(&context.resolved.core_float_operation_sources)
+        let Some(&(_, declaration)) = context
+            .numeric_boundaries
+            .iter()
+            .find(|(id, _)| *id == boundary.id)
         else {
             continue;
         };
@@ -2687,7 +2695,9 @@ fn lower_from_side_tables_internal(
             .signature
             .result
             .and_then(|result| result.qualification().policy);
-        if let Some(meaning) = resolve_side_table_numeric_intrinsic(result_policy, name, boundary) {
+        if let Some(meaning) =
+            resolve_side_table_numeric_intrinsic(result_policy, declaration, boundary)
+        {
             float_boundaries.push((index, meaning));
         }
     }
@@ -2806,12 +2816,123 @@ fn lower_from_side_tables_internal(
         collected_calls,
         scratch_stats,
         SideTableLoweredRoots {
+            service_owners: context
+                .service_keys
+                .iter()
+                .map(|key| match key {
+                    context::ServiceKey::Declaration(owner) => Some(*owner),
+                    context::ServiceKey::Unresolved(_) | context::ServiceKey::Intrinsic(_) => None,
+                })
+                .collect(),
             machines: extra_root_machines,
             machine_sources,
         },
         conformance_members,
         context.lowered_requirements,
     ))
+}
+
+/// The storage proof needs the original declaration of each machine before
+/// it can authorize decomposition of a record with a selected cleanup.
+pub(crate) struct PlannedDeclaration<'source> {
+    machine: MachineId,
+    name: &'source str,
+    state: &'source str,
+    nominal: Option<declarations::NominalSource>,
+}
+
+pub(crate) fn publish_machine_declarations(
+    declarations: &[PlannedDeclaration<'_>],
+    signatures: &arena::IdTable<MachineId, crate::body::Signature>,
+    module: &mut terminal_psi::TerminalModule,
+) -> Checked<()> {
+    if declarations.is_empty() {
+        return Ok(());
+    }
+    let mut identities = std::mem::take(&mut module.identities).into_builder();
+    for declaration in declarations {
+        let machine_id = declaration.machine;
+        let machine_name = declaration.name;
+        let state_name = declaration.state;
+        let missing = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Machine("planned machine has no declaration row"),
+            )
+        };
+        let signature = signatures.get(machine_id).ok_or_else(missing)?;
+        let suspends = signature.operational.suspension.unwrap_or(false);
+        let blocks = signature.operational.blocking.unwrap_or(false);
+        let (machine_identity, state_identity) = match &declaration.nominal {
+            Some(source) => (
+                identities.intern(&source.identity(None)),
+                identities.intern(&source.identity(Some(state_name))),
+            ),
+            None => (
+                identities.intern(machine_name),
+                identities.intern(&format!("{machine_name}::{state_name}")),
+            ),
+        };
+        // The proof roster names a concrete callable. Distinct methods,
+        // states and specializations can all share the written name.
+        let path = format!("side_table::{machine_name}#{}", machine_id.get());
+        let semantic_identity = identities.intern(&path);
+        let callable_identity = identities.intern(&format!("machine {path}"));
+        // Saved scalar bodies are checked against the declaration's wire
+        // types. Use the same atom encoding as the terminal consumer.
+        let result_identity = match signature.result {
+            None => identities.intern("unit"),
+            Some(result) => {
+                identities.intern(scalar_identity(result).as_deref().unwrap_or("result"))
+            }
+        };
+        let terminal_machine = module
+            .machines
+            .get_mut(machine_id.get() as usize - 1)
+            .filter(|machine| machine.id == machine_id)
+            .ok_or_else(missing)?;
+        let parameter_types = signature
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !signature.is_erased(*position))
+            .enumerate()
+            .map(|(index, (position, &ty))| {
+                // A borrowed scalar travels as a place. Keep the
+                // existing opaque slot for non-scalar transport.
+                if signature.borrowed(position).is_none()
+                    && let Some(identity) = scalar_identity(ty)
+                {
+                    return identities.intern(&identity);
+                }
+                identities.intern(&format!("param_{index}"))
+            })
+            .collect();
+        let contract = side_table_machine_contract_commitment(
+            machine_id,
+            machine_name,
+            state_name,
+            terminal_machine.parameter_order.len(),
+            suspends,
+            blocks,
+        );
+        terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
+            state: terminal_psi::NominalDeclarationIdentity::new(state_identity),
+            semantic_declaration: semantic_identity,
+            parameter_types,
+            callable: callable_identity,
+            result_type: result_identity,
+            contract,
+            published_may_suspend: suspends,
+            published_may_block: blocks,
+            specialization: None,
+        });
+    }
+    module.identities = identities.build();
+    Ok(())
 }
 
 fn scalar_identity(ty: crate::body::ValueType) -> Option<String> {
@@ -3322,7 +3443,8 @@ pub fn lower_side_table_declaration_forms(
             let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
             let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let mut elaboration = crate::elaboration::lower_side_table_program(
-                entry_id,
+                Some(entry_id),
+                &[],
                 &[],
                 &bodies,
                 &signatures,
@@ -3478,7 +3600,8 @@ pub fn lower_side_table_declaration_forms(
                 let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
                 let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                    entry_id,
+                    Some(entry_id),
+                    &[],
                     &[],
                     &check_bodies,
                     &signatures,

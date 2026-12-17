@@ -273,6 +273,7 @@ pub(super) fn encode_structural_type(
                     bytes.u64(storage.byte_alignment);
                 }
                 terminal_psi::StructuralRecordStorage::Packed => bytes.u8(2),
+                terminal_psi::StructuralRecordStorage::FiniteFamily => bytes.u8(24),
                 terminal_psi::StructuralRecordStorage::Authored(storage) => {
                     bytes.u8(10);
                     bytes.u64(storage.byte_size);

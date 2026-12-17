@@ -164,6 +164,7 @@ fn resolve(
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
         if index_only {
+            symbol_index.publish_intrinsics(sink.side_table);
             return program;
         }
         if let Some(member) = member {
@@ -194,6 +195,7 @@ fn resolve(
         } else {
             bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index);
         }
+        symbol_index.publish_intrinsics(sink.side_table);
     }
 
     program

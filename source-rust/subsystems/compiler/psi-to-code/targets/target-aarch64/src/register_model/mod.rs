@@ -20,6 +20,7 @@ mod indirect_results;
 mod mixed_calls;
 mod operation_keys;
 mod physical_model;
+pub use physical_model::{Aarch64RegisterBank, aarch64_machine_register};
 #[path = "calling/system_calls/system_calls.rs"]
 mod system_calls;
 #[path = "calling/vector_calls.rs"]

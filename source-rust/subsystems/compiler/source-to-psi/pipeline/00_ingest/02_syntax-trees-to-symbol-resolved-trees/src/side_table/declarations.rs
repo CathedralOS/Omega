@@ -13,7 +13,6 @@ use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spellin
 use language_core::bundled_files::BundledFile;
 use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use source_text::SourceId;
-use std::borrow::Cow;
 use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -38,16 +37,6 @@ const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
     "await_provider",
     "require_wire_compatibility",
 ];
-
-#[inline]
-fn normalize_path_slashes(path: &std::path::Path) -> Cow<'_, str> {
-    let raw = path.to_string_lossy();
-    if !raw.as_bytes().contains(&b'\\') {
-        raw
-    } else {
-        Cow::Owned(raw.replace('\\', "/"))
-    }
-}
 
 pub(crate) fn index_file_aliases(
     ast: &SyntaxTrees,
@@ -92,6 +81,13 @@ pub(crate) fn index_file_aliases(
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
                 sink.side_table.build_sources.push(file.source_id);
+                if source_map.source_is_selected(file.source_id)
+                    && let Some(companion) = source_map.build_companion_file(file.source_id)
+                {
+                    sink.side_table
+                        .build_companions
+                        .push((file.source_id, companion));
+                }
             }
             if file.origin != source_admission::SourceOrigin::Toolchain {
                 continue;
@@ -164,16 +160,16 @@ pub(crate) fn index_file_aliases(
                     _ => {}
                 }
             }
-            let normalized_path = normalize_path_slashes(&file.path);
-            if normalized_path.as_ref() == prelude_root {
+            if file.path == std::path::Path::new(prelude_root) {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
                 sink.side_table.prelude_sources.push(file.source_id);
-            } else if let Some(rest) = normalized_path
-                .as_ref()
-                .strip_prefix(prelude_root)
-                .and_then(|s| s.strip_prefix('/'))
-                && let Some(namespace) = rest.strip_suffix("/mod.omg")
+            } else if source_admission::source_identity::is_build_prelude_path(&file.path)
+                && let Some(namespace) = file
+                    .path
+                    .parent()
+                    .and_then(std::path::Path::file_name)
+                    .and_then(std::ffi::OsStr::to_str)
             {
                 prelude_namespace_sources.push((namespace.to_owned(), file.source_id));
                 if namespace == "Build" {
@@ -188,39 +184,55 @@ pub(crate) fn index_file_aliases(
                             )
                             .is_none()
                         {
-                            symbols.insert_symbol(
-                                SideTableSymbolKind::FixedCore,
-                                Some(build_module_scope),
+                            symbols.insert_build_member(
+                                build_module_scope,
                                 name_id,
                                 file.source_id,
-                                true,
-                                None,
+                                operation_name,
                             );
                         }
                     }
                 }
             }
-            let relative_path = stripped_relative.unwrap_or(file.path.as_path());
-            let relative = normalize_path_slashes(relative_path);
-            let relative = relative.as_ref();
-            if relative == "math/nat.omg" || relative.ends_with("/math/nat.omg") {
+            if !source_map.source_is_selected(file.source_id) {
+                continue;
+            }
+            let core = crate::source_symbols::recognize_bundled_core_file(file);
+            if let Some(
+                file_kind @ (BundledFile::CoreReflect
+                | BundledFile::CoreAtomic
+                | BundledFile::CoreContent),
+            ) = core
+            {
+                let module = symbols.ensure_source_module(file.source_id);
+                symbols.builtin_modules.push((module, file_kind));
+            }
+            if core == Some(BundledFile::CoreFloatMeaning) {
+                sink.side_table
+                    .core_float_meaning_sources
+                    .push(file.source_id);
+            }
+            if core == Some(BundledFile::CoreNat) {
                 let nat_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_core_nat_module(nat_scope);
             }
-            if relative.starts_with("authority/")
-                || relative.contains("/authority/")
-                || relative == "memory/unsafe.omg"
-                || relative.ends_with("/memory/unsafe.omg")
-                || relative == "process/process_exit.omg"
-                || relative.ends_with("/process/process_exit.omg")
-            {
+            if matches!(
+                core,
+                Some(
+                    BundledFile::CoreFilesystemAuthority
+                        | BundledFile::CoreNativeExecutionAuthority
+                        | BundledFile::CoreNetworkAuthority
+                        | BundledFile::CorePresentationAuthority
+                        | BundledFile::CoreProcessAuthority
+                        | BundledFile::CoreTimeAuthority
+                        | BundledFile::CoreUnsafe
+                        | BundledFile::CoreProcessExit
+                )
+            ) {
                 let service_scope = symbols.ensure_source_module(file.source_id);
                 symbols.add_core_service_module(service_scope);
             }
-            if relative == "proof/foundation.omg"
-                || relative.ends_with("/proof/foundation.omg")
-                || relative == "foundation.omg"
-            {
+            if core == Some(BundledFile::CoreFoundation) {
                 let module_scope = symbols.ensure_source_module(file.source_id);
                 for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
                     let name_id = symbols.names.intern(declaration_name);
@@ -491,13 +503,11 @@ fn register_explicit_top_level_file_aliases(
                         )
                         .is_none()
                     {
-                        symbols.insert_symbol(
-                            SideTableSymbolKind::FixedCore,
-                            Some(build_module_scope),
+                        symbols.insert_build_member(
+                            build_module_scope,
                             name_id,
                             target_source,
-                            true,
-                            None,
+                            operation_name,
                         );
                     }
                 }
@@ -550,16 +560,15 @@ fn resolve_use_target_source(
         .iter()
         .map(|component| component.as_str(syntax))
         .collect();
-    let joined_path = components.join("/");
     let root_name = use_item.root.as_ref().map(|root| root.as_str(syntax));
-
-    let relative = match root_name {
-        Some("omega") => joined_path
-            .strip_prefix("language/core/")
-            .or_else(|| joined_path.strip_prefix("build/"))?,
-        _ => &joined_path,
-    };
+    let relative = match (root_name, components.as_slice()) {
+        (Some("omega"), ["language", "core", rest @ ..] | ["build", rest @ ..]) => rest,
+        (Some("omega"), _) => return None,
+        (_, path) => path,
+    }
+    .join("/");
     let filename = format!("{relative}.omg");
+    let module = format!("{relative}/mod.omg");
     let dependency = match (root_name, importer.package_identity) {
         (None | Some("omega"), _) | (_, None) => None,
         (Some(alias), Some(requester)) => {
@@ -567,7 +576,7 @@ fn resolve_use_target_source(
         }
     };
     let mut candidates = source_map.selected_files().filter(|file| {
-        if source_map.logical_filename(file.source_id) != Some(Ok(filename.as_str())) {
+        if !matches!(source_map.logical_filename(file.source_id), Some(Ok(path)) if path == filename || path == module) {
             return false;
         }
         match root_name {
@@ -681,14 +690,7 @@ pub(crate) fn index_all_declarations(
                 .find_direct_child_in_namespace(build_symbol, name_id, NS_VALUE)
                 .is_none()
             {
-                symbols.insert_symbol(
-                    SideTableSymbolKind::FixedCore,
-                    Some(build_symbol),
-                    name_id,
-                    build_source_id,
-                    true,
-                    None,
-                );
+                symbols.insert_build_member(build_symbol, name_id, build_source_id, operation_name);
             }
         }
     }
@@ -875,7 +877,12 @@ fn index_item(
                 &trait_def.lifetime_parameters,
                 trait_def.type_parameters,
             );
-            for &signature_handle in ast.items.state_signatures(trait_def.machines) {
+            for (ordinal, &signature_handle) in ast
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .enumerate()
+            {
                 let signature = ast.items.state_signature(signature_handle);
                 let member_name_id = symbols.intern_identifier(ast, &signature.name);
                 let member_symbol = symbols.insert_symbol(
@@ -886,6 +893,9 @@ fn index_item(
                     true,
                     None,
                 );
+                sink.side_table
+                    .trait_members
+                    .push((member_symbol, trait_symbol, ordinal as u32));
                 if trait_def.is_boundary {
                     sink.side_table
                         .boundary_members
@@ -1034,6 +1044,9 @@ fn index_item(
                 Some(item_handle),
             );
             sink.bind_item_symbol(item_handle, domain_symbol);
+            sink.side_table
+                .domain_names
+                .push((domain_symbol, leaf_domain_name.to_owned()));
             index_type_parameters(
                 ast,
                 sink,
@@ -1174,7 +1187,22 @@ fn index_item(
                             index_item(ast, sink, symbols, member_sym, nested_handle, true);
                         }
                     }
-                    ConformanceMember::Selection { .. } => {}
+                    ConformanceMember::Selection { requirement, .. } => {
+                        let name = symbols.intern_identifier(ast, requirement);
+                        let member = symbols.insert_symbol(
+                            SideTableSymbolKind::Machine,
+                            Some(conformance_symbol),
+                            name,
+                            source_id,
+                            conformance.is_public,
+                            None,
+                        );
+                        sink.side_table.bind_conformance_member(
+                            conformance_symbol,
+                            ordinal,
+                            member,
+                        );
+                    }
                 }
             }
         }
@@ -1411,6 +1439,16 @@ fn index_qualified_const_item(
     sink.bind_item_symbol(item_handle, const_symbol);
 }
 
+// The parser retains the final token as the entry state, separately
+// from the owner and the full declaration path used for diagnostics.
+fn machine_entry_name<'syntax>(
+    ast: &'syntax SyntaxTrees,
+    machine: &Machine,
+) -> Option<&'syntax str> {
+    let entry = *ast.items.state_handles(machine.states).first()?;
+    Some(ast.items.state(entry).name.as_str(ast))
+}
+
 fn index_attached_machine_item(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -1451,7 +1489,8 @@ fn index_attached_machine_item(
                 // primitives and `::provider_defaults` policy declarations are the only
                 // retained exceptions.
                 let toolchain_bodyless = machine.bodyless && symbols.is_toolchain_source(source_id);
-                let provider_defaults = machine.name.as_str(ast).ends_with("::provider_defaults");
+                let provider_defaults =
+                    machine_entry_name(ast, machine) == Some("provider_defaults");
                 if !toolchain_bodyless && !provider_defaults {
                     SideTableSymbolIndex::record_refusal(
                         sink.side_table,
@@ -1534,7 +1573,17 @@ fn index_machine_item(
     let source_id = machine.name.source_span().source_id;
     let raw_machine_name = machine.name.as_str(ast);
     let effective_name = if machine.attached_data.is_some() {
-        rsplit_double_colon_last(raw_machine_name)
+        let Some(member) = machine_entry_name(ast, machine) else {
+            SideTableSymbolIndex::record_refusal(
+                sink.side_table,
+                ResolveRefusalKind::InvalidHandle,
+                machine.name.source_span(),
+                Some(parent_scope),
+                None,
+            );
+            return;
+        };
+        member
     } else {
         raw_machine_name
     };
@@ -1581,6 +1630,11 @@ fn index_machine_item(
         machine.is_public,
         Some(item_handle),
     );
+    if machine.attached_data.is_some() {
+        sink.side_table
+            .attached_owners
+            .push((machine_symbol, parent_scope));
+    }
     if let Some(record) = symbols.record_mut(machine_symbol) {
         record.overload_free = is_free_machine;
         record.parameter_count = parameter_count;
@@ -1715,7 +1769,11 @@ fn index_type_parameters(
         } else {
             SideTableSymbolKind::GenericParam
         };
-        symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+        let symbol =
+            symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+        sink.side_table
+            .parameter_symbols
+            .push((parameter.name.source_span(), symbol));
     }
 }
 
@@ -1727,6 +1785,7 @@ fn index_data_members(
     source_id: SourceId,
     members: arena::HandleSpan<DataMember>,
 ) {
+    let mut variant_ordinal = 0;
     for member in ast.items.data_members(members) {
         match member {
             DataMember::Field(field) => {
@@ -1779,7 +1838,8 @@ fn index_data_members(
                     None,
                 );
                 sink.side_table
-                    .record_variant_owner(variant_symbol, data_symbol);
+                    .record_variant_owner(variant_symbol, data_symbol, variant_ordinal);
+                variant_ordinal += 1;
                 for payload_field in ast.items.data_payload_fields(variant.payload) {
                     let field_name_id = symbols.intern_identifier(ast, &payload_field.name);
                     if let Some(existing) = symbols.find_direct_child_by_name_and_kind(

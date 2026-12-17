@@ -7,6 +7,28 @@ pub enum StaticInterruptOperation {
     ArrivalFrame,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlService {
+    Machine,
+    Interrupt,
+}
+
+impl ControlService {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Machine => "MachineControl",
+            Self::Interrupt => "InterruptControl",
+        }
+    }
+
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::Machine => "toolchain::MachineControl",
+            Self::Interrupt => "toolchain::InterruptControl",
+        }
+    }
+}
+
 impl StaticInterruptOperation {
     pub const ALL: [Self; 5] = [
         Self::Install,
@@ -17,8 +39,15 @@ impl StaticInterruptOperation {
     ];
 
     pub const fn required_service_identity(self) -> Option<&'static str> {
+        match self.required_service() {
+            Some(service) => Some(service.identity()),
+            None => None,
+        }
+    }
+
+    pub const fn required_service(self) -> Option<ControlService> {
         match self {
-            Self::Install => Some("toolchain::MachineControl"),
+            Self::Install => Some(ControlService::Machine),
             Self::Context | Self::BeginCompletion | Self::FinishCompletion | Self::ArrivalFrame => {
                 None
             }

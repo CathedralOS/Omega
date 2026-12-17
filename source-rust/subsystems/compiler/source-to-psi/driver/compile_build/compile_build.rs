@@ -925,8 +925,15 @@ impl ProductDeclarationSource {
 }
 
 impl BuildStageSource {
-    /// Only free machines in the initial entry file declare profiles.
-    pub const PROFILE_PREFIX: &'static str = "build_profile_";
+    /// Parse the command-line profile grammar for a free declaration in the entry file.
+    /// The source span selects the machine even if an import uses the same spelling.
+    pub fn named_profile(
+        name: &str,
+        declaration: source_text::Span,
+    ) -> Option<(&str, source_text::Span)> {
+        let profile = name.strip_prefix("build_profile_")?;
+        Some((profile, declaration))
+    }
 
     /// Resolve and type this Build stage directly over frozen `SyntaxTrees` and
     /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.

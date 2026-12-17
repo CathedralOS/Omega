@@ -116,6 +116,7 @@ impl ParsedStageSources {
                 compile_time_requests: Vec::new(),
                 entry_specialization: None,
                 entry_machine_name: None,
+                entry_binding: None,
                 optimization: Default::default(),
                 proof_policy: Default::default(),
             },

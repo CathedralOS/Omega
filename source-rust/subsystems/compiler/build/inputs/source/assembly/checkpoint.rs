@@ -153,9 +153,8 @@ fn seed_operand_files(
     });
     let mut visited: Vec<(source_text::SourceId, &str)> = Vec::new();
     for (span, path) in entry_operands.chain(declaration_operands) {
-        let Some((alias, _)) = path
-            .strip_prefix('|')
-            .and_then(|path| path.split_once("|::"))
+        let Some(alias) =
+            semantic_vocabulary::SourceLocator::parse(path).and_then(|operand| operand.alias)
         else {
             continue;
         };

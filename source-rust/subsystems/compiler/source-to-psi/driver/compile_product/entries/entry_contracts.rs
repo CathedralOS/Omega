@@ -99,9 +99,8 @@ impl SideTableEntryContractSchema {
                     if parents.arrival.is_some() {
                         return Err("ambiguous physical arrival");
                     }
-                    let prefix = schema_path
-                        .rsplit_once("::")
-                        .map_or(String::new(), |(owner, _)| format!("{owner}::"));
+                    let prefix = semantic_vocabulary::RequirementName::parse(schema_path)
+                        .map_or_else(String::new, |schema| format!("{}::", schema.owner));
                     parents.arrival = Some(format!("{prefix}{}", method.requirement_name));
                     parents.parameters = method.parameter_types;
                     parents.result = method.result_type;
@@ -115,10 +114,17 @@ impl SideTableEntryContractSchema {
 
 /// Target profiles own a namespace and the exact set of installed schemas.
 pub(super) fn target_member<'path>(profile: &SourceTarget, path: &'path str) -> Option<&'path str> {
-    let path = path.strip_prefix("targets::").unwrap_or(path);
-    match path.split_once("::") {
+    let locator = semantic_vocabulary::SourceLocator::parse(path)?;
+    if locator.alias.is_some() {
+        return None;
+    }
+    let local = match locator.namespace() {
+        Some(("targets", member)) => semantic_vocabulary::SourceLocator::parse(member)?,
+        _ => locator,
+    };
+    match local.namespace() {
         Some((owner, member)) if owner == profile.entry.owner => Some(member),
-        None => Some(path),
+        None => Some(local.declaration),
         _ => None,
     }
 }
@@ -359,7 +365,11 @@ fn selected_entry_slot<'a>(
     let mut selected_slot_names = Vec::new();
     for (ordinal, binding) in slots.enumerate() {
         saw_any_slot = true;
-        let Some((profile, slot_name)) = binding.rsplit_once("::") else {
+        let Some(semantic_vocabulary::ProgramEntrySlotName {
+            owner: profile,
+            name: slot_name,
+        }) = semantic_vocabulary::ProgramEntrySlotName::parse(binding)
+        else {
             diagnostics.push(
                 Diagnostic::error(format!(
                     "root slot `{}` is not target-qualified; expected `target::ProgramEntry`",

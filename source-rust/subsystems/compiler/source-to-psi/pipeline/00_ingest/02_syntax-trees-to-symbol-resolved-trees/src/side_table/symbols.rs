@@ -334,6 +334,7 @@ pub(crate) struct SideTableSymbolIndex {
     toolchain_sources: Vec<SourceId>,
     /// Module scope of `<build-prelude>` when admitted in `SourceMap`.
     build_prelude_module: Option<SymbolId>,
+    pub(crate) build_members: Vec<(SymbolId, symbol_resolved_trees::side_table::BuildCall)>,
     /// Sorted list of `SourceId`s in `DependencyScope::Build` that can see `<build-prelude>` unqualified.
     build_scope_sources: Vec<SourceId>,
     /// Module scope of toolchain `core/math/nat.omg` when admitted in `SourceMap`
@@ -347,6 +348,7 @@ pub(crate) struct SideTableSymbolIndex {
     core_service_modules: Vec<SymbolId>,
     /// Selected modules whose complete source matches the installed core reflection library.
     pub(super) build_reflection_modules: Vec<SymbolId>,
+    pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
@@ -442,11 +444,13 @@ impl SideTableSymbolIndex {
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
             build_prelude_module: None,
+            build_members: Vec::new(),
             build_scope_sources: Vec::new(),
             core_nat_module: None,
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
+            builtin_modules: Vec::new(),
             layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
         };
@@ -655,6 +659,158 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
+    pub(crate) fn publish_intrinsics(
+        &self,
+        resolved: &mut symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        for (index, record) in self.records.iter().enumerate() {
+            let symbol = SymbolId::from_zero_based(index);
+            let Some(name) = self.names.spelling(record.name_id) else {
+                continue;
+            };
+            use language_core::bundled_files::BundledFile;
+            let module = record.parent.and_then(|parent| {
+                self.builtin_modules
+                    .iter()
+                    .find_map(|&(owner, file)| (owner == parent).then_some(file))
+            });
+            let intrinsic = match record.kind {
+                SideTableSymbolKind::Machine
+                    if module == Some(BundledFile::CoreAtomic) && name == "fence" =>
+                {
+                    Intrinsic::AtomicFence
+                }
+                SideTableSymbolKind::Machine if module == Some(BundledFile::CoreReflect) => {
+                    match name {
+                        "inspect_record_fields" => Intrinsic::InspectRecordFields,
+                        "visit_runtime_fields" => Intrinsic::VisitRuntimeFields,
+                        "visit_runtime_fields_mut" => Intrinsic::VisitRuntimeFieldsMut,
+                        "visit_active_fields" => Intrinsic::VisitActiveFields,
+                        "visit_active_fields_mut" => Intrinsic::VisitActiveFieldsMut,
+                        "callable" | "field" | "parameter" => Intrinsic::Reflection,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreReflect) => match name
+                {
+                    "FieldInfo" => Intrinsic::FieldInfo,
+                    "CaseInfo" => Intrinsic::CaseInfo,
+                    _ => continue,
+                },
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreContent) => match name
+                {
+                    "CountedQuantity" => Intrinsic::CountedQuantity,
+                    "IntervalSet" => Intrinsic::IntervalSet,
+                    _ => continue,
+                },
+                SideTableSymbolKind::Variant
+                    if record
+                        .parent
+                        .and_then(|parent| self.record(parent))
+                        .is_some_and(|data| {
+                            data.kind == SideTableSymbolKind::Data
+                                && data.parent.is_some()
+                                && data.parent == self.core_nat_module
+                                && self.names.spelling(data.name_id) == Some("Nat")
+                        }) =>
+                {
+                    match name {
+                        "Zero" => Intrinsic::NaturalZero,
+                        "Succ" => Intrinsic::NaturalSuccessor,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data
+                    if name == "FloatMeaning"
+                        && resolved
+                            .core_float_meaning_sources
+                            .contains(&record.source_id) =>
+                {
+                    Intrinsic::FloatMeaning
+                }
+                SideTableSymbolKind::Data
+                    if name == "FloatClass"
+                        && resolved
+                            .core_float_operation_sources
+                            .contains(&record.source_id) =>
+                {
+                    Intrinsic::FloatClass
+                }
+                SideTableSymbolKind::Machine
+                    if resolved
+                        .core_float_operation_sources
+                        .contains(&record.source_id) =>
+                {
+                    let owner = record
+                        .parent
+                        .and_then(|parent| self.record(parent))
+                        .and_then(|parent| self.names.spelling(parent.name_id));
+                    match (owner, name) {
+                        (Some("F32"), "meaning") | (Some("Float"), "meaning32") => {
+                            Intrinsic::FloatProjection32
+                        }
+                        (Some("F64"), "meaning") | (Some("Float"), "meaning64") => {
+                            Intrinsic::FloatProjection64
+                        }
+                        (
+                            Some("FloatSemantics"),
+                            "to_i8" | "to_i16" | "to_i32" | "to_i64" | "to_u8" | "to_u16"
+                            | "to_u32" | "to_u64" | "to_i8_saturating" | "to_i16_saturating"
+                            | "to_i32_saturating" | "to_i64_saturating" | "to_u8_saturating"
+                            | "to_u16_saturating" | "to_u32_saturating" | "to_u64_saturating"
+                            | "equal" | "not_equal" | "less" | "less_or_equal" | "greater"
+                            | "greater_or_equal" | "is_finite" | "is_nan" | "is_infinite"
+                            | "is_normal" | "is_subnormal",
+                        ) => Intrinsic::FloatComparison,
+                        (Some("FloatSemantics"), _) => Intrinsic::FloatSemantics,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data if resolved.layout_storage_symbols.contains(&symbol) => {
+                    Intrinsic::LayoutStorage
+                }
+                SideTableSymbolKind::Data
+                    if record
+                        .parent
+                        .is_some_and(|scope| self.layout_modules.contains(&scope))
+                        && name == "Accessor" =>
+                {
+                    Intrinsic::Accessor
+                }
+                SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
+                    "Type" => Intrinsic::TypeWitness,
+                    "Strict" => Intrinsic::Strict,
+                    "Squash" | "Box" | "Level" | "Prop" | "Proposition" | "Truth" => {
+                        Intrinsic::Proposition
+                    }
+                    "Identity" => Intrinsic::Identity,
+                    "Atomic" => Intrinsic::Atomic,
+                    "u" => Intrinsic::Unsigned,
+                    "i" => Intrinsic::Signed,
+                    _ => continue,
+                },
+                SideTableSymbolKind::BuiltinFunction | SideTableSymbolKind::Machine
+                    if record.kind == SideTableSymbolKind::BuiltinFunction
+                        || self.is_toolchain_source(record.source_id) =>
+                {
+                    match name {
+                        "code_layout" => Intrinsic::CodeLayout,
+                        "Identity" | "ensures" | "requires" | "holds" => Intrinsic::Predicate,
+                        "old" | "separate" => Intrinsic::Snapshot,
+                        "embed" => Intrinsic::Embed,
+                        "size_of" | "align_of" => Intrinsic::Extent,
+                        "address_of" => Intrinsic::Address,
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            resolved.intrinsics.push((symbol, intrinsic));
+        }
+    }
+
+    #[inline]
     pub(crate) fn record(&self, symbol: SymbolId) -> Option<&SymbolRecord> {
         self.records.get(symbol.zero_based_index())
     }
@@ -717,6 +873,26 @@ impl SideTableSymbolIndex {
         self.toolchain_sources
             .binary_search_by_key(&source_id.0, |existing| existing.0)
             .is_ok()
+    }
+
+    pub(crate) fn insert_build_member(
+        &mut self,
+        owner: SymbolId,
+        name_id: u32,
+        source: SourceId,
+        name: &str,
+    ) {
+        let member = self.insert_symbol(
+            SideTableSymbolKind::FixedCore,
+            Some(owner),
+            name_id,
+            source,
+            true,
+            None,
+        );
+        if let Some(operation) = symbol_resolved_trees::side_table::BuildCall::from_member(name) {
+            self.build_members.push((member, operation));
+        }
     }
 
     pub(crate) fn set_build_prelude_module(&mut self, module_scope: SymbolId) {
@@ -1185,30 +1361,42 @@ impl SideTableSymbolIndex {
         if segments.is_empty() {
             return QualifiedNameLookup::NotFound;
         }
-        if segments.len() == 1 {
-            // Check inline `|alias|::Member` spelling if parser kept it joined.
-            if let Some((alias, rest)) = segments[0]
-                .strip_prefix('|')
-                .and_then(|stripped| stripped.split_once("|::"))
-            {
-                return with_prefix_and_str_path_segments(alias, rest, |split_segments| {
-                    self.resolve_alias_qualified_path(
-                        side_table,
-                        source_id,
-                        split_segments,
-                        final_namespace_mask,
-                    )
-                });
+        let raw_head = segments[0];
+        // The parser can supply one qualified identifier or a sequence of
+        // identifiers. In both forms resolve the file alias in the importer's
+        // scope before traversing any of its members.
+        if let Some(locator) = semantic_vocabulary::SourceLocator::parse(raw_head)
+            && let Some(alias) = locator.alias
+        {
+            let mut stack = [""; 8];
+            let mut length = 0usize;
+            let mut overflow = None;
+            push_segment(&mut stack, &mut length, &mut overflow, alias);
+            for_each_double_colon_segment(locator.declaration, |member| {
+                push_segment(&mut stack, &mut length, &mut overflow, member);
+            });
+            for &member in &segments[1..] {
+                push_segment(&mut stack, &mut length, &mut overflow, member);
             }
+            return self.resolve_alias_qualified_path(
+                side_table,
+                source_id,
+                overflow.as_deref().unwrap_or(&stack[..length]),
+                final_namespace_mask,
+            );
+        }
+        if segments.len() == 1 {
             if let Some(symbol) = self.lexical_candidate(scope, segments[0], final_namespace_mask) {
                 return QualifiedNameLookup::Resolved {
                     symbol,
+                    contract_predicate: false,
                     public_only: false,
                 };
             }
             if let Some(alias_entry) = self.lookup_file_alias(side_table, source_id, segments[0]) {
                 return QualifiedNameLookup::Resolved {
                     symbol: alias_entry.target_scope,
+                    contract_predicate: false,
                     public_only: !alias_entry.same_instance,
                 };
             }
@@ -1217,33 +1405,7 @@ impl SideTableSymbolIndex {
 
         // Multi-segment path: first check if segment 0 is an inline `|alias|::Member`
         // prefix (e.g. `["|nat|::Nat", "Zero"]`), or a pipe-delimited / bare file alias.
-        let raw_head = segments[0];
-        if let Some((alias, rest)) = raw_head
-            .strip_prefix('|')
-            .and_then(|stripped| stripped.split_once("|::"))
-        {
-            let mut stack = [""; 8];
-            let mut len = 0usize;
-            let mut overflow: Option<Vec<&str>> = None;
-            push_segment(&mut stack, &mut len, &mut overflow, alias);
-            for_each_double_colon_segment(rest, |part| {
-                push_segment(&mut stack, &mut len, &mut overflow, part);
-            });
-            for &tail in &segments[1..] {
-                push_segment(&mut stack, &mut len, &mut overflow, tail);
-            }
-            let split_segments = overflow.as_deref().unwrap_or(&stack[..len]);
-            return self.resolve_alias_qualified_path(
-                side_table,
-                source_id,
-                split_segments,
-                final_namespace_mask,
-            );
-        }
-        let trimmed_alias = raw_head
-            .strip_prefix('|')
-            .and_then(|stripped| stripped.strip_suffix('|'));
-        if let Some(alias_name) = trimmed_alias {
+        if let Some(alias_name) = semantic_vocabulary::SourceLocator::alias_component(raw_head) {
             let mut stack = [""; 8];
             let mut len = 0usize;
             let mut overflow: Option<Vec<&str>> = None;
@@ -1323,6 +1485,7 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: current,
+                        contract_predicate: true,
                         public_only: false,
                     };
                 }
@@ -1336,6 +1499,7 @@ impl SideTableSymbolIndex {
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: domain_sym,
+                        contract_predicate: false,
                         public_only: false,
                     };
                 }
@@ -1348,6 +1512,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
+            contract_predicate: false,
             public_only: false,
         }
     }
@@ -1453,6 +1618,7 @@ impl SideTableSymbolIndex {
 
         QualifiedNameLookup::Resolved {
             symbol: current,
+            contract_predicate: false,
             public_only: require_public,
         }
     }
@@ -1689,8 +1855,14 @@ pub(crate) fn with_identifier_path_segments<R>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QualifiedNameLookup {
-    Resolved { symbol: SymbolId, public_only: bool },
-    UnknownMember { parent: SymbolId },
+    Resolved {
+        symbol: SymbolId,
+        public_only: bool,
+        contract_predicate: bool,
+    },
+    UnknownMember {
+        parent: SymbolId,
+    },
     NotFound,
 }
 
@@ -1935,6 +2107,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
+                contract_predicate: false,
                 public_only: false,
             }
         );
@@ -1948,6 +2121,7 @@ mod tests {
             ),
             QualifiedNameLookup::Resolved {
                 symbol: child_sym,
+                contract_predicate: false,
                 public_only: true,
             }
         );
