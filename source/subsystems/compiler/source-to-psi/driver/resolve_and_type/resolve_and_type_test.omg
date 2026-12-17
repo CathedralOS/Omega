@@ -172,4 +172,10 @@ public machine test_wired_stage_source_and_native_bindings()
 {
     require_true(|rte|::rt_attach_single_native_binding_status(7u64, true, 42u64) == 0u8);
     require_true(|rte|::rt_attach_single_native_binding_status(7u64, false, 42u64) != 0u8);
+
+    // Direct module `resolve_and_type` via facade.
+    require_true(|rte|::rt_should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_PRODUCT_DEMAND));
+    require_true(!|rte|::rt_should_release_declaration_bases(99u64));
+    require_true(|rte|::rt_can_finalize_without_frontier(false, false, false, false));
+    require_true(!|rte|::rt_can_finalize_without_frontier(false, false, false, true));
 }

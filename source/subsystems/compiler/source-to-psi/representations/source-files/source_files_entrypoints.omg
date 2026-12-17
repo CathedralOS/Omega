@@ -1,8 +1,12 @@
-// Parent facade wiring `bundled-declarations` (`bundled_declarations`) and
-// `custody` (`source_admission`) into `source_files`.
+// Parent facade wiring direct modules (`file_set`, `project_pool`,
+// `source_files`) and child subpackages (`bundled-declarations`, `custody`)
+// into `source_files`.
 
 use {bundled_declarations}/bundled_declarations.omg as bd;
 use {source_admission}/custody.omg as cu;
+use file_set.omg as fs;
+use project_pool.omg as pp;
+use source_files.omg as sf;
 
 public machine recognize_bundled_foundation_source(
     relative_path: @[u8],
@@ -22,4 +26,24 @@ public machine custody_is_build_prelude_path(
     path: @[u8]
 ) -> bool {
     |cu|::is_build_prelude_path(path)
+}
+
+// Wires direct module `file_set`.
+public machine sf_file_set_words_needed(
+    max_file_id: u64
+) -> u64 {
+    |fs|::file_set_words_needed(max_file_id)
+}
+
+// Wires direct module `project_pool`.
+public machine sf_pool_span_empty(
+) -> |pp|::PoolByteSpan {
+    |pp|::pool_span_empty()
+}
+
+// Wires direct module `source_files`.
+public machine sf_source_origin_is_toolchain(
+    origin: u8
+) -> bool {
+    |sf|::source_origin_is_toolchain(origin)
 }

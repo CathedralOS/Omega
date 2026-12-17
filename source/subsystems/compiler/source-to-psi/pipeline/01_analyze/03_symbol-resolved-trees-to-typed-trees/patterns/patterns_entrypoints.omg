@@ -1,6 +1,9 @@
-// Parent facade wiring `exhaustiveness` into `stage03_patterns`.
+// Parent facade wiring direct modules (`data_patterns`,
+// `equality_and_propositions`) and `exhaustiveness` into `stage03_patterns`.
 
 use {exhaustiveness}/subjects_and_stability.omg as ex_ss;
+use data_patterns.omg as dp;
+use equality_and_propositions.omg as eqp;
 
 public machine subject_type_allows_shared_read(
     types: @[|ex_ss|::SubjectTypeNode],
@@ -19,4 +22,25 @@ public machine subject_type_is_scalar_value(
     requires types.length <= 1048576u64
 {
     |ex_ss|::classify_scalar_value_type(types, start_index)
+}
+
+// Wires direct module `data_patterns`.
+public machine pattern_check_head_agreement(
+    head_is_variant: bool,
+    head_symbol: u32,
+    head_owner_sum_symbol: u32,
+    head_kind: u8,
+    subject_kind: u8,
+    subject_data_symbol: u32
+) -> |dp|::HeadCheckResult {
+    |dp|::check_pattern_head_agreement(head_is_variant, head_symbol, head_owner_sum_symbol, head_kind, subject_kind, subject_data_symbol)
+}
+
+// Wires direct module `equality_and_propositions`.
+public machine pattern_is_proposition_call_target(
+    symbols: @[|eqp|::StaticSymInfo],
+    target_symbol: u32,
+    target_valid: bool
+) -> bool {
+    |eqp|::is_proposition_call_target(symbols, target_symbol, target_valid)
 }

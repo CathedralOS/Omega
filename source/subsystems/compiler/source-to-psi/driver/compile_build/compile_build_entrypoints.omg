@@ -2,6 +2,7 @@
 // `compiler_driver_compile_build`.
 
 use {compiler_driver_build_imports_and_source_activation}/deferred_build_imports.omg as dbi;
+use compile_build.omg as cb;
 
 public machine cb_span_key_less(
     left_source: u64,
@@ -23,4 +24,14 @@ public machine cb_span_key_less(
             span_end: right_end
         }
     )
+}
+
+// Wires direct module `compile_build`.
+public machine cb_canonicalize_frontier_build_sources(
+    raw_sources: @[u64],
+    output: @mutable |cb|::BuildIdList
+)
+    requires raw_sources.length <= |cb|::MAX_BUILD_ITEMS
+{
+    |cb|::canonicalize_frontier_build_sources(raw_sources, output);
 }

@@ -437,4 +437,10 @@ public machine test_wired_build_imports_and_source_activation()
 {
     require_true(|cbe|::cb_span_key_less(1u64, 0u64, 10u64, 1u64, 5u64, 10u64));
     require_true(!|cbe|::cb_span_key_less(2u64, 0u64, 10u64, 1u64, 5u64, 10u64));
+
+    // Direct module `compile_build` via facade: sorts and deduplicates frontier build sources.
+    let raw_ids: [u64; 3] = [9u64, 3u64, 9u64];
+    mutable out_ids: |build_mod|::BuildIdList;
+    |cbe|::cb_canonicalize_frontier_build_sources(@raw_ids[..], @mutable out_ids);
+    require_true(out_ids.count == 2u64 && out_ids.ids[0u64] == 3u64 && out_ids.ids[1u64] == 9u64);
 }
