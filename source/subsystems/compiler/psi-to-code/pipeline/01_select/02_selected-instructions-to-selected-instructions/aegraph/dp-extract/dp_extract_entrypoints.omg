@@ -1,7 +1,7 @@
-// Package facade wiring all 9 Stage 02 `selected_aegraph_dp_extract` modules
+// Package facade wiring all 10 Stage 02 `selected_aegraph_dp_extract` modules
 // (`bounded`, `byte_cost`, `byte_oracle`, `byte_placement`, `cost_model`,
-// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`, `schedule_oracle`)
-// behind a single package entrypoint.
+// `dag_oracle_and_calibrator`, `dp_extract`, `noltis_cover`, `schedule_oracle`,
+// `width_elimination`) behind a single package entrypoint.
 
 use bounded.omg as bd;
 use byte_cost.omg as bc;
@@ -12,6 +12,7 @@ use dag_oracle_and_calibrator.omg as doc;
 use dp_extract.omg as dp;
 use noltis_cover.omg as nc;
 use schedule_oracle.omg as so;
+use width_elimination.omg as we;
 
 public machine dpe_mask128_zero(
 ) -> |bd|::Mask128 {
@@ -155,4 +156,48 @@ public machine dpe_schedule_evaluate_plan(
     chosen_tile_ids: @[u32]
 ) -> |so|::ScheduleOptima {
     |so|::schedule_evaluate_plan(class_count, classes, tiles, roots, vectors, model, schedule_classes, chosen_tile_ids)
+}
+
+public machine dpe_width_mandatory_mask(
+    class_count: u64,
+    class_offsets: @[u32],
+    tiles: @[|we|::WidthTile],
+    child_edges: @[u32],
+    roots: @[u32]
+) -> |we|::WidthMandatoryResult {
+    |we|::width_mandatory_mask(class_count, class_offsets, tiles, child_edges, roots)
+}
+
+public machine dpe_width_certify(
+    class_count: u64,
+    class_offsets: @[u32],
+    tiles: @[|we|::WidthTile],
+    child_edges: @[u32],
+    roots: @[u32],
+    prune: bool,
+    domain_states: @mutable [|we|::WidthState],
+    table_costs: @mutable [u64],
+    tables_a: @mutable [|we|::WidthTable],
+    tables_b: @mutable [|we|::WidthTable],
+    bucket: @mutable [|we|::WidthTable],
+    steps: @mutable [|we|::WidthStep],
+    step_choices: @mutable [u8],
+    plan_out: @mutable [u32]
+) -> |we|::WidthCertificate {
+    |we|::width_certify(
+        class_count,
+        class_offsets,
+        tiles,
+        child_edges,
+        roots,
+        prune,
+        domain_states,
+        table_costs,
+        tables_a,
+        tables_b,
+        bucket,
+        steps,
+        step_choices,
+        plan_out
+    )
 }
