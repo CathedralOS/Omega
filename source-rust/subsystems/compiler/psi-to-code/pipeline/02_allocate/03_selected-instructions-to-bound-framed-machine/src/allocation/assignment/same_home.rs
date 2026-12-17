@@ -35,7 +35,9 @@ impl SameHomeComponents {
             registers.push(left);
             registers.push(right);
         }
-        registers.sort_unstable();
+        if !registers.is_sorted() {
+            registers.sort_unstable();
+        }
         registers.dedup();
         let register_count = registers.len();
         let max_id = registers.last().map_or(0, |reg| reg.0 as usize + 1);
@@ -43,27 +45,27 @@ impl SameHomeComponents {
         for (position, &reg) in registers.iter().enumerate() {
             root_by_id[reg.0 as usize] = position as u32;
         }
-        let mut roots: Vec<_> = (0..register_count).collect();
+        let mut roots: Vec<u32> = (0..register_count as u32).collect();
         for (left, right) in relations() {
-            let left = root_by_id[left.0 as usize] as usize;
-            let right = root_by_id[right.0 as usize] as usize;
+            let left = root_by_id[left.0 as usize];
+            let right = root_by_id[right.0 as usize];
             let left = find_root(&mut roots, left);
             let right = find_root(&mut roots, right);
-            roots[right] = left;
+            roots[right as usize] = left;
         }
         let mut member_offsets = vec![0u32; register_count + 1];
         for position in 0..register_count {
-            let root_index = find_root(&mut roots, position);
+            let root_index = find_root(&mut roots, position as u32);
             roots[position] = root_index;
-            root_by_id[registers[position].0 as usize] = root_index as u32;
-            member_offsets[root_index + 1] += 1;
+            root_by_id[registers[position].0 as usize] = root_index;
+            member_offsets[root_index as usize + 1] += 1;
         }
         for member_index in 0..register_count {
             member_offsets[member_index + 1] += member_offsets[member_index];
         }
         let mut member_targets = vec![VirtualRegisterId(0); register_count];
         for (position, &reg) in registers.iter().enumerate() {
-            let root_index = roots[position];
+            let root_index = roots[position] as usize;
             let write_pos = member_offsets[root_index] as usize;
             member_targets[write_pos] = reg;
             member_offsets[root_index] += 1;
@@ -99,13 +101,18 @@ impl SameHomeComponents {
         self.member_offsets[r + 1] - self.member_offsets[r] > 1
     }
 
-    pub(crate) fn members(&self, register: VirtualRegisterId) -> Vec<VirtualRegisterId> {
+    #[inline]
+    pub(crate) fn members_slice(&self, register: VirtualRegisterId) -> ComponentMembers<'_> {
         let Some(r) = self.row(register) else {
-            return vec![register];
+            return ComponentMembers::Single([register]);
         };
         let start = self.member_offsets[r] as usize;
         let end = self.member_offsets[r + 1] as usize;
-        self.member_targets[start..end].to_vec()
+        ComponentMembers::Slice(&self.member_targets[start..end])
+    }
+
+    pub(crate) fn members(&self, register: VirtualRegisterId) -> Vec<VirtualRegisterId> {
+        self.members_slice(register).to_vec()
     }
 
     #[inline]
@@ -114,23 +121,35 @@ impl SameHomeComponents {
         register: VirtualRegisterId,
         mut f: impl FnMut(VirtualRegisterId),
     ) {
-        let Some(r) = self.row(register) else {
-            f(register);
-            return;
-        };
-        let start = self.member_offsets[r] as usize;
-        let end = self.member_offsets[r + 1] as usize;
-        for &member in &self.member_targets[start..end] {
+        for &member in &*self.members_slice(register) {
             f(member);
         }
     }
 }
 
-fn find_root(parents: &mut [usize], mut position: usize) -> usize {
-    while parents[position] != position {
-        let parent = parents[position];
-        parents[position] = parents[parent];
-        position = parents[position];
+#[derive(Clone, Copy)]
+pub(crate) enum ComponentMembers<'a> {
+    Single([VirtualRegisterId; 1]),
+    Slice(&'a [VirtualRegisterId]),
+}
+
+impl std::ops::Deref for ComponentMembers<'_> {
+    type Target = [VirtualRegisterId];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Single(single) => single,
+            Self::Slice(slice) => slice,
+        }
+    }
+}
+
+fn find_root(parents: &mut [u32], mut position: u32) -> u32 {
+    while parents[position as usize] != position {
+        let parent = parents[position as usize];
+        parents[position as usize] = parents[parent as usize];
+        position = parents[position as usize];
     }
     position
 }

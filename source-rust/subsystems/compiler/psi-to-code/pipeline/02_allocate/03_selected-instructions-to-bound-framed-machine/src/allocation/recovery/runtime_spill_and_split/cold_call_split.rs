@@ -753,7 +753,7 @@ pub(crate) fn try_split_cold_call_register(
         // Verify no member of `candidate`'s same-home component crosses a
         // non-cold call (otherwise splitting only in cold blocks cannot unlock
         // caller-saved registers for this component).
-        let component_members = same_home.members(candidate);
+        let component_members = same_home.members_slice(candidate);
         let crosses_non_cold = component_members.iter().any(|&member| {
             let Some(&r_idx) = range_by_reg.get(member.0 as usize) else {
                 return false;
