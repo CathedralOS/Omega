@@ -2,6 +2,7 @@ use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use alpha.omg as alpha_art;
 use evidence.omg as ev;
+use hosted_builtins_and_settlement_identity.omg as hbsi;
 use publication_and_identities.omg as pi;
 use runtime_layout.omg as rl;
 use package_wasm_and_dynamic_elf.omg as pwd;
@@ -638,4 +639,307 @@ public machine test_alpha_tape_admission_identity_and_hex(
     require_ok(bufs.id_buf[2u64] == 102u8 && bufs.id_buf[3u64] == 53u8);
     require_ok(bufs.id_buf[62u64] == 100u8 && bufs.id_buf[63u64] == 101u8);
     require_ok(!|alpha_art|::format_alpha_tape_identity_hex(sample_id, @mutable bufs.id_buf[0u64..63u64]).ok);
+}
+
+public machine test_hosted_builtin_catalog_width_bounds_and_custody_validation(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    // Closed catalog lookup and target support rules (`hosted_builtins.rs`).
+    let exit_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 1u8, true);
+    let write_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 3u8, true);
+    let mismatched_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 1u8, false);
+    let unknown_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 99u8, true);
+    require_ok(exit_entry.kind == |hbsi|::HOSTED_BUILTIN_EXIT_PROCESS_I32 && exit_entry.identity_tag_0 == 1u8 && exit_entry.identity_tag_1 == 1u8);
+    require_ok(write_entry.kind == |hbsi|::HOSTED_BUILTIN_WRITE_BYTE_I32 && write_entry.identity_tag_0 == 2u8 && write_entry.identity_tag_1 == 2u8);
+    require_ok(mismatched_entry.kind == |hbsi|::HOSTED_BUILTIN_NONE && unknown_entry.kind == |hbsi|::HOSTED_BUILTIN_NONE);
+
+    // Width bounds & parameterized-width rejection (`hosted_builtins/width_tests.rs`).
+    require_ok(|hbsi|::signed_immediate_fits_declared(true, true, 8u16, 127i64));
+    require_ok(!|hbsi|::signed_immediate_fits_declared(true, true, 8u16, 128i64));
+    require_ok(|hbsi|::signed_immediate_fits_declared(true, true, 8u16, -128i64));
+    require_ok(!|hbsi|::signed_immediate_fits_declared(true, true, 8u16, -129i64));
+    require_ok(!|hbsi|::signed_immediate_fits_declared(true, false, 8u16, 0i64));
+    require_ok(!|hbsi|::signed_immediate_fits_declared(false, true, 32u16, 0i64));
+
+    // Architecture register destination rules.
+    require_ok(|hbsi|::process_exit_argument_destination(|hbsi|::ARCH_X86_64) == |hbsi|::DEST_REG_X86_RDI);
+    require_ok(|hbsi|::process_exit_argument_destination(|hbsi|::ARCH_AARCH64) == |hbsi|::DEST_REG_AARCH64_X0);
+    require_ok(|hbsi|::process_exit_argument_destination(|hbsi|::ARCH_WASM32) == |hbsi|::DEST_REG_NONE);
+
+    let arm64_macos: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_AARCH64,
+        object_format: |hbsi|::OBJ_MACHO,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let wasm32_target: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_WASM32,
+        object_format: |hbsi|::OBJ_WASM_MODULE,
+        pointer_size: 4u64,
+        pointer_alignment: 4u64
+    };
+    let fn_bytes: [u8; 8] = [0x10u8, 0x20u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0x30u8, 0x40u8];
+    let obj_bytes: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x10u8,
+        0x20u8,
+        0xaau8,
+        0xbbu8,
+        0xccu8,
+        0xddu8,
+        0x30u8,
+        0x40u8
+    ];
+    let img_bytes: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x10u8,
+        0x20u8,
+        0xaau8,
+        0xbbu8,
+        0xccu8,
+        0xddu8,
+        0x30u8,
+        0x40u8
+    ];
+    let bad_img: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x10u8,
+        0x20u8,
+        0xaau8,
+        0xbbu8,
+        0xccu8,
+        0xffu8,
+        0x30u8,
+        0x40u8
+    ];
+    let relocs_none: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 0u64, end: 4u64 }];
+    let relocs_hit: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 8u64, end: 12u64 }];
+
+    let ok_input: |hbsi|::HostedBuiltinChildInput = |hbsi|::HostedBuiltinChildInput {
+        builtin_kind: |hbsi|::HOSTED_BUILTIN_EXIT_PROCESS_I32,
+        target: arm64_macos,
+        scalar_input: |hbsi|::HostedScalarBindingInput {
+            immediate_count: 1u64,
+            runtime_count: 0u64,
+            imm_is_signed_integer: true,
+            imm_has_known_width: true,
+            imm_width_bits: 32u16,
+            imm_value: 42i64,
+            imm_destination_reg: |hbsi|::DEST_REG_AARCH64_X0,
+            runtime_source_kind: |hbsi|::SCALAR_SRC_PARAMETER,
+            runtime_is_signed_i32: false
+        },
+        extra_argument_count: 0u64,
+        byte_seq_argument_count: 0u64,
+        completion_claim_source_count: 0u64,
+        completion_receipt_count: 0u64,
+        completion_provider_custody_count: 0u64,
+        result_is_unit: true,
+        has_object_function: true,
+        function_text_offset: 4u64,
+        settlement_code_offset: 2u64,
+        installed_text_offset: 6u64,
+        byte_count: 4u64
+    };
+    let ok_res: |hbsi|::HostedBuiltinValidationResult = |hbsi|::validate_hosted_builtin_child(
+        ok_input,
+        @fn_bytes[..],
+        @obj_bytes[..],
+        @img_bytes[..],
+        @relocs_none[..]
+    );
+    require_ok(ok_res.status == |hbsi|::HOSTED_CHILD_OK && ok_res.bound_scalar_kind == |hbsi|::BOUND_SCALAR_IMMEDIATE);
+
+    // Negative twins: unsupported target, wrong dest reg, byte tampering, relocation overlap, detached offset.
+    mutable bad_target: |hbsi|::HostedBuiltinChildInput = ok_input;
+    bad_target.target = wasm32_target;
+    require_ok(|hbsi|::validate_hosted_builtin_child(bad_target, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |hbsi|::HOSTED_CHILD_ERR_TARGET_UNSUPPORTED);
+
+    mutable bad_reg: |hbsi|::HostedBuiltinChildInput = ok_input;
+    bad_reg.scalar_input.imm_destination_reg = |hbsi|::DEST_REG_X86_RDI;
+    require_ok(|hbsi|::validate_hosted_builtin_child(bad_reg, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |hbsi|::HOSTED_CHILD_ERR_SCALAR_CUSTODY);
+
+    require_ok(|hbsi|::validate_hosted_builtin_child(ok_input, @fn_bytes[..], @obj_bytes[..], @bad_img[..], @relocs_none[..]).status == |hbsi|::HOSTED_CHILD_ERR_BYTES_MISMATCH);
+    require_ok(|hbsi|::validate_hosted_builtin_child(ok_input, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_hit[..]).status == |hbsi|::HOSTED_CHILD_ERR_RELOCATION_CONFLICT);
+
+    mutable detached: |hbsi|::HostedBuiltinChildInput = ok_input;
+    detached.installed_text_offset = 7u64;
+    require_ok(|hbsi|::validate_hosted_builtin_child(detached, @fn_bytes[..], @obj_bytes[..], @img_bytes[..], @relocs_none[..]).status == |hbsi|::HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN);
+}
+
+public machine test_settlement_identity_blake3_domains_and_custody_hashing(
+    bufs: @mutable NaTestBufs
+)
+    satisfies NativeArtifactTests::run
+    crashes? Trap
+{
+    mutable occ_id: [u8; 32];
+    mutable plan_id: [u8; 32];
+    occ_id[0u64] = 0x11u8;
+    plan_id[0u64] = 0x22u8;
+    let req_id: [u8; 9] = "host.exit";
+    let target: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
+        architecture: |hbsi|::ARCH_AARCH64,
+        object_format: |hbsi|::OBJ_MACHO,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let dummy_src: |hbsi|::InternalScalarSourceInput = |hbsi|::InternalScalarSourceInput {
+        kind: |hbsi|::SCALAR_SRC_SELECTED_PROCESS_EXIT,
+        parameter_index: 0u32,
+        defining_operation: 0u64,
+        source_value: 7u64,
+        instruction_index: 3u32,
+        scratch_byte_offset: 0u64,
+        int_signed_value: 0i64,
+        int_unsigned_value: 0u64,
+        bool_value: false,
+        definition_ordinal: 0u64,
+        home_byte_offset: 0u64
+    };
+
+    let imm_arg: |hbsi|::BuiltinScalarArgumentInput = |hbsi|::BuiltinScalarArgumentInput {
+        is_present: true,
+        is_immediate: true,
+        source_value: 5u64,
+        immediate_is_signed: true,
+        immediate_value: 42i64,
+        runtime_parameter_index: 0u32,
+        runtime_source: dummy_src
+    };
+    let rt_arg: |hbsi|::BuiltinScalarArgumentInput = |hbsi|::BuiltinScalarArgumentInput {
+        is_present: true,
+        is_immediate: false,
+        source_value: 5u64,
+        immediate_is_signed: false,
+        immediate_value: 0i64,
+        runtime_parameter_index: 0u32,
+        runtime_source: dummy_src
+    };
+    let oob_arg: |hbsi|::BuiltinScalarArgumentInput = |hbsi|::BuiltinScalarArgumentInput {
+        is_present: true,
+        is_immediate: true,
+        source_value: 5u64,
+        immediate_is_signed: true,
+        immediate_value: 2147483648i64,
+        runtime_parameter_index: 0u32,
+        runtime_source: dummy_src
+    };
+
+    let id_imm_1: |hbsi|::SettlementIdentityResult = |hbsi|::hosted_builtin_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        1u8,
+        1u8,
+        imm_arg
+    );
+    let id_imm_2: |hbsi|::SettlementIdentityResult = |hbsi|::hosted_builtin_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        1u8,
+        1u8,
+        imm_arg
+    );
+    let id_rt: |hbsi|::SettlementIdentityResult = |hbsi|::hosted_builtin_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        1u8,
+        1u8,
+        rt_arg
+    );
+    let id_oob: |hbsi|::SettlementIdentityResult = |hbsi|::hosted_builtin_settlement_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        1u8,
+        1u8,
+        oob_arg
+    );
+    require_ok(id_imm_1.status == |hbsi|::SETTLEMENT_ID_OK && id_rt.status == |hbsi|::SETTLEMENT_ID_OK);
+    require_ok(id_oob.status == |hbsi|::SETTLEMENT_ID_ERR_NON_I32_IMMEDIATE);
+    require_ok(|pi|::bytes32_eq(id_imm_1.digest, id_imm_2.digest));
+    require_ok(!|pi|::bytes32_eq(id_imm_1.digest, id_rt.digest));
+
+    // Installed provider internal call identity: Unit vs Scalar custody and owner distinctness.
+    let prov_decl: [u8; 6] = "p::run";
+    let prov_id: [u8; 4] = "pid1";
+    let cand_id: [u8; 4] = "cid1";
+    let unit_call: |hbsi|::InternalCallCustodyInput = |hbsi|::InternalCallCustodyInput {
+        family_tag: |hbsi|::INTERNAL_CUSTODY_UNIT,
+        owner: |hbsi|::CallSiteOwnerInput {
+            kind: |hbsi|::CALL_OWNER_OPERATION,
+            id: 9u64,
+            action_ordinal: 0u32,
+            installation_work_role: false
+        },
+        target_machine: 12u64,
+        call_field_offset: 16u64,
+        active_frame_bytes: 64u64,
+        transient_bytes: 32u64,
+        caller_live_bytes: 48u64
+    };
+    mutable scalar_call: |hbsi|::InternalCallCustodyInput = unit_call;
+    scalar_call.family_tag = |hbsi|::INTERNAL_CUSTODY_SCALAR;
+    let call_id_unit_1: [u8; 32] = |hbsi|::installed_provider_internal_call_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        4u64,
+        @prov_decl[..],
+        @prov_id[..],
+        @cand_id[..],
+        unit_call
+    );
+    let call_id_unit_2: [u8; 32] = |hbsi|::installed_provider_internal_call_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        4u64,
+        @prov_decl[..],
+        @prov_id[..],
+        @cand_id[..],
+        unit_call
+    );
+    let call_id_scalar: [u8; 32] = |hbsi|::installed_provider_internal_call_identity(
+        @mutable bufs.enc,
+        occ_id,
+        @req_id[..],
+        plan_id,
+        target,
+        4u64,
+        @prov_decl[..],
+        @prov_id[..],
+        @cand_id[..],
+        scalar_call
+    );
+    require_ok(|pi|::bytes32_eq(call_id_unit_1, call_id_unit_2));
+    require_ok(!|pi|::bytes32_eq(call_id_unit_1, call_id_scalar));
+    require_ok(!|pi|::bytes32_eq(call_id_unit_1, id_imm_1.digest));
 }
