@@ -3,6 +3,7 @@ use actions_and_rewrite.omg as ar;
 use pair_rules_and_catalog.omg as prc;
 use admitted_pairs_and_driver.omg as drv;
 use candidate_and_apply.omg as ca;
+use literal_fold_entrypoints.omg as lfe;
 
 public data TestBufs {
     blocks: [|pp|::CfgBlock; 3];
@@ -1359,4 +1360,31 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     require_true(!|ca|::register_admits(@bad_vregs[..], bad_lit, 0u32));
     bad_lit.literal_value = 255u64;
     require_true(|ca|::register_admits(@bad_vregs[..], bad_lit, 0u32));
+}
+
+public machine test_wired_all_literal_fold_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies LiteralFoldTests::run
+    crashes? Trap
+{
+    let _s: @mutable [|ar|::RegUseSummary; 5] = @mutable bufs.summaries;
+
+    // 1. actions_and_rewrite.omg (fail-closed empty summaries)
+    let empty_sums: [|ar|::RegUseSummary; 0] = [];
+    require_true(!|lfe|::lf_sole_use(@empty_sums[..], 0u32, 0u32, 0u32).found);
+
+    // 2. admitted_pairs_and_driver.omg (unknown semantics fails closed to KEY_NONE)
+    mutable keys: |drv|::ImmediateConstraintKeys;
+    require_true(|lfe|::lf_immediate_constraint_key(255u8, keys) == |drv|::KEY_NONE);
+
+    // 3. candidate_and_apply.omg (zeroed instruction record fails closed)
+    mutable zero_inst: |ca|::InstRecord;
+    require_true(!|lfe|::lf_producer_record_admits(zero_inst));
+
+    // 4. pair_predicates.omg (unknown reader kind fails closed to false)
+    require_true(!|lfe|::lf_equality_sensing_reader(255u8));
+
+    // 5. pair_rules_and_catalog.omg (unknown carrier fails closed to 0 bits)
+    require_true(|lfe|::lf_carrier_maximum_bits(255u8) == 0u64);
 }

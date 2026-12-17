@@ -2,6 +2,7 @@ use arithmetic_policies_and_shifts.omg as aps;
 use immediate_folding.omg as imf;
 use conversion_alias_plan.omg as cap;
 use integer_arithmetic_lowering.omg as ial;
+use arithmetic_policies_and_shifts_entrypoints.omg as apse;
 
 public trait ArithmeticPoliciesAndShiftsTests {
     machine run()
@@ -802,4 +803,33 @@ public machine test_integer_arithmetic_emission_lowering()
     assert_true(int_kind_tag(insts[0u64].kind) == int_kind_tag(|ial|::IntInstKind::MaterializeI64) && insts[0u64].imm_u64 == 0u64);
     assert_true(int_kind_tag(insts[1u64].kind) == int_kind_tag(|ial|::IntInstKind::ExactDivideU64) && insts[1u64].operand_count == 4u8);
     assert_true(int_kind_tag(insts[2u64].kind) == int_kind_tag(|ial|::IntInstKind::CopyI64));
+}
+
+public machine test_wired_all_arithmetic_policies_and_shifts_entrypoints()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    // 1. arithmetic_policies_and_shifts.omg (64-bit word integer vs >64-bit wide integer)
+    let t_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+    let t_u128: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 128u64 };
+    assert_true(|apse|::arith_is_word_integer(t_u64));
+    assert_true(!|apse|::arith_is_word_integer(t_u128));
+
+    // 2. conversion_alias_plan.omg (fail-closed empty states)
+    let empty_states: [u8; 0] = [];
+    assert_true(!|apse|::arith_can_alias(@empty_states[..], 0u64));
+
+    // 3. immediate_folding.omg (positive 4095 vs fail-closed 4096 and negative)
+    let ok12: |imf|::DecodedImmediate = |apse|::arith_decode_u12(|imf|::ConstantInteger { is_negative: false, magnitude: 4095u64 });
+    let big12: |imf|::DecodedImmediate = |apse|::arith_decode_u12(|imf|::ConstantInteger { is_negative: false, magnitude: 4096u64 });
+    let neg12: |imf|::DecodedImmediate = |apse|::arith_decode_u12(|imf|::ConstantInteger { is_negative: true, magnitude: 1u64 });
+    assert_true(ok12.ok && ok12.immediate == 4095u64);
+    assert_true(!big12.ok && !neg12.ok);
+
+    // 4. integer_arithmetic_lowering.omg
+    assert_true(|apse|::arith_int_status_is_ok(|ial|::IntStatus::Ok));
+    assert_true(!|apse|::arith_int_status_is_ok(|ial|::IntStatus::ErrUnsupportedShape));
+
+    // 5. integer_carrier.omg (unknown scalar tag fails closed to NORM_NONE)
+    assert_true(|apse|::arith_carrier_normalization(255u8) == |aps|::NORM_NONE);
 }

@@ -1,0 +1,48 @@
+// Unified entrypoints for all 5 `selected_literal_fold_rewrites` modules:
+// `actions_and_rewrite`, `admitted_pairs_and_driver`, `candidate_and_apply`,
+// `pair_predicates`, and `pair_rules_and_catalog`.
+
+use actions_and_rewrite.omg as ar;
+use admitted_pairs_and_driver.omg as drv;
+use candidate_and_apply.omg as ca;
+use pair_predicates.omg as pp;
+use pair_rules_and_catalog.omg as prc;
+
+// 1. actions_and_rewrite.omg
+public machine lf_sole_use(
+    summaries: @[|ar|::RegUseSummary],
+    block_index: u32,
+    literal_index: u32,
+    victim: u32
+) -> |ar|::SoleUseResult {
+    |ar|::sole_use(summaries, block_index, literal_index, victim)
+}
+
+// 2. admitted_pairs_and_driver.omg
+public machine lf_immediate_constraint_key(
+    rewritten_sem: u8,
+    keys: |drv|::ImmediateConstraintKeys
+) -> u32 {
+    |drv|::immediate_constraint_key(rewritten_sem, keys)
+}
+
+// 3. candidate_and_apply.omg
+public machine lf_producer_record_admits(
+    literal: |ca|::InstRecord
+) -> bool {
+    |ca|::producer_record_admits(literal)
+}
+
+// 4. pair_predicates.omg
+public machine lf_equality_sensing_reader(
+    kind: u8
+) -> bool {
+    |pp|::equality_sensing_reader(kind)
+}
+
+// 5. pair_rules_and_catalog.omg
+public machine lf_carrier_maximum_bits(
+    carrier: u8
+) -> u64 {
+    |prc|::carrier_maximum_bits(carrier)
+}
