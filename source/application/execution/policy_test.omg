@@ -1,4 +1,5 @@
 use policy.omg as ep;
+use observation_and_cases.omg as oc;
 
 public trait ExecutionPolicyTests {
     machine run()
@@ -15,6 +16,34 @@ machine assert_true(
         false -> {
             crash Trap;
         }
+    }
+}
+
+machine bytes_eq_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_eq_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        false -> false,
+        true -> bytes_eq_loop(a, b, 0u64)
     }
 }
 
@@ -101,4 +130,164 @@ public machine test_work_budget_and_contained_admission_twins()
         live_wait_nanoseconds: 1u64
     };
     assert_true(!|ep|::contained_limits_consistent(invalid_limits));
+}
+
+public machine test_observation_tsv_and_case_batch_formatting()
+    satisfies ExecutionPolicyTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 512];
+    let empty_detail: [u8; 0] = [];
+    let crash_detail: [u8; 4] = "Trap";
+
+    // 1. termination.tsv formatting
+    let r_ret: |oc|::FormatResult = |oc|::format_termination_tsv(@mutable buf[..], |ep|::PsiTerminationKind::Returned, 0i32, @empty_detail[..]);
+    let exp_ret: [u8; 11] = "psi\treturn\n";
+    match r_ret.status == |oc|::FMT_OK && r_ret.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_ret.len], @exp_ret[..]))
+    };
+
+    let r_neg_exit: |oc|::FormatResult = |oc|::format_termination_tsv(@mutable buf[..], |ep|::PsiTerminationKind::Exited, -42i32, @empty_detail[..]);
+    let exp_neg_exit: [u8; 13] = "psi\texit\t-42\n";
+    match r_neg_exit.status == |oc|::FMT_OK && r_neg_exit.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_neg_exit.len], @exp_neg_exit[..]))
+    };
+
+    let r_i32_min: |oc|::FormatResult = |oc|::format_termination_tsv(@mutable buf[..], |ep|::PsiTerminationKind::Exited, -2147483648i32, @empty_detail[..]);
+    let exp_i32_min: [u8; 21] = "psi\texit\t-2147483648\n";
+    match r_i32_min.status == |oc|::FMT_OK && r_i32_min.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_i32_min.len], @exp_i32_min[..]))
+    };
+
+    let r_crash: |oc|::FormatResult = |oc|::format_termination_tsv(@mutable buf[..], |ep|::PsiTerminationKind::Crashed, 0i32, @crash_detail[..]);
+    let exp_crash: [u8; 15] = "psi\tcrash\tTrap\n";
+    match r_crash.status == |oc|::FMT_OK && r_crash.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_crash.len], @exp_crash[..]))
+    };
+
+    // 2. psi.work.tsv formatting with fingerprint and zero/non-zero branch rows
+    let sched: [u8; 2] = "V1";
+    mutable fp: [u8; 32];
+    fp[0u64] = 0xabu8;
+    fp[31u64] = 0x01u8;
+    let branches: [|oc|::BranchExecutionRow; 2] = [
+        |oc|::BranchExecutionRow {
+            machine_id: 1u64,
+            block_id: 2u64,
+            edge_id: 3u64,
+            executions: 0u64
+        },
+        |oc|::BranchExecutionRow {
+            machine_id: 4u64,
+            block_id: 5u64,
+            edge_id: 6u64,
+            executions: 9u64
+        }
+    ];
+    let r_work: |oc|::FormatResult = |oc|::format_case_work_tsv(@mutable buf[..], 1000u64, 75u64, @sched[..], true, @fp, @branches[..]);
+    let exp_work: [u8; 150] = "work_budget\t1000\nwork_used\t75\nwork_schedule\tV1\nprogram_fingerprint\tab00000000000000000000000000000000000000000000000000000000000001\nbranch\tm4\tb5\te6\t9\n";
+    match r_work.status == |oc|::FMT_OK && r_work.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_work.len], @exp_work[..]))
+    };
+
+    // 3. results.tsv header + sanitized row formatting
+    let r_hdr: |oc|::FormatResult = |oc|::format_results_tsv_header(@mutable buf[..]);
+    let case_a: [u8; 5] = "case1";
+    let dirty_detail: [u8; 7] = "a\tb\nc\rd";
+    match r_hdr.status == |oc|::FMT_OK && r_hdr.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let r_row: |oc|::FormatResult = |oc|::append_results_tsv_row(
+                @mutable buf[..],
+                r_hdr.len,
+                @case_a[..],
+                |ep|::PsiTerminationKind::Failed,
+                0i32,
+                @dirty_detail[..]
+            );
+            let exp_res: [u8; 45] = "case\ttermination\tdetail\ncase1\tfailed\ta b c d\n";
+            match r_row.status == |oc|::FMT_OK && r_row.len <= 512u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> assert_true(bytes_eq(@buf[0u64..r_row.len], @exp_res[..]))
+            };
+        }
+    };
+
+    // 4. Case file-stem extraction, distinctness validation, retention, and filenames
+    let p_posix: [u8; 15] = "dir/alpha.stdin";
+    let p_dotfile: [u8; 11] = "dir/.hidden";
+    let p_dotdot: [u8; 6] = "dir/..";
+    let st_posix: |oc|::TextSpan = |oc|::extract_file_stem(@p_posix[..]);
+    let st_dot: |oc|::TextSpan = |oc|::extract_file_stem(@p_dotfile[..]);
+    let st_dd: |oc|::TextSpan = |oc|::extract_file_stem(@p_dotdot[..]);
+    assert_true(st_posix.start == 4u64 && st_posix.len == 5u64);
+    assert_true(st_dot.start == 4u64 && st_dot.len == 7u64);
+    assert_true(st_dd.len == 0u64);
+
+    let name_pool: [u8; 14] = "charliealphab\t";
+    let spans_ok: [|oc|::TextSpan; 2] = [
+        |oc|::TextSpan { start: 0u64, len: 7u64 },
+        |oc|::TextSpan { start: 7u64, len: 5u64 }
+    ];
+    let spans_dup: [|oc|::TextSpan; 2] = [
+        |oc|::TextSpan { start: 7u64, len: 5u64 },
+        |oc|::TextSpan { start: 7u64, len: 5u64 }
+    ];
+    let spans_bad: [|oc|::TextSpan; 1] = [|oc|::TextSpan { start: 12u64, len: 2u64 }];
+    mutable seen: [u64; 4];
+    assert_true(|oc|::validate_distinct_case_names(@spans_ok[..], @name_pool[..], @mutable seen[..]) == |oc|::CASE_OK);
+    assert_true(seen[0u64] == 1u64 && seen[1u64] == 0u64);
+    assert_true(|oc|::validate_distinct_case_names(@spans_dup[..], @name_pool[..], @mutable seen[..]) == |oc|::CASE_ERR_DUPLICATE_NAME);
+    assert_true(|oc|::validate_distinct_case_names(@spans_bad[..], @name_pool[..], @mutable seen[..]) == |oc|::CASE_ERR_INVALID_NAME);
+
+    let terms_ok: [|ep|::PsiTerminationKind; 2] = [
+        |ep|::PsiTerminationKind::Returned,
+        |ep|::PsiTerminationKind::Crashed
+    ];
+    let terms_fail: [|ep|::PsiTerminationKind; 2] = [
+        |ep|::PsiTerminationKind::Returned,
+        |ep|::PsiTerminationKind::Unavailable
+    ];
+    assert_true(|oc|::should_retain_case_artifacts(true, @terms_ok[..]));
+    assert_true(!|oc|::should_retain_case_artifacts(false, @terms_ok[..]));
+    assert_true(!|oc|::should_retain_case_artifacts(true, @terms_fail[..]));
+
+    let term_pref: [u8; 9] = "terminal.";
+    let r_ram: |oc|::FormatResult = |oc|::format_entry_ram_filename(@mutable buf[..], @term_pref[..], 3u32);
+    let exp_ram: [u8; 24] = "terminal.entry-ram.3.bin";
+    match r_ram.status == |oc|::FMT_OK && r_ram.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_ram.len], @exp_ram[..]))
+    };
+
+    let suf: [u8; 12] = "psi.work.tsv";
+    let r_cfn: |oc|::FormatResult = |oc|::format_case_output_filename(@mutable buf[..], @case_a[..], @suf[..]);
+    let exp_cfn: [u8; 18] = "case1.psi.work.tsv";
+    match r_cfn.status == |oc|::FMT_OK && r_cfn.len <= 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_eq(@buf[0u64..r_cfn.len], @exp_cfn[..]))
+    };
 }
