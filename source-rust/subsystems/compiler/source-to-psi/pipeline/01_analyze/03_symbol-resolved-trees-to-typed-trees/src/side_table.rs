@@ -10,6 +10,10 @@ use generics::{
     infer_generic_bindings, substitute_type, type_id_from_float_format,
     type_id_from_landed_integer,
 };
+use language_core::build_operations::BuildOperation;
+use language_core::core_vocabulary::{
+    CoreVocabulary, CoreVocabularyCatalog, ReflectionDeclaration,
+};
 use language_core::{OperationalModality, ReferenceAccess};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, ResolvedSyntaxProgram, SymbolId};
@@ -1563,6 +1567,40 @@ impl<'input> SideTableTyper<'input> {
             let _ = self.type_expression(arg, None);
         }
         Some(result_ty)
+    }
+
+    /// Check the installed stub's unit placeholder and its own record type.
+    /// The Product path itself has no value or type in this source graph.
+    fn product_description_result(
+        &self,
+        target: SymbolId,
+        expected: ReflectionDeclaration,
+    ) -> Option<TypeId> {
+        let (source_id, _, _, signature) = self
+            .top_level_machines
+            .iter()
+            .find(|(_, _, symbol, _)| *symbol == Some(target))?;
+        let pool = &self.typed.type_pool;
+        let signature = pool.row(*signature)?;
+        if signature.kind != TypeKind::Machine
+            || signature.data_second != 1
+            || pool.arguments_slice(signature.data_first, signature.data_second)
+                != [TypeId::UNIT.raw()]
+        {
+            return None;
+        }
+        let result = TypeId::new(signature.data_third)?;
+        let record = pool.row(result)?;
+        let owner = record.data_first;
+        let entry = CoreVocabularyCatalog::declaration(CoreVocabulary::Reflection(expected))?;
+        (matches!(record.kind, TypeKind::Data | TypeKind::GenericInstance)
+            && self.data_sources.contains(&(owner, *source_id))
+            && self.owner_lifetime_counts.contains(&(owner, 1))
+            && self
+                .data_names
+                .iter()
+                .any(|(symbol, name)| *symbol == owner && name == entry.declaration))
+        .then_some(result)
     }
 
     fn lookup_data_symbol_by_name(&self, data_name: &str) -> Option<u32> {
@@ -8028,6 +8066,26 @@ impl<'input> SideTableTyper<'input> {
             (self.dense_index.expression_slot(handle), target_symbol)
         {
             self.typed.record_call_target(expression_slot, symbol.raw());
+        }
+
+        let description = match self
+            .resolved
+            .build_operation_for_expression(self.dense_index, handle)
+        {
+            Some(BuildOperation::ParameterDescription) => {
+                Some(ReflectionDeclaration::ParameterInfo)
+            }
+            Some(BuildOperation::FieldDescription) => Some(ReflectionDeclaration::FieldInfo),
+            Some(BuildOperation::CaseDescription) => Some(ReflectionDeclaration::CaseInfo),
+            _ => None,
+        };
+        if let Some(expected) = description {
+            let result =
+                target_symbol.and_then(|target| self.product_description_result(target, expected));
+            if result.is_none() {
+                self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
+            }
+            return result;
         }
 
         let callee_name = if !call.target.as_str(self.ast).is_empty() {

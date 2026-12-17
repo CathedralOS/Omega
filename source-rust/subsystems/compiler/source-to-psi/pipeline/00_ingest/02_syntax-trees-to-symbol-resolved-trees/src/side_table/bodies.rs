@@ -10,6 +10,7 @@ use super::symbols::{
     with_prefix_and_str_path_segments, with_str_path_segments,
 };
 use crate::source_symbols::is_builtin_type_spelling;
+use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{CallRoute, CallRouteKind, ResolveRefusalKind, SymbolId};
 use syntax_trees::SyntaxTrees;
@@ -2836,6 +2837,98 @@ fn designated_build_operation_for_call(
     (owner.as_str(ast) == "Build").then_some(operation)
 }
 
+/// Product declarations have no Build value. Only a selected core query can
+/// defer the original, unapplied name to lookup in the Product source graph.
+fn product_description_operation(
+    ast: &SyntaxTrees,
+    sink: &ResolveSink<'_>,
+    symbols: &SideTableSymbolIndex,
+    source_id: SourceId,
+    call: &TableCallExpression,
+    target: SymbolId,
+    operand: ExpressionHandle,
+) -> Option<BuildOperation> {
+    use language_core::bundled_files::BundledFile;
+    use language_core::core_vocabulary::{
+        CoreVocabulary, CoreVocabularyCatalog, ReflectionDeclaration,
+    };
+
+    if !symbols.is_build_scope_source(source_id)
+        || !call.target_is_static
+        || !call.callee.is_valid()
+        || call.receiver.is_valid()
+        || !call.machine_arguments.is_empty()
+        || !call.lifetime_arguments.is_empty()
+        || !call.evidence_arguments.is_empty()
+        || !operand.is_valid()
+    {
+        return None;
+    }
+    let record = symbols.record(target)?;
+    let module = record.parent?;
+    if record.kind != SideTableSymbolKind::Machine
+        || !record.is_public
+        || symbols.is_overloaded_machine(target)
+        || !symbols.build_reflection_modules.contains(&module)
+    {
+        return None;
+    }
+    let (alias, _) = call
+        .target
+        .as_str(ast)
+        .strip_prefix('|')?
+        .split_once("|::")?;
+    if symbols
+        .lookup_file_alias(sink.side_table, source_id, alias)?
+        .target_scope
+        != module
+    {
+        return None;
+    }
+    let Item::Machine(machine) = ast.root_item(record.item_handle?) else {
+        return None;
+    };
+    let CoreVocabulary::Reflection(query) = CoreVocabularyCatalog::classify_bundled(
+        BundledFile::CoreReflect,
+        machine.name.as_str(ast),
+    )?
+    else {
+        return None;
+    };
+    let operation = match query {
+        ReflectionDeclaration::Parameter => BuildOperation::ParameterDescription,
+        ReflectionDeclaration::Field => BuildOperation::FieldDescription,
+        ReflectionDeclaration::CaseOf => BuildOperation::CaseDescription,
+        _ => return None,
+    };
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = ast.expressions.expression(operand)
+    else {
+        return None;
+    };
+    let members = ast.expressions.identifier_path_members(*members);
+    if members.len() < 2
+        || members
+            .iter()
+            .any(|name| name.source_span().source_id != source_id)
+    {
+        return None;
+    }
+    let (alias, _) = members
+        .first()?
+        .as_str(ast)
+        .strip_prefix('|')?
+        .split_once("|::")?;
+    if let Some(binding) = symbols.lookup_file_alias(sink.side_table, source_id, alias)
+        && symbols.is_build_scope_source(symbols.record(binding.target_scope)?.source_id)
+    {
+        return None;
+    }
+    Some(operation)
+}
+
 fn resolve_call_expression(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -2873,39 +2966,18 @@ fn resolve_call_expression(
     let arg_handles = ast.expressions.expression_handles(call.arguments);
     let argument_count = arg_handles.len();
     let is_root_binding_call = syntax_trees::root_bindings::is_root_binding_candidate(ast, call);
-    let is_reflect_declaration_query = argument_count == 1
-        && call.callee.is_valid()
-        && matches!(
-            ast.expressions.expression(call.callee),
-            ExpressionNode::Name { members, .. }
-                if {
-                    let idents = ast.expressions.identifier_path_members(*members);
-                    idents.last().is_some_and(|last| {
-                        let text = last.as_str(ast);
-                        let leaf = text.rsplit("::").next().unwrap_or(text);
-                        matches!(leaf, "parameter" | "field" | "case" | "callable")
-                            && (text.contains("|reflect|::")
-                                || text.contains("reflect::")
-                                || idents.iter().rev().nth(1).is_some_and(|prev| {
-                                    let prev_text = prev.as_str(ast);
-                                    prev_text == "reflect" || prev_text == "|reflect|"
-                                }))
-                    })
-                }
-        );
-    for (arg_index, &arg) in arg_handles.iter().enumerate() {
-        // `Build::bind(builder, <target>::<EntrySlot>, <implementation>)`: the middle
-        // argument is a target entry-slot descriptor and the final argument is a
-        // designated Product declaration reference, not ordinary Build runtime values.
-        if is_root_binding_call && matches!(arg_index, 1 | 2) {
-            continue;
+    let possible_query = argument_count == 1
+        && call.target_is_static
+        && !call.receiver.is_valid()
+        && !symbols.build_reflection_modules.is_empty()
+        && call.target.as_str(ast).starts_with('|');
+    if !possible_query {
+        for (position, &argument) in arg_handles.iter().enumerate() {
+            if is_root_binding_call && matches!(position, 1 | 2) {
+                continue;
+            }
+            resolve_expression(ast, sink, symbols, scope, source_id, argument, false);
         }
-        // `|reflect|::{parameter,field,case,callable}(<declaration-path>)`: the single
-        // argument is a designated declaration path, not a runtime value expression.
-        if is_reflect_declaration_query && arg_index == 0 {
-            continue;
-        }
-        resolve_expression(ast, sink, symbols, scope, source_id, arg, false);
     }
 
     let mut route = CallRoute {
@@ -3125,6 +3197,16 @@ fn resolve_call_expression(
         }
     };
 
+    if possible_query {
+        let operand = arg_handles[0];
+        if let Some(operation) = resolved_callee.and_then(|target| {
+            product_description_operation(ast, sink, symbols, source_id, call, target, operand)
+        }) {
+            route.kind = CallRouteKind::InstalledBuild(operation);
+        } else {
+            resolve_expression(ast, sink, symbols, scope, source_id, operand, false);
+        }
+    }
     sink.record_call_route(handle, route);
     if let Some(callee_symbol) = resolved_callee {
         sink.bind_expression_symbol(handle, callee_symbol);

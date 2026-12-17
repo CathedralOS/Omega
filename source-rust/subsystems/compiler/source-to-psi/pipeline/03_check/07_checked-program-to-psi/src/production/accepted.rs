@@ -170,11 +170,6 @@ fn extract_build_companions(
                     });
                 }
                 "BuildBindingOperations" => {
-                    let action = map_build_binding_operation(method).ok_or_else(|| {
-                        refuse(format!(
-                            "unknown toolchain BuildBindingOperations operation `{method}`"
-                        ))
-                    })?;
                     let lowered = elaboration
                         .build_selection_calls
                         .iter()
@@ -183,6 +178,70 @@ fn extract_build_companions(
                             refuse("a Build selection call carries no designated operands".into())
                         })?;
                     let request = match &lowered.selection {
+                        LoweredBuildSelection::Description {
+                            operation,
+                            boundary: selected,
+                            source_span,
+                            selecting_machine,
+                            operand_span,
+                            path,
+                        } => {
+                            use crate::TerminalBuildQueryOperation as Query;
+                            use crate::declaration_selection::{
+                                BuildOperation, ProductDeclarationOperand,
+                                ProductDeclarationRequest,
+                            };
+                            let action = match operation {
+                                BuildOperation::ParameterDescription => Query::Parameter,
+                                BuildOperation::FieldDescription => Query::Field,
+                                BuildOperation::CaseDescription => Query::Case,
+                                _ => {
+                                    return Err(refuse(
+                                        "invalid Build description operation".into(),
+                                    ));
+                                }
+                            };
+                            let origin = elaboration
+                                .sources
+                                .get(site.machine)
+                                .and_then(|sources| sources.operations.get(site.operation))
+                                .and_then(|origin| origin.span());
+                            if *selected != boundary
+                                || !operation.product_recording_operation().is_some_and(
+                                    |(protocol, count)| {
+                                        count == 0 && protocol.requirement_name() == method
+                                    },
+                                )
+                                || origin != Some(*source_span)
+                                || !invocation.arguments.is_empty()
+                                || !invocation.structural_arguments.is_empty()
+                            {
+                                return Err(refuse(
+                                    "Build description changed its checked call site".into(),
+                                ));
+                            }
+                            let request = Arc::new(ProductDeclarationRequest {
+                                operation: *operation,
+                                source_span: *source_span,
+                                operands: Box::new([ProductDeclarationOperand {
+                                    path: path.clone(),
+                                    source_span: *operand_span,
+                                    application: None,
+                                }]),
+                            });
+                            let shape =
+                                super::shape::declaration_query_shape(&elaboration.module, decl)?;
+                            companions.queries.push(crate::TerminalBuildQueryCall {
+                                site,
+                                action,
+                                occurrence: *source_span,
+                                request: Some(request),
+                                selecting_machine: Some(*selecting_machine),
+                                static_environment: None,
+                                result_shape: Some(shape),
+                            });
+                            continue;
+                        }
                         LoweredBuildSelection::Entry {
                             source_span,
                             slot,
@@ -231,6 +290,11 @@ fn extract_build_companions(
                             )
                         }
                     };
+                    let action = map_build_binding_operation(method).ok_or_else(|| {
+                        refuse(format!(
+                            "unknown toolchain BuildBindingOperations operation `{method}`"
+                        ))
+                    })?;
                     companions.bindings.push(crate::TerminalBuildBindingCall {
                         site,
                         action,

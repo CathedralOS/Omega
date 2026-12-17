@@ -3,3 +3,4 @@
 pub(crate) mod accepted;
 pub(crate) mod custody;
 pub(crate) mod invocation_site;
+mod shape;

@@ -6,6 +6,7 @@
 //! `file_aliases`, `machine_overloads`, `resolve_refusals`) stay in flat sorted vectors
 //! with O(log K) binary search and zero `HashMap`/`BTreeMap`.
 
+use language_core::build_operations::BuildOperation;
 use source_text::{SourceId, SourceSpan};
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{ItemHandle, StateSignatureHandle};
@@ -70,6 +71,8 @@ pub enum CallRouteKind {
     RootPath = 2,
     RootDescription = 3,
     Product = 4,
+    /// The installed Build operation selected by an authenticated declaration.
+    InstalledBuild(BuildOperation),
 }
 
 /// Call dispatch route recorded for a call expression on a frozen syntax page.
@@ -468,6 +471,19 @@ impl ResolvedSideTable {
             hash_u32_key,
         );
         true
+    }
+
+    /// Return the authenticated Product query operation, if any.
+    #[inline]
+    pub fn build_operation_for_expression(
+        &self,
+        dense: &DenseSyntaxIndex,
+        expression: ExpressionHandle,
+    ) -> Option<BuildOperation> {
+        match self.call_route_for_expression(dense, expression)?.kind {
+            CallRouteKind::InstalledBuild(operation) => Some(operation),
+            _ => None,
+        }
     }
 
     /// Looks up the [`CallRoute`] for `expression` in O(1).

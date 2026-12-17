@@ -332,6 +332,8 @@ pub(crate) struct SideTableSymbolIndex {
     /// Admitted toolchain `core` authority/service module scopes (`authority/*.omg`,
     /// `memory/unsafe.omg`, `process/process_exit.omg`) for `reaches` service lookup.
     core_service_modules: Vec<SymbolId>,
+    /// Selected modules whose complete source matches the installed core reflection library.
+    pub(super) build_reflection_modules: Vec<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -419,6 +421,7 @@ impl SideTableSymbolIndex {
             core_nat_module: None,
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
+            build_reflection_modules: Vec::new(),
         };
         let root_name = index.names.intern("");
         let root = index.insert_symbol(

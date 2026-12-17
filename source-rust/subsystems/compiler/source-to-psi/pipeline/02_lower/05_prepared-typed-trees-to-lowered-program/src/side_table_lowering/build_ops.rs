@@ -587,6 +587,63 @@ pub(super) fn try_lower_designated_build_expression(
     source: SourceOrigin,
 ) -> Checked<Option<Expression>> {
     let syntax = lowerer.context.syntax;
+    if let Some(operation) = lowerer
+        .context
+        .resolved
+        .build_operation_for_expression(lowerer.context.dense_index, expr_handle)
+    {
+        let missing = |message| {
+            refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Call(message),
+            )
+        };
+        let &[operand] = syntax.expressions.expression_handles(call.arguments) else {
+            return Err(missing("a Product description needs one declaration"));
+        };
+        let path = extract_build_operand_path(syntax, operand)
+            .ok_or_else(|| missing("a Product description lost its declaration path"))?;
+        let (_, boundary) = lowerer
+            .context
+            .description_boundaries
+            .iter()
+            .find(|(selected, _)| *selected == operation)
+            .copied()
+            .ok_or_else(|| missing("missing installed Build description boundary"))?;
+        let selecting_machine = lowerer
+            .context
+            .machine_decl(lowerer.source)
+            .ok_or_else(|| missing("a Product description lost its selecting machine"))?
+            .name
+            .source_span();
+        let source_span = syntax.expressions.source_span(expr_handle);
+        let operand_span = syntax.expressions.source_span(operand);
+        let selection_index = u32::try_from(lowerer.context.build_selections.len())
+            .map_err(|_| missing("too many Build selections"))?;
+        lowerer.context.build_selections.push(
+            terminal_check_tables::program::LoweredBuildSelection::Description {
+                operation,
+                boundary,
+                source_span,
+                selecting_machine,
+                operand_span,
+                path,
+            },
+        );
+        let recording = DesignatedOperands {
+            selecting: lowerer.machine_id,
+            readiness: None,
+            selection_index: Some(selection_index),
+        };
+        return Ok(Some(make_boundary_call(
+            boundary,
+            Vec::new(),
+            result_type,
+            Some(recording),
+            source,
+        )));
+    }
     if extract_build_operation_name(syntax, call) != Some("service") {
         return Ok(None);
     }
