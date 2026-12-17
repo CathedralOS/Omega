@@ -4878,7 +4878,9 @@ public machine mutable_reference_type(
 data ReferenceOriginList [copy] {
     place_ids: [u64; 16];
     count: u64;
-    ok: bool;
+    cursor: u64;
+    parent: u64;
+    active: bool;
 }
 
 public machine shared_reference_type(
@@ -14437,31 +14439,31 @@ machine encode_semantic_module(
     // Scan every structural return block extension and collect the unique
     // originating parameter places established via OP_ESTABLISH_REFERENCE.
     // A signature alone cannot establish where a returned reference points.
-    machine find_establish_reference_arg(
+    machine reference_producer(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
         source_place: u64,
         op_slot: u64,
         remaining: u64
-    ) -> u64
+    ) -> PublishedStructOp
         terminates by remaining
     {
         transition {
-            remaining == 0 || op_slot >= input.op_count || op_slot >= input.ops.length -> 0,
-            input.ops[op_slot].kind != OP_STRUCTURAL_DISPATCH -> find_establish_reference_arg(input, spec, source_place, op_slot + 1, remaining - 1),
+            remaining == 0 || op_slot >= input.op_count || op_slot >= input.ops.length -> PublishedStructOp { .. },
+            input.ops[op_slot].kind != OP_STRUCTURAL_DISPATCH -> reference_producer(input, spec, source_place, op_slot + 1, remaining - 1),
             _ -> {
                 let slot: u64 = input.ops[op_slot].constant;
                 transition {
-                    slot >= input.struct_op_count || slot >= input.struct_ops.length -> 0,
+                    slot >= input.struct_op_count || slot >= input.struct_ops.length -> PublishedStructOp { .. },
                     _ -> {
                         let producer: PublishedStructOp = input.struct_ops[slot];
                         let index: u64 = producer.result_idx as u64;
-                        let matches: bool = producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 && producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
-                            && index < input.struct_op_result_count && index < input.struct_op_results.length && input.struct_op_results[index].structural_type == spec.result_structural_type
+                        let matches: bool = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count
+                            && index < input.struct_op_results.length && input.struct_op_results[index].structural_type == spec.result_structural_type
                             && input.struct_op_results[index].place_id == source_place;
                         transition matches {
-                            true -> (producer.first_a as u64) + 1,
-                            false -> find_establish_reference_arg(input, spec, source_place, op_slot + 1, remaining - 1)
+                            true -> producer,
+                            false -> reference_producer(input, spec, source_place, op_slot + 1, remaining - 1)
                         }
                     }
                 }
@@ -14507,60 +14509,143 @@ machine encode_semantic_module(
         }
     }
 
-    machine collect_reference_origins(
+    machine add_reference_arg(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
         ty: PublishedStructuralTypeSpec,
-        ext_slot: u64,
-        remaining: u64,
+        slot: u64,
         origins: @mutable ReferenceOriginList
-    )
-        terminates by remaining
+    ) -> bool {
+        let count: u64 = origins.count;
+        transition {
+            slot >= input.struct_arg_count || slot >= input.struct_args.length -> false,
+            _ -> {
+                let arg: PublishedStructArg = input.struct_args[slot];
+                transition {
+                    !matches_borrowed_param(input, ty, arg, spec.first_structural_param as u64, spec.structural_param_count as u64) -> false,
+                    origin_present(origins, arg.place_id, 0) -> true,
+                    count >= origins.place_ids.length -> false,
+                    _ -> {
+                        origins.place_ids[count] = arg.place_id;
+                        origins.count = count + 1;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    // The callee's parameter IDs are local to its own signature. Substitute
+    // only the actual arguments corresponding to proved return alternatives.
+    machine map_reference_args(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        ty: PublishedStructuralTypeSpec,
+        call: PublishedStructOp,
+        callee: PublishedMachineSpec,
+        sources: @ReferenceOriginList,
+        origins: @mutable ReferenceOriginList,
+        index: u64,
+        matched: u64
+    ) -> bool
+        requires index <= 16
+        terminates by 16 - index
+    {
+        let param: u64 = (callee.first_structural_param as u64) +| index;
+        let actual: u64 = (call.first_a as u64) +| index;
+        transition {
+            call.count_a > 16 || index > call.count_a as u64 -> false,
+            index == call.count_a as u64 -> matched != 0 && matched == sources.count,
+            index >= 16 || param >= input.structural_param_count || param >= input.structural_params.length -> false,
+            !origin_present(sources, input.structural_params[param].place_id, 0) ->
+                map_reference_args(input, spec, ty, call, callee, sources, origins, index + 1, matched),
+            !add_reference_arg(input, spec, ty, actual, origins) -> false,
+            _ -> map_reference_args(input, spec, ty, call, callee, sources, origins, index + 1, matched +| 1)
+        }
+    }
+
+    // Follow direct calls depth first. Each machine has a cursor into its
+    // return edges. A pending call resumes once its callee has a complete
+    // origin list. Re-entering an active machine cannot establish a source.
+    machine collect_reference_origins(
+        input: @CanonicalPublishInput,
+        ty: PublishedStructuralTypeSpec,
+        id: u64,
+        cache: @mutable [ReferenceOriginList],
+        fuel: u64
+    ) -> bool
+        terminates by fuel
     {
         transition {
-            remaining == 0 || !origins.ok -> {},
-            ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> {
-                origins.ok = false;
-            },
-            input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL ->
-                collect_reference_origins(input, spec, ty, ext_slot + 1, remaining - 1, origins),
+            fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
             _ -> {
-                let block: u64 = input.block_exts[ext_slot].block_slot as u64;
-                let source_place: u64 = input.block_exts[ext_slot].term_source_place;
+                let spec: PublishedMachineSpec = input.machines[id - 1];
+                mutable origins: ReferenceOriginList = cache[id - 1];
+                let ext_slot: u64 = (spec.first_block_ext as u64) +| origins.cursor;
+                origins.active = true;
                 transition {
-                    block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length -> {
-                        origins.ok = false;
+                    spec.id != id || spec.result_structural_type != ty.id -> false,
+                    origins.cursor == spec.block_ext_count as u64 -> {
+                        origins.active = false;
+                        cache[id - 1] = origins;
+                        transition {
+                            origins.count == 0 -> false,
+                            origins.parent == 0 -> true,
+                            _ -> collect_reference_origins(input, ty, origins.parent, cache, fuel - 1)
+                        }
+                    },
+                    ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> false,
+                    input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> {
+                        origins.cursor = origins.cursor +| 1;
+                        cache[id - 1] = origins;
+                        collect_reference_origins(input, ty, id, cache, fuel - 1)
                     },
                     _ -> {
-                        let row: |scalar|::ScalarBlock = input.blocks.rows[block];
-                        let loan: u64 = find_establish_reference_arg(input, spec, source_place, row.first_op, row.op_count);
-                        transition loan == 0 || loan > input.struct_arg_count || loan > input.struct_args.length {
-                            true -> {
-                                origins.ok = false;
-                            },
-                            false -> {
-                                let arg: PublishedStructArg = input.struct_args[loan - 1];
-                                transition !matches_borrowed_param(input, ty, arg, spec.first_structural_param as u64, spec.structural_param_count as u64) {
-                                    true -> {
-                                        origins.ok = false;
+                        let block: u64 = input.block_exts[ext_slot].block_slot as u64;
+                        let source: u64 = input.block_exts[ext_slot].term_source_place;
+                        transition {
+                            block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
+                                false,
+                            _ -> {
+                                let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                                let producer: PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
+                                let target: u64 = producer.id_a;
+                                let direct: bool = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+                                transition {
+                                    direct && (target == id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
+                                        false,
+                                    direct && target > 0 && target <= cache.length && cache[target -1].active -> false,
+                                    direct && target > 0 && target <= cache.length && cache[target -1].count == 0 -> {
+                                        cache[id - 1] = origins;
+                                        cache[target -1].parent = id;
+                                        collect_reference_origins(input, ty, target, cache, fuel - 1)
                                     },
-                                    false -> {
-                                        match origin_present(origins, arg.place_id, 0) {
-                                            true -> {},
-                                            false -> {
-                                                let count: u64 = origins.count;
-                                                match count < origins.place_ids.length {
-                                                    true -> {
-                                                        origins.place_ids[count] = arg.place_id;
-                                                        origins.count = count + 1;
-                                                    },
-                                                    false -> {
-                                                        origins.ok = false;
-                                                    }
-                                                };
-                                            }
+                                    _ -> {
+                                        let valid: bool = match {
+                                            producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
+                                                add_reference_arg(input, spec, ty, producer.first_a as u64, @mutable origins),
+                                            direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
+                                                let callee: PublishedMachineSpec = input.machines[target -1];
+                                                producer.count_a == callee.structural_param_count && map_reference_args(
+                                                    input,
+                                                    spec,
+                                                    ty,
+                                                    producer,
+                                                    callee,
+                                                    @cache[target -1],
+                                                    @mutable origins,
+                                                    0,
+                                                    0
+                                                )
+                                            },
+                                            _ -> false
                                         };
-                                        collect_reference_origins(input, spec, ty, ext_slot + 1, remaining - 1, origins)
+                                        origins.cursor = origins.cursor +| 1;
+                                        cache[id - 1] = origins;
+                                        transition valid {
+                                            false -> false,
+                                            true -> collect_reference_origins(input, ty, id, cache, fuel - 1)
+                                        }
                                     }
                                 }
                             }
@@ -14624,9 +14709,13 @@ machine encode_semantic_module(
             spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
             _ -> {
                 let ty: PublishedStructuralTypeSpec = input.structural_types[slot];
-                mutable origins: ReferenceOriginList = ReferenceOriginList { ok: true, .. };
-                collect_reference_origins(input, spec, ty, spec.first_block_ext as u64, spec.block_ext_count as u64, @mutable origins);
-                transition !origins.ok || origins.count == 0 || origins.count > 16 {
+                mutable cache: [ReferenceOriginList; CANONICAL_MAX_MACHINES];
+                let valid: bool = collect_reference_origins(input, ty, spec.id, @mutable cache[..], CANONICAL_MAX_BLOCK_EXTS + 2 * CANONICAL_MAX_MACHINES);
+                let origins: ReferenceOriginList = match spec.id > 0 && spec.id <= cache.length {
+                    true -> cache[spec.id - 1],
+                    false -> ReferenceOriginList { .. }
+                };
+                transition !valid || origins.count == 0 || origins.count > 16 {
                     true -> invalid,
                     false -> {
                         // No qualifications, one root result, `origins.count` parameter alternatives.

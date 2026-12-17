@@ -8,6 +8,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
+use production/callbacks.omg;
 
 public data Formals [copy] {
     case Parameters(first: u64);
@@ -81,6 +82,9 @@ public machine append(
             transition {
                 value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
                     false,
+                // The private callee drops this formal only after all actuals agree.
+                rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
+                    append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 !|types|::accepts_call_argument(@typed.pool, ty, program.insts[slot].type_id) -> false,
                 declare && order >= input.boundary_param_order.length -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
@@ -275,6 +279,7 @@ public data Emitted [copy] {
 public machine direct(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
     program_base: u64,
     slot: u64,
     op: u64,
@@ -288,7 +293,6 @@ public machine direct(
 ) -> Emitted
     requires slot < program.insts.length
 {
-    let inst: |ir|::LoweredInst = program.insts[slot];
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
     transition {
         inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
