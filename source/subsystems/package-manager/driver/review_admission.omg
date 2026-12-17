@@ -2,7 +2,11 @@
 // lock. These results describe current files only. They never authorize a
 // proposal, accept policy, or issue a publication action.
 use driver/driver.omg as package_driver;
+use driver/proposal_recovery.omg as proposal_codec;
 use {source_acquisition_selection}/selection.omg;
+use {wire}/hashes/blake3.omg;
+
+const DIGEST_BYTE_COUNT: u64 = 32u64;
 
 public data ReviewState [copy] {
     case MissingBuild;
@@ -13,12 +17,77 @@ public data ReviewState [copy] {
     case PendingReview;
     case NoPendingReview;
     case InvalidProposalText;
-    case NeedsProposalValidation;
+    case InvalidProposal(error: |proposal_codec|::ProposalError);
+    case ProposalOtherCommand;
+    case ProposalChangedProjectFiles;
+    case ProposalMissingAcceptedGraph;
+    case ProposalReady;
     case NeedsPlanning;
+}
+
+machine digests_equal_loop(
+    left_digest: @[u8; 32],
+    right_digest: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTE_COUNT
+    terminates by DIGEST_BYTE_COUNT - byte_index
+{
+    transition byte_index < DIGEST_BYTE_COUNT {
+        false -> true,
+        true ->
+            match left_digest[byte_index] == right_digest[byte_index] {
+                true -> digests_equal_loop(left_digest, right_digest, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine validate_pending_proposal(
+    is_update: bool,
+    declaration: @[u8],
+    has_lock: bool,
+    lock: @[u8],
+    proposal: @[u8]
+) -> ReviewState {
+    let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(proposal);
+    transition !recovered.ok {
+        true -> ReviewState::InvalidProposal { error: recovered.error },
+        false -> {
+            let expected_kind: u8 = match is_update {
+                true -> |proposal_codec|::COMMAND_UPDATE,
+                false -> |proposal_codec|::COMMAND_INSTALL
+            };
+            transition recovered.command_kind != expected_kind {
+                true -> ReviewState::ProposalOtherCommand,
+                false -> {
+                    let current_build_hash: |blake3|::Hash = |blake3|::hash(declaration);
+                    let build_matches: bool = digests_equal_loop(@recovered.before_build, @current_build_hash.bytes, 0u64);
+                    let lock_matches: bool = match has_lock {
+                        false -> !recovered.has_before_lock,
+                        true -> {
+                            let current_lock_hash: |blake3|::Hash = |blake3|::hash(lock);
+                            recovered.has_before_lock && digests_equal_loop(@recovered.before_lock, @current_lock_hash.bytes, 0u64)
+                        }
+                    };
+                    transition !build_matches || !lock_matches {
+                        true -> ReviewState::ProposalChangedProjectFiles,
+                        false -> {
+                            transition recovered.has_refresh_selection && recovered.refresh_count > 0u64 && !has_lock {
+                                true -> ReviewState::ProposalMissingAcceptedGraph,
+                                false -> ReviewState::ProposalReady
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine inspect(
     resume: bool,
+    is_update: bool,
     has_build: bool,
     declaration: @[u8],
     has_lock: bool,
@@ -36,7 +105,7 @@ public machine inspect(
         !resume -> ReviewState::NeedsPlanning,
         !has_proposal -> ReviewState::NoPendingReview,
         !|selection|::is_valid_utf8(proposal) -> ReviewState::InvalidProposalText,
-        _ -> ReviewState::NeedsProposalValidation
+        _ -> validate_pending_proposal(is_update, declaration, has_lock, lock, proposal)
     }
 }
 

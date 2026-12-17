@@ -1,0 +1,1158 @@
+// Zero-copy canonical `omega-package-proposal 3` recovery and validation.
+// Mirrors `source-rust/subsystems/package-manager/transaction/proposal.rs`
+// and `source-rust/subsystems/package-manager/framing.rs`.
+
+use driver/driver.omg as package_driver;
+use {package_manager_lockfile_primitives}/hex_and_canonical.omg as lock_hex;
+use {package_manager_review_inspect}/rendering.omg as review_render;
+use {source_acquisition_selection}/selection.omg;
+
+public const COMMAND_INSTALL: u8 = 0u8;
+public const COMMAND_UPDATE: u8 = 1u8;
+
+const MAXIMUM_TEXT_BYTES: u64 = 134217728u64;
+const MAXIMUM_TARGETS: u64 = 32u64;
+const MAXIMUM_REFRESH_PACKAGES: u64 = 2048u64;
+const MAXIMUM_BUILD_INPUTS: u64 = 262144u64;
+const MAXIMUM_BUILD_INPUT_PATH_BYTES: u64 = 16777216u64;
+const MAXIMUM_BUILD_DECLARATION_BYTES: u64 = 1048576u64;
+const MAXIMUM_BUILD_REQUESTS: u64 = 4096u64;
+const MAXIMUM_SOURCE_RECORD_BYTES: u64 = 67108864u64;
+
+const DIGEST_BYTE_COUNT: u64 = 32u64;
+const PREFIX_STACK_CAPACITY: u64 = 256u64;
+const U64_MAX_DIV_TEN: u64 = 1844674407370955161u64;
+const NEWLINE_BYTE: u8 = 10u8;
+const SPACE_BYTE: u8 = 32u8;
+const SLASH_BYTE: u8 = 47u8;
+const ASCII_ZERO: u8 = 48u8;
+const ASCII_NINE: u8 = 57u8;
+
+public data ProposalError [copy] {
+    case None;
+    case ByteLimit;
+    case InvalidHeader;
+    case MissingLine;
+    case UnexpectedLine;
+    case MalformedField;
+    case UnexpectedField;
+    case NoncanonicalCount;
+    case CountOverflow;
+    case CountLimit;
+    case SectionLength;
+    case MissingSectionTerminator;
+    case TrailingBytes;
+    case InvalidKind;
+    case InvalidDigest;
+    case EmptyTargets;
+    case UnknownTarget;
+    case TargetOrder;
+    case SourceTargetMismatch;
+    case UnknownRefreshSelection;
+    case RefreshOrder;
+    case InvalidBuildInputsFlag;
+    case InvalidBuildInputRequirement;
+    case BuildInputOrder;
+    case InvalidBuildInputPath;
+    case NestedBuildInputPath;
+    case BuildRequestOrder;
+    case EmptyProposal;
+    case ResolvedRefreshMismatch;
+    case InvalidSourceClosure;
+}
+
+public data RecoveredProposal [copy] {
+    ok: bool;
+    error: ProposalError;
+    command_kind: u8;
+    before_build: [u8; 32];
+    has_before_lock: bool;
+    before_lock: [u8; 32];
+    original_content: [u8; 32];
+    target_count: u64;
+    first_target_id: u64;
+    has_refresh_selection: bool;
+    refresh_count: u64;
+    has_build_inputs: bool;
+    build_input_count: u64;
+    proposed_build_offset: u64;
+    proposed_build_length: u64;
+    build_request_count: u64;
+    has_source_closure: bool;
+    source_offset: u64;
+    source_length: u64;
+}
+
+data ProposalReader [copy] {
+    position: u64;
+}
+
+data SpanOutcome [copy] {
+    error: ProposalError;
+    start: u64;
+    length: u64;
+}
+
+data CountOutcome [copy] {
+    error: ProposalError;
+    value: u64;
+}
+
+data TextSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+data TargetsOutcome [copy] {
+    error: ProposalError;
+    first_target_id: u64;
+}
+
+data RefreshOutcome [copy] {
+    error: ProposalError;
+    has_selection: bool;
+    key_count: u64;
+}
+
+data BuildInputsOutcome [copy] {
+    error: ProposalError;
+    has_inputs: bool;
+    entry_count: u64;
+}
+
+data PrefixCheckOutcome [copy] {
+    nested: bool;
+    next_depth: u64;
+}
+
+machine failed_proposal(
+    error: ProposalError
+) -> RecoveredProposal {
+    RecoveredProposal { ok: false, error: error, .. }
+}
+
+machine find_byte(
+    proposal_bytes: @[u8],
+    scan_index: u64,
+    limit: u64,
+    target_byte: u8
+) -> u64
+    requires scan_index <= limit && limit <= proposal_bytes.length
+    ensures result <= limit
+    terminates by limit - scan_index
+{
+    transition scan_index < limit {
+        false -> limit,
+        true ->
+            match proposal_bytes[scan_index] == target_byte {
+                true -> scan_index,
+                false -> find_byte(proposal_bytes, scan_index + 1u64, limit, target_byte)
+            }
+    }
+}
+
+machine read_line(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader
+) -> SpanOutcome {
+    let start_offset: u64 = reader.position;
+    transition start_offset <= proposal_bytes.length {
+        false -> SpanOutcome { error: ProposalError::MissingLine, start: 0u64, length: 0u64 },
+        true -> {
+            let newline_offset: u64 = find_byte(proposal_bytes, start_offset, proposal_bytes.length, NEWLINE_BYTE);
+            transition newline_offset < proposal_bytes.length && newline_offset >= start_offset {
+                false -> SpanOutcome { error: ProposalError::MissingLine, start: 0u64, length: 0u64 },
+                true -> {
+                    reader.position = newline_offset + 1u64;
+                    SpanOutcome {
+                        error: ProposalError::None,
+                        start: start_offset,
+                        length: newline_offset - start_offset
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expect_line(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    expected_line: @[u8]
+) -> ProposalError {
+    let line_outcome: SpanOutcome = read_line(proposal_bytes, reader);
+    transition line_outcome.error {
+        ProposalError::None -> {
+            transition line_outcome.start <= proposal_bytes.length && line_outcome.length <= proposal_bytes.length - line_outcome.start {
+                false -> ProposalError::UnexpectedLine,
+                true ->
+                    match |review_render|::bytes_eq(@proposal_bytes[line_outcome.start..line_outcome.start + line_outcome.length], expected_line) {
+                        true -> ProposalError::None,
+                        false -> ProposalError::UnexpectedLine
+                    }
+            }
+        },
+        _ -> line_outcome.error
+    }
+}
+
+machine read_field(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    expected_label: @[u8]
+) -> SpanOutcome {
+    let line_outcome: SpanOutcome = read_line(proposal_bytes, reader);
+    transition line_outcome.error {
+        ProposalError::None -> {
+            let line_start: u64 = line_outcome.start;
+            let line_length: u64 = line_outcome.length;
+            transition line_start <= proposal_bytes.length && line_length <= proposal_bytes.length - line_start {
+                false -> SpanOutcome {
+                        error: ProposalError::MalformedField,
+                        start: 0u64,
+                        length: 0u64
+                    },
+                true -> {
+                    let line_end: u64 = line_start + line_length;
+                    let space_offset: u64 = find_byte(proposal_bytes, line_start, line_end, SPACE_BYTE);
+                    transition space_offset < line_end && space_offset >= line_start && space_offset < proposal_bytes.length {
+                        false -> SpanOutcome {
+                                error: ProposalError::MalformedField,
+                                start: 0u64,
+                                length: 0u64
+                            },
+                        true -> {
+                            let label_slice: @[u8] = @proposal_bytes[line_start..space_offset];
+                            let value_start: u64 = space_offset + 1u64;
+                            transition value_start < line_end && |review_render|::bytes_eq(label_slice, expected_label) {
+                                true -> SpanOutcome {
+                                        error: ProposalError::None,
+                                        start: value_start,
+                                        length: line_end - value_start
+                                    },
+                                false -> SpanOutcome {
+                                        error: ProposalError::UnexpectedField,
+                                        start: 0u64,
+                                        length: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> line_outcome
+    }
+}
+
+machine parse_decimal_count_loop(
+    value_bytes: @[u8],
+    byte_index: u64,
+    accumulated: u64,
+    overflowed: bool
+) -> CountOutcome
+    requires byte_index <= value_bytes.length
+    terminates by value_bytes.length - byte_index
+{
+    transition byte_index < value_bytes.length {
+        false ->
+            match overflowed {
+                true -> CountOutcome { error: ProposalError::CountOverflow, value: 0u64 },
+                false -> CountOutcome { error: ProposalError::None, value: accumulated }
+            },
+        true -> {
+            let current_byte: u8 = value_bytes[byte_index];
+            transition current_byte >= ASCII_ZERO && current_byte <= ASCII_NINE {
+                false -> CountOutcome { error: ProposalError::NoncanonicalCount, value: 0u64 },
+                true -> {
+                    let digit_value: u64 = (current_byte - ASCII_ZERO) as u64;
+                    let fits_u64: bool = !overflowed && (accumulated < U64_MAX_DIV_TEN || (accumulated == U64_MAX_DIV_TEN && digit_value <= 5u64));
+                    match fits_u64 {
+                        true -> parse_decimal_count_loop(value_bytes, byte_index + 1u64, (accumulated * 10u64) + digit_value, false),
+                        false -> parse_decimal_count_loop(value_bytes, byte_index + 1u64, accumulated, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_count(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    expected_label: @[u8],
+    maximum_value: u64
+) -> CountOutcome {
+    let field_outcome: SpanOutcome = read_field(proposal_bytes, reader, expected_label);
+    transition field_outcome.error {
+        ProposalError::None -> {
+            let value_start: u64 = field_outcome.start;
+            let value_length: u64 = field_outcome.length;
+            transition value_length == 0u64 || value_length > 20u64 || value_start > proposal_bytes.length || value_length > proposal_bytes.length - value_start {
+                true -> CountOutcome { error: ProposalError::NoncanonicalCount, value: 0u64 },
+                false -> {
+                    let value_slice: @[u8] = @proposal_bytes[value_start..value_start + value_length];
+                    transition value_slice.length > 1u64 && value_slice[0u64] == ASCII_ZERO {
+                        true -> CountOutcome { error: ProposalError::NoncanonicalCount, value: 0u64 },
+                        false -> {
+                            let parsed: CountOutcome = parse_decimal_count_loop(value_slice, 0u64, 0u64, false);
+                            transition parsed.error {
+                                ProposalError::None ->
+                                    match parsed.value > maximum_value {
+                                        true -> CountOutcome { error: ProposalError::CountLimit, value: 0u64 },
+                                        false -> parsed
+                                    },
+                                _ -> parsed
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> CountOutcome { error: field_outcome.error, value: 0u64 }
+    }
+}
+
+machine read_section(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    expected_label: @[u8],
+    maximum_bytes: u64
+) -> SpanOutcome {
+    let count_outcome: CountOutcome = read_count(proposal_bytes, reader, expected_label, maximum_bytes);
+    transition count_outcome.error {
+        ProposalError::None -> {
+            let section_start: u64 = reader.position;
+            let section_length: u64 = count_outcome.value;
+            transition section_start <= proposal_bytes.length && section_length <= proposal_bytes.length - section_start {
+                false -> SpanOutcome {
+                        error: ProposalError::SectionLength,
+                        start: 0u64,
+                        length: 0u64
+                    },
+                true -> {
+                    let section_end: u64 = section_start + section_length;
+                    let invalid_utf8_boundary: bool = section_end < proposal_bytes.length && (proposal_bytes[section_end] & 192u8) == 128u8;
+                    transition invalid_utf8_boundary {
+                        true -> SpanOutcome {
+                                error: ProposalError::SectionLength,
+                                start: 0u64,
+                                length: 0u64
+                            },
+                        false -> {
+                            transition section_end < proposal_bytes.length && section_end < MAXIMUM_TEXT_BYTES {
+                                false -> SpanOutcome {
+                                        error: ProposalError::MissingSectionTerminator,
+                                        start: 0u64,
+                                        length: 0u64
+                                    },
+                                true -> {
+                                    transition proposal_bytes[section_end] == NEWLINE_BYTE {
+                                        false -> SpanOutcome {
+                                                error: ProposalError::MissingSectionTerminator,
+                                                start: 0u64,
+                                                length: 0u64
+                                            },
+                                        true -> {
+                                            let next_position: u64 = section_end + 1u64;
+                                            reader.position = next_position;
+                                            SpanOutcome {
+                                                error: ProposalError::None,
+                                                start: section_start,
+                                                length: section_length
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> SpanOutcome { error: count_outcome.error, start: 0u64, length: 0u64 }
+    }
+}
+
+machine digest_less_than_loop(
+    left_digest: @[u8; 32],
+    right_digest: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTE_COUNT
+    terminates by DIGEST_BYTE_COUNT - byte_index
+{
+    transition byte_index < DIGEST_BYTE_COUNT {
+        false -> false,
+        true -> {
+            transition {
+                left_digest[byte_index] < right_digest[byte_index] -> true,
+                left_digest[byte_index] > right_digest[byte_index] -> false,
+                _ -> digest_less_than_loop(left_digest, right_digest, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine bytes_less_than_loop(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    byte_index: u64,
+    shared_length: u64
+) -> bool
+    requires shared_length <= left_bytes.length && shared_length <= right_bytes.length && byte_index <= shared_length
+    terminates by shared_length - byte_index
+{
+    transition byte_index < shared_length {
+        false -> left_bytes.length < right_bytes.length,
+        true -> {
+            transition {
+                left_bytes[byte_index] < right_bytes[byte_index] -> true,
+                left_bytes[byte_index] > right_bytes[byte_index] -> false,
+                _ -> bytes_less_than_loop(left_bytes, right_bytes, byte_index + 1u64, shared_length)
+            }
+        }
+    }
+}
+
+machine bytes_strictly_less(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    let shared_length: u64 = match left_bytes.length <= right_bytes.length {
+        true -> left_bytes.length,
+        false -> right_bytes.length
+    };
+    bytes_less_than_loop(left_bytes, right_bytes, 0u64, shared_length)
+}
+
+machine bytes_start_with_loop(
+    text_bytes: @[u8],
+    prefix_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires prefix_bytes.length <= text_bytes.length && byte_index <= prefix_bytes.length
+    terminates by prefix_bytes.length - byte_index
+{
+    transition byte_index < prefix_bytes.length {
+        false -> true,
+        true ->
+            match text_bytes[byte_index] == prefix_bytes[byte_index] {
+                true -> bytes_start_with_loop(text_bytes, prefix_bytes, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine read_digest_field(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    expected_label: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> ProposalError {
+    let field_outcome: SpanOutcome = read_field(proposal_bytes, reader, expected_label);
+    transition field_outcome.error {
+        ProposalError::None -> {
+            transition field_outcome.start <= proposal_bytes.length && field_outcome.length <= proposal_bytes.length - field_outcome.start {
+                false -> ProposalError::InvalidDigest,
+                true ->
+                    match |lock_hex|::decode_hex_digest(
+                            @proposal_bytes[field_outcome.start..field_outcome.start + field_outcome.length],
+                            @mutable digest_out[..]
+                        ) {
+                        true -> ProposalError::None,
+                        false -> ProposalError::InvalidDigest
+                    }
+            }
+        },
+        _ -> field_outcome.error
+    }
+}
+
+machine read_targets_loop(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    remaining_targets: u64,
+    has_previous: bool,
+    first_target_id: u64,
+    previous_target_id: u64
+) -> TargetsOutcome
+    terminates by remaining_targets
+{
+    transition remaining_targets == 0u64 {
+        true -> TargetsOutcome { error: ProposalError::None, first_target_id: first_target_id },
+        false -> {
+            let target_field: SpanOutcome = read_field(proposal_bytes, reader, "target");
+            transition target_field.error {
+                ProposalError::None -> {
+                    transition target_field.start <= proposal_bytes.length && target_field.length <= proposal_bytes.length - target_field.start {
+                        false -> TargetsOutcome { error: ProposalError::UnknownTarget, first_target_id: 0u64 },
+                        true -> {
+                            let target_id: u64 = |package_driver|::parse_target_profile_id(@proposal_bytes[target_field.start..target_field.start + target_field.length]);
+                            transition target_id == |package_driver|::TARGET_ID_UNKNOWN {
+                                true -> TargetsOutcome { error: ProposalError::UnknownTarget, first_target_id: 0u64 },
+                                false -> {
+                                    transition has_previous && previous_target_id >= target_id {
+                                        true -> TargetsOutcome { error: ProposalError::TargetOrder, first_target_id: 0u64 },
+                                        false -> {
+                                            let next_first: u64 = match has_previous {
+                                                true -> first_target_id,
+                                                false -> target_id
+                                            };
+                                            read_targets_loop(proposal_bytes, reader, remaining_targets - 1u64, true, next_first, target_id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> TargetsOutcome { error: target_field.error, first_target_id: 0u64 }
+            }
+        }
+    }
+}
+
+machine read_refresh_keys_loop(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    remaining_keys: u64,
+    has_previous: bool,
+    previous_key: [u8; 32]
+) -> ProposalError
+    terminates by remaining_keys
+{
+    transition remaining_keys == 0u64 {
+        true -> ProposalError::None,
+        false -> {
+            mutable current_key: [u8; 32];
+            let digest_error: ProposalError = read_digest_field(proposal_bytes, reader, "refresh-key", @mutable current_key);
+            transition digest_error {
+                ProposalError::None -> {
+                    transition has_previous && !digest_less_than_loop(@previous_key, @current_key, 0u64) {
+                        true -> ProposalError::RefreshOrder,
+                        false -> read_refresh_keys_loop(proposal_bytes, reader, remaining_keys - 1u64, true, current_key)
+                    }
+                },
+                _ -> digest_error
+            }
+        }
+    }
+}
+
+machine read_refresh(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader
+) -> RefreshOutcome {
+    let refresh_field: SpanOutcome = read_field(proposal_bytes, reader, "refresh");
+    transition refresh_field.error {
+        ProposalError::None -> {
+            transition refresh_field.start <= proposal_bytes.length && refresh_field.length <= proposal_bytes.length - refresh_field.start {
+                false -> RefreshOutcome {
+                        error: ProposalError::UnknownRefreshSelection,
+                        has_selection: false,
+                        key_count: 0u64
+                    },
+                true -> {
+                    let mode_slice: @[u8] = @proposal_bytes[refresh_field.start..refresh_field.start + refresh_field.length];
+                    transition {
+                        |review_render|::bytes_eq(mode_slice, "all") -> RefreshOutcome {
+                                error: ProposalError::None,
+                                has_selection: false,
+                                key_count: 0u64
+                            },
+                        |review_render|::bytes_eq(mode_slice, "selected") -> {
+                            let count_outcome: CountOutcome = read_count(proposal_bytes, reader, "refresh-count", MAXIMUM_REFRESH_PACKAGES);
+                            transition count_outcome.error {
+                                ProposalError::None -> {
+                                    mutable initial_key: [u8; 32];
+                                    let keys_error: ProposalError = read_refresh_keys_loop(proposal_bytes, reader, count_outcome.value, false, initial_key);
+                                    RefreshOutcome {
+                                        error: keys_error,
+                                        has_selection: true,
+                                        key_count: count_outcome.value
+                                    }
+                                },
+                                _ -> RefreshOutcome {
+                                        error: count_outcome.error,
+                                        has_selection: false,
+                                        key_count: 0u64
+                                    }
+                            }
+                        },
+                        _ -> RefreshOutcome {
+                                error: ProposalError::UnknownRefreshSelection,
+                                has_selection: false,
+                                key_count: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        _ -> RefreshOutcome {
+                error: refresh_field.error,
+                has_selection: false,
+                key_count: 0u64
+            }
+    }
+}
+
+machine unwind_prefix_stack_loop(
+    proposal_bytes: @[u8],
+    prefix_stack: @[TextSpan; 256],
+    stack_depth: u64,
+    current_path: @[u8]
+) -> PrefixCheckOutcome
+    requires stack_depth <= PREFIX_STACK_CAPACITY
+    terminates by stack_depth
+{
+    transition stack_depth == 0u64 {
+        true -> PrefixCheckOutcome { nested: false, next_depth: 0u64 },
+        false -> {
+            let top_span: TextSpan = prefix_stack[stack_depth - 1u64];
+            let top_start: u64 = top_span.start;
+            let top_length: u64 = top_span.length;
+            transition top_start <= proposal_bytes.length && top_length <= proposal_bytes.length - top_start {
+                false -> unwind_prefix_stack_loop(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path),
+                true -> {
+                    let top_path: @[u8] = @proposal_bytes[top_start..top_start + top_length];
+                    transition top_path.length < current_path.length && bytes_start_with_loop(current_path, top_path, 0u64) {
+                        true -> {
+                            let following_byte: u8 = current_path[top_path.length];
+                            transition {
+                                following_byte == SLASH_BYTE -> PrefixCheckOutcome { nested: true, next_depth: stack_depth },
+                                following_byte < SLASH_BYTE -> PrefixCheckOutcome { nested: false, next_depth: stack_depth },
+                                _ -> unwind_prefix_stack_loop(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path)
+                            }
+                        },
+                        false -> unwind_prefix_stack_loop(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_build_inputs_loop(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    remaining_entries: u64,
+    remaining_path_bytes: u64,
+    has_previous: bool,
+    previous_path: TextSpan,
+    prefix_stack: @mutable [TextSpan; 256],
+    stack_depth: u64
+) -> ProposalError
+    requires stack_depth <= PREFIX_STACK_CAPACITY
+    terminates by remaining_entries
+{
+    transition remaining_entries == 0u64 {
+        true -> ProposalError::None,
+        false -> {
+            let obligation_field: SpanOutcome = read_field(proposal_bytes, reader, "build-input");
+            transition obligation_field.error {
+                ProposalError::None -> {
+                    transition obligation_field.start <= proposal_bytes.length && obligation_field.length <= proposal_bytes.length - obligation_field.start {
+                        false -> ProposalError::InvalidBuildInputRequirement,
+                        true -> {
+                            let obligation_slice: @[u8] = @proposal_bytes[obligation_field.start..obligation_field.start + obligation_field.length];
+                            let valid_obligation: bool = |review_render|::bytes_eq(obligation_slice, "required") || |review_render|::bytes_eq(
+                                obligation_slice,
+                                "optional"
+                            );
+                            transition valid_obligation {
+                                false -> ProposalError::InvalidBuildInputRequirement,
+                                true -> {
+                                    let path_section: SpanOutcome = read_section(proposal_bytes, reader, "build-input-path", remaining_path_bytes);
+                                    transition path_section.error {
+                                        ProposalError::None -> {
+                                            transition path_section.start <= proposal_bytes.length && path_section.length <= proposal_bytes.length - path_section.start
+                                                    && path_section.length <= remaining_path_bytes {
+                                                false -> ProposalError::SectionLength,
+                                                true -> {
+                                                    let current_span: TextSpan = TextSpan { start: path_section.start, length: path_section.length };
+                                                    let current_path: @[u8] = @proposal_bytes[current_span.start..current_span.start + current_span.length];
+                                                    let ordered_after_previous: bool = match has_previous {
+                                                        false -> true,
+                                                        true ->
+                                                            previous_path.start <= proposal_bytes.length && previous_path.length <= proposal_bytes.length - previous_path.start
+                                                                && bytes_strictly_less(
+                                                                @proposal_bytes[previous_path.start..previous_path.start + previous_path.length],
+                                                                current_path
+                                                            )
+                                                    };
+                                                    transition !ordered_after_previous {
+                                                        true -> ProposalError::BuildInputOrder,
+                                                        false -> {
+                                                            transition !|selection|::source_snapshot_path_is_canonical(current_path, false) {
+                                                                true -> ProposalError::InvalidBuildInputPath,
+                                                                false -> {
+                                                                    let prefix_outcome: PrefixCheckOutcome = unwind_prefix_stack_loop(
+                                                                        proposal_bytes,
+                                                                        prefix_stack,
+                                                                        stack_depth,
+                                                                        current_path
+                                                                    );
+                                                                    transition {
+                                                                        prefix_outcome.nested -> ProposalError::NestedBuildInputPath,
+                                                                        prefix_outcome.next_depth >= PREFIX_STACK_CAPACITY -> ProposalError::CountLimit,
+                                                                        _ -> {
+                                                                            prefix_stack[prefix_outcome.next_depth] = current_span;
+                                                                            read_build_inputs_loop(
+                                                                                proposal_bytes,
+                                                                                reader,
+                                                                                remaining_entries - 1u64,
+                                                                                remaining_path_bytes - current_span.length,
+                                                                                true,
+                                                                                current_span,
+                                                                                prefix_stack,
+                                                                                prefix_outcome.next_depth + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> path_section.error
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> obligation_field.error
+            }
+        }
+    }
+}
+
+machine read_build_inputs(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader
+) -> BuildInputsOutcome {
+    let inputs_field: SpanOutcome = read_field(proposal_bytes, reader, "build-inputs");
+    transition inputs_field.error {
+        ProposalError::None -> {
+            transition inputs_field.start <= proposal_bytes.length && inputs_field.length <= proposal_bytes.length - inputs_field.start {
+                false -> BuildInputsOutcome {
+                        error: ProposalError::InvalidBuildInputsFlag,
+                        has_inputs: false,
+                        entry_count: 0u64
+                    },
+                true -> {
+                    let presence_slice: @[u8] = @proposal_bytes[inputs_field.start..inputs_field.start + inputs_field.length];
+                    transition {
+                        |review_render|::bytes_eq(presence_slice, "absent") ->
+                            BuildInputsOutcome {
+                                error: ProposalError::None,
+                                has_inputs: false,
+                                entry_count: 0u64
+                            },
+                        |review_render|::bytes_eq(presence_slice, "present") -> {
+                            let count_outcome: CountOutcome = read_count(proposal_bytes, reader, "build-input-count", MAXIMUM_BUILD_INPUTS);
+                            transition count_outcome.error {
+                                ProposalError::None -> {
+                                    mutable prefix_stack: [TextSpan; 256];
+                                    let entry_error: ProposalError = read_build_inputs_loop(
+                                        proposal_bytes,
+                                        reader,
+                                        count_outcome.value,
+                                        MAXIMUM_BUILD_INPUT_PATH_BYTES,
+                                        false,
+                                        TextSpan { start: 0u64, length: 0u64 },
+                                        @mutable prefix_stack,
+                                        0u64
+                                    );
+                                    BuildInputsOutcome {
+                                        error: entry_error,
+                                        has_inputs: true,
+                                        entry_count: count_outcome.value
+                                    }
+                                },
+                                _ -> BuildInputsOutcome {
+                                        error: count_outcome.error,
+                                        has_inputs: false,
+                                        entry_count: 0u64
+                                    }
+                            }
+                        },
+                        _ -> BuildInputsOutcome {
+                                error: ProposalError::InvalidBuildInputsFlag,
+                                has_inputs: false,
+                                entry_count: 0u64
+                            }
+                    }
+                }
+            }
+        },
+        _ -> BuildInputsOutcome {
+                error: inputs_field.error,
+                has_inputs: false,
+                entry_count: 0u64
+            }
+    }
+}
+
+machine read_build_requests_loop(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    remaining_requests: u64,
+    has_previous: bool,
+    previous_key: [u8; 32]
+) -> ProposalError
+    terminates by remaining_requests
+{
+    transition remaining_requests == 0u64 {
+        true -> ProposalError::None,
+        false -> {
+            mutable current_key: [u8; 32];
+            let key_error: ProposalError = read_digest_field(proposal_bytes, reader, "build-request", @mutable current_key);
+            transition key_error {
+                ProposalError::None -> {
+                    transition has_previous && !digest_less_than_loop(@previous_key, @current_key, 0u64) {
+                        true -> ProposalError::BuildRequestOrder,
+                        false -> {
+                            let description_section: SpanOutcome = read_section(proposal_bytes, reader, "description", MAXIMUM_TEXT_BYTES);
+                            transition description_section.error {
+                                ProposalError::None -> read_build_requests_loop(proposal_bytes, reader, remaining_requests - 1u64, true, current_key),
+                                _ -> description_section.error
+                            }
+                        }
+                    }
+                },
+                _ -> key_error
+            }
+        }
+    }
+}
+
+public machine recover(
+    proposal_bytes: @[u8]
+) -> RecoveredProposal {
+    transition proposal_bytes.length > MAXIMUM_TEXT_BYTES {
+        true -> failed_proposal(ProposalError::ByteLimit),
+        false -> {
+            mutable reader: ProposalReader = ProposalReader { position: 0u64 };
+            let header_error: ProposalError = expect_line(proposal_bytes, @mutable reader, "omega-package-proposal 3");
+            transition header_error {
+                ProposalError::None -> {
+                    let kind_field: SpanOutcome = read_field(proposal_bytes, @mutable reader, "kind");
+                    transition kind_field.error {
+                        ProposalError::None -> {
+                            transition kind_field.start <= proposal_bytes.length && kind_field.length <= proposal_bytes.length - kind_field.start {
+                                false -> failed_proposal(ProposalError::InvalidKind),
+                                true -> {
+                                    let kind_slice: @[u8] = @proposal_bytes[kind_field.start..kind_field.start + kind_field.length];
+                                    let is_install: bool = |review_render|::bytes_eq(kind_slice, "install");
+                                    let is_update: bool = |review_render|::bytes_eq(kind_slice, "update");
+                                    transition !is_install && !is_update {
+                                        true -> failed_proposal(ProposalError::InvalidKind),
+                                        false -> {
+                                            let command_kind: u8 = match is_update {
+                                                true -> COMMAND_UPDATE,
+                                                false -> COMMAND_INSTALL
+                                            };
+                                            mutable before_build: [u8; 32];
+                                            let before_build_error: ProposalError = read_digest_field(
+                                                proposal_bytes,
+                                                @mutable reader,
+                                                "before-build",
+                                                @mutable before_build
+                                            );
+                                            transition before_build_error {
+                                                ProposalError::None -> {
+                                                    let before_lock_field: SpanOutcome = read_field(proposal_bytes, @mutable reader, "before-lock");
+                                                    transition before_lock_field.error {
+                                                        ProposalError::None -> {
+                                                            transition before_lock_field.start <= proposal_bytes.length && before_lock_field.length <= proposal_bytes.length - before_lock_field.start {
+                                                                false -> failed_proposal(ProposalError::InvalidDigest),
+                                                                true -> {
+                                                                    let before_lock_slice: @[u8] = @proposal_bytes[before_lock_field.start..before_lock_field.start + before_lock_field.length];
+                                                                    mutable before_lock: [u8; 32];
+                                                                    let lock_absent: bool = |review_render|::bytes_eq(before_lock_slice, "absent");
+                                                                    let lock_valid: bool = match lock_absent {
+                                                                        true -> true,
+                                                                        false -> |lock_hex|::decode_hex_digest(before_lock_slice, @mutable before_lock[..])
+                                                                    };
+                                                                    transition !lock_valid {
+                                                                        true -> failed_proposal(ProposalError::InvalidDigest),
+                                                                        false ->
+                                                                            recover_after_digests(
+                                                                                proposal_bytes,
+                                                                                @mutable reader,
+                                                                                command_kind,
+                                                                                before_build,
+                                                                                !lock_absent,
+                                                                                before_lock
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> failed_proposal(before_lock_field.error)
+                                                    }
+                                                },
+                                                _ -> failed_proposal(before_build_error)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> failed_proposal(kind_field.error)
+                    }
+                },
+                _ -> failed_proposal(ProposalError::InvalidHeader)
+            }
+        }
+    }
+}
+
+machine recover_after_digests(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    command_kind: u8,
+    before_build: [u8; 32],
+    has_before_lock: bool,
+    before_lock: [u8; 32]
+) -> RecoveredProposal {
+    mutable original_content: [u8; 32];
+    let original_error: ProposalError = read_digest_field(proposal_bytes, reader, "original-content", @mutable original_content);
+    transition original_error {
+        ProposalError::None -> {
+            let targets_count: CountOutcome = read_count(proposal_bytes, reader, "targets", MAXIMUM_TARGETS);
+            transition targets_count.error {
+                ProposalError::None -> {
+                    transition targets_count.value == 0u64 {
+                        true -> failed_proposal(ProposalError::EmptyTargets),
+                        false -> {
+                            let targets_outcome: TargetsOutcome = read_targets_loop(proposal_bytes, reader, targets_count.value, false, 0u64, 0u64);
+                            transition targets_outcome.error {
+                                ProposalError::None -> {
+                                    let refresh_outcome: RefreshOutcome = read_refresh(proposal_bytes, reader);
+                                    transition refresh_outcome.error {
+                                        ProposalError::None -> {
+                                            let inputs_outcome: BuildInputsOutcome = read_build_inputs(proposal_bytes, reader);
+                                            transition inputs_outcome.error {
+                                                ProposalError::None ->
+                                                    recover_sections(
+                                                        proposal_bytes,
+                                                        reader,
+                                                        command_kind,
+                                                        before_build,
+                                                        has_before_lock,
+                                                        before_lock,
+                                                        original_content,
+                                                        targets_count.value,
+                                                        targets_outcome.first_target_id,
+                                                        refresh_outcome,
+                                                        inputs_outcome
+                                                    ),
+                                                _ -> failed_proposal(inputs_outcome.error)
+                                            }
+                                        },
+                                        _ -> failed_proposal(refresh_outcome.error)
+                                    }
+                                },
+                                _ -> failed_proposal(targets_outcome.error)
+                            }
+                        }
+                    }
+                },
+                _ -> failed_proposal(targets_count.error)
+            }
+        },
+        _ -> failed_proposal(original_error)
+    }
+}
+
+machine recover_sections(
+    proposal_bytes: @[u8],
+    reader: @mutable ProposalReader,
+    command_kind: u8,
+    before_build: [u8; 32],
+    has_before_lock: bool,
+    before_lock: [u8; 32],
+    original_content: [u8; 32],
+    target_count: u64,
+    first_target_id: u64,
+    refresh_outcome: RefreshOutcome,
+    inputs_outcome: BuildInputsOutcome
+) -> RecoveredProposal {
+    let proposed_build_section: SpanOutcome = read_section(proposal_bytes, reader, "proposed-build", MAXIMUM_BUILD_DECLARATION_BYTES);
+    transition proposed_build_section.error {
+        ProposalError::None -> {
+            let requests_count: CountOutcome = read_count(proposal_bytes, reader, "build-requests", MAXIMUM_BUILD_REQUESTS);
+            transition requests_count.error {
+                ProposalError::None -> {
+                    mutable initial_request_key: [u8; 32];
+                    let requests_error: ProposalError = read_build_requests_loop(proposal_bytes, reader, requests_count.value, false, initial_request_key);
+                    transition requests_error {
+                        ProposalError::None -> {
+                            let source_section: SpanOutcome = read_section(proposal_bytes, reader, "source", MAXIMUM_SOURCE_RECORD_BYTES);
+                            transition source_section.error {
+                                ProposalError::None -> {
+                                    let end_error: ProposalError = expect_line(proposal_bytes, reader, "end");
+                                    transition end_error {
+                                        ProposalError::None -> {
+                                            transition reader.position != proposal_bytes.length {
+                                                true -> failed_proposal(ProposalError::TrailingBytes),
+                                                false ->
+                                                    finalize_proposal(
+                                                        proposal_bytes,
+                                                        command_kind,
+                                                        before_build,
+                                                        has_before_lock,
+                                                        before_lock,
+                                                        original_content,
+                                                        target_count,
+                                                        first_target_id,
+                                                        refresh_outcome,
+                                                        inputs_outcome,
+                                                        proposed_build_section,
+                                                        requests_count.value,
+                                                        source_section
+                                                    )
+                                            }
+                                        },
+                                        _ -> failed_proposal(end_error)
+                                    }
+                                },
+                                _ -> failed_proposal(source_section.error)
+                            }
+                        },
+                        _ -> failed_proposal(requests_error)
+                    }
+                },
+                _ -> failed_proposal(requests_count.error)
+            }
+        },
+        _ -> failed_proposal(proposed_build_section.error)
+    }
+}
+
+machine finalize_proposal(
+    proposal_bytes: @[u8],
+    command_kind: u8,
+    before_build: [u8; 32],
+    has_before_lock: bool,
+    before_lock: [u8; 32],
+    original_content: [u8; 32],
+    target_count: u64,
+    first_target_id: u64,
+    refresh_outcome: RefreshOutcome,
+    inputs_outcome: BuildInputsOutcome,
+    proposed_build_section: SpanOutcome,
+    build_request_count: u64,
+    source_section: SpanOutcome
+) -> RecoveredProposal {
+    transition source_section.length == 0u64 {
+        true -> {
+            transition build_request_count == 0u64 {
+                true -> failed_proposal(ProposalError::EmptyProposal),
+                false ->
+                    RecoveredProposal {
+                        ok: true,
+                        error: ProposalError::None,
+                        command_kind: command_kind,
+                        before_build: before_build,
+                        has_before_lock: has_before_lock,
+                        before_lock: before_lock,
+                        original_content: original_content,
+                        target_count: target_count,
+                        first_target_id: first_target_id,
+                        has_refresh_selection: refresh_outcome.has_selection,
+                        refresh_count: refresh_outcome.key_count,
+                        has_build_inputs: inputs_outcome.has_inputs,
+                        build_input_count: inputs_outcome.entry_count,
+                        proposed_build_offset: proposed_build_section.start,
+                        proposed_build_length: proposed_build_section.length,
+                        build_request_count: build_request_count,
+                        has_source_closure: false,
+                        source_offset: source_section.start,
+                        source_length: 0u64
+                    }
+            }
+        },
+        false -> {
+            transition !refresh_outcome.has_selection || refresh_outcome.key_count != 0u64 {
+                true -> failed_proposal(ProposalError::ResolvedRefreshMismatch),
+                false -> {
+                    transition source_section.start <= proposal_bytes.length && source_section.length <= proposal_bytes.length - source_section.start {
+                        false -> failed_proposal(ProposalError::InvalidSourceClosure),
+                        true -> {
+                            let source_target_id: u64 = |package_driver|::inspect_source_closure_target(@proposal_bytes[source_section.start..source_section.start + source_section.length]);
+                            transition {
+                                source_target_id == |package_driver|::TARGET_ID_UNKNOWN -> failed_proposal(ProposalError::InvalidSourceClosure),
+                                source_target_id != first_target_id -> failed_proposal(ProposalError::SourceTargetMismatch),
+                                _ ->
+                                    RecoveredProposal {
+                                        ok: true,
+                                        error: ProposalError::None,
+                                        command_kind: command_kind,
+                                        before_build: before_build,
+                                        has_before_lock: has_before_lock,
+                                        before_lock: before_lock,
+                                        original_content: original_content,
+                                        target_count: target_count,
+                                        first_target_id: first_target_id,
+                                        has_refresh_selection: refresh_outcome.has_selection,
+                                        refresh_count: refresh_outcome.key_count,
+                                        has_build_inputs: inputs_outcome.has_inputs,
+                                        build_input_count: inputs_outcome.entry_count,
+                                        proposed_build_offset: proposed_build_section.start,
+                                        proposed_build_length: proposed_build_section.length,
+                                        build_request_count: build_request_count,
+                                        has_source_closure: true,
+                                        source_offset: source_section.start,
+                                        source_length: source_section.length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine error_message(
+    error: ProposalError
+) -> @[u8] {
+    match error {
+        ProposalError::None -> "valid package proposal",
+        ProposalError::ByteLimit -> "package proposal exceeds text byte limit",
+        ProposalError::InvalidHeader -> "unsupported or malformed package proposal header; use --discard-review, then start a fresh install/update review",
+        ProposalError::MissingLine -> "invalid proposal framing",
+        ProposalError::UnexpectedLine -> "unexpected package proposal row",
+        ProposalError::MalformedField -> "invalid proposal field",
+        ProposalError::UnexpectedField -> "unexpected package proposal field",
+        ProposalError::NoncanonicalCount -> "noncanonical package proposal count",
+        ProposalError::CountOverflow -> "package proposal count overflow",
+        ProposalError::CountLimit -> "package proposal count exceeds limit",
+        ProposalError::SectionLength -> "invalid package proposal payload length or UTF-8 boundary",
+        ProposalError::MissingSectionTerminator -> "missing proposal framing LF",
+        ProposalError::TrailingBytes -> "trailing package proposal bytes",
+        ProposalError::InvalidKind -> "invalid package proposal kind",
+        ProposalError::InvalidDigest -> "package proposal digest must be 64 lowercase hexadecimal digits",
+        ProposalError::EmptyTargets -> "package proposal targets must be nonempty",
+        ProposalError::UnknownTarget -> "unknown package proposal target",
+        ProposalError::TargetOrder -> "package proposal targets are repeated or not canonically ordered",
+        ProposalError::SourceTargetMismatch -> "package proposal source target must be the first target",
+        ProposalError::UnknownRefreshSelection -> "unknown package update selection",
+        ProposalError::RefreshOrder -> "package update selections must be distinct and ordered",
+        ProposalError::InvalidBuildInputsFlag -> "invalid package proposal build input selection",
+        ProposalError::InvalidBuildInputRequirement -> "invalid build input requirement in package proposal",
+        ProposalError::BuildInputOrder -> "package proposal build input paths are repeated or not canonically ordered",
+        ProposalError::InvalidBuildInputPath -> "source capture entry must be a normalized relative path",
+        ProposalError::NestedBuildInputPath -> "source entry is nested inside an earlier declared build input",
+        ProposalError::BuildRequestOrder -> "Build requests must be distinct and ordered",
+        ProposalError::EmptyProposal -> "empty package review proposal",
+        ProposalError::ResolvedRefreshMismatch -> "a resolved package proposal must preserve the selected revisions",
+        ProposalError::InvalidSourceClosure -> "invalid package proposal source closure"
+    }
+}

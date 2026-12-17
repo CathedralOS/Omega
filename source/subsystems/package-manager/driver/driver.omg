@@ -765,6 +765,16 @@ machine parse_source_section(
     }
 }
 
+public machine inspect_source_closure_target(
+    section: @[u8]
+) -> u64 {
+    let summary: SourceSectionSummary = parse_source_section(section);
+    match is_lockfile_valid(summary.status) {
+        true -> summary.target_profile_id,
+        false -> TARGET_ID_UNKNOWN
+    }
+}
+
 machine parse_acceptance_rows_loop(
     section: @[u8],
     cursor: @mutable TextCursor,

@@ -659,6 +659,7 @@ machine inspect_review(
         _ -> {
             let state: |admission|::ReviewState = |admission|::inspect(
                 !(lease.request in |recovery|::Request::Begin),
+                lease.request in |recovery|::Request::ResumeUpdate,
                 build.present,
                 @work.declaration[..build.length],
                 lock.present,
