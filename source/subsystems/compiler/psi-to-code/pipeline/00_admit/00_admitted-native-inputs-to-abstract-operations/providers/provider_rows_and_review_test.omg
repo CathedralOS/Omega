@@ -369,3 +369,104 @@ machine test_provider_execution_input_validation()
     );
     assert_true(bad_exec_res.status_code == |provider_rows_and_review|::PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE);
 }
+
+machine test_provider_selection_trust_and_review_native_bindings()
+    satisfies AdmitProviderRowsAndReviewTests::run
+    crashes? Trap
+{
+    // Provider demand trust: host producer trust & exact manifest identity agreement.
+    let trust_ok: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
+        demand_kind: |provider_rows_and_review|::DEMAND_KIND_TARGET,
+        requires_host_trust: true,
+        has_host_producer_trust: true,
+        authorized_manifest_identity_hash: 7777u64,
+        demanded_manifest_identity_hash: 7777u64
+    };
+    assert_true(|provider_rows_and_review|::admit_provider_demand_trust(trust_ok) == |provider_rows_and_review|::PROVIDER_TRUST_OK);
+
+    let trust_no_producer: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
+        demand_kind: |provider_rows_and_review|::DEMAND_KIND_UNSCOPED,
+        requires_host_trust: true,
+        has_host_producer_trust: false,
+        authorized_manifest_identity_hash: 7777u64,
+        demanded_manifest_identity_hash: 7777u64
+    };
+    assert_true(|provider_rows_and_review|::admit_provider_demand_trust(trust_no_producer) == |provider_rows_and_review|::PROVIDER_TRUST_ERR_PRODUCER_REQUIRED);
+
+    let trust_mismatch: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
+        demand_kind: |provider_rows_and_review|::DEMAND_KIND_UNSCOPED,
+        requires_host_trust: false,
+        has_host_producer_trust: false,
+        authorized_manifest_identity_hash: 7777u64,
+        demanded_manifest_identity_hash: 8888u64
+    };
+    assert_true(|provider_rows_and_review|::admit_provider_demand_trust(trust_mismatch) == |provider_rows_and_review|::PROVIDER_TRUST_ERR_ARTIFACT_MISMATCH);
+
+    let trust_bad_kind: |provider_rows_and_review|::ProviderDemandTrustCheck = |provider_rows_and_review|::ProviderDemandTrustCheck {
+        demand_kind: 99u64,
+        requires_host_trust: false,
+        has_host_producer_trust: true,
+        authorized_manifest_identity_hash: 7777u64,
+        demanded_manifest_identity_hash: 7777u64
+    };
+    assert_true(|provider_rows_and_review|::admit_provider_demand_trust(trust_bad_kind) == |provider_rows_and_review|::PROVIDER_TRUST_ERR_INVALID_DEMAND_KIND);
+
+    // Target preparation outcome classification (incomplete only valid for Target demand).
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(
+        |provider_rows_and_review|::DEMAND_KIND_UNSCOPED,
+        |provider_rows_and_review|::PLANNING_RESULT_OK
+    ) == |provider_rows_and_review|::PREP_ADMIT_UNSCOPED);
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(
+        |provider_rows_and_review|::DEMAND_KIND_UNSCOPED,
+        |provider_rows_and_review|::PLANNING_RESULT_INCOMPLETE
+    ) == |provider_rows_and_review|::PREP_ERR_INVALID_INPUT);
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(
+        |provider_rows_and_review|::DEMAND_KIND_TARGET,
+        |provider_rows_and_review|::PLANNING_RESULT_OK
+    ) == |provider_rows_and_review|::PREP_ADMIT_TARGET);
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(
+        |provider_rows_and_review|::DEMAND_KIND_TARGET,
+        |provider_rows_and_review|::PLANNING_RESULT_INCOMPLETE
+    ) == |provider_rows_and_review|::PREP_ERR_INCOMPLETE_SUPPLY);
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(
+        |provider_rows_and_review|::DEMAND_KIND_TARGET,
+        |provider_rows_and_review|::PLANNING_RESULT_SUPPLY_ERR
+    ) == |provider_rows_and_review|::PREP_ERR_INVALID_SUPPLY);
+    assert_true(|provider_rows_and_review|::classify_target_preparation_outcome(99u64, |provider_rows_and_review|::PLANNING_RESULT_OK) == |provider_rows_and_review|::PREP_ERR_INVALID_INPUT);
+
+    // Package review native binding preparation positive and negative twins.
+    let ok_apps: [|provider_rows_and_review|::ReviewBindingApplicationRow; 2] = [
+        |provider_rows_and_review|::ReviewBindingApplicationRow {
+            boundary_identifier: 10u64,
+            has_checked_declaration: true,
+            has_callable_identity: true,
+            normalization_ok: true
+        },
+        |provider_rows_and_review|::ReviewBindingApplicationRow {
+            boundary_identifier: 20u64,
+            has_checked_declaration: true,
+            has_callable_identity: true,
+            normalization_ok: true
+        }
+    ];
+    let ok_unused: [|provider_rows_and_review|::ReviewUnusedGenericImportRow; 1] = [|provider_rows_and_review|::ReviewUnusedGenericImportRow { requirement_identifier: 300u64, normalization_ok: true, normalized_locator_kind: |provider_rows_and_review|::LOCATOR_FOREIGN_IMPORT }];
+    let rev_ok: |provider_rows_and_review|::ReviewBindingsValidationSummary = |provider_rows_and_review|::validate_review_native_bindings(
+        @ok_apps[..],
+        @ok_unused[..]
+    );
+    assert_true(rev_ok.status_code == |provider_rows_and_review|::REVIEW_BINDING_OK && rev_ok.normalized_application_count == 2u64 && rev_ok.unused_import_count == 1u64);
+
+    let bad_unused_syscall: [|provider_rows_and_review|::ReviewUnusedGenericImportRow; 1] = [|provider_rows_and_review|::ReviewUnusedGenericImportRow { requirement_identifier: 301u64, normalization_ok: true, normalized_locator_kind: |provider_rows_and_review|::LOCATOR_SYSCALL }];
+    let rev_bad_unused: |provider_rows_and_review|::ReviewBindingsValidationSummary = |provider_rows_and_review|::validate_review_native_bindings(
+        @ok_apps[..],
+        @bad_unused_syscall[..]
+    );
+    assert_true(rev_bad_unused.status_code == |provider_rows_and_review|::REVIEW_BINDING_ERR_UNUSED_NON_IMPORT && rev_bad_unused.detail_identifier == 301u64);
+
+    let missing_decl_app: [|provider_rows_and_review|::ReviewBindingApplicationRow; 1] = [|provider_rows_and_review|::ReviewBindingApplicationRow { boundary_identifier: 11u64, has_checked_declaration: false, has_callable_identity: true, normalization_ok: true }];
+    let rev_missing_decl: |provider_rows_and_review|::ReviewBindingsValidationSummary = |provider_rows_and_review|::validate_review_native_bindings(
+        @missing_decl_app[..],
+        @ok_unused[..]
+    );
+    assert_true(rev_missing_decl.status_code == |provider_rows_and_review|::REVIEW_BINDING_ERR_NO_DECLARATION && rev_missing_decl.detail_identifier == 11u64);
+}
