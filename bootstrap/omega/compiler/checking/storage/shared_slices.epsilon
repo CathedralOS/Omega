@@ -852,13 +852,15 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine conditional(index: i32, need: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, bound_strict: i32) {
+        let is_bool: i32 = row.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
         transition (bound_strict >= need) && (row.field < 0) && (row.right_field < 0) &&
             (row.root == left) && (row.offset == left_offset) &&
             (row.right == right) && (row.right_offset == offset) &&
-            (self.immutable_bool_cell(state_index, flag_slot) == 1) &&
-            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::PlaceBool(flag_slot, 0, 1 - flag_want), guard, truth) == 1)) ||
-             (self.statement_arm_goal(state_index, before, flag_slot, 0, -1, 1,
-                OmegaGuardGoal::PlaceBool(flag_slot, 0, 1 - flag_want)) == 1)) {
+            (self.preserve_entry_place(state_index, before, flag_slot, 0) == 1) &&
+            (self.place_cond_guard_discharged(state_index, before, flag_slot, 0, -1,
+                self.parameter_types[flag_slot], is_ne, gval, guard, truth) == 1) {
             true -> return 1
             _ -> bound(index + 1, need)
         }
@@ -966,7 +968,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     }
     machine try_guard() {
         let stable: i32 = self.pure_value(guard) == 0;
-        transition self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, guard, truth, stable) {
+        transition self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, guard, truth, stable, guard, truth) {
             1 -> return 1
             _ -> active_facts()
         }
@@ -986,7 +988,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     machine check_fact(idx: i32, row: OmegaBranchFact) {
         let stable: i32 = (row.condition >= 0) && (self.pure_value(row.condition) == 0);
         transition (row.condition >= 0) &&
-            (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.condition, row.truth, stable) == 1) {
+            (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.condition, row.truth, stable, guard, truth) == 1) {
             true -> return 1
             _ -> next_fact(idx)
         }
@@ -1013,7 +1015,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
     machine check_edge(test: i32, ctruth: i32) {
         let cond: i32 = self.parser.statements[test].item_index;
         transition (self.pure_value(cond) == 1) &&
-            (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, cond, ctruth, 0) == 1) {
+            (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, cond, ctruth, 0, guard, truth) == 1) {
             true -> return 1
             _ -> next_edge(self.enclosing_match_edges[test])
         }
@@ -1023,7 +1025,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_order(
 machine OmegaScalarCompiler::entry_guarded_strict_pred(
     @mutable self, state_index: i32, before: i32,
     left: i32, left_offset: i32, right: i32, offset: i32,
-    pred: i32, ptruth: i32, stable_only: i32
+    pred: i32, ptruth: i32, stable_only: i32,
+    scope_guard: i32, scope_truth: i32
 ) -> i32 {
     transition pred >= 0 {
         true -> kind()
@@ -1033,7 +1036,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
         transition self.value_kinds[pred] {
             OmegaCheckedValueKind::LogicalNot -> return self.entry_guarded_strict_pred(
                 state_index, before, left, left_offset, right, offset,
-                self.value_payloads[pred], 1 - ptruth, stable_only)
+                self.value_payloads[pred], 1 - ptruth, stable_only, scope_guard, scope_truth)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
             OmegaCheckedValueKind::Place -> snapshot()
             _ -> return 0
@@ -1048,7 +1051,7 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     machine unfold(origin: i32) {
         transition (origin != pred) && (self.cell_types[98304 + origin] == 1) {
             true -> return self.entry_guarded_strict_pred(
-                state_index, before, left, left_offset, right, offset, origin, ptruth, 1)
+                state_index, before, left, left_offset, right, offset, origin, ptruth, 1, scope_guard, scope_truth)
             _ -> return 0
         }
     }
@@ -1067,8 +1070,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     }
     machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active {
-            1 -> return (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.left, ptruth, stable_only) == 1) ||
-                (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.right, ptruth, stable_only) == 1)
+            1 -> return (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.left, ptruth, stable_only, scope_guard, scope_truth) == 1) ||
+                (self.entry_guarded_strict_pred(state_index, before, left, left_offset, right, offset, row.right, ptruth, stable_only, scope_guard, scope_truth) == 1)
             _ -> return 0
         }
     }
@@ -1126,7 +1129,11 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     }
     machine neq_upper_ab_right(a: i32, a_off: i32, b: i32, b_off: i32) {
         transition ((b == right) && (b_off == offset)) ||
-            (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) {
+            (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) ||
+            ((scope_guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1) {
             true -> return 1
             _ -> neq_try_ba(a, a_off, -1, b, b_off, -1)
         }
@@ -1177,7 +1184,11 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
     machine check_upper(b: i32, b_off: i32) {
         transition right >= 0 {
             true -> return ((b == right) && (b_off == offset)) ||
-                (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1)
+                (self.entry_order_path(state_index, b, b_off, right, offset, -1, 0) == 1) ||
+                ((scope_guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
+                (self.statement_arm_stable_goal(state_index, before,
+                    OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1)
             _ -> check_headroom(b, b_off)
         }
     }
