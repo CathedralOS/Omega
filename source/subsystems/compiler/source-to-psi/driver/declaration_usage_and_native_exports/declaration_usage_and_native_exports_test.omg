@@ -13,8 +13,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -160,4 +159,211 @@ public machine test_native_export_resolution_narrowing_and_synthetic_fallback()
     non_synth.is_synthetic_empty_span = false;
     let miss_res: |exports|::NativeExportResolution = |exports|::resolve_native_export(non_synth, out_of_scope[0u64..1u64]);
     require_true(miss_res.status == |exports|::EXPORT_RESOLVE_MISSING);
+}
+
+// Mirrors `declaration_usage.rs::build_entries_are_roots_only_in_the_selected_build_file` (`#20054`)
+// plus Product default/custom entry, attached machine, non-user origin, and unknown-scope negative twins.
+public machine test_distinct_build_and_product_advisory_roots()
+    satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
+    crashes? Trap
+{
+    let name_build: [u8; 5] = "build";
+    let name_profile: [u8; 18] = "build_profile_fast";
+    let name_main: [u8; 4] = "main";
+    let name_custom: [u8; 10] = "run_worker";
+    let empty_name: [u8; 0] = [];
+
+    let build_roots: |usage|::AdvisoryRootsSpec = |usage|::AdvisoryRootsSpec {
+        scope: |usage|::ADVISORY_SCOPE_BUILD,
+        build_entry_source_id: 7u64,
+        has_selected_product_entry: false
+    };
+    let other_build_roots: |usage|::AdvisoryRootsSpec = |usage|::AdvisoryRootsSpec {
+        scope: |usage|::ADVISORY_SCOPE_BUILD,
+        build_entry_source_id: 8u64,
+        has_selected_product_entry: false
+    };
+    let product_default_roots: |usage|::AdvisoryRootsSpec = |usage|::AdvisoryRootsSpec {
+        scope: |usage|::ADVISORY_SCOPE_PRODUCT,
+        build_entry_source_id: 0u64,
+        has_selected_product_entry: false
+    };
+    let product_custom_roots: |usage|::AdvisoryRootsSpec = |usage|::AdvisoryRootsSpec {
+        scope: |usage|::ADVISORY_SCOPE_PRODUCT,
+        build_entry_source_id: 0u64,
+        has_selected_product_entry: true
+    };
+
+    // 1. Selected Build file: `build` and `build_profile_fast` are roots (SEEN),
+    // while private `main` in that Build file still emits an unused warning.
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_build[..],
+        build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_SEEN);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_profile[..],
+        build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_SEEN);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_main[..],
+        build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+
+    // 2. Negative twin: attached machine named `build` in the selected Build file is NOT a root.
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        true,
+        @name_build[..],
+        build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+
+    // 3. Negative twin: unselected Build file (`source_id = 7` when entry is `8`) warns on all 3.
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_build[..],
+        other_build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_profile[..],
+        other_build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_main[..],
+        other_build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+
+    // 4. Separate Product scope ignores Build-scope files (zero warnings emitted for them).
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_main[..],
+        product_default_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_IGNORED);
+
+    // 5. Product scope with default entry recognizes `main` and warns on `build`;
+    // custom Product entry recognizes `run_worker` and warns on `main`.
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_PRODUCT,
+        |usage|::DECL_KIND_MACHINE,
+        12u64,
+        false,
+        @name_main[..],
+        product_default_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_SEEN);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_PRODUCT,
+        |usage|::DECL_KIND_MACHINE,
+        12u64,
+        false,
+        @name_build[..],
+        product_default_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_PRODUCT,
+        |usage|::DECL_KIND_MACHINE,
+        12u64,
+        false,
+        @name_custom[..],
+        product_custom_roots,
+        @name_custom[..],
+        false
+    ) == |usage|::OBSERVE_SEEN);
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_PRODUCT,
+        |usage|::DECL_KIND_MACHINE,
+        12u64,
+        false,
+        @name_main[..],
+        product_custom_roots,
+        @name_custom[..],
+        false
+    ) == |usage|::OBSERVE_UNUSED_WARNING);
+
+    // 6. Negative twins: non-User origin and unknown scope tag fail closed (`OBSERVE_IGNORED`).
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        false,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_main[..],
+        build_roots,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_IGNORED);
+    let invalid_scope: |usage|::AdvisoryRootsSpec = |usage|::AdvisoryRootsSpec {
+        scope: 99u8,
+        build_entry_source_id: 7u64,
+        has_selected_product_entry: false
+    };
+    require_true(|usage|::observe_side_table_declaration_advisory(
+        true,
+        |usage|::ADVISORY_SCOPE_BUILD,
+        |usage|::DECL_KIND_MACHINE,
+        7u64,
+        false,
+        @name_build[..],
+        invalid_scope,
+        @empty_name[..],
+        false
+    ) == |usage|::OBSERVE_IGNORED);
 }
