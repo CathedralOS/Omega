@@ -261,3 +261,448 @@ public machine check_argument_limits(
 ) -> bool {
     (argument_count <= MAX_ARGUMENTS) && (total_argument_bytes <= MAX_ARGUMENT_BYTES)
 }
+
+public const MAX_CAPTURE_DRAIN_BYTES: u64 = 67108864u64;
+
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+// Pin verification outcomes (`RuntimeProgramGrant::verify_pinned_before_launch`).
+public const PIN_VERIFY_OK: u8 = 0u8;
+public const PIN_VERIFY_ERR_NOT_REGULAR_FILE: u8 = 1u8;
+public const PIN_VERIFY_ERR_IDENTITY_CHANGED: u8 = 2u8;
+public const PIN_VERIFY_ERR_DIGEST_CHANGED: u8 = 3u8;
+
+// Write-back output validation outcomes (`write_back_outputs`).
+public const WRITEBACK_OUT_COMMIT: u8 = 0u8;
+public const WRITEBACK_OUT_SKIP_NOT_FOUND: u8 = 1u8;
+public const WRITEBACK_OUT_ERR_NOT_REGULAR: u8 = 2u8;
+public const WRITEBACK_OUT_ERR_BUDGET_EXCEEDED: u8 = 3u8;
+public const WRITEBACK_OUT_ERR_READ_ONLY_DIR: u8 = 4u8;
+
+// Launch run-status inputs and outcomes (`execute_grant` / `LaunchOutcome`).
+public const RUN_STATUS_COMPLETED: u8 = 0u8;
+public const RUN_STATUS_TIMED_OUT: u8 = 1u8;
+public const RUN_STATUS_SPAWN_FAILED: u8 = 2u8;
+public const RUN_STATUS_OUTPUT_OVERFLOW: u8 = 3u8;
+
+public const LAUNCH_OUTCOME_EXITED: u8 = 0u8;
+public const LAUNCH_OUTCOME_START_FAILED: u8 = 1u8;
+public const LAUNCH_OUTCOME_ABNORMAL_EXIT: u8 = 2u8;
+public const LAUNCH_OUTCOME_TIMED_OUT: u8 = 3u8;
+
+// Borrowed byte-views argument array admission (`read_borrowed_byte_views`).
+public const ARG_ARRAY_OK: u8 = 0u8;
+public const ARG_ARRAY_TOO_LARGE: u8 = 1u8;
+public const ARG_ARRAY_ERR_MALFORMED: u8 = 2u8;
+
+public data GrantPathSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data GrantSearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data WritebackOutputSpec [copy] {
+    exists: bool;
+    is_symlink: bool;
+    is_regular_file: bool;
+    byte_length: u64;
+    mapping_is_read_write: bool;
+}
+
+public data LaunchOutcomeInput [copy] {
+    run_status: u8;
+    limits_reached_empty: bool;
+    abnormal_termination: bool;
+    has_exit_code: bool;
+    exit_code: u32;
+    stdout_truncated: bool;
+    stderr_truncated: bool;
+    effective_timeout_ms: u64;
+    observed_elapsed_ns: u64;
+}
+
+public data LaunchOutcomeSummary [copy] {
+    outcome: u8;
+    exit_code: u32;
+    stdout_truncated: bool;
+    stderr_truncated: bool;
+    elapsed_ns: u64;
+}
+
+public data BorrowedArgArraySpec [copy] {
+    storage_count: u64;
+    is_structural: bool;
+    argument_index: u64;
+    expected_argument_index: u64;
+    is_shared_borrow: bool;
+    retained_value_count: u64;
+    outer_is_elements: bool;
+    outer_path_empty: bool;
+    declared_length: u64;
+}
+
+public data BorrowedArgElement [copy] {
+    is_bytes: bool;
+    path_matches_fixed_index: bool;
+    byte_length: u64;
+}
+
+// Lexicographic byte-slice comparison: returns 0 (lt), 1 (eq), 2 (gt).
+machine compare_byte_slices(
+    pool: @[u8],
+    start: u64,
+    len: u64,
+    needle: @[u8]
+) -> u8
+    requires start <= pool.length
+    requires len <= pool.length - start
+    reaches none
+{
+    let common: u64 = match len <= needle.length {
+        true -> len,
+        false -> needle.length
+    };
+    cmp_loop(pool, start, len, needle, 0u64, common)
+
+    machine cmp_loop(
+        p: @[u8],
+        s: u64,
+        l: u64,
+        n: @[u8],
+        idx: u64,
+        limit: u64
+    ) -> u8
+        requires s <= p.length
+        requires l <= p.length - s
+        requires limit <= l && limit <= n.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false ->
+                match l < n.length {
+                    true -> 0u8,
+                    false ->
+                        match l > n.length {
+                            true -> 2u8,
+                            false -> 1u8
+                        }
+                },
+            true -> {
+                let a: u8 = p[s + idx];
+                let b: u8 = n[idx];
+                match a < b {
+                    true -> 0u8,
+                    false ->
+                        match a > b {
+                            true -> 2u8,
+                            false -> cmp_loop(p, s, l, n, idx + 1u64, limit)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `program_launch.rs::search_grant`: O(1) first/last endpoint fast
+// path plus O(log N) interior binary search over sorted logical grant paths.
+public machine search_grant_path(
+    pool: @[u8],
+    grants: @[GrantPathSlice],
+    logical_path: @[u8]
+) -> GrantSearchResult
+    reaches none
+{
+    match grants.length == 0u64 {
+        true -> GrantSearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: GrantPathSlice = grants[0u64];
+            match first.start > pool.length || first.len > pool.length - first.start {
+                true -> GrantSearchResult { found: false, index: 0u64 },
+                false -> {
+                    let first_cmp: u8 = compare_byte_slices(pool, first.start, first.len, logical_path);
+                    match first_cmp == 1u8 {
+                        true -> GrantSearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_cmp == 2u8 {
+                                true -> GrantSearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_index: u64 = grants.length - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> GrantSearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: GrantPathSlice = grants[last_index];
+                                            match last.start > pool.length || last.len > pool.length - last.start {
+                                                true -> GrantSearchResult { found: false, index: grants.length },
+                                                false -> {
+                                                    let last_cmp: u8 = compare_byte_slices(pool, last.start, last.len, logical_path);
+                                                    match last_cmp == 1u8 {
+                                                        true -> GrantSearchResult { found: true, index: last_index },
+                                                        false ->
+                                                            match last_cmp == 0u8 {
+                                                                true -> GrantSearchResult { found: false, index: grants.length },
+                                                                false -> bsearch_interior(pool, grants, logical_path, last_index, 1u64, last_index - 1u64)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine bsearch_interior(
+        p: @[u8],
+        g: @[GrantPathSlice],
+        needle: @[u8],
+        limit_index: u64,
+        low_index: u64,
+        span: u64
+    ) -> GrantSearchResult
+        requires limit_index <= g.length
+        requires low_index <= limit_index
+        requires span <= limit_index - low_index
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> GrantSearchResult { found: false, index: low_index },
+            false -> {
+                let span_minus_one: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_minus_one && half < limit_index - low_index {
+                    false -> GrantSearchResult { found: false, index: low_index },
+                    true -> {
+                        let mid: u64 = low_index + half;
+                        let row: GrantPathSlice = g[mid];
+                        match row.start > p.length || row.len > p.length - row.start {
+                            true -> GrantSearchResult { found: false, index: mid },
+                            false -> {
+                                let cmp: u8 = compare_byte_slices(p, row.start, row.len, needle);
+                                match cmp == 1u8 {
+                                    true -> GrantSearchResult { found: true, index: mid },
+                                    false ->
+                                        match cmp == 0u8 {
+                                            true -> bsearch_interior(p, g, needle, limit_index, mid + 1u64, span_minus_one - half),
+                                            false -> bsearch_interior(p, g, needle, limit_index, low_index, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `program_launch.rs::RuntimeProgramGrant::verify_pinned_before_launch`:
+// requires regular file, exact 128-bit OS file identity, and exact 32-byte BLAKE3 digest.
+public machine verify_pinned_executable_before_launch(
+    is_regular_file: bool,
+    pinned_dev: u64,
+    pinned_ino: u64,
+    live_dev: u64,
+    live_ino: u64,
+    pinned_digest: @[u8],
+    live_digest: @[u8]
+) -> u8
+    requires pinned_digest.length == 32u64
+    requires live_digest.length == 32u64
+    reaches none
+{
+    match !is_regular_file {
+        true -> PIN_VERIFY_ERR_NOT_REGULAR_FILE,
+        false ->
+            match pinned_dev != live_dev || pinned_ino != live_ino {
+                true -> PIN_VERIFY_ERR_IDENTITY_CHANGED,
+                false ->
+                    match digests_equal(pinned_digest, live_digest, 0u64) {
+                        true -> PIN_VERIFY_OK,
+                        false -> PIN_VERIFY_ERR_DIGEST_CHANGED
+                    }
+            }
+    }
+
+    machine digests_equal(
+        a: @[u8],
+        b: @[u8],
+        idx: u64
+    ) -> bool
+        requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        transition idx < 32u64 {
+            false -> true,
+            true ->
+                match a[idx] != b[idx] {
+                    true -> false,
+                    false -> digests_equal(a, b, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `program_launch.rs::write_back_outputs` per-output validation and
+// staging budget accounting.
+public machine classify_writeback_output_entry(
+    budget: @mutable StagingBudget,
+    spec: WritebackOutputSpec
+) -> u8
+    reaches none
+{
+    match !spec.exists {
+        true -> WRITEBACK_OUT_SKIP_NOT_FOUND,
+        false ->
+            match spec.is_symlink || !spec.is_regular_file {
+                true -> WRITEBACK_OUT_ERR_NOT_REGULAR,
+                false ->
+                    match spec.byte_length > budget.bytes_remaining {
+                        true -> WRITEBACK_OUT_ERR_BUDGET_EXCEEDED,
+                        false ->
+                            match !spec.mapping_is_read_write {
+                                true -> WRITEBACK_OUT_ERR_READ_ONLY_DIR,
+                                false -> {
+                                    budget.bytes_remaining = budget.bytes_remaining - spec.byte_length;
+                                    WRITEBACK_OUT_COMMIT
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `program_launch.rs::execute_grant` capture drain ceiling calculation.
+public machine compute_capture_drain_ceiling(
+    stdout_cap: u64,
+    stderr_cap: u64
+) -> u64
+    reaches none
+{
+    let sum: u64 = match stderr_cap > U64_MAX_VALUE - stdout_cap {
+        true -> U64_MAX_VALUE,
+        false -> stdout_cap + stderr_cap
+    };
+    match sum < MAX_CAPTURE_DRAIN_BYTES {
+        true -> MAX_CAPTURE_DRAIN_BYTES,
+        false -> sum
+    }
+}
+
+// Mirrors `program_launch.rs::execute_grant` status & error classification into
+// `LaunchOutcome` and truncation/timing fields.
+public machine classify_launch_outcome(
+    input: LaunchOutcomeInput
+) -> LaunchOutcomeSummary
+    reaches none
+{
+    match input.run_status == RUN_STATUS_COMPLETED {
+        true ->
+            match !input.limits_reached_empty || input.abnormal_termination || !input.has_exit_code {
+                true ->
+                    LaunchOutcomeSummary {
+                        outcome: LAUNCH_OUTCOME_ABNORMAL_EXIT,
+                        exit_code: 0u32,
+                        stdout_truncated: input.stdout_truncated,
+                        stderr_truncated: input.stderr_truncated,
+                        elapsed_ns: input.observed_elapsed_ns
+                    },
+                false ->
+                    LaunchOutcomeSummary {
+                        outcome: LAUNCH_OUTCOME_EXITED,
+                        exit_code: input.exit_code,
+                        stdout_truncated: input.stdout_truncated,
+                        stderr_truncated: input.stderr_truncated,
+                        elapsed_ns: input.observed_elapsed_ns
+                    }
+            },
+        false ->
+            match input.run_status == RUN_STATUS_TIMED_OUT {
+                true -> {
+                    let ns: u64 = match input.effective_timeout_ms > U64_MAX_VALUE / 1000000u64 {
+                        true -> U64_MAX_VALUE,
+                        false -> input.effective_timeout_ms * 1000000u64
+                    };
+                    LaunchOutcomeSummary {
+                        outcome: LAUNCH_OUTCOME_TIMED_OUT,
+                        exit_code: 0u32,
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        elapsed_ns: ns
+                    }
+                },
+                false ->
+                    match input.run_status == RUN_STATUS_OUTPUT_OVERFLOW {
+                        true ->
+                            LaunchOutcomeSummary {
+                                outcome: LAUNCH_OUTCOME_ABNORMAL_EXIT,
+                                exit_code: 0u32,
+                                stdout_truncated: true,
+                                stderr_truncated: true,
+                                elapsed_ns: 0u64
+                            },
+                        false ->
+                            LaunchOutcomeSummary {
+                                outcome: LAUNCH_OUTCOME_START_FAILED,
+                                exit_code: 0u32,
+                                stdout_truncated: false,
+                                stderr_truncated: false,
+                                elapsed_ns: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `program_launch.rs::read_borrowed_byte_views`: verifies single
+// structural SharedBorrow argument array, retained element extent, per-element
+// FixedIndex position, and MAX_ARGUMENTS / MAX_ARGUMENT_BYTES limits.
+public machine validate_borrowed_argument_array(
+    spec: BorrowedArgArraySpec,
+    elements: @[BorrowedArgElement]
+) -> u8
+    reaches none
+{
+    let header_ok: bool = spec.storage_count == 1u64 && spec.is_structural && spec.argument_index == spec.expected_argument_index && spec.is_shared_borrow
+        && spec.retained_value_count == 1u64 && spec.outer_is_elements && spec.outer_path_empty && spec.declared_length == elements.length;
+    match !header_ok {
+        true -> ARG_ARRAY_ERR_MALFORMED,
+        false ->
+            match spec.declared_length > MAX_ARGUMENTS {
+                true -> ARG_ARRAY_TOO_LARGE,
+                false -> scan_elements(elements, 0u64, MAX_ARGUMENT_BYTES)
+            }
+    }
+
+    machine scan_elements(
+        items: @[BorrowedArgElement],
+        idx: u64,
+        bytes_left: u64
+    ) -> u8
+        requires idx <= items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            false -> ARG_ARRAY_OK,
+            true -> {
+                let item: BorrowedArgElement = items[idx];
+                match !item.is_bytes || !item.path_matches_fixed_index {
+                    true -> ARG_ARRAY_ERR_MALFORMED,
+                    false ->
+                        match item.byte_length > bytes_left {
+                            true -> ARG_ARRAY_TOO_LARGE,
+                            false -> scan_elements(items, idx + 1u64, bytes_left - item.byte_length)
+                        }
+                }
+            }
+        }
+    }
+}

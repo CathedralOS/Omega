@@ -1,5 +1,6 @@
 use io/descriptor_io_and_process.omg as proc;
 use io/filesystem_and_stdio.omg as fs_stdio;
+use io/program_launch_policy.omg as plp;
 use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
@@ -1024,4 +1025,225 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
         @mutable worklist[..]
     );
     require_true(res_adapters.status == |ser|::SYNC_OK && res_adapters.live_body_count == 1u64);
+}
+
+public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. search_grant_path: endpoint fast paths, interior bsearch, insertion points.
+    // Pool: "/bin/a" (0..6), "/bin/c" (6..12), "/bin/e" (12..18), "/bin/g" (18..24)
+    let pool: @[u8] = "/bin/a/bin/c/bin/e/bin/g";
+    let grants: [|plp|::GrantPathSlice; 4] = [
+        |plp|::GrantPathSlice { start: 0u64, len: 6u64 },
+        |plp|::GrantPathSlice { start: 6u64, len: 6u64 },
+        |plp|::GrantPathSlice { start: 12u64, len: 6u64 },
+        |plp|::GrantPathSlice { start: 18u64, len: 6u64 }
+    ];
+    let hit_first: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/a");
+    require_true(hit_first.found && hit_first.index == 0u64);
+    let hit_last: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/g");
+    require_true(hit_last.found && hit_last.index == 3u64);
+    let hit_mid: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/e");
+    require_true(hit_mid.found && hit_mid.index == 2u64);
+    let miss_before: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/0");
+    require_true(!miss_before.found && miss_before.index == 0u64);
+    let miss_after: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/z");
+    require_true(!miss_after.found && miss_after.index == 4u64);
+    let miss_mid: |plp|::GrantSearchResult = |plp|::search_grant_path(pool, @grants[..], "/bin/d");
+    require_true(!miss_mid.found && miss_mid.index == 2u64);
+
+    // 2. verify_pinned_executable_before_launch positive and negative twins.
+    let digest_a: [u8; 32] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8,
+        32u8
+    ];
+    mutable digest_b: [u8; 32] = digest_a;
+    require_true(|plp|::verify_pinned_executable_before_launch(true, 10u64, 20u64, 10u64, 20u64, @digest_a[..], @digest_b[..]) == |plp|::PIN_VERIFY_OK);
+    require_true(|plp|::verify_pinned_executable_before_launch(false, 10u64, 20u64, 10u64, 20u64, @digest_a[..], @digest_b[..]) == |plp|::PIN_VERIFY_ERR_NOT_REGULAR_FILE);
+    require_true(|plp|::verify_pinned_executable_before_launch(true, 10u64, 20u64, 10u64, 21u64, @digest_a[..], @digest_b[..]) == |plp|::PIN_VERIFY_ERR_IDENTITY_CHANGED);
+    digest_b[31u64] = 99u8;
+    require_true(|plp|::verify_pinned_executable_before_launch(true, 10u64, 20u64, 10u64, 20u64, @digest_a[..], @digest_b[..]) == |plp|::PIN_VERIFY_ERR_DIGEST_CHANGED);
+
+    // 3. classify_writeback_output_entry budget & symlink/RO guards.
+    mutable budget: |plp|::StagingBudget = |plp|::StagingBudget { bytes_remaining: 100u64, files_remaining: 10u64 };
+    require_true(|plp|::classify_writeback_output_entry(
+        @mutable budget,
+        |plp|::WritebackOutputSpec {
+            exists: false,
+            is_symlink: false,
+            is_regular_file: false,
+            byte_length: 0u64,
+            mapping_is_read_write: true
+        }
+    ) == |plp|::WRITEBACK_OUT_SKIP_NOT_FOUND);
+    require_true(|plp|::classify_writeback_output_entry(
+        @mutable budget,
+        |plp|::WritebackOutputSpec {
+            exists: true,
+            is_symlink: true,
+            is_regular_file: true,
+            byte_length: 10u64,
+            mapping_is_read_write: true
+        }
+    ) == |plp|::WRITEBACK_OUT_ERR_NOT_REGULAR);
+    require_true(|plp|::classify_writeback_output_entry(
+        @mutable budget,
+        |plp|::WritebackOutputSpec {
+            exists: true,
+            is_symlink: false,
+            is_regular_file: true,
+            byte_length: 40u64,
+            mapping_is_read_write: false
+        }
+    ) == |plp|::WRITEBACK_OUT_ERR_READ_ONLY_DIR);
+    require_true(budget.bytes_remaining == 100u64);
+    require_true(|plp|::classify_writeback_output_entry(
+        @mutable budget,
+        |plp|::WritebackOutputSpec {
+            exists: true,
+            is_symlink: false,
+            is_regular_file: true,
+            byte_length: 60u64,
+            mapping_is_read_write: true
+        }
+    ) == |plp|::WRITEBACK_OUT_COMMIT);
+    require_true(budget.bytes_remaining == 40u64);
+    require_true(|plp|::classify_writeback_output_entry(
+        @mutable budget,
+        |plp|::WritebackOutputSpec {
+            exists: true,
+            is_symlink: false,
+            is_regular_file: true,
+            byte_length: 41u64,
+            mapping_is_read_write: true
+        }
+    ) == |plp|::WRITEBACK_OUT_ERR_BUDGET_EXCEEDED);
+
+    // 4. compute_capture_drain_ceiling and classify_launch_outcome.
+    require_true(|plp|::compute_capture_drain_ceiling(1024u64, 1024u64) == |plp|::MAX_CAPTURE_DRAIN_BYTES);
+    require_true(|plp|::compute_capture_drain_ceiling(50000000u64, 50000000u64) == 100000000u64);
+
+    let out_exited: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
+        run_status: |plp|::RUN_STATUS_COMPLETED,
+        limits_reached_empty: true,
+        abnormal_termination: false,
+        has_exit_code: true,
+        exit_code: 42u32,
+        stdout_truncated: true,
+        stderr_truncated: false,
+        effective_timeout_ms: 1000u64,
+        observed_elapsed_ns: 999u64
+    });
+    require_true(out_exited.outcome == |plp|::LAUNCH_OUTCOME_EXITED && out_exited.exit_code == 42u32 && out_exited.stdout_truncated && out_exited.elapsed_ns == 999u64);
+
+    let out_timeout: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
+        run_status: |plp|::RUN_STATUS_TIMED_OUT,
+        limits_reached_empty: true,
+        abnormal_termination: false,
+        has_exit_code: false,
+        exit_code: 0u32,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        effective_timeout_ms: 500u64,
+        observed_elapsed_ns: 0u64
+    });
+    require_true(out_timeout.outcome == |plp|::LAUNCH_OUTCOME_TIMED_OUT && out_timeout.elapsed_ns == 500000000u64);
+
+    let out_overflow: |plp|::LaunchOutcomeSummary = |plp|::classify_launch_outcome(|plp|::LaunchOutcomeInput {
+        run_status: |plp|::RUN_STATUS_OUTPUT_OVERFLOW,
+        limits_reached_empty: true,
+        abnormal_termination: false,
+        has_exit_code: false,
+        exit_code: 0u32,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        effective_timeout_ms: 500u64,
+        observed_elapsed_ns: 0u64
+    });
+    require_true(out_overflow.outcome == |plp|::LAUNCH_OUTCOME_ABNORMAL_EXIT && out_overflow.stdout_truncated && out_overflow.stderr_truncated);
+
+    // 5. validate_borrowed_argument_array positive and negative twins.
+    let arg_spec_ok: |plp|::BorrowedArgArraySpec = |plp|::BorrowedArgArraySpec {
+        storage_count: 1u64,
+        is_structural: true,
+        argument_index: 1u64,
+        expected_argument_index: 1u64,
+        is_shared_borrow: true,
+        retained_value_count: 1u64,
+        outer_is_elements: true,
+        outer_path_empty: true,
+        declared_length: 2u64
+    };
+    let ok_elems: [|plp|::BorrowedArgElement; 2] = [
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: true,
+            byte_length: 12u64
+        },
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: true,
+            byte_length: 30u64
+        }
+    ];
+    require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @ok_elems[..]) == |plp|::ARG_ARRAY_OK);
+
+    let huge_elems: [|plp|::BorrowedArgElement; 2] = [
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: true,
+            byte_length: 4194304u64
+        },
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: true,
+            byte_length: 1u64
+        }
+    ];
+    require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @huge_elems[..]) == |plp|::ARG_ARRAY_TOO_LARGE);
+
+    let bad_path_elems: [|plp|::BorrowedArgElement; 2] = [
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: true,
+            byte_length: 1u64
+        },
+        |plp|::BorrowedArgElement {
+            is_bytes: true,
+            path_matches_fixed_index: false,
+            byte_length: 1u64
+        }
+    ];
+    require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @bad_path_elems[..]) == |plp|::ARG_ARRAY_ERR_MALFORMED);
 }
