@@ -68,7 +68,7 @@ public machine test_compile_time_invocations_envelope()
     let ok_result: |cti|::EnvelopeResult = |cti|::validate_envelope(|domain_reflect_pkg|::DEPENDENCY_SCOPE_BUILD, |domain_reflect_pkg|::DEPENDENCY_SCOPE_BUILD);
     require_ok(ok_result.status == |cti|::ENVELOPE_OK);
     require_ok(ok_result.gate_ok);
-    require_ok(ok_result.checked_subpackages == |cti|::WIRED_SUBPACKAGE_COUNT);
+    require_ok(ok_result.checked_subpackages == |cti|::WIRED_SUBPACKAGE_COUNT && ok_result.checked_subpackages == 23);
     require_ok(|cti|::compile_time_invocations_ready());
 
     // Negative twin: incompatible Build/Product dependency scope must fail closed.
@@ -1932,4 +1932,20 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     );
     require_ok(dup_tag_out.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
     require_ok(dup_tag_out.refusal.detail == 8u8);
+}
+
+public machine test_fixed_layout_field_geometry_and_offsets()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let word: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::field_integer_geometry(32);
+    let empty: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::field_integer_geometry(0);
+    require_ok(word.error == |layout_reflect_pkg|::REFL_OK && word.geometry.byte_size == 4);
+    require_ok(empty.error != |layout_reflect_pkg|::REFL_OK);
+    let field: |layout_schema_pkg|::CheckedSchemaField = |layout_schema_pkg|::placeholder_schema_field();
+    require_ok(field.align >= 1);
+    let tagged: |layout_tagged_pkg|::ReturnedPlanEntry = |layout_tagged_pkg|::returned_at_entry(7, 16);
+    require_ok(tagged.kind == |layout_tagged_pkg|::ENTRY_AT && tagged.key == 7 && tagged.offset == 16);
+    let record: |layout_validate_pkg|::ReturnedRecordEntry = |layout_validate_pkg|::returned_record_at(9, 24);
+    require_ok(record.kind == |layout_validate_pkg|::ENTRY_AT && record.key == 9 && record.offset_or_container == 24);
 }
