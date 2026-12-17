@@ -1,0 +1,942 @@
+// Target-lowering control-flow row site, scalar-array establishment, and
+// full abstract-operation dispatch lowering.
+//
+// 1:1 port of:
+//   - target-lowering/src/target_lowering/control_flow/row.rs
+//   - target-lowering/src/target_lowering/control_flow/operations/scalar_arrays.rs
+//   - target-lowering/src/target_lowering/control_flow/operations/operations.rs
+
+use boundary_custody_and_writes.omg as bcw;
+
+public const ODL_OK: u8 = 0u8;
+public const ODL_ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 1u8;
+public const ODL_ERR_VALUE_TYPE_MISMATCH: u8 = 2u8;
+public const ODL_ERR_DUPLICATE_VALUE: u8 = 3u8;
+public const ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY: u8 = 4u8;
+public const ODL_ERR_INVALID_INSTALLED_INTERRUPT: u8 = 5u8;
+
+public const MAX_ROW_HOMES: u64 = 16u64;
+public const MAX_ROW_VIEWS: u64 = 16u64;
+public const MAX_ROW_SCALARS: u64 = 16u64;
+public const MAX_ROW_OPS: u64 = 32u64;
+public const MAX_ARRAY_ELEMS: u64 = 16u64;
+
+// Abstract / Target operation dispatch kinds
+public const OP_UNKNOWN: u8 = 0u8;
+public const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 1u8;
+public const OP_RELEASE_ACTIVATION_CLAIM: u8 = 2u8;
+public const OP_SPLIT_ACTIVATION_CLAIM: u8 = 3u8;
+public const OP_MERGE_ACTIVATION_CLAIM: u8 = 4u8;
+public const OP_ACTIVATE_TASK_REGISTER: u8 = 5u8;
+public const OP_READ_TASK_REGISTER: u8 = 6u8;
+public const OP_RELOAD_SEGMENT_DESCRIPTORS: u8 = 7u8;
+public const OP_READ_SEGMENT_SELECTOR: u8 = 8u8;
+public const OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 9u8;
+public const OP_FX_STATE: u8 = 10u8;
+public const OP_REGISTER_ACCESS: u8 = 11u8;
+public const OP_PORT_WRITE: u8 = 12u8;
+public const OP_FLOAT_RESULT_POLICY: u8 = 13u8;
+public const OP_IEEE_FLOAT_COMPARE: u8 = 14u8;
+public const OP_SCALAR_REPRESENTATION_VIEW: u8 = 15u8;
+public const OP_PACKED_INTEGER_UNARY: u8 = 16u8;
+public const OP_PACKED_INTEGER_BINARY: u8 = 17u8;
+public const OP_PACKED_INTEGER_TERNARY: u8 = 18u8;
+public const OP_PACKED_FLOAT_UNARY: u8 = 19u8;
+public const OP_PACKED_FLOAT_BINARY: u8 = 20u8;
+public const OP_PACKED_FLOAT_TERNARY: u8 = 21u8;
+public const OP_ESTABLISH_SCALAR_ARRAY: u8 = 22u8;
+public const OP_ESTABLISH_NATIVE_CODE_LAYOUT: u8 = 23u8;
+public const OP_MACHINE_ADDRESS: u8 = 24u8;
+public const OP_SELECT_MACHINE: u8 = 25u8;
+public const OP_DECOMPOSE_STRUCTURAL_VALUE: u8 = 26u8;
+public const OP_ESTABLISH_BYTE_SEQUENCE_LITERAL: u8 = 27u8;
+public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 28u8;
+public const OP_BOUNDARY_CALL: u8 = 29u8;
+public const OP_DELEGATED_SUBSYSTEM: u8 = 30u8;
+
+// Boundary settlement realization tags (matching operations.rs BoundaryCall match)
+public const BREAL_UNSUPPORTED: u8 = 0u8;
+public const BREAL_EMPTY_RUN_RELEASE: u8 = 1u8;
+public const BREAL_RUN_PARTITION: u8 = 2u8;
+public const BREAL_RUN_SLICE: u8 = 3u8;
+public const BREAL_BYTE_RUN: u8 = 4u8;
+public const BREAL_ZEROED_RUN: u8 = 5u8;
+public const BREAL_STATIC_INTERRUPT_INSTALL: u8 = 6u8;
+public const BREAL_STATIC_INTERRUPT_OTHER: u8 = 7u8;
+public const BREAL_ACCESS_LIFECYCLE: u8 = 8u8;
+public const BREAL_ACCESSOR_SCALAR_ACCESS: u8 = 9u8;
+public const BREAL_PROGRAM_IMAGE_OR_WASM: u8 = 10u8;
+public const BREAL_NEAREST_IEEE_FLOAT: u8 = 11u8;
+public const BREAL_HOSTED_OR_FOREIGN: u8 = 12u8;
+
+// Scalar type tags
+public const STYPE_NONE: u8 = 0u8;
+public const STYPE_U64: u8 = 1u8;
+public const STYPE_BOOL: u8 = 2u8;
+public const STYPE_F32: u8 = 3u8;
+public const STYPE_F64: u8 = 4u8;
+public const STYPE_CALLABLE: u8 = 5u8;
+public const STYPE_ADDR: u8 = 6u8;
+public const STYPE_OTHER_INT: u8 = 7u8;
+
+// =========================================================================
+// 1. row.rs (`RowSite`)
+// =========================================================================
+
+public data RowHomeEntry [copy] {
+    active: bool;
+    place: u64;
+    op_id: u64;
+    structural_type: u64;
+}
+
+public data RowViewEntry [copy] {
+    active: bool;
+    place: u64;
+    op_id: u64;
+    structural_type: u64;
+}
+
+public data RowScalarEntry [copy] {
+    active: bool;
+    value_id: u64;
+    op_id: u64;
+    scalar_type: u8;
+}
+
+public data EmittedTargetOp [copy] {
+    op_id: u64;
+    kind: u8;
+    result_id: u64;
+    boundary_realization: u8;
+    has_retained_origin: bool;
+    retained_origin_id: u64;
+}
+
+public data RowSiteState [copy] {
+    homes: [RowHomeEntry; 16];
+    home_count: u64;
+    views: [RowViewEntry; 16];
+    view_count: u64;
+    scalars: [RowScalarEntry; 16];
+    scalar_count: u64;
+    ops: [EmittedTargetOp; 32];
+    op_count: u64;
+    provenance_count: u64;
+    committed_move_count: u64;
+}
+
+machine find_row_home_loop(
+    site: @RowSiteState,
+    place: u64,
+    idx: u64
+) -> u64
+    requires idx <= MAX_ROW_HOMES
+    terminates by MAX_ROW_HOMES - idx
+{
+    match idx >= site.home_count || idx >= MAX_ROW_HOMES {
+        true -> MAX_ROW_HOMES,
+        false ->
+            match site.homes[idx].active && site.homes[idx].place == place {
+                true -> idx,
+                false -> find_row_home_loop(site, place, idx + 1u64)
+            }
+    }
+}
+
+machine find_row_view_loop(
+    site: @RowSiteState,
+    place: u64,
+    idx: u64
+) -> u64
+    requires idx <= MAX_ROW_VIEWS
+    terminates by MAX_ROW_VIEWS - idx
+{
+    match idx >= site.view_count || idx >= MAX_ROW_VIEWS {
+        true -> MAX_ROW_VIEWS,
+        false ->
+            match site.views[idx].active && site.views[idx].place == place {
+                true -> idx,
+                false -> find_row_view_loop(site, place, idx + 1u64)
+            }
+    }
+}
+
+machine find_row_scalar_loop(
+    site: @RowSiteState,
+    value_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= MAX_ROW_SCALARS
+    terminates by MAX_ROW_SCALARS - idx
+{
+    match idx >= site.scalar_count || idx >= MAX_ROW_SCALARS {
+        true -> MAX_ROW_SCALARS,
+        false ->
+            match site.scalars[idx].active && site.scalars[idx].value_id == value_id {
+                true -> idx,
+                false -> find_row_scalar_loop(site, value_id, idx + 1u64)
+            }
+    }
+}
+
+public machine row_site_establish_home(
+    site: @mutable RowSiteState,
+    op_id: u64,
+    place: u64,
+    structural_type: u64
+) -> bool {
+    let existing: u64 = find_row_home_loop(site, place, 0u64);
+    match existing < MAX_ROW_HOMES || site.home_count >= MAX_ROW_HOMES {
+        true -> false,
+        false -> {
+            let slot: u64 = site.home_count;
+            site.homes[slot] = RowHomeEntry {
+                active: true,
+                place: place,
+                op_id: op_id,
+                structural_type: structural_type
+            };
+            site.home_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+machine row_site_insert_view(
+    site: @mutable RowSiteState,
+    op_id: u64,
+    place: u64,
+    structural_type: u64
+) -> bool {
+    let existing: u64 = find_row_view_loop(site, place, 0u64);
+    match existing < MAX_ROW_VIEWS || site.view_count >= MAX_ROW_VIEWS {
+        true -> false,
+        false -> {
+            let slot: u64 = site.view_count;
+            site.views[slot] = RowViewEntry {
+                active: true,
+                place: place,
+                op_id: op_id,
+                structural_type: structural_type
+            };
+            site.view_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+machine row_site_insert_scalar(
+    site: @mutable RowSiteState,
+    op_id: u64,
+    value_id: u64,
+    scalar_type: u8,
+    reject_duplicate: bool
+) -> u8 {
+    let existing: u64 = find_row_scalar_loop(site, value_id, 0u64);
+    match existing < MAX_ROW_SCALARS {
+        true ->
+            match reject_duplicate {
+                true -> ODL_ERR_DUPLICATE_VALUE,
+                false -> {
+                    site.scalars[existing].op_id = op_id;
+                    site.scalars[existing].scalar_type = scalar_type;
+                    ODL_OK
+                }
+            },
+        false ->
+            match site.scalar_count >= MAX_ROW_SCALARS {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> {
+                    let slot: u64 = site.scalar_count;
+                    site.scalars[slot] = RowScalarEntry {
+                        active: true,
+                        value_id: value_id,
+                        op_id: op_id,
+                        scalar_type: scalar_type
+                    };
+                    site.scalar_count = slot + 1u64;
+                    ODL_OK
+                }
+            }
+    }
+}
+
+machine row_site_push_op(
+    site: @mutable RowSiteState,
+    op_id: u64,
+    kind: u8,
+    result_id: u64,
+    boundary_realization: u8
+) -> u8 {
+    match site.op_count >= MAX_ROW_OPS {
+        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+        false -> {
+            let slot: u64 = site.op_count;
+            site.ops[slot] = EmittedTargetOp {
+                op_id: op_id,
+                kind: kind,
+                result_id: result_id,
+                boundary_realization: boundary_realization,
+                has_retained_origin: false,
+                retained_origin_id: 0u64
+            };
+            site.op_count = slot + 1u64;
+            site.provenance_count = match site.provenance_count < 1000000u64 {
+                true -> site.provenance_count + 1u64,
+                false -> site.provenance_count
+            };
+            ODL_OK
+        }
+    }
+}
+
+machine retain_origin_range_loop(
+    site: @mutable RowSiteState,
+    origin_id: u64,
+    idx: u64
+) -> u8
+    requires idx <= MAX_ROW_OPS
+    terminates by MAX_ROW_OPS - idx
+{
+    match idx >= site.op_count || idx >= MAX_ROW_OPS {
+        true -> ODL_OK,
+        false -> {
+            site.ops[idx].has_retained_origin = true;
+            site.ops[idx].retained_origin_id = origin_id;
+            retain_origin_range_loop(site, origin_id, idx + 1u64)
+        }
+    }
+}
+
+// =========================================================================
+// 2. operations/scalar_arrays.rs
+// =========================================================================
+
+public data EstablishScalarArraySpec [copy] {
+    op_id: u64;
+    result_place: u64;
+    result_type: u64;
+    storage_found: bool;
+    storage_matches: bool;
+    expected_elem_scalar: u8;
+    elem_count: u64;
+    elem_resolved: [bool; 16];
+    elem_scalars: [u8; 16];
+}
+
+machine check_scalar_array_elems_loop(
+    spec: @EstablishScalarArraySpec,
+    idx: u64
+) -> bool
+    requires idx <= MAX_ARRAY_ELEMS
+    terminates by MAX_ARRAY_ELEMS - idx
+{
+    match idx >= spec.elem_count || idx >= MAX_ARRAY_ELEMS {
+        true -> true,
+        false ->
+            match !spec.elem_resolved[idx] || spec.elem_scalars[idx] != spec.expected_elem_scalar {
+                true -> false,
+                false -> check_scalar_array_elems_loop(spec, idx + 1u64)
+            }
+    }
+}
+
+public machine lower_establish_scalar_array(
+    site: @mutable RowSiteState,
+    spec: @EstablishScalarArraySpec
+) -> u8 {
+    match !spec.storage_found {
+        true -> ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY,
+        false ->
+            match !spec.storage_matches || spec.elem_count > MAX_ARRAY_ELEMS || !check_scalar_array_elems_loop(spec, 0u64) {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false ->
+                    match !row_site_establish_home(site, spec.op_id, spec.result_place, spec.result_type) {
+                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        false -> row_site_push_op(site, spec.op_id, OP_ESTABLISH_SCALAR_ARRAY, spec.result_place, BREAL_UNSUPPORTED)
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 3. operations/operations.rs (Packed SIMD, Install Helpers, Full Dispatch)
+// =========================================================================
+
+public data PackedInputSpec [copy] {
+    place: u64;
+    access: u8;
+    observation_found: bool;
+    static_projection_ok: bool;
+    role_type_ok: bool;
+}
+
+public data PackedOpSpec [copy] {
+    op_id: u64;
+    op_kind: u8;
+    result_place: u64;
+    result_type: u64;
+    result_role_ok: bool;
+    arity: u64;
+    inputs: [PackedInputSpec; 3];
+}
+
+machine check_packed_inputs_loop(
+    spec: @PackedOpSpec,
+    idx: u64
+) -> bool
+    requires idx <= 3u64
+    terminates by 3u64 - idx
+{
+    match idx >= spec.arity || idx >= 3u64 {
+        true -> true,
+        false -> {
+            let inp: PackedInputSpec = spec.inputs[idx];
+            let ok: bool = inp.observation_found && inp.static_projection_ok && inp.access == |bcw|::ACCESS_SHARED_BORROW && inp.place != spec.result_place
+                && inp.role_type_ok;
+            match !ok {
+                true -> false,
+                false -> check_packed_inputs_loop(spec, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lower_packed_simd_operation(
+    site: @mutable RowSiteState,
+    spec: @PackedOpSpec
+) -> u8 {
+    match !spec.result_role_ok || spec.arity == 0u64 || spec.arity > 3u64 || !check_packed_inputs_loop(spec, 0u64) {
+        true -> ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY,
+        false ->
+            match !row_site_establish_home(site, spec.op_id, spec.result_place, spec.result_type) {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false -> row_site_push_op(site, spec.op_id, spec.op_kind, spec.result_place, BREAL_UNSUPPORTED)
+            }
+    }
+}
+
+public data InstallHelperSpec [copy] {
+    callee_found: bool;
+    scalar_param_count: u64;
+    struct_param_count: u64;
+    first_formal_access: u8;
+    second_formal_access: u8;
+    sig_prepare_ok: bool;
+    sig_param_count: u64;
+    args_lower_ok: bool;
+}
+
+public data StaticInterruptInstallSpec [copy] {
+    scope_found: bool;
+    scope_arg_count: u64;
+    validator: InstallHelperSpec;
+    work: InstallHelperSpec;
+    boundary_decl_found: bool;
+    settlement_found: bool;
+    install_lower_ok: bool;
+}
+
+machine check_install_helper(
+    h: @InstallHelperSpec,
+    expected_count: u64,
+    first_access: u8,
+    second_access: u8
+) -> bool {
+    let second_ok: bool = expected_count < 2u64 || h.second_formal_access == second_access;
+    h.callee_found && h.scalar_param_count == 0u64 && h.struct_param_count == expected_count && h.first_formal_access == first_access && second_ok
+        && h.sig_prepare_ok && h.sig_param_count == expected_count && h.args_lower_ok
+}
+
+public machine validate_static_interrupt_install(
+    spec: @StaticInterruptInstallSpec
+) -> u8 {
+    match !spec.scope_found || !spec.boundary_decl_found || !spec.settlement_found {
+        true -> ODL_ERR_INVALID_INSTALLED_INTERRUPT,
+        false -> {
+            let val_ok: bool = check_install_helper(@spec.validator, 1u64, |bcw|::ACCESS_SHARED_BORROW, 0u8);
+            let work_count: u64 = match spec.scope_arg_count == 7u64 {
+                true -> 2u64,
+                false -> 1u64
+            };
+            let work_ok: bool = check_install_helper(@spec.work, work_count, |bcw|::ACCESS_SHARED_BORROW, |bcw|::ACCESS_MUTABLE_BORROW);
+            match !val_ok || !work_ok || !spec.install_lower_ok {
+                true -> ODL_ERR_INVALID_INSTALLED_INTERRUPT,
+                false -> ODL_OK
+            }
+        }
+    }
+}
+
+public data OperationDispatchSpec [copy] {
+    op_kind: u8;
+    op_id: u64;
+    // Selected boundary call resolution & post-step retain_origin
+    has_selected_boundary: bool;
+    selected_resolve_ok: bool;
+    selected_origin_id: u64;
+    retain_origin_ok: bool;
+    // Common result/scalar/place fields
+    result_place: u64;
+    result_type: u64;
+    result_value: u64;
+    result_scalar_type: u8;
+    // Scalar / hardware / float operands
+    has_optional_result: bool;
+    operand_a_resolved: bool;
+    operand_a_scalar: u8;
+    operand_b_resolved: bool;
+    operand_b_scalar: u8;
+    indices_ok: bool;
+    // FloatResultPolicy / IeeeFloatCompare / ScalarRepresentationView
+    float_format_scalar: u8;
+    policy_accepts_operands: bool;
+    fixed_scalar_shape_ok: bool;
+    rep_view_pair_valid: bool;
+    // SelectMachine
+    callable_desc_found: bool;
+    callable_contract_matches: bool;
+    // EstablishByteSequenceLiteral / EstablishElementView
+    literal_place_kind_matches: bool;
+    literal_is_borrowed_view: bool;
+    literal_type_lookup_matches: bool;
+    element_view_resolved_ok: bool;
+    // ScalarArray & Packed SIMD
+    scalar_array_spec: EstablishScalarArraySpec;
+    packed_spec: PackedOpSpec;
+    // BoundaryCall
+    boundary_settlement_found: bool;
+    boundary_realization: u8;
+    moved_leaves_count: u64;
+    execution_admits_moved_leaves: bool;
+    boundary_decl_found: bool;
+    boundary_sub_lower_ok: bool;
+    boundary_result_has_home: bool;
+    boundary_result_home_place: u64;
+    boundary_result_home_type: u64;
+    boundary_result_refs_ok: bool;
+    install_spec: StaticInterruptInstallSpec;
+    // Delegated subsystem result
+    delegated_ok: bool;
+}
+
+machine dispatch_core_operation(
+    site: @mutable RowSiteState,
+    spec: @OperationDispatchSpec
+) -> u8 {
+    let k: u8 = spec.op_kind;
+    match k == OP_ESTABLISH_ACTIVATION_CLAIM {
+        true ->
+            match !spec.operand_a_resolved || spec.operand_a_scalar != STYPE_U64 {
+                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                false ->
+                    match !row_site_establish_home(site, spec.op_id, spec.result_place, spec.result_type) {
+                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                        false -> row_site_push_op(site, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                    }
+            },
+        false ->
+            match k == OP_RELEASE_ACTIVATION_CLAIM || k == OP_PORT_WRITE || k == OP_DECOMPOSE_STRUCTURAL_VALUE {
+                true -> row_site_push_op(site, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
+                false ->
+                    match k == OP_SPLIT_ACTIVATION_CLAIM {
+                        true ->
+                            match !spec.operand_a_resolved || !row_site_establish_home(site, spec.op_id, spec.result_place, spec.result_type) {
+                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                false -> row_site_push_op(site, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                            },
+                        false ->
+                            match k == OP_MERGE_ACTIVATION_CLAIM || k == OP_ESTABLISH_NATIVE_CODE_LAYOUT {
+                                true ->
+                                    match !row_site_establish_home(site, spec.op_id, spec.result_place, spec.result_type) {
+                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                        false -> row_site_push_op(site, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                                    },
+                                false ->
+                                    match k == OP_ACTIVATE_TASK_REGISTER || k == OP_RELOAD_SEGMENT_DESCRIPTORS {
+                                        true ->
+                                            match !spec.operand_a_resolved || !spec.indices_ok {
+                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                false -> {
+                                                    let se: u8 = row_site_insert_scalar(site, spec.op_id, spec.result_value, spec.result_scalar_type, true);
+                                                    match se != ODL_OK {
+                                                        true -> se,
+                                                        false -> row_site_push_op(site, spec.op_id, k, spec.result_value, BREAL_UNSUPPORTED)
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match k == OP_READ_TASK_REGISTER || k == OP_READ_SEGMENT_SELECTOR {
+                                                true -> {
+                                                    let se: u8 = row_site_insert_scalar(site, spec.op_id, spec.result_value, spec.result_scalar_type, true);
+                                                    match se != ODL_OK {
+                                                        true -> se,
+                                                        false -> row_site_push_op(site, spec.op_id, k, spec.result_value, BREAL_UNSUPPORTED)
+                                                    }
+                                                },
+                                                false ->
+                                                    match k == OP_GLOBAL_DESCRIPTOR_TABLE || k == OP_FX_STATE {
+                                                        true ->
+                                                            match !spec.indices_ok {
+                                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                false -> row_site_push_op(site, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                                                            },
+                                                        false ->
+                                                            match k == OP_REGISTER_ACCESS {
+                                                                true ->
+                                                                    match !spec.operand_a_resolved {
+                                                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                        false ->
+                                                                            match spec.has_optional_result {
+                                                                                true -> {
+                                                                                    let se: u8 = row_site_insert_scalar(
+                                                                                        site,
+                                                                                        spec.op_id,
+                                                                                        spec.result_value,
+                                                                                        spec.result_scalar_type,
+                                                                                        true
+                                                                                    );
+                                                                                    match se != ODL_OK {
+                                                                                        true -> se,
+                                                                                        false ->
+                                                                                            row_site_push_op(
+                                                                                                site,
+                                                                                                spec.op_id,
+                                                                                                k,
+                                                                                                spec.result_value,
+                                                                                                BREAL_UNSUPPORTED
+                                                                                            )
+                                                                                    }
+                                                                                },
+                                                                                false -> row_site_push_op(site, spec.op_id, k, 0u64, BREAL_UNSUPPORTED)
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match k == OP_FLOAT_RESULT_POLICY {
+                                                                        true ->
+                                                                            match !spec.operand_a_resolved || !spec.policy_accepts_operands || !spec.fixed_scalar_shape_ok {
+                                                                                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                                                                                false -> {
+                                                                                    let se: u8 = row_site_insert_scalar(
+                                                                                        site,
+                                                                                        spec.op_id,
+                                                                                        spec.result_value,
+                                                                                        spec.float_format_scalar,
+                                                                                        true
+                                                                                    );
+                                                                                    match se != ODL_OK {
+                                                                                        true -> se,
+                                                                                        false ->
+                                                                                            row_site_push_op(
+                                                                                                site,
+                                                                                                spec.op_id,
+                                                                                                k,
+                                                                                                spec.result_value,
+                                                                                                BREAL_UNSUPPORTED
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            match k == OP_IEEE_FLOAT_COMPARE {
+                                                                                true ->
+                                                                                    match !spec.operand_a_resolved || !spec.operand_b_resolved
+                                                                                            || spec.operand_a_scalar != spec.float_format_scalar
+                                                                                            || spec.operand_b_scalar != spec.float_format_scalar {
+                                                                                        true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                                                                                        false -> {
+                                                                                            let se: u8 = row_site_insert_scalar(
+                                                                                                site,
+                                                                                                spec.op_id,
+                                                                                                spec.result_value,
+                                                                                                STYPE_BOOL,
+                                                                                                false
+                                                                                            );
+                                                                                            match se != ODL_OK {
+                                                                                                true -> se,
+                                                                                                false ->
+                                                                                                    row_site_push_op(
+                                                                                                        site,
+                                                                                                        spec.op_id,
+                                                                                                        k,
+                                                                                                        spec.result_value,
+                                                                                                        BREAL_UNSUPPORTED
+                                                                                                    )
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                false ->
+                                                                                    match k == OP_SCALAR_REPRESENTATION_VIEW {
+                                                                                        true ->
+                                                                                            match !spec.operand_a_resolved || !spec.rep_view_pair_valid
+                                                                                                    || !spec.fixed_scalar_shape_ok {
+                                                                                                true -> ODL_ERR_VALUE_TYPE_MISMATCH,
+                                                                                                false -> {
+                                                                                                    let se: u8 = row_site_insert_scalar(
+                                                                                                        site,
+                                                                                                        spec.op_id,
+                                                                                                        spec.result_value,
+                                                                                                        spec.result_scalar_type,
+                                                                                                        true
+                                                                                                    );
+                                                                                                    match se != ODL_OK {
+                                                                                                        true -> se,
+                                                                                                        false ->
+                                                                                                            row_site_push_op(
+                                                                                                                site,
+                                                                                                                spec.op_id,
+                                                                                                                k,
+                                                                                                                spec.result_value,
+                                                                                                                BREAL_UNSUPPORTED
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            },
+                                                                                        false ->
+                                                                                            match k == OP_PACKED_INTEGER_UNARY || k == OP_PACKED_INTEGER_BINARY
+                                                                                                    || k == OP_PACKED_INTEGER_TERNARY || k == OP_PACKED_FLOAT_UNARY
+                                                                                                    || k == OP_PACKED_FLOAT_BINARY || k == OP_PACKED_FLOAT_TERNARY {
+                                                                                                true -> lower_packed_simd_operation(site, @spec.packed_spec),
+                                                                                                false ->
+                                                                                                    match k == OP_ESTABLISH_SCALAR_ARRAY {
+                                                                                                        true ->
+                                                                                                            lower_establish_scalar_array(
+                                                                                                                site,
+                                                                                                                @spec.scalar_array_spec
+                                                                                                            ),
+                                                                                                        false ->
+                                                                                                            match k == OP_MACHINE_ADDRESS {
+                                                                                                                true ->
+                                                                                                                    match spec.result_scalar_type != STYPE_ADDR {
+                                                                                                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                                                                        false -> {
+                                                                                                                            let se: u8 = row_site_insert_scalar(
+                                                                                                                                site,
+                                                                                                                                spec.op_id,
+                                                                                                                                spec.result_value,
+                                                                                                                                STYPE_ADDR,
+                                                                                                                                true
+                                                                                                                            );
+                                                                                                                            match se != ODL_OK {
+                                                                                                                                true -> se,
+                                                                                                                                false ->
+                                                                                                                                    row_site_push_op(
+                                                                                                                                        site,
+                                                                                                                                        spec.op_id,
+                                                                                                                                        k,
+                                                                                                                                        spec.result_value,
+                                                                                                                                        BREAL_UNSUPPORTED
+                                                                                                                                    )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    match k == OP_SELECT_MACHINE {
+                                                                                                                        true ->
+                                                                                                                            match !spec.callable_desc_found
+                                                                                                                                    || !spec.callable_contract_matches
+                                                                                                                                    || spec.result_scalar_type != STYPE_CALLABLE {
+                                                                                                                                true ->
+                                                                                                                                    ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                                                                                false -> {
+                                                                                                                                    let se: u8 = row_site_insert_scalar(
+                                                                                                                                        site,
+                                                                                                                                        spec.op_id,
+                                                                                                                                        spec.result_value,
+                                                                                                                                        STYPE_CALLABLE,
+                                                                                                                                        true
+                                                                                                                                    );
+                                                                                                                                    match se != ODL_OK {
+                                                                                                                                        true -> se,
+                                                                                                                                        false ->
+                                                                                                                                            row_site_push_op(
+                                                                                                                                                site,
+                                                                                                                                                spec.op_id,
+                                                                                                                                                k,
+                                                                                                                                                spec.result_value,
+                                                                                                                                                BREAL_UNSUPPORTED
+                                                                                                                                            )
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            match k == OP_ESTABLISH_BYTE_SEQUENCE_LITERAL {
+                                                                                                                                true ->
+                                                                                                                                    match !spec.literal_place_kind_matches
+                                                                                                                                            || !spec.literal_is_borrowed_view
+                                                                                                                                            || !spec.literal_type_lookup_matches
+                                                                                                                                            || !row_site_insert_view(
+                                                                                                                                            site,
+                                                                                                                                            spec.op_id,
+                                                                                                                                            spec.result_place,
+                                                                                                                                            spec.result_type
+                                                                                                                                        ) {
+                                                                                                                                        true ->
+                                                                                                                                            ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                                                                                        false ->
+                                                                                                                                            row_site_push_op(
+                                                                                                                                                site,
+                                                                                                                                                spec.op_id,
+                                                                                                                                                k,
+                                                                                                                                                spec.result_place,
+                                                                                                                                                BREAL_UNSUPPORTED
+                                                                                                                                            )
+                                                                                                                                    },
+                                                                                                                                false ->
+                                                                                                                                    match k == OP_ESTABLISH_ELEMENT_VIEW {
+                                                                                                                                        true ->
+                                                                                                                                            match !spec.element_view_resolved_ok
+                                                                                                                                                    || !row_site_insert_view(
+                                                                                                                                                    site,
+                                                                                                                                                    spec.op_id,
+                                                                                                                                                    spec.result_place,
+                                                                                                                                                    spec.result_type
+                                                                                                                                                )
+                                                                                                                                                    || !row_site_establish_home(
+                                                                                                                                                    site,
+                                                                                                                                                    spec.op_id,
+                                                                                                                                                    spec.result_place,
+                                                                                                                                                    spec.result_type
+                                                                                                                                                ) {
+                                                                                                                                                true ->
+                                                                                                                                                    ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                                                                                                                false ->
+                                                                                                                                                    row_site_push_op(
+                                                                                                                                                        site,
+                                                                                                                                                        spec.op_id,
+                                                                                                                                                        k,
+                                                                                                                                                        spec.result_place,
+                                                                                                                                                        BREAL_UNSUPPORTED
+                                                                                                                                                    )
+                                                                                                                                            },
+                                                                                                                                        false ->
+                                                                                                                                            match k == OP_BOUNDARY_CALL {
+                                                                                                                                                true ->
+                                                                                                                                                    dispatch_boundary_call(
+                                                                                                                                                        site,
+                                                                                                                                                        spec
+                                                                                                                                                    ),
+                                                                                                                                                false ->
+                                                                                                                                                    match k == OP_DELEGATED_SUBSYSTEM
+                                                                                                                                                            && spec.delegated_ok {
+                                                                                                                                                        true ->
+                                                                                                                                                            row_site_push_op(
+                                                                                                                                                                site,
+                                                                                                                                                                spec.op_id,
+                                                                                                                                                                k,
+                                                                                                                                                                spec.result_place,
+                                                                                                                                                                BREAL_UNSUPPORTED
+                                                                                                                                                            ),
+                                                                                                                                                        false ->
+                                                                                                                                                            ODL_ERR_UNSUPPORTED_CONTROL_FLOW
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine dispatch_boundary_call(
+    site: @mutable RowSiteState,
+    spec: @OperationDispatchSpec
+) -> u8 {
+    match !spec.boundary_settlement_found || (spec.moved_leaves_count > 0u64 && !spec.execution_admits_moved_leaves) {
+        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+        false -> {
+            let r: u8 = spec.boundary_realization;
+            let body_err: u8 = match r == BREAL_STATIC_INTERRUPT_INSTALL {
+                true -> validate_static_interrupt_install(@spec.install_spec),
+                false ->
+                    match r == BREAL_HOSTED_OR_FOREIGN {
+                        true ->
+                            match !spec.boundary_sub_lower_ok {
+                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                false ->
+                                    match spec.boundary_result_has_home {
+                                        true ->
+                                            match !row_site_establish_home(site, spec.op_id, spec.boundary_result_home_place, spec.boundary_result_home_type)
+                                                    || !spec.boundary_result_refs_ok {
+                                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                                false -> ODL_OK
+                                            },
+                                        false -> ODL_OK
+                                    }
+                            },
+                        false ->
+                            match r == BREAL_EMPTY_RUN_RELEASE || r == BREAL_RUN_PARTITION || r == BREAL_RUN_SLICE || r == BREAL_BYTE_RUN || r == BREAL_ZEROED_RUN
+                                    || r == BREAL_STATIC_INTERRUPT_OTHER {
+                                true ->
+                                    match !spec.boundary_decl_found || !spec.boundary_sub_lower_ok {
+                                        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                        false -> ODL_OK
+                                    },
+                                false ->
+                                    match (r == BREAL_ACCESS_LIFECYCLE || r == BREAL_ACCESSOR_SCALAR_ACCESS || r == BREAL_PROGRAM_IMAGE_OR_WASM
+                                            || r == BREAL_NEAREST_IEEE_FLOAT) && spec.boundary_sub_lower_ok {
+                                        true -> ODL_OK,
+                                        false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
+                                    }
+                            }
+                    }
+            };
+            match body_err != ODL_OK {
+                true -> body_err,
+                false -> {
+                    let p_err: u8 = row_site_push_op(site, spec.op_id, OP_BOUNDARY_CALL, spec.result_place, r);
+                    match p_err != ODL_OK {
+                        true -> p_err,
+                        false -> {
+                            match spec.moved_leaves_count <= 1000u64 && site.committed_move_count <= 1000000u64 {
+                                true -> {
+                                    site.committed_move_count = site.committed_move_count + spec.moved_leaves_count;
+                                },
+                                false -> {}
+                            };
+                            ODL_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lower_abstract_operation(
+    site: @mutable RowSiteState,
+    spec: @OperationDispatchSpec
+) -> u8 {
+    match spec.has_selected_boundary && !spec.selected_resolve_ok {
+        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+        false -> {
+            let first_output: u64 = site.op_count;
+            let err: u8 = dispatch_core_operation(site, spec);
+            match err != ODL_OK {
+                true -> err,
+                false ->
+                    match spec.has_selected_boundary {
+                        true ->
+                            match !spec.retain_origin_ok || first_output > MAX_ROW_OPS {
+                                true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                false -> retain_origin_range_loop(site, spec.selected_origin_id, first_output)
+                            },
+                        false -> ODL_OK
+                    }
+            }
+        }
+    }
+}
