@@ -83,6 +83,49 @@ public machine encode_service(
     }
 }
 
+// Replace the raw Product path with the two identities kept in a
+// boundary declaration. The owner is the trait nominal. The callable
+// uses the member nominal and the ordered signature.
+public machine encode_requirement(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first: u64,
+    member: u64,
+    key: @[u8; 32],
+    order: u64,
+    scalar: u64,
+    structural: u64
+) -> u64 {
+    let end: u64 = input.name_len;
+    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    transition {
+        first >= member || member >= end || end > input.name_pool.length -> invalid,
+        _ -> {
+            mutable owner: Text;
+            owner.writer = |encoding|::start();
+            |encoding|::nominal(@mutable owner.bytes[..], @mutable owner.writer, key, @input.name_pool[first..member]);
+            mutable path: Text;
+            path.writer = |encoding|::start();
+            |encoding|::nominal(@mutable path.bytes[..], @mutable path.writer, key, @input.name_pool[first..end]);
+            mutable params: Text;
+            params.writer = |encoding|::start();
+            |codec|::boundary_parameter_coordinates(input, order, scalar, structural, @mutable params.bytes[..], @mutable params.writer);
+            mutable callable: Text;
+            callable.writer = |encoding|::start();
+            |encoding|::named_callable(@mutable callable.bytes[..], @mutable callable.writer, text(@path), text(@params), "");
+            transition owner.writer.ok && path.writer.ok && params.writer.ok && callable.writer.ok {
+                false -> invalid,
+                true -> {
+                    input.name_len = first;
+                    transition |codec|::push_name_bytes(input, text(@owner)) == first {
+                        true -> |codec|::push_name_bytes(input, text(@callable)),
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine parameters(
     value: @mutable Text,
     targeted: bool,
