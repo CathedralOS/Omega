@@ -558,6 +558,18 @@ pub struct PackageDeclarations {
 }
 
 impl PackageDeclarations {
+    /// Match the resolved intrinsic used for mathematical terms in Stage 05.
+    pub fn is_integer_embed(&self, expression: syntax_trees::expression::ExpressionHandle) -> bool {
+        let syntax = &self.syntax;
+        matches!(
+            syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, expression)
+                .and_then(|symbol| syntax.resolved.intrinsic(symbol.raw())),
+            Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Embed)
+        )
+    }
+
     pub fn is_representation_trait(
         &self,
         files: &crate::source_inputs::SourceMap,

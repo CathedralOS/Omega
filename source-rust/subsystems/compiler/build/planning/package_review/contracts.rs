@@ -191,7 +191,7 @@ impl Scope<'_> {
             use numeric_literals::FloatFormat;
             use review_evidence::record::PackageReviewFloatLiteral;
             let ExpressionNode::Float(spelling) = syntax.ast.expressions.expression(handle) else {
-                return self.operand(declarations, handle);
+                return self.arithmetic_operand(declarations, handle, depth + 1);
             };
             let literal = spelling
                 .literal(&syntax.ast)
@@ -339,6 +339,81 @@ impl Scope<'_> {
             evidence_arguments: Vec::new(),
             arguments,
         }))
+    }
+
+    fn arithmetic_operand(
+        &self,
+        declarations: &PackageDeclarations,
+        handle: ExpressionHandle,
+        depth: usize,
+    ) -> Result<(Expression, OperandType), Vec<Diagnostic>> {
+        let syntax = &declarations.syntax;
+        let ast = &syntax.ast;
+        if depth > 64 {
+            return Err(unavailable("the complete predicate tree"));
+        }
+        match ast.expressions.expression(handle) {
+            ExpressionNode::Call(call) if declarations.is_integer_embed(handle) => {
+                let [argument] = ast.expressions.expression_handles(call.arguments) else {
+                    return Err(unavailable("the integer embedding operand"));
+                };
+                if call.receiver.is_valid()
+                    || !call.lifetime_arguments.is_empty()
+                    || !call.machine_arguments.is_empty()
+                    || !call.evidence_arguments.is_empty()
+                {
+                    return Err(unavailable("the integer embedding signature"));
+                }
+                let (value, carrier) =
+                    self.arithmetic_operand(declarations, *argument, depth + 1)?;
+                if !matches!(carrier, OperandType::Integer(_)) {
+                    return Err(unavailable("a checked integer to embed"));
+                }
+                Ok((Expression::Call {
+                    receiver: None,
+                    target: review_evidence::record::PackageReviewContractCallTarget::BuiltinFunction(
+                        symbols::BuiltinFunction::IntegerEmbed,
+                    ),
+                    static_arguments: Vec::new(),
+                    evidence_arguments: Vec::new(),
+                    arguments: vec![value],
+                }, OperandType::MathematicalInteger))
+            }
+            ExpressionNode::Binary(binary) => {
+                if binary.negation
+                    || binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+                    || syntax
+                        .resolved
+                        .call_route_for_expression(&syntax.dense_index, handle)
+                        .is_some()
+                {
+                    return Err(unavailable("the checked arithmetic operator"));
+                }
+                let operator = match binary.operator {
+                    BinaryOperator::Add => Comparison::Add,
+                    BinaryOperator::Subtract => Comparison::Subtract,
+                    BinaryOperator::Multiply => Comparison::Multiply,
+                    _ => return Err(unavailable("a checked predicate operand")),
+                };
+                let (left, left_type) =
+                    self.arithmetic_operand(declarations, binary.left, depth + 1)?;
+                let (right, right_type) =
+                    self.arithmetic_operand(declarations, binary.right, depth + 1)?;
+                let carrier = left_type
+                    .arithmetic_result(right_type)
+                    .ok_or_else(|| unavailable("the checked arithmetic carrier"))?;
+                Ok((
+                    Expression::Binary {
+                        meaning: PackageReviewContractOperatorMeaning::Builtin,
+                        operator,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                    carrier,
+                ))
+            }
+            _ => self.operand(declarations, handle),
+        }
     }
 
     fn operand(
@@ -752,6 +827,7 @@ fn comparison_field(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OperandType {
+    MathematicalInteger,
     Float(numeric_literals::FloatFormat),
     Address,
     Integer(LandedIntegerType),
@@ -760,6 +836,17 @@ enum OperandType {
 }
 
 impl OperandType {
+    // An untyped literal can join an established carrier. A runtime integer
+    // enters a mathematical term only through the resolved embedding.
+    fn arithmetic_result(self, other: Self) -> Option<Self> {
+        let carrier = match (self, other) {
+            (Self::Literal(_), carrier) => carrier,
+            (carrier, _) => carrier,
+        };
+        (matches!(carrier, Self::Integer(_) | Self::MathematicalInteger) && self.compatible(other))
+            .then_some(carrier)
+    }
+
     fn float_format(self) -> Option<numeric_literals::FloatFormat> {
         match self {
             Self::Float(format) => Some(format),
@@ -769,6 +856,8 @@ impl OperandType {
 
     fn compatible(self, other: Self) -> bool {
         match (self, other) {
+            (Self::Literal(_), Self::MathematicalInteger)
+            | (Self::MathematicalInteger, Self::Literal(_)) => true,
             (Self::Literal(value), Self::Integer(carrier))
             | (Self::Integer(carrier), Self::Literal(value)) => carrier.admits_i128(value),
             (Self::Literal(left), Self::Literal(right)) => {
