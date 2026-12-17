@@ -225,20 +225,15 @@ machine dedup_profiles_loop(
     ensures result <= profile_len
     terminates by profile_len - idx
 {
-    transition idx == profile_len {
-        true -> written,
-        false -> {
+    transition idx < profile_len {
+        false -> written,
+        true -> {
             let p: u16 = profiles[idx];
             transition contains_profile(out_profiles, written, 0u64, p) {
                 true -> dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written),
                 false -> {
-                    transition written < out_profiles.length {
-                        true -> {
-                            out_profiles[written] = p;
-                            dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written + 1u64)
-                        },
-                        false -> written
-                    }
+                    out_profiles[written] = p;
+                    dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written + 1u64)
                 }
             }
         }
@@ -704,11 +699,11 @@ machine compact_last_wins(
     ensures result <= len
     terminates by len - read_idx
 {
-    transition read_idx == len {
-        true -> {
+    transition read_idx < len {
+        false -> {
             kept_idx + 1u64
         },
-        false -> {
+        true -> {
             let cur: CapturedEntryKeyed = entries[read_idx];
             let prev: CapturedEntryKeyed = entries[kept_idx];
             transition cur.key == prev.key {
@@ -718,15 +713,8 @@ machine compact_last_wins(
                 },
                 false -> {
                     let next_kept: u64 = kept_idx + 1u64;
-                    transition next_kept < entries.length {
-                        true -> {
-                            entries[next_kept] = cur;
-                            compact_last_wins(entries, len, read_idx + 1u64, next_kept)
-                        },
-                        false -> {
-                            kept_idx + 1u64
-                        }
-                    }
+                    entries[next_kept] = cur;
+                    compact_last_wins(entries, len, read_idx + 1u64, next_kept)
                 }
             }
         }
