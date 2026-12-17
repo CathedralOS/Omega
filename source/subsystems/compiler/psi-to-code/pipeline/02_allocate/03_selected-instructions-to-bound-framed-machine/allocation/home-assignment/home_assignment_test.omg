@@ -2315,3 +2315,142 @@ public machine test_wired_all_home_assignment_entrypoints()
     require_ok(|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 9u32));
     require_ok(!|hae|::ha_same_home_has_multiple_members(2u64, @roots[..], @offsets[..], 1u32));
 }
+
+machine init_48_chain_prop_step(
+    idx: u64,
+    domain_masks: @mutable [u64],
+    interf_edges: @mutable [|es|::SolverEdge]
+)
+    requires 48u64 <= domain_masks.length && 47u64 <= interf_edges.length && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx == 48u64 {
+        true -> {},
+        false -> {
+            // Domain 0 is fixed to view 0 (bit 0); domains 1..47 allow views {0, 1} (mask 3).
+            domain_masks[idx] = match idx == 0u64 {
+                true -> 1u64,
+                false -> 3u64
+            };
+            match idx < 47u64 {
+                true -> {
+                    interf_edges[idx] = |es|::SolverEdge { left_domain: idx, right_domain: idx + 1u64 };
+                },
+                false -> {}
+            };
+            init_48_chain_prop_step(idx + 1u64, domain_masks, interf_edges)
+        }
+    }
+}
+
+machine check_alternating_48_step(
+    idx: u64,
+    domain_masks: @[u64]
+) -> bool
+    requires 48u64 <= domain_masks.length && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx == 48u64 {
+        true -> true,
+        false -> {
+            let expected: u64 = match (idx & 1u64) == 0u64 {
+                true -> 1u64,
+                false -> 2u64
+            };
+            match domain_masks[idx] == expected {
+                false -> false,
+                true -> check_alternating_48_step(idx + 1u64, domain_masks)
+            }
+        }
+    }
+}
+
+public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. 48-domain interference chain (exceeding MAX_SOLVER_DOMAINS=32):
+    //    Fixing domain 0 to view 0 forces exact alternating assignment 0,1,0,1,... across all 48 domains.
+    let views: [|es|::ViewSpec; 4] = [
+        |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 1u64 },
+        |es|::ViewSpec { read_mask: 8u64, write_mask: 8u64, saved_mask: 2u64 }
+    ];
+    mutable dom_masks: [u64; 48];
+    mutable interf_edges: [|es|::SolverEdge; 47];
+    init_48_chain_prop_step(0u64, @mutable dom_masks[..], @mutable interf_edges[..]);
+    let no_early: [|es|::SolverEdge; 0] = [];
+
+    mutable prop_offsets: [u32; 49];
+    mutable prop_edges: [|es|::PropEdge; 94];
+    let built: |es|::CertPropResult = |es|::build_propagation_csr(48u64, @interf_edges[..], @no_early[..], @mutable prop_offsets[..], @mutable prop_edges[..]);
+    require_ok(built.ok && !built.has_self_interference && built.edge_count == 94u64);
+
+    mutable processed: [bool; 48];
+    mutable queue: [u32; 48];
+    let prop_ok: bool = |es|::propagate_singleton_masks_csr(
+        48u64,
+        4u64,
+        @views[..],
+        @prop_offsets[..],
+        @prop_edges[..],
+        @mutable dom_masks[..],
+        @mutable processed[..],
+        @mutable queue[..]
+    );
+    require_ok(prop_ok);
+    require_ok(check_alternating_48_step(0u64, @dom_masks[..]));
+
+    // 2. Bipartite matching saved-unit lower bound on a 4-domain clique:
+    //    - Domains 0, 1, 2, 3 all allow views {0, 1, 2, 3} (2 free views {0, 1}, 2 saved views {2, 3} of cost 1).
+    //    - Domain 4 only allows view 2 (saved_mask = bit 0), forcing saved bit 0 (forced_count = 1).
+    //    - After bit 0 is forced, view 2 becomes free too! So 3 views {0, 1, 2} are free,
+    //      leaving 1 unmatched member in the 4-clique => extra = 1 * price(1) = 1 => saved_lower = 2!
+    let bound_masks: [u64; 5] = [15u64, 15u64, 15u64, 15u64, 4u64];
+    let clique_offsets: [u32; 2] = [0u32, 4u32];
+    let clique_entries: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let sb: |es|::SavedBoundResult = |es|::saved_bound_bipartite_csr(5u64, 4u64, @views[..], @bound_masks[..], 1u64, @clique_offsets[..], @clique_entries[..]);
+    require_ok(sb.ok && sb.forced_mask == 1u64 && sb.saved_lower == 2u64);
+
+    // 3. Negative twin: closing an odd 3-cycle on a 2-view palette causes unit propagation to fail closed.
+    let tri_interf: [|es|::SolverEdge; 3] = [
+        |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 },
+        |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 },
+        |es|::SolverEdge { left_domain: 2u64, right_domain: 0u64 }
+    ];
+    mutable tri_offsets: [u32; 4];
+    mutable tri_edges: [|es|::PropEdge; 6];
+    let tri_built: |es|::CertPropResult = |es|::build_propagation_csr(3u64, @tri_interf[..], @no_early[..], @mutable tri_offsets[..], @mutable tri_edges[..]);
+    require_ok(tri_built.ok && tri_built.edge_count == 6u64);
+    mutable tri_masks: [u64; 3] = [1u64, 3u64, 3u64];
+    mutable tri_proc: [bool; 3];
+    mutable tri_q: [u32; 3];
+    require_ok(!|es|::propagate_singleton_masks_csr(
+        3u64,
+        4u64,
+        @views[..],
+        @tri_offsets[..],
+        @tri_edges[..],
+        @mutable tri_masks[..],
+        @mutable tri_proc[..],
+        @mutable tri_q[..]
+    ));
+
+    // 4. Negative twin: self-interference is detected by build_propagation_csr, and out-of-range clique member fails closed.
+    let self_interf: [|es|::SolverEdge; 1] = [|es|::SolverEdge { left_domain: 1u64, right_domain: 1u64 }];
+    let self_built: |es|::CertPropResult = |es|::build_propagation_csr(3u64, @self_interf[..], @no_early[..], @mutable tri_offsets[..], @mutable tri_edges[..]);
+    require_ok(self_built.ok && self_built.has_self_interference && self_built.edge_count == 0u64);
+
+    let bad_clique_entries: [u32; 4] = [0u32, 1u32, 2u32, 99u32];
+    let bad_sb: |es|::SavedBoundResult = |es|::saved_bound_bipartite_csr(
+        5u64,
+        4u64,
+        @views[..],
+        @bound_masks[..],
+        1u64,
+        @clique_offsets[..],
+        @bad_clique_entries[..]
+    );
+    require_ok(!bad_sb.ok);
+}

@@ -1385,3 +1385,1079 @@ public machine solve_exact_homes(
             }
     }
 }
+
+// -----------------------------------------------------------------------------
+// 1:1 port of `certificate.rs` flat-u32 CSR constraint propagation and
+// clique bipartite-matching saved-unit lower bound (unbounded domain count).
+// -----------------------------------------------------------------------------
+
+public const PROP_INTERFERES: u8 = 0u8;
+public const PROP_EARLY_SOURCE_WRITES: u8 = 1u8;
+public const PROP_EARLY_TARGET_WRITES: u8 = 2u8;
+public const MATCH_UNOWNED_U32: u32 = 4294967295u32;
+
+public data PropEdge [copy] {
+    target: u32;
+    kind: u8;
+}
+
+public data CertPropResult [copy] {
+    ok: bool;
+    has_self_interference: bool;
+    edge_count: u64;
+}
+
+public data SavedBoundResult [copy] {
+    ok: bool;
+    saved_lower: u64;
+    forced_mask: u64;
+}
+
+data PropQueueStep [copy] {
+    ok: bool;
+    qlen: u64;
+}
+
+machine cert_zero_u32_step(
+    cursor: u64,
+    limit: u64,
+    buf: @mutable [u32]
+)
+    requires limit <= buf.length && cursor <= limit
+    terminates by limit - cursor
+{
+    transition cursor == limit {
+        true -> {},
+        false -> {
+            buf[cursor] = 0u32;
+            cert_zero_u32_step(cursor + 1u64, limit, buf)
+        }
+    }
+}
+
+machine cert_count_edges_step(
+    idx: u64,
+    edge_len: u64,
+    domain_count: u64,
+    edges: @[SolverEdge],
+    offsets: @mutable [u32],
+    is_interference: bool,
+    has_self_interf: bool
+) -> CertPropResult
+    requires domain_count < 4294967295u64
+    requires domain_count + 1u64 <= offsets.length
+    requires edge_len <= edges.length && idx <= edge_len
+    terminates by edge_len - idx
+{
+    transition idx == edge_len {
+        true -> CertPropResult {
+                ok: true,
+                has_self_interference: has_self_interf,
+                edge_count: 0u64
+            },
+        false -> {
+            let e: SolverEdge = edges[idx];
+            match e.left_domain < domain_count && e.right_domain < domain_count {
+                false -> CertPropResult {
+                        ok: false,
+                        has_self_interference: has_self_interf,
+                        edge_count: 0u64
+                    },
+                true ->
+                    match e.left_domain == e.right_domain {
+                        true -> cert_count_edges_step(idx + 1u64, edge_len, domain_count, edges, offsets, is_interference, has_self_interf || is_interference),
+                        false -> {
+                            let lslot: u64 = e.left_domain + 1u64;
+                            let rslot: u64 = e.right_domain + 1u64;
+                            let ld: u64 = offsets[lslot] as u64;
+                            let rd: u64 = offsets[rslot] as u64;
+                            match ld < 4294967295u64 && rd < 4294967295u64 {
+                                false -> CertPropResult {
+                                        ok: false,
+                                        has_self_interference: has_self_interf,
+                                        edge_count: 0u64
+                                    },
+                                true -> {
+                                    offsets[lslot] = (ld + 1u64) as u32;
+                                    offsets[rslot] = (rd + 1u64) as u32;
+                                    cert_count_edges_step(idx + 1u64, edge_len, domain_count, edges, offsets, is_interference, has_self_interf)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine cert_prefix_offsets_step(
+    slot: u64,
+    domain_count: u64,
+    offsets: @mutable [u32],
+    running: u64
+) -> PropQueueStep
+    requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
+    requires slot <= domain_count
+    terminates by domain_count - slot
+{
+    transition slot == domain_count {
+        true -> PropQueueStep { ok: true, qlen: running },
+        false -> {
+            let deg: u64 = offsets[slot + 1u64] as u64;
+            match running <= 4294967295u64 && deg <= 4294967295u64 - running {
+                false -> PropQueueStep { ok: false, qlen: running },
+                true -> {
+                    offsets[slot + 1u64] = running as u32;
+                    cert_prefix_offsets_step(slot + 1u64, domain_count, offsets, running + deg)
+                }
+            }
+        }
+    }
+}
+
+machine cert_scatter_edges_step(
+    idx: u64,
+    edge_len: u64,
+    domain_count: u64,
+    edges: @[SolverEdge],
+    fwd_kind: u8,
+    rev_kind: u8,
+    offsets: @mutable [u32],
+    prop_edges: @mutable [PropEdge]
+) -> bool
+    requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
+    requires edge_len <= edges.length && idx <= edge_len
+    terminates by edge_len - idx
+{
+    transition idx == edge_len {
+        true -> true,
+        false -> {
+            let e: SolverEdge = edges[idx];
+            match e.left_domain < domain_count && e.right_domain < domain_count {
+                false -> false,
+                true ->
+                    match e.left_domain == e.right_domain {
+                        true -> cert_scatter_edges_step(idx + 1u64, edge_len, domain_count, edges, fwd_kind, rev_kind, offsets, prop_edges),
+                        false -> {
+                            let lslot: u64 = e.left_domain + 1u64;
+                            let rslot: u64 = e.right_domain + 1u64;
+                            let lp: u64 = offsets[lslot] as u64;
+                            match lp < prop_edges.length && lp < 4294967295u64 {
+                                false -> false,
+                                true -> {
+                                    prop_edges[lp] = PropEdge { target: e.right_domain as u32, kind: fwd_kind };
+                                    offsets[lslot] = (lp + 1u64) as u32;
+                                    let rp: u64 = offsets[rslot] as u64;
+                                    match rp < prop_edges.length && rp < 4294967295u64 {
+                                        false -> false,
+                                        true -> {
+                                            prop_edges[rp] = PropEdge { target: e.left_domain as u32, kind: rev_kind };
+                                            offsets[rslot] = (rp + 1u64) as u32;
+                                            cert_scatter_edges_step(idx + 1u64, edge_len, domain_count, edges, fwd_kind, rev_kind, offsets, prop_edges)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_propagation_csr(
+    domain_count: u64,
+    interference: @[SolverEdge],
+    early: @[SolverEdge],
+    prop_offsets: @mutable [u32],
+    prop_edges: @mutable [PropEdge]
+) -> CertPropResult {
+    match domain_count < 4294967295u64 && domain_count + 1u64 <= prop_offsets.length {
+        false -> CertPropResult { ok: false, has_self_interference: false, edge_count: 0u64 },
+        true -> {
+            cert_zero_u32_step(0u64, domain_count + 1u64, prop_offsets);
+            let c1: CertPropResult = cert_count_edges_step(0u64, interference.length, domain_count, interference, prop_offsets, true, false);
+            match c1.ok {
+                false -> c1,
+                true -> {
+                    let c2: CertPropResult = cert_count_edges_step(0u64, early.length, domain_count, early, prop_offsets, false, c1.has_self_interference);
+                    match c2.ok {
+                        false -> c2,
+                        true -> {
+                            let pre: PropQueueStep = cert_prefix_offsets_step(0u64, domain_count, prop_offsets, 0u64);
+                            match pre.ok && pre.qlen <= prop_edges.length {
+                                false -> CertPropResult {
+                                        ok: false,
+                                        has_self_interference: c2.has_self_interference,
+                                        edge_count: 0u64
+                                    },
+                                true -> {
+                                    let s1: bool = cert_scatter_edges_step(
+                                        0u64,
+                                        interference.length,
+                                        domain_count,
+                                        interference,
+                                        PROP_INTERFERES,
+                                        PROP_INTERFERES,
+                                        prop_offsets,
+                                        prop_edges
+                                    );
+                                    match s1 {
+                                        false -> CertPropResult {
+                                                ok: false,
+                                                has_self_interference: c2.has_self_interference,
+                                                edge_count: 0u64
+                                            },
+                                        true -> {
+                                            let s2: bool = cert_scatter_edges_step(
+                                                0u64,
+                                                early.length,
+                                                domain_count,
+                                                early,
+                                                PROP_EARLY_SOURCE_WRITES,
+                                                PROP_EARLY_TARGET_WRITES,
+                                                prop_offsets,
+                                                prop_edges
+                                            );
+                                            CertPropResult {
+                                                ok: s2,
+                                                has_self_interference: c2.has_self_interference,
+                                                edge_count: pre.qlen
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mask_is_singleton(
+    m: u64
+) -> bool {
+    m != 0u64 && (m & (m - 1u64)) == 0u64
+}
+
+machine lowest_set_bit_step(
+    bit: u64,
+    m: u64
+) -> u64
+    requires bit <= 64u64
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit == 64u64 {
+        true -> 64u64,
+        false ->
+            match (m & bit_u64(bit)) != 0u64 {
+                true -> bit,
+                false -> lowest_set_bit_step(bit + 1u64, m)
+            }
+    }
+}
+
+machine filter_mask_by_constraint_step(
+    view_idx: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    fixed: ViewSpec,
+    kind: u8,
+    cand_mask: u64,
+    kept_mask: u64
+) -> u64
+    requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
+    terminates by view_count - view_idx
+{
+    transition view_idx == view_count {
+        true -> kept_mask,
+        false -> {
+            let vb: u64 = bit_u64(view_idx);
+            match (cand_mask & vb) == 0u64 {
+                true -> filter_mask_by_constraint_step(view_idx + 1u64, view_count, views, fixed, kind, cand_mask, kept_mask),
+                false -> {
+                    let other: ViewSpec = views[view_idx];
+                    let compatible: bool = match kind == PROP_INTERFERES {
+                        true -> ((fixed.read_mask | fixed.write_mask) & (other.read_mask | other.write_mask)) == 0u64,
+                        false ->
+                            match kind == PROP_EARLY_SOURCE_WRITES {
+                                true -> (fixed.write_mask & other.read_mask) == 0u64,
+                                false -> (other.write_mask & fixed.read_mask) == 0u64
+                            }
+                    };
+                    let next_kept: u64 = match compatible {
+                        true -> kept_mask | vb,
+                        false -> kept_mask
+                    };
+                    filter_mask_by_constraint_step(view_idx + 1u64, view_count, views, fixed, kind, cand_mask, next_kept)
+                }
+            }
+        }
+    }
+}
+
+machine cert_seed_singletons_step(
+    idx: u64,
+    domain_count: u64,
+    domain_masks: @[u64],
+    processed: @mutable [bool],
+    queue: @mutable [u32],
+    qlen: u64
+) -> PropQueueStep
+    requires domain_count < 4294967295u64
+    requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
+    requires idx <= domain_count && qlen <= idx
+    ensures result.qlen <= domain_count
+    terminates by domain_count - idx
+{
+    transition idx == domain_count {
+        true -> PropQueueStep { ok: true, qlen: qlen },
+        false -> {
+            let m: u64 = domain_masks[idx];
+            match m == 0u64 {
+                true -> PropQueueStep { ok: false, qlen: qlen },
+                false ->
+                    match mask_is_singleton(m) && qlen < domain_count {
+                        true -> {
+                            processed[idx] = true;
+                            queue[qlen] = idx as u32;
+                            cert_seed_singletons_step(idx + 1u64, domain_count, domain_masks, processed, queue, qlen + 1u64)
+                        },
+                        false -> {
+                            processed[idx] = false;
+                            cert_seed_singletons_step(idx + 1u64, domain_count, domain_masks, processed, queue, qlen)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine cert_propagate_neighbors_step(
+    edge_cursor: u64,
+    edge_end: u64,
+    domain_count: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    fixed: ViewSpec,
+    prop_edges: @[PropEdge],
+    domain_masks: @mutable [u64],
+    processed: @mutable [bool],
+    queue: @mutable [u32],
+    qlen: u64
+) -> PropQueueStep
+    requires domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64
+    requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
+    requires edge_cursor <= edge_end && edge_end <= prop_edges.length
+    requires qlen <= domain_count
+    ensures result.qlen <= domain_count
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor == edge_end {
+        true -> PropQueueStep { ok: true, qlen: qlen },
+        false -> {
+            let pe: PropEdge = prop_edges[edge_cursor];
+            let target: u64 = pe.target as u64;
+            match target < domain_count {
+                false -> PropQueueStep { ok: false, qlen: qlen },
+                true -> {
+                    let filtered: u64 = filter_mask_by_constraint_step(0u64, view_count, views, fixed, pe.kind, domain_masks[target], 0u64);
+                    domain_masks[target] = filtered;
+                    match filtered == 0u64 {
+                        true -> PropQueueStep { ok: false, qlen: qlen },
+                        false ->
+                            match mask_is_singleton(filtered) && !processed[target] {
+                                false ->
+                                    cert_propagate_neighbors_step(
+                                        edge_cursor + 1u64,
+                                        edge_end,
+                                        domain_count,
+                                        view_count,
+                                        views,
+                                        fixed,
+                                        prop_edges,
+                                        domain_masks,
+                                        processed,
+                                        queue,
+                                        qlen
+                                    ),
+                                true ->
+                                    match qlen < domain_count {
+                                        false -> PropQueueStep { ok: false, qlen: qlen },
+                                        true -> {
+                                            processed[target] = true;
+                                            queue[qlen] = pe.target;
+                                            cert_propagate_neighbors_step(
+                                                edge_cursor + 1u64,
+                                                edge_end,
+                                                domain_count,
+                                                view_count,
+                                                views,
+                                                fixed,
+                                                prop_edges,
+                                                domain_masks,
+                                                processed,
+                                                queue,
+                                                qlen + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cert_propagate_bfs_step(
+    head: u64,
+    qlen: u64,
+    domain_count: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    prop_offsets: @[u32],
+    prop_edges: @[PropEdge],
+    domain_masks: @mutable [u64],
+    processed: @mutable [bool],
+    queue: @mutable [u32]
+) -> bool
+    requires domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64
+    requires domain_count + 1u64 <= prop_offsets.length
+    requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
+    requires head <= qlen && qlen <= domain_count
+    terminates by domain_count - head
+{
+    transition head == qlen {
+        true -> true,
+        false -> {
+            let src: u64 = queue[head] as u64;
+            match src < domain_count {
+                false -> false,
+                true -> {
+                    let src_mask: u64 = domain_masks[src];
+                    let fixed_idx: u64 = lowest_set_bit_step(0u64, src_mask);
+                    match src_mask != 0u64 && fixed_idx < view_count {
+                        false -> false,
+                        true -> {
+                            let e_start: u64 = prop_offsets[src] as u64;
+                            let e_end: u64 = prop_offsets[src + 1u64] as u64;
+                            match e_start <= e_end && e_end <= prop_edges.length {
+                                false -> false,
+                                true -> {
+                                    let step: PropQueueStep = cert_propagate_neighbors_step(
+                                        e_start,
+                                        e_end,
+                                        domain_count,
+                                        view_count,
+                                        views,
+                                        views[fixed_idx],
+                                        prop_edges,
+                                        domain_masks,
+                                        processed,
+                                        queue,
+                                        qlen
+                                    );
+                                    match step.ok && head + 1u64 <= step.qlen {
+                                        false -> false,
+                                        true ->
+                                            cert_propagate_bfs_step(
+                                                head + 1u64,
+                                                step.qlen,
+                                                domain_count,
+                                                view_count,
+                                                views,
+                                                prop_offsets,
+                                                prop_edges,
+                                                domain_masks,
+                                                processed,
+                                                queue
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_singleton_masks_csr(
+    domain_count: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    prop_offsets: @[u32],
+    prop_edges: @[PropEdge],
+    domain_masks: @mutable [u64],
+    processed: @mutable [bool],
+    queue: @mutable [u32]
+) -> bool {
+    match domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64 && domain_count + 1u64 <= prop_offsets.length && domain_count <= domain_masks.length
+            && domain_count <= processed.length && domain_count <= queue.length {
+        false -> false,
+        true -> {
+            let seeded: PropQueueStep = cert_seed_singletons_step(0u64, domain_count, domain_masks, processed, queue, 0u64);
+            match seeded.ok {
+                false -> false,
+                true -> cert_propagate_bfs_step(0u64, seeded.qlen, domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
+            }
+        }
+    }
+}
+
+machine domain_forced_saved_step(
+    view_idx: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    mask: u64,
+    has_any: bool,
+    common: u64
+) -> u64
+    requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
+    terminates by view_count - view_idx
+{
+    transition view_idx == view_count {
+        true ->
+            match has_any {
+                true -> common,
+                false -> 0u64
+            },
+        false ->
+            match (mask & bit_u64(view_idx)) == 0u64 {
+                true -> domain_forced_saved_step(view_idx + 1u64, view_count, views, mask, has_any, common),
+                false -> {
+                    let next_common: u64 = match has_any {
+                        true -> common & views[view_idx].saved_mask,
+                        false -> views[view_idx].saved_mask
+                    };
+                    domain_forced_saved_step(view_idx + 1u64, view_count, views, mask, true, next_common)
+                }
+            }
+    }
+}
+
+machine all_forced_saved_step(
+    dom: u64,
+    domain_count: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    domain_masks: @[u64],
+    forced_acc: u64
+) -> u64
+    requires view_count <= views.length && view_count <= 64u64
+    requires domain_count <= domain_masks.length && dom <= domain_count
+    terminates by domain_count - dom
+{
+    transition dom == domain_count {
+        true -> forced_acc,
+        false -> {
+            let f: u64 = domain_forced_saved_step(0u64, view_count, views, domain_masks[dom], false, 0u64);
+            all_forced_saved_step(dom + 1u64, domain_count, view_count, views, domain_masks, forced_acc | f)
+        }
+    }
+}
+
+machine min_nonzero_view_price_step(
+    view_idx: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    active_views: u64,
+    forced_mask: u64,
+    best_price: u64
+) -> u64
+    requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
+    terminates by view_count - view_idx
+{
+    transition view_idx == view_count {
+        true -> best_price,
+        false ->
+            match (active_views & bit_u64(view_idx)) == 0u64 {
+                true -> min_nonzero_view_price_step(view_idx + 1u64, view_count, views, active_views, forced_mask, best_price),
+                false -> {
+                    let rem: u64 = popcount_u64(views[view_idx].saved_mask & (~forced_mask));
+                    let next_best: u64 = match rem > 0u64 && (best_price == 0u64 || rem < best_price) {
+                        true -> rem,
+                        false -> best_price
+                    };
+                    min_nonzero_view_price_step(view_idx + 1u64, view_count, views, active_views, forced_mask, next_best)
+                }
+            }
+    }
+}
+
+machine union_domain_masks_step(
+    dom: u64,
+    domain_count: u64,
+    domain_masks: @[u64],
+    acc: u64
+) -> u64
+    requires domain_count <= domain_masks.length && dom <= domain_count
+    terminates by domain_count - dom
+{
+    transition dom == domain_count {
+        true -> acc,
+        false -> union_domain_masks_step(dom + 1u64, domain_count, domain_masks, acc | domain_masks[dom])
+    }
+}
+
+machine build_free_views_mask_step(
+    view_idx: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    forced_mask: u64,
+    acc: u64
+) -> u64
+    requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
+    terminates by view_count - view_idx
+{
+    transition view_idx == view_count {
+        true -> acc,
+        false -> {
+            let is_free: bool = (views[view_idx].saved_mask & (~forced_mask)) == 0u64;
+            let next_acc: u64 = match is_free {
+                true -> acc | bit_u64(view_idx),
+                false -> acc
+            };
+            build_free_views_mask_step(view_idx + 1u64, view_count, views, forced_mask, next_acc)
+        }
+    }
+}
+
+machine cert_reset_owners_step(
+    idx: u64,
+    limit: u64,
+    owners: @mutable [u32]
+)
+    requires limit <= owners.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            owners[idx] = MATCH_UNOWNED_U32;
+            cert_reset_owners_step(idx + 1u64, limit, owners)
+        }
+    }
+}
+
+machine cert_reset_seen_step(
+    idx: u64,
+    limit: u64,
+    seen: @mutable [bool]
+)
+    requires limit <= seen.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> {},
+        false -> {
+            seen[idx] = false;
+            cert_reset_seen_step(idx + 1u64, limit, seen)
+        }
+    }
+}
+
+// Iterative augmenting-path matching for one clique member over <= 64 free views
+// (zero call-stack recursion, bounded by `view_count` steps).
+machine augment_free_bfs_step(
+    head: u64,
+    qlen: u64,
+    view_count: u64,
+    domain_count: u64,
+    domain_masks: @[u64],
+    free_views_mask: u64,
+    owners: @mutable [u32],
+    seen: @mutable [bool],
+    bfs_member: @mutable [u32],
+    bfs_prev_node: @mutable [u32],
+    bfs_via_view: @mutable [u32]
+) -> bool
+    requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
+    requires domain_count <= domain_masks.length && domain_count < 4294967295u64
+    requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
+    requires head <= qlen && qlen <= 65u64
+    terminates by 65u64 - head
+{
+    transition head == qlen {
+        true -> false,
+        false -> {
+            let member: u32 = bfs_member[head];
+            let member_u64: u64 = member as u64;
+            match member_u64 < domain_count {
+                false -> false,
+                true -> {
+                    let avail: u64 = domain_masks[member_u64] & free_views_mask;
+                    let found: PropQueueStep = expand_free_views_step(
+                        0u64,
+                        view_count,
+                        head,
+                        member,
+                        avail,
+                        owners,
+                        seen,
+                        bfs_member,
+                        bfs_prev_node,
+                        bfs_via_view,
+                        qlen
+                    );
+                    match found.ok {
+                        true -> true,
+                        false ->
+                            match head + 1u64 <= found.qlen && found.qlen <= 65u64 {
+                                false -> false,
+                                true ->
+                                    augment_free_bfs_step(
+                                        head + 1u64,
+                                        found.qlen,
+                                        view_count,
+                                        domain_count,
+                                        domain_masks,
+                                        free_views_mask,
+                                        owners,
+                                        seen,
+                                        bfs_member,
+                                        bfs_prev_node,
+                                        bfs_via_view
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine rewind_augment_step(
+        node: u64,
+        view: u64,
+        steps: u64,
+        owners: @mutable [u32],
+        bfs_member: @[u32],
+        bfs_prev_node: @[u32],
+        bfs_via_view: @[u32]
+    )
+        requires node < 65u64 && view < owners.length
+        requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
+        terminates by steps
+    {
+        transition steps == 0u64 {
+            true -> {},
+            false -> {
+                owners[view] = bfs_member[node];
+                let prev_node_u32: u32 = bfs_prev_node[node];
+                match prev_node_u32 == MATCH_UNOWNED_U32 {
+                    true -> {},
+                    false -> {
+                        let pn: u64 = prev_node_u32 as u64;
+                        let pv: u64 = bfs_via_view[node] as u64;
+                        match pn < 65u64 && pv < owners.length {
+                            false -> {},
+                            true -> rewind_augment_step(pn, pv, steps - 1u64, owners, bfs_member, bfs_prev_node, bfs_via_view)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_free_views_step(
+        view_idx: u64,
+        view_count: u64,
+        node: u64,
+        member: u32,
+        avail: u64,
+        owners: @mutable [u32],
+        seen: @mutable [bool],
+        bfs_member: @mutable [u32],
+        bfs_prev_node: @mutable [u32],
+        bfs_via_view: @mutable [u32],
+        qlen: u64
+    ) -> PropQueueStep
+        requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
+        requires node < 65u64 && 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
+        requires view_idx <= view_count && qlen <= 65u64
+        ensures result.qlen <= 65u64
+        terminates by view_count - view_idx
+    {
+        transition view_idx == view_count {
+            true -> PropQueueStep { ok: false, qlen: qlen },
+            false ->
+                match (avail & bit_u64(view_idx)) == 0u64 || seen[view_idx] {
+                    true ->
+                        expand_free_views_step(view_idx + 1u64, view_count, node, member, avail, owners, seen, bfs_member, bfs_prev_node, bfs_via_view, qlen),
+                    false -> {
+                        seen[view_idx] = true;
+                        let owner: u32 = owners[view_idx];
+                        match owner == MATCH_UNOWNED_U32 {
+                            true -> {
+                                rewind_augment_step(node, view_idx, 65u64, owners, bfs_member, bfs_prev_node, bfs_via_view);
+                                PropQueueStep { ok: true, qlen: qlen }
+                            },
+                            false ->
+                                match qlen < 65u64 {
+                                    false -> PropQueueStep { ok: false, qlen: qlen },
+                                    true -> {
+                                        bfs_member[qlen] = owner;
+                                        bfs_prev_node[qlen] = node as u32;
+                                        bfs_via_view[qlen] = view_idx as u32;
+                                        expand_free_views_step(
+                                            view_idx + 1u64,
+                                            view_count,
+                                            node,
+                                            member,
+                                            avail,
+                                            owners,
+                                            seen,
+                                            bfs_member,
+                                            bfs_prev_node,
+                                            bfs_via_view,
+                                            qlen + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine count_clique_missing_step(
+    cursor: u64,
+    end: u64,
+    view_count: u64,
+    domain_count: u64,
+    domain_masks: @[u64],
+    free_views_mask: u64,
+    clique_entries: @[u32],
+    owners: @mutable [u32],
+    seen: @mutable [bool],
+    bfs_member: @mutable [u32],
+    bfs_prev_node: @mutable [u32],
+    bfs_via_view: @mutable [u32],
+    missing: u64
+) -> PropQueueStep
+    requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
+    requires domain_count <= domain_masks.length && domain_count < 4294967295u64
+    requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
+    requires cursor <= end && end <= clique_entries.length && end <= 4294967295u64
+    requires missing <= cursor
+    terminates by end - cursor
+{
+    transition cursor == end {
+        true -> PropQueueStep { ok: true, qlen: missing },
+        false -> {
+            let member: u32 = clique_entries[cursor];
+            match (member as u64) < domain_count {
+                false -> PropQueueStep { ok: false, qlen: missing },
+                true -> {
+                    cert_reset_seen_step(0u64, view_count, seen);
+                    bfs_member[0u64] = member;
+                    bfs_prev_node[0u64] = MATCH_UNOWNED_U32;
+                    bfs_via_view[0u64] = MATCH_UNOWNED_U32;
+                    let matched: bool = augment_free_bfs_step(
+                        0u64,
+                        1u64,
+                        view_count,
+                        domain_count,
+                        domain_masks,
+                        free_views_mask,
+                        owners,
+                        seen,
+                        bfs_member,
+                        bfs_prev_node,
+                        bfs_via_view
+                    );
+                    let next_missing: u64 = match matched {
+                        true -> missing,
+                        false -> missing + 1u64
+                    };
+                    count_clique_missing_step(
+                        cursor + 1u64,
+                        end,
+                        view_count,
+                        domain_count,
+                        domain_masks,
+                        free_views_mask,
+                        clique_entries,
+                        owners,
+                        seen,
+                        bfs_member,
+                        bfs_prev_node,
+                        bfs_via_view,
+                        next_missing
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine scan_cliques_bound_step(
+    clique_idx: u64,
+    clique_count: u64,
+    price: u64,
+    view_count: u64,
+    domain_count: u64,
+    domain_masks: @[u64],
+    free_views_mask: u64,
+    clique_offsets: @[u32],
+    clique_entries: @[u32],
+    owners: @mutable [u32],
+    seen: @mutable [bool],
+    bfs_member: @mutable [u32],
+    bfs_prev_node: @mutable [u32],
+    bfs_via_view: @mutable [u32],
+    extra: u64
+) -> PropQueueStep
+    requires clique_count < 4294967295u64 && clique_count + 1u64 <= clique_offsets.length && clique_idx <= clique_count
+    requires price <= 64u64
+    requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
+    requires domain_count <= domain_masks.length && domain_count < 4294967295u64
+    requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
+    terminates by clique_count - clique_idx
+{
+    transition clique_idx == clique_count {
+        true -> PropQueueStep { ok: true, qlen: extra },
+        false -> {
+            let c_start: u64 = clique_offsets[clique_idx] as u64;
+            let c_end: u64 = clique_offsets[clique_idx + 1u64] as u64;
+            match c_start <= c_end && c_end <= clique_entries.length {
+                false -> PropQueueStep { ok: false, qlen: extra },
+                true -> {
+                    let c_len: u64 = c_end - c_start;
+                    match c_len <= 1000000u64 && c_len * price <= extra {
+                        true ->
+                            scan_cliques_bound_step(
+                                clique_idx + 1u64,
+                                clique_count,
+                                price,
+                                view_count,
+                                domain_count,
+                                domain_masks,
+                                free_views_mask,
+                                clique_offsets,
+                                clique_entries,
+                                owners,
+                                seen,
+                                bfs_member,
+                                bfs_prev_node,
+                                bfs_via_view,
+                                extra
+                            ),
+                        false -> {
+                            cert_reset_owners_step(0u64, view_count, owners);
+                            let res: PropQueueStep = count_clique_missing_step(
+                                c_start,
+                                c_end,
+                                view_count,
+                                domain_count,
+                                domain_masks,
+                                free_views_mask,
+                                clique_entries,
+                                owners,
+                                seen,
+                                bfs_member,
+                                bfs_prev_node,
+                                bfs_via_view,
+                                0u64
+                            );
+                            match res.ok && res.qlen <= 1000000u64 {
+                                false -> PropQueueStep { ok: false, qlen: extra },
+                                true -> {
+                                    let cand_extra: u64 = res.qlen * price;
+                                    let next_extra: u64 = match cand_extra > extra {
+                                        true -> cand_extra,
+                                        false -> extra
+                                    };
+                                    scan_cliques_bound_step(
+                                        clique_idx + 1u64,
+                                        clique_count,
+                                        price,
+                                        view_count,
+                                        domain_count,
+                                        domain_masks,
+                                        free_views_mask,
+                                        clique_offsets,
+                                        clique_entries,
+                                        owners,
+                                        seen,
+                                        bfs_member,
+                                        bfs_prev_node,
+                                        bfs_via_view,
+                                        next_extra
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine saved_bound_bipartite_csr(
+    domain_count: u64,
+    view_count: u64,
+    views: @[ViewSpec],
+    domain_masks: @[u64],
+    clique_count: u64,
+    clique_offsets: @[u32],
+    clique_entries: @[u32]
+) -> SavedBoundResult {
+    match domain_count < 4294967295u64 && domain_count <= domain_masks.length && view_count <= views.length && view_count <= 64u64 && clique_count < 4294967295u64
+            && clique_count + 1u64 <= clique_offsets.length {
+        false -> SavedBoundResult { ok: false, saved_lower: 0u64, forced_mask: 0u64 },
+        true -> {
+            let forced_mask: u64 = all_forced_saved_step(0u64, domain_count, view_count, views, domain_masks, 0u64);
+            let forced_count: u64 = popcount_u64(forced_mask);
+            let active_views: u64 = union_domain_masks_step(0u64, domain_count, domain_masks, 0u64);
+            let price: u64 = min_nonzero_view_price_step(0u64, view_count, views, active_views, forced_mask, 0u64);
+            match price == 0u64 || price > 64u64 {
+                true -> SavedBoundResult {
+                        ok: true,
+                        saved_lower: forced_count,
+                        forced_mask: forced_mask
+                    },
+                false -> {
+                    let free_mask: u64 = build_free_views_mask_step(0u64, view_count, views, forced_mask, 0u64);
+                    mutable owners: [u32; 64];
+                    mutable seen: [bool; 64];
+                    mutable bfs_member: [u32; 65];
+                    mutable bfs_prev_node: [u32; 65];
+                    mutable bfs_via_view: [u32; 65];
+                    let res: PropQueueStep = scan_cliques_bound_step(
+                        0u64,
+                        clique_count,
+                        price,
+                        view_count,
+                        domain_count,
+                        domain_masks,
+                        free_mask,
+                        clique_offsets,
+                        clique_entries,
+                        @mutable owners[..],
+                        @mutable seen[..],
+                        @mutable bfs_member[..],
+                        @mutable bfs_prev_node[..],
+                        @mutable bfs_via_view[..],
+                        0u64
+                    );
+                    match res.ok && res.qlen <= 1000000000u64 && forced_count <= 64u64 {
+                        false -> SavedBoundResult { ok: false, saved_lower: 0u64, forced_mask: forced_mask },
+                        true -> SavedBoundResult {
+                                ok: true,
+                                saved_lower: forced_count + res.qlen,
+                                forced_mask: forced_mask
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
