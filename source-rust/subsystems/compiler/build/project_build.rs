@@ -257,6 +257,22 @@ impl SettledDependency {
         source.open_pending_for_handoff(self.evaluated.clone(), Some(&inputs))
     }
 
+    /// Like [`Self::open_pending_for_handoff`], opening against a forked copy of
+    /// the admitted source coordinate prefix so independent dependency Products
+    /// can open concurrently in a handoff batch.
+    pub fn open_pending_for_handoff_isolated(
+        &self,
+        inputs: PackageCompilationInputs,
+    ) -> Result<PendingProduct, CompileFailure> {
+        self.require_own_graph(&inputs)?;
+        let source = self
+            .source
+            .as_ref()
+            .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
+            .clone();
+        source.open_pending_for_handoff_isolated(self.evaluated.clone(), Some(&inputs))
+    }
+
     fn require_own_graph(&self, inputs: &PackageCompilationInputs) -> Result<(), CompileFailure> {
         if inputs.source_inputs() != self.inputs.source_inputs() {
             return Err(refusal(

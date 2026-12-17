@@ -1261,6 +1261,18 @@ impl PlanningSource {
         self.open_pending_scoped(evaluated, inputs, true)
     }
 
+    /// Like [`Self::open_pending_for_handoff`], using a forked copy of the
+    /// admitted source coordinate prefix so independent dependency handoffs
+    /// open concurrently without mutating shared coordinate state.
+    pub(crate) fn open_pending_for_handoff_isolated(
+        mut self,
+        evaluated: EvaluatedBuild,
+        inputs: Option<&PackageCompilationInputs>,
+    ) -> Result<PendingProduct, CompileFailure> {
+        self.preparation = self.preparation.fork_catalogue()?;
+        self.open_pending_scoped(evaluated, inputs, true)
+    }
+
     fn open_pending_scoped(
         self,
         evaluated: EvaluatedBuild,

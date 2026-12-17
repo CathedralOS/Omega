@@ -140,21 +140,23 @@ impl ParsedUnitTable {
         file: &LoadedSource,
         key: RetainedUnitKey,
         unit: Arc<RetainedSourceParse>,
-    ) {
+    ) -> Arc<RetainedSourceParse> {
         let bucket = self.find_slot(file, &key);
         if let Some(handle) = self.buckets[bucket] {
-            self.entries[handle.get() as usize - 1].unit = unit;
+            Arc::clone(&self.entries[handle.get() as usize - 1].unit)
         } else {
             let handle = entry_handle(self.entries.len());
             self.entries.push(RetainedUnitEntry {
                 path: file.path.clone(),
                 key,
-                unit,
+                unit: Arc::clone(&unit),
             });
             self.buckets[bucket] = Some(handle);
+            unit
         }
     }
 
+    #[cfg(test)]
     pub(super) fn parse(
         &mut self,
         files: &[&LoadedSource],
@@ -189,8 +191,53 @@ impl ParsedUnitTable {
                 Ok(unit) => unit,
                 Err(key) => {
                     let unit = Arc::new(fresh.next().expect("one parse per missing source"));
-                    self.insert_retained(files[file_index], key, Arc::clone(&unit));
-                    unit
+                    self.insert_retained(files[file_index], key, unit)
+                }
+            })
+            .collect())
+    }
+
+    /// Look up retained parses and insert misses under brief locks while
+    /// lexing and parsing missing files without holding the table mutex.
+    pub(super) fn parse_shared(
+        table: &std::sync::Mutex<Self>,
+        files: &[&LoadedSource],
+        timings: &mut CompileTimings,
+    ) -> Result<Vec<Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
+        let lookups: Vec<_> = {
+            let guard = table.lock().unwrap_or_else(|error| error.into_inner());
+            files.iter().map(|file| guard.lookup(file)).collect()
+        };
+        let misses = lookups.iter().filter(|lookup| lookup.is_err()).count();
+        if misses == 0 {
+            return Ok(lookups.into_iter().filter_map(Result::ok).collect());
+        }
+
+        // Private IDs stay inside the parse and are remapped on adoption.
+        let mut sources = Arena::with_capacity(misses);
+        let batch = sources.insert_many(
+            lookups
+                .iter()
+                .enumerate()
+                .filter(|(_, lookup)| lookup.is_err())
+                .map(|(index, _)| LoadedSource {
+                    source_id: SourceId(usize::MAX - index),
+                    ..(*files[index]).clone()
+                }),
+        );
+        let mut fresh = SourceInput(LoadedSources { sources, batch })
+            .into_parsed_units(timings)?
+            .into_iter();
+        let mut guard = table.lock().unwrap_or_else(|error| error.into_inner());
+        guard.prepare_batch(misses);
+        Ok(lookups
+            .into_iter()
+            .enumerate()
+            .map(|(file_index, lookup)| match lookup {
+                Ok(unit) => unit,
+                Err(key) => {
+                    let unit = Arc::new(fresh.next().expect("one parse per missing source"));
+                    guard.insert_retained(files[file_index], key, unit)
                 }
             })
             .collect())
@@ -299,5 +346,93 @@ mod tests {
         table.insert_retained(&file, key, Arc::clone(&unit));
         assert_eq!(table.entries.len(), 1);
         assert!(Arc::ptr_eq(&table.cached_parse(&file).unwrap(), &unit));
+    }
+
+    #[test]
+    fn forked_compilation_sources_isolate_admission_and_share_parsed_units() {
+        let mut base = super::super::CompilationSources::default();
+        let mut base_selection = base.admission.begin_selection();
+        let base_file = base
+            .admission
+            .admit_checked_instance(
+                &mut base_selection,
+                PathBuf::from("pkg/base.omg"),
+                "data Base {}",
+                PathBuf::from("pkg"),
+                None,
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .unwrap()
+            .source_id;
+
+        let mut left = base.fork();
+        let mut right = base.fork();
+        let mut left_selection = base_selection.clone();
+        let mut right_selection = base_selection;
+        let left_id = left
+            .admission
+            .admit_checked_instance(
+                &mut left_selection,
+                PathBuf::from("pkg/left.omg"),
+                "data Left {}",
+                PathBuf::from("pkg"),
+                None,
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .unwrap()
+            .source_id;
+        let right_id = right
+            .admission
+            .admit_checked_instance(
+                &mut right_selection,
+                PathBuf::from("pkg/right.omg"),
+                "data Right {}",
+                PathBuf::from("pkg"),
+                None,
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .unwrap()
+            .source_id;
+        // Both forks keep the base prefix while admitting independent sibling coordinates.
+        assert_ne!(left_id, base_file);
+        assert_eq!(left_id, right_id);
+        assert_eq!(base.admission.len(), 1);
+
+        // Positive/negative twin for shared parsed-unit reuse across forks.
+        let shared_file = file(7);
+        let mut changed_file = shared_file.clone();
+        changed_file.source = Arc::from("data Other {}");
+        let left_unit = left
+            .parsed_units(
+                std::slice::from_ref(&shared_file),
+                &mut CompileTimings::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+        let right_unit = right
+            .parsed_units(
+                std::slice::from_ref(&shared_file),
+                &mut CompileTimings::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+        let changed_unit = right
+            .parsed_units(
+                std::slice::from_ref(&changed_file),
+                &mut CompileTimings::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(Arc::ptr_eq(&left_unit, &right_unit));
+        assert!(!Arc::ptr_eq(&left_unit, &changed_unit));
     }
 }

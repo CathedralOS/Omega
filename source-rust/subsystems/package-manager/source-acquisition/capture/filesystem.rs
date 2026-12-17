@@ -369,12 +369,25 @@ impl SourceFileSystem {
         &self,
         directory: &Path,
     ) -> io::Result<Option<(PathBuf, Arc<CapturedSourceTree>)>> {
+        self.exclusive_captured_mount_excluding(directory, &[])
+    }
+
+    /// Like [`Self::exclusive_captured_mount`], ignoring nested sub-captures
+    /// covered by `excluded_paths` because callers already skip those subtrees.
+    pub fn exclusive_captured_mount_excluding(
+        &self,
+        directory: &Path,
+        excluded_paths: &[PathBuf],
+    ) -> io::Result<Option<(PathBuf, Arc<CapturedSourceTree>)>> {
         match self.route(directory)? {
             SourcePath::Captured { root, .. } => {
-                let has_nested = self
-                    .captures
-                    .iter()
-                    .any(|(mount, _)| mount.as_path() != root && mount.starts_with(directory));
+                let has_nested = self.captures.iter().any(|(mount, _)| {
+                    mount.as_path() != root
+                        && mount.starts_with(directory)
+                        && !excluded_paths
+                            .iter()
+                            .any(|excluded| mount.starts_with(excluded))
+                });
                 if has_nested {
                     Ok(None)
                 } else {
@@ -737,5 +750,47 @@ mod unit_tests {
             fs.mount_exact_capture(PathBuf::from("/"), Arc::clone(&nested_tree))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn exclusive_captured_mount_excluding_ignores_excluded_nested_mounts_and_refuses_unexcluded() {
+        let root_tree = Arc::new(
+            CapturedSourceTree::new([(PathBuf::from("root.omg"), file_node("root"))]).unwrap(),
+        );
+        let nested_tree = Arc::new(
+            CapturedSourceTree::new([(PathBuf::from("inner.omg"), file_node("inner"))]).unwrap(),
+        );
+        let mut fs = SourceFileSystem::new();
+        fs.add_capture(PathBuf::from("/workspace"), Arc::clone(&root_tree))
+            .unwrap();
+        fs.add_capture(PathBuf::from("/workspace/nested"), Arc::clone(&nested_tree))
+            .unwrap();
+
+        // Negative twins: without excluding `/workspace/nested`, or excluding an unrelated path,
+        // the parent mount is not exclusive.
+        assert!(
+            fs.exclusive_captured_mount(Path::new("/workspace"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            fs.exclusive_captured_mount_excluding(
+                Path::new("/workspace"),
+                &[PathBuf::from("/workspace/other")]
+            )
+            .unwrap()
+            .is_none()
+        );
+
+        // Positive twin: excluding the nested sub-mount yields the parent's sole captured mount.
+        let (mount_root, tree) = fs
+            .exclusive_captured_mount_excluding(
+                Path::new("/workspace"),
+                &[PathBuf::from("/workspace/nested")],
+            )
+            .unwrap()
+            .expect("excluded nested sub-mount yields parent mount");
+        assert_eq!(mount_root, PathBuf::from("/workspace"));
+        assert!(Arc::ptr_eq(&tree, &root_tree));
     }
 }
