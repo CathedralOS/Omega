@@ -4430,3 +4430,125 @@ fn stage03_alias_const_params_open_array_const_args_and_atomic_zero_omission_twi
         "expected const array literal with wrong length to fail closed"
     );
 }
+
+#[test]
+fn scientific_integer_and_slice_obligations() {
+    use diagnostics::CheckingRefusalKind::{UnprovedCallRequirement, UnprovedOperationSafety};
+
+    let check_twins = |valid: &str, invalid: &str, refusal: diagnostics::CheckingRefusalKind| {
+        check_additive_pipeline(valid).unwrap_or_else(|errors| panic!("{valid}: {errors:?}"));
+        let errors = check_additive_pipeline(invalid)
+            .err()
+            .expect("invalid twin passed");
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(refusal.into()),
+            "{invalid}: {errors:?}"
+        );
+    };
+
+    check_twins(
+        "machine main() -> i32 { 0 - 1 }",
+        "machine main() -> u64 { 0 - 1 }",
+        UnprovedOperationSafety,
+    );
+    let slice = |start: i32, end: i32| {
+        format!(
+            r#"
+        machine main() {{
+            let values: [i32; 3] = [1, 2, 3];
+            let start: i32 = {start};
+            let end: i32 = {end};
+            let part: @[i32] = @values[start..end];
+        }}
+    "#
+        )
+    };
+    check_twins(&slice(1, 3), &slice(1, 4), UnprovedCallRequirement);
+    check_twins(&slice(1, 3), &slice(-1, 3), UnprovedOperationSafety);
+}
+
+#[test]
+fn scientific_programs_publish_and_controls_fail_at_their_obligations() {
+    use diagnostics::CheckingRefusalKind::{
+        UnclosedInvariantWindow, UnprovedArrivalInvariant, UnprovedCallRequirement,
+        UnprovedOperationSafety,
+    };
+
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |entry: &str| {
+        let path = format!("samples/programs/scientific/{entry}");
+        publish_sample_entry_with_imports(&root, &path, &library)
+    };
+    for sample in [
+        "bounded_sequence_alignment",
+        "d_optimal_calibration_design",
+        "finite_horizon_controller",
+        "instrument_hysteresis",
+        "layered_toolpath_coverage",
+        "qpcr_standard_curve",
+        "resource_scheduler",
+        "watershed_spill_analysis",
+    ] {
+        let artifact = publish(&format!("{sample}/main.omg"))
+            .unwrap_or_else(|errors| panic!("{sample}: {errors:?}"));
+        assert!(artifact.semantic_bytes().starts_with(b"PSITERM\0"));
+    }
+    for (entry, refusal) in [
+        (
+            "bounded_sequence_alignment/invalid/out_of_bounds.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "d_optimal_calibration_design/controls/candidate_bound/main.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "invalid_finite_horizon_controller/main.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "invalid_instrument_hysteresis_intended/main.omg",
+            UnclosedInvariantWindow,
+        ),
+        (
+            "layered_toolpath_coverage/controls/out_of_bounds/main.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "qpcr_standard_curve/controls/standard_bound/main.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "resource_scheduler/intended_invalid/invalid.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "watershed_spill_analysis/intended_invalid/invalid.omg",
+            UnprovedCallRequirement,
+        ),
+        (
+            "invalid_gravimetric_mixture/main.omg",
+            UnprovedArrivalInvariant,
+        ),
+        (
+            "invalid_pareto_experiment_selection_source/main.omg",
+            UnprovedOperationSafety,
+        ),
+    ] {
+        let errors = publish(entry)
+            .err()
+            .unwrap_or_else(|| panic!("{entry} published"));
+        // A signed index can require both a representable cast and an in-bounds proof.
+        // Require the sample's obligation independently of diagnostic ordering.
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.refusal_kind == Some(refusal.into()))
+                && errors.iter().all(|error| error.refusal_kind
+                    != Some(diagnostics::CheckingRefusalKind::CheckerDefect.into())),
+            "{entry}: {errors:?}"
+        );
+    }
+}

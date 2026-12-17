@@ -17,7 +17,7 @@ use semantic_vocabulary::{BlockId, ScalarTerm, StructuralFieldId};
 use terminal_psi::Block;
 
 pub(crate) use native_borrows::{
-    CapturedBacking, captured_storage_source_indexed, residence_rules,
+    CapturedBacking, borrowed_source_projection, captured_storage_source_indexed, residence_rules,
 };
 
 #[derive(Clone, Copy)]

@@ -2915,53 +2915,14 @@ impl<'a> SideTableContext<'a> {
             && self.type_reference_has_nested_policy(element_type)
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::Array
-            && let Some(element_type_id) = TypeId::new(row.data_first)
-            && let FixedArrayExtent::Literal(extent_value) =
-                self.typed.type_pool.array_extent(type_id)
         {
-            let element_value = self
-                .lower_type_for_reference(
-                    machine_id,
-                    element_type,
-                    element_type_id,
-                    spec_type_args,
-                )?
-                .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unit element type in fixed array"),
-                    )
-                })?;
-            let (element_record_id, qualification, array_multiplicity) = match element_value {
-                ValueType::Scalar(scalar_type, qual) => (
-                    self.intern_scalar_element_record(scalar_type, qual),
-                    Qualification::NONE,
-                    StructuralMultiplicity::Unrestricted,
-                ),
-                ValueType::Record(record_id, qual, _) => {
-                    let elem_mult = self
-                        .records
-                        .get(record_id)
-                        .map(|r| r.multiplicity)
-                        .unwrap_or(StructuralMultiplicity::Affine);
-                    (record_id, qual, elem_mult)
-                }
-                ValueType::Rigid(_) => {
-                    return Err(refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("rigid element type in fixed array"),
-                    ));
-                }
-            };
-            let record_id = self.intern_fixed_array_record(
-                element_record_id,
-                qualification,
-                extent_value,
-                array_multiplicity,
+            return self.lower_fixed_array(
+                machine_id,
+                type_id,
+                row.data_first,
+                Some(element_type),
+                spec_type_args,
             );
-            return Ok(Some(ValueType::record(record_id)));
         }
         if type_reference.is_valid() {
             let slice_with_policy =
@@ -3564,172 +3525,7 @@ impl<'a> SideTableContext<'a> {
                 Ok(Some(ValueType::record(record_id)))
             }
             TypeKind::Array => {
-                if spec_type_args.is_empty()
-                    && let Some(existing_id) = self.record_for_type(type_id)
-                {
-                    return Ok(Some(ValueType::record(existing_id)));
-                }
-                let element_type_id = TypeId::new(row.data_first).ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("array type missing element TypeId"),
-                    )
-                })?;
-                let extent_value = match self.typed.type_pool.array_extent(type_id) {
-                    FixedArrayExtent::Literal(length) => length,
-                    FixedArrayExtent::ConstParameter { symbol_slot } => {
-                        let resolved_const = self
-                            .prepared
-                            .symbol_const_value(symbol_slot)
-                            .or_else(|| {
-                                self.prepared
-                                    .symbol_const_value(symbol_slot.saturating_add(1))
-                            })
-                            .and_then(|val| match val {
-                                PreparedConstValue::Uint(length) => Some(length),
-                                PreparedConstValue::Int(length) if length >= 0 => {
-                                    Some(length as u64)
-                                }
-                                _ => None,
-                            })
-                            .or_else(|| {
-                                spec_type_args.iter().find_map(|&raw_arg| {
-                                    if let Some(const_id) =
-                                        prepared_source::side_table::decode_spec_const_value(
-                                            raw_arg,
-                                        )
-                                    {
-                                        return match self.prepared.const_value(const_id)? {
-                                            PreparedConstValue::Uint(length) => Some(length),
-                                            PreparedConstValue::Int(length) if length >= 0 => {
-                                                Some(length as u64)
-                                            }
-                                            _ => None,
-                                        };
-                                    }
-                                    let arg_ty = TypeId::new(raw_arg)?;
-                                    self.resolve_const_type_arg_u64(arg_ty)
-                                })
-                            })
-                            .or_else(|| {
-                                self.active_const_overrides.first().map(|&(_, value)| value)
-                            });
-                        resolved_const.ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("unresolved const-parameter array extent"),
-                            )
-                        })?
-                    }
-                    FixedArrayExtent::Expression {
-                        type_reference_slot,
-                        ..
-                    } => {
-                        let from_prepared = |val: PreparedConstValue| match val {
-                            PreparedConstValue::Uint(length) => Some(length),
-                            PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
-                            _ => None,
-                        };
-                        let resolved_expr = self
-                            .prepared
-                            .expression_const_value(type_reference_slot)
-                            .and_then(from_prepared)
-                            .or_else(|| {
-                                self.syntax
-                                    .type_references
-                                    .iter_type_references()
-                                    .find_map(|(tr_handle, tr_node)| {
-                                        if self.dense_index.type_reference_slot(tr_handle)
-                                            != Some(type_reference_slot)
-                                        {
-                                            return None;
-                                        }
-                                        let expr_handle = match tr_node {
-                                            syntax_trees::types::TypeReferenceNode::FixedArray {
-                                                length:
-                                                    syntax_trees::types::FixedArrayLength::Expression(
-                                                        length_tr,
-                                                    ),
-                                                ..
-                                            } => match self
-                                                .syntax
-                                                .type_references
-                                                .type_reference(*length_tr)
-                                            {
-                                                syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                                    expr_handle,
-                                                ) => *expr_handle,
-                                                _ => return None,
-                                            },
-                                            syntax_trees::types::TypeReferenceNode::ConstExpression(
-                                                expr_handle,
-                                            ) => *expr_handle,
-                                            _ => return None,
-                                        };
-                                        self.evaluate_const_u64_expression(expr_handle, true, 0)
-                                    })
-                            });
-                        resolved_expr.ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type(
-                                    "array extent missing or symbolic on side-table path",
-                                ),
-                            )
-                        })?
-                    }
-                    _ => {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("array extent missing or symbolic on side-table path"),
-                        ));
-                    }
-                };
-                let element_value = self
-                    .lower_type(machine_id, element_type_id, spec_type_args)?
-                    .ok_or_else(|| {
-                        refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("unit element type in fixed array"),
-                        )
-                    })?;
-                let (element_record_id, qualification, array_multiplicity) = match element_value {
-                    ValueType::Scalar(scalar_type, qual) => (
-                        self.intern_scalar_element_record(scalar_type, qual),
-                        Qualification::NONE,
-                        StructuralMultiplicity::Unrestricted,
-                    ),
-                    ValueType::Record(record_id, qual, _) => {
-                        let elem_mult = self
-                            .records
-                            .get(record_id)
-                            .map(|row| row.multiplicity)
-                            .unwrap_or(StructuralMultiplicity::Affine);
-                        (record_id, qual, elem_mult)
-                    }
-                    ValueType::Rigid(_) => {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("rigid element type in fixed array"),
-                        ));
-                    }
-                };
-                let record_id = self.intern_fixed_array_record(
-                    element_record_id,
-                    qualification,
-                    extent_value,
-                    array_multiplicity,
-                );
-                if spec_type_args.is_empty() {
-                    self.bind_type_record(type_id, record_id);
-                }
-                Ok(Some(ValueType::record(record_id)))
+                self.lower_fixed_array(machine_id, type_id, row.data_first, None, spec_type_args)
             }
             TypeKind::Slice => {
                 self.lower_slice_type(machine_id, type_id, row.data_first, None, spec_type_args)
@@ -3947,6 +3743,171 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unlowered TypePool kind on side-table path"),
             )),
         }
+    }
+
+    // A canonical array TypeId omits the element's authored arithmetic policy.
+    // Keep that reference through extent specialization and out of the TypeId-only cache.
+    fn lower_fixed_array(
+        &mut self,
+        machine_id: MachineId,
+        type_id: TypeId,
+        element_type: u32,
+        element_reference: Option<TypeReferenceHandle>,
+        spec_type_args: &[u32],
+    ) -> Checked<Option<ValueType>> {
+        if element_reference.is_none()
+            && spec_type_args.is_empty()
+            && let Some(existing_id) = self.record_for_type(type_id)
+        {
+            return Ok(Some(ValueType::record(existing_id)));
+        }
+        let element_type_id = TypeId::new(element_type).ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("array type missing element TypeId"),
+            )
+        })?;
+        let extent_value = match self.typed.type_pool.array_extent(type_id) {
+            FixedArrayExtent::Literal(length) => length,
+            FixedArrayExtent::ConstParameter { symbol_slot } => {
+                let resolved_const = self
+                    .prepared
+                    .symbol_const_value(symbol_slot)
+                    .or_else(|| {
+                        self.prepared
+                            .symbol_const_value(symbol_slot.saturating_add(1))
+                    })
+                    .and_then(|val| match val {
+                        PreparedConstValue::Uint(length) => Some(length),
+                        PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        spec_type_args
+                            .iter()
+                            .find_map(|&argument| self.resolve_raw_const_arg_u64(argument))
+                    })
+                    .or_else(|| self.active_const_overrides.first().map(|&(_, value)| value));
+                resolved_const.ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("unresolved const-parameter array extent"),
+                    )
+                })?
+            }
+            FixedArrayExtent::Expression {
+                type_reference_slot,
+                ..
+            } => {
+                let from_prepared = |val: PreparedConstValue| match val {
+                    PreparedConstValue::Uint(length) => Some(length),
+                    PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+                    _ => None,
+                };
+                let resolved_expr = self
+                    .prepared
+                    .expression_const_value(type_reference_slot)
+                    .and_then(from_prepared)
+                    .or_else(|| {
+                        self.syntax.type_references.iter_type_references().find_map(
+                                |(tr_handle, tr_node)| {
+                                    if self.dense_index.type_reference_slot(tr_handle)
+                                        != Some(type_reference_slot)
+                                    {
+                                        return None;
+                                    }
+                                    let expr_handle = match tr_node {
+                                    syntax_trees::types::TypeReferenceNode::FixedArray {
+                                        length:
+                                            syntax_trees::types::FixedArrayLength::Expression(
+                                                length_tr,
+                                            ),
+                                        ..
+                                    } => match self
+                                        .syntax
+                                        .type_references
+                                        .type_reference(*length_tr)
+                                    {
+                                        syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                            expr_handle,
+                                        ) => *expr_handle,
+                                        _ => return None,
+                                    },
+                                    syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                        expr_handle,
+                                    ) => *expr_handle,
+                                    _ => return None,
+                                };
+                                    self.evaluate_const_u64_expression(expr_handle, true, 0)
+                                },
+                            )
+                    });
+                resolved_expr.ok_or_else(|| {
+                    refuse(
+                        machine_id,
+                        Construct::Machine,
+                        Unserved::Type("array extent missing or symbolic on side-table path"),
+                    )
+                })?
+            }
+            _ => {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("array extent missing or symbolic on side-table path"),
+                ));
+            }
+        };
+        let element_value = match element_reference {
+            Some(reference) => self.lower_type_for_reference(
+                machine_id,
+                reference,
+                element_type_id,
+                spec_type_args,
+            )?,
+            None => self.lower_type(machine_id, element_type_id, spec_type_args)?,
+        }
+        .ok_or_else(|| {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("unit element type in fixed array"),
+            )
+        })?;
+        let (element_record_id, qualification, array_multiplicity) = match element_value {
+            ValueType::Scalar(scalar_type, qual) => (
+                self.intern_scalar_element_record(scalar_type, qual),
+                Qualification::NONE,
+                StructuralMultiplicity::Unrestricted,
+            ),
+            ValueType::Record(record_id, qual, _) => {
+                let elem_mult = self
+                    .records
+                    .get(record_id)
+                    .map(|row| row.multiplicity)
+                    .unwrap_or(StructuralMultiplicity::Affine);
+                (record_id, qual, elem_mult)
+            }
+            ValueType::Rigid(_) => {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("rigid element type in fixed array"),
+                ));
+            }
+        };
+        let record_id = self.intern_fixed_array_record(
+            element_record_id,
+            qualification,
+            extent_value,
+            array_multiplicity,
+        );
+        if element_reference.is_none() && spec_type_args.is_empty() {
+            self.bind_type_record(type_id, record_id);
+        }
+        Ok(Some(ValueType::record(record_id)))
     }
 
     fn lower_slice_type(

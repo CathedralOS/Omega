@@ -247,12 +247,19 @@ pub(crate) enum CapturedBacking {
     ByteWindow,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CapturePurpose {
+    Address,
+    Loan,
+}
+
 fn classify_captured_storage_source<'t, L: StructuralTypeLookup<'t>>(
     lookup: L,
     source: PlaceId,
     path: &[StructuralPathSegment],
     root_type: StructuralTypeId,
     position: DescriptorPosition,
+    purpose: CapturePurpose,
 ) -> Option<(DescriptorLocation, Option<Projection>, CapturedBacking)> {
     let prefix_length = path
         .iter()
@@ -288,7 +295,13 @@ fn classify_captured_storage_source<'t, L: StructuralTypeLookup<'t>>(
     let prefix_shape = &lookup.find_type(prefix_type)?.shape;
     let capture = if matches!(prefix_shape, StructuralTypeShape::ByteSequence(_)) {
         CapturedBacking::ByteWindow
-    } else if lookup.is_plain_owned_shape(prefix_type) {
+    } else if lookup.is_plain_owned_shape(prefix_type)
+        || (purpose == CapturePurpose::Loan
+            && matches!(prefix_shape, StructuralTypeShape::FixedArray { .. }))
+    {
+        // Borrowing an array element captures its storage and selector even when
+        // the element holds descriptors. That does not make the array plain
+        // owned storage for native addresses or reference establishment.
         CapturedBacking::StorageAddress
     } else if lookup.is_descriptor_type(prefix_type) {
         CapturedBacking::DescriptorPayload
@@ -326,7 +339,32 @@ pub(crate) fn captured_storage_source_indexed(
     root_type: StructuralTypeId,
     position: DescriptorPosition,
 ) -> Option<(DescriptorLocation, Option<Projection>, CapturedBacking)> {
-    classify_captured_storage_source(types, source, path, root_type, position)
+    classify_captured_storage_source(
+        types,
+        source,
+        path,
+        root_type,
+        position,
+        CapturePurpose::Address,
+    )
+}
+
+pub(crate) fn borrowed_source_projection(
+    types: &StructuralTypeIndex<'_>,
+    source: PlaceId,
+    path: &[StructuralPathSegment],
+    root_type: StructuralTypeId,
+    position: DescriptorPosition,
+) -> Option<(DescriptorLocation, Option<Projection>)> {
+    let (location, projection, _) = classify_captured_storage_source(
+        types,
+        source,
+        path,
+        root_type,
+        position,
+        CapturePurpose::Loan,
+    )?;
+    Some((location, projection))
 }
 
 impl DescriptorMachine {
@@ -337,8 +375,14 @@ impl DescriptorMachine {
         source: &StructuralArgument,
     ) -> Option<NativeAddressObservation> {
         let root = *self.place_types.get(&source.place)?;
-        let (location, projection, capture) =
-            classify_captured_storage_source(lookup, source.place, &source.path, root, at)?;
+        let (location, projection, capture) = classify_captured_storage_source(
+            lookup,
+            source.place,
+            &source.path,
+            root,
+            at,
+            CapturePurpose::Address,
+        )?;
         Some(NativeAddressObservation {
             at,
             location,
