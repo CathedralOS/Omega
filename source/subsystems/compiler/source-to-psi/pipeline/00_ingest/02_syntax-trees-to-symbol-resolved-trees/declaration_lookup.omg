@@ -1029,11 +1029,26 @@ public machine constraint_carrier(
             let slot: u64 = (symbol - 1) as u64;
             let kind: u8 = resolved.symbol_kind[slot];
             transition {
+                carrier.file.name == 0 && kind == |rside|::KIND_BUILTIN_TYPE -> symbol,
                 resolved.symbol_parent[slot] != carrier.file.scope -> |rside|::SYMBOL_NONE,
                 carrier.file.name != 0 && kind != |rside|::KIND_DATA && kind != |rside|::KIND_TYPE_ALIAS -> |rside|::SYMBOL_NONE,
                 _ -> symbol
             }
         }
+    }
+}
+
+// Builtin types live at the root, but their authored domains belong to
+// the declaring module. A nominal carrier keeps its own declaration scope.
+machine carrier_scope(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32
+    requires slot < |rside|::MAX_SYMBOLS
+{
+    match resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE {
+        true -> resolved.active_module,
+        false -> resolved.symbol_parent[slot]
     }
 }
 
@@ -1067,7 +1082,7 @@ machine attachment(
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
             let domain: u64 = item.symbol as u64;
             let slot: u64 = (owner - 1) as u64;
-            transition item.leaf_name == leaf && item.owner_name == resolved.symbol_name[slot] && item.owner_scope == resolved.symbol_parent[slot]
+            transition item.leaf_name == leaf && item.owner_name == resolved.symbol_name[slot] && item.owner_scope == carrier_scope(resolved, slot)
                     && domain > 0 && domain <= |rside|::MAX_SYMBOLS && resolved.symbol_parent[domain - 1] == file.scope && (file.same_instance
                     || resolved.symbol_is_public[domain - 1]) {
                 true -> item.symbol,
@@ -1139,7 +1154,7 @@ public machine attached_scoped_domain(
                 let domain: u64 = item.symbol as u64;
                 let owner_slot: u64 = (owner - 1u32) as u64;
                 let owner_name: u32 = resolved.symbol_name[owner_slot];
-                let matches_owner: bool = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == resolved.symbol_parent[owner_slot]
+                let matches_owner: bool = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == carrier_scope(resolved, owner_slot)
                     && domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module;
                 transition matches_owner && matches_full_name(resolved, resolved.symbol_name[domain - 1], owner_name, seg0, seg1) {
                     true -> item.symbol,
@@ -1497,7 +1512,7 @@ public machine resolve_static_name(
             // file import can only name declarations in its own target file.
             transition {
                 namespace_mask == |rside|::NS_DOMAIN -> imported_domain(source, tables, static_name, resolved),
-                resolved.has_file_selection && (namespace_mask == |rside|::NS_TYPE || namespace_mask == (|rside|::NS_TYPE | |rside|::NS_CONFORMANCE)) ->
+                resolved.has_file_selection && (namespace_mask == |rside|::NS_CONSTANT || namespace_mask == |rside|::NS_TYPE || namespace_mask == (|rside|::NS_TYPE | |rside|::NS_CONFORMANCE)) ->
                     imported_type(namespace_mask, scope_symbol, source, tables, static_name, resolved),
                 _ -> |rside|::SYMBOL_NONE
             }

@@ -686,7 +686,7 @@ machine resolve_captured_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
-    mutable imports: [|selected|::SourceImportBinding; 128];
+    mutable imports: [|selected|::SourceImportBinding; |rside|::MAX_FILE_ALIASES];
     transition bind_all_parsed_imports_from_entry(entry, file, roots, bytes, additional, @mutable imports[..]) {
         ImportBindResult::Complete { count } -> {
             transition count <= imports.length {

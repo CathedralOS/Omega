@@ -625,6 +625,7 @@ machine index_generic_parameters(
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
+                                resolved.value_parameter[(binder - 1) as u64] = param.kind in |decl|::TypeParameterKind::Const || param.kind in |decl|::TypeParameterKind::Value;
                             },
                             false -> {}
                         };
@@ -3486,41 +3487,10 @@ machine enqueue_application(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let id: u64 = target as u64;
-    let has_local_formals: bool = id > 0 && id <= MAX_SYMBOLS && arguments.count > 0 && arguments.count == resolved.type_parameters[id - 1].count
-        && resolved.type_parameters[id - 1].start.arena_index > 0 && resolved.type_parameters[id - 1].start.generation == tables.text.sources[0].generation;
-    transition {
-        has_local_formals -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count),
-        !resolved.has_file_selection || id == 0 || id > MAX_SYMBOLS || resolved.generic_binders[id - 1].plain_types || arguments.count != resolved.type_parameters[id - 1].count ->
-            enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved),
-        _ -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count)
+    transition id > 0 && id <= MAX_SYMBOLS && arguments.count == resolved.type_parameters[id - 1].count && !resolved.generic_binders[id - 1].plain_types {
+        true -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count),
+        false -> enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved)
     }
-
-    machine formal_is_const_value(
-        tables: @|trees|::SyntaxTreeTables,
-        target: u32,
-        offset: u32,
-        resolved: @ResolvedSyntaxSideTable
-    ) -> bool {
-        let id: u64 = target as u64;
-        transition id == 0 || id > MAX_SYMBOLS {
-            true -> false,
-            false -> {
-                let formals: |rel|::PageHandleSpan = resolved.type_parameters[id - 1];
-                let formal_slot: u64 = ((formals.start.arena_index as u64) -| 1) + (offset as u64);
-                transition formals.start.arena_index == 0 || formals.start.generation != tables.text.sources[0].generation || offset >= formals.count
-                        || formal_slot >= tables.generics.types.length {
-                    true -> false,
-                    false ->
-                        match tables.generics.types[formal_slot].kind {
-                            |decl|::TypeParameterKind::Const { .. } -> true,
-                            |decl|::TypeParameterKind::Value { .. } -> true,
-                            _ -> false
-                        }
-                }
-            }
-        }
-    }
-
     machine push_arguments(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
@@ -3543,10 +3513,8 @@ machine enqueue_application(
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
-                        let handled_impl: bool = match resolved.has_file_selection && target > 0 && (target as u64) <= MAX_SYMBOLS && !resolved.generic_binders[(target -1) as u64].plain_types {
-                            true -> |implementations|::argument(source, tables, target, offset, handle, scope, resolved),
-                            false -> false
-                        };
+                        let binder: u32 = |implementations|::formal_binder(resolved, target, offset);
+                        let handled_impl: bool = |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
                         match handled_impl {
                             true -> {
                                 let id: u64 = handle.arena_index as u64;
@@ -3559,7 +3527,7 @@ machine enqueue_application(
                                 };
                             },
                             false -> {
-                                let work_kind: u8 = match formal_is_const_value(tables, target, offset, resolved) {
+                                let work_kind: u8 = match binder > 0 && (binder as u64) <= resolved.value_parameter.length && resolved.value_parameter[(binder - 1) as u64] {
                                     true -> WORK_CONST_ARG,
                                     false -> WORK_TYPE
                                 };
@@ -4072,44 +4040,36 @@ machine process_dispatch_arm(
     }
 }
 
-// A closed structural carrier can select a bare domain without a nominal owner.
+// Check every member against the same structural carrier. Only a single
+// closed constraint can supply a symbol for the whole type occurrence.
 machine resolve_structural_domain(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     base: |rel|::PageHandle,
-    span: |rel|::PageHandleSpan,
+    constraint: |types|::DomainConstraint,
+    leaf: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    let at: u64 = span.start.arena_index as u64;
-    transition span.count == 1 && at > 0 && at <= tables.type_references.constraint_count && at <= tables.type_references.constraints.length {
-        false -> SYMBOL_NONE,
-        true -> {
-            let constraint: |types|::DomainConstraint = tables.type_references.constraints[at - 1];
-            let name: |types|::StaticName = constraint.name;
-            let first: u64 = name.path.start.arena_index as u64;
-            transition {
-                constraint.arguments.count != 0 || name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
-                    SYMBOL_NONE,
-                |declarations|::is_byte_slice(source, tables, base, resolved) -> {
-                    let leaf: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
-                    |declarations|::byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, SYMBOL_NONE)
-                },
-                _ -> {
-                    let id: u32 = |declarations|::array_domain_name(source, tables, base, tables.type_references.names[first - 1], false, resolved);
-                    match id == SYMBOL_NONE {
-                        true -> SYMBOL_NONE,
-                        false -> |rside|::find_direct_child_in_namespace(resolved, resolved.active_module, id, NS_DOMAIN)
-                    }
-                }
+    let first: u64 = constraint.name.path.start.arena_index as u64;
+    transition {
+        leaf == 0 || constraint.arguments.count != 0 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
+            SYMBOL_NONE,
+        |declarations|::is_byte_slice(source, tables, base, resolved) ->
+            |declarations|::byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, SYMBOL_NONE),
+        _ -> {
+            let id: u32 = |declarations|::array_domain_name(source, tables, base, tables.type_references.names[first - 1], false, resolved);
+            match id == SYMBOL_NONE {
+                true -> SYMBOL_NONE,
+                false -> |rside|::find_direct_child_in_namespace(resolved, resolved.active_module, id, NS_DOMAIN)
             }
         }
     }
 }
-
 machine enqueue_domain_constraints(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     base_type: |rel|::PageHandle,
+    structural: bool,
     constraints_span: |rel|::PageHandleSpan,
     type_slot: u64,
     scope_symbol: u32,
@@ -4123,7 +4083,7 @@ machine enqueue_domain_constraints(
             let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
             let count: u64 = constraints_span.count as u64;
             transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
-                true -> walk_constraints(source, tables, owner, type_slot, start_slot, 0u64, count, scope_symbol, stack, resolved),
+                true -> walk_constraints(source, tables, base_type, structural, owner, type_slot, start_slot, 0u64, count, scope_symbol, stack, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -4133,6 +4093,8 @@ machine enqueue_domain_constraints(
     machine walk_constraints(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        base_type: |rel|::PageHandle,
+        structural: bool,
         owner: u32,
         type_slot: u64,
         start_slot: u64,
@@ -4153,9 +4115,10 @@ machine enqueue_domain_constraints(
                 // carrier. Explicit, generic and builtin names keep their
                 // existing lookup and refusal sites.
                 let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
-                let attached: u32 = match leaf != 0 {
-                    true -> |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count),
-                    false -> |declarations|::attached_scoped_domain(source, tables, constraint.name, owner, resolved)
+                let attached: u32 = match {
+                    structural -> resolve_structural_domain(source, tables, base_type, constraint, leaf, resolved),
+                    leaf != 0 -> |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count),
+                    _ -> |declarations|::attached_scoped_domain(source, tables, constraint.name, owner, resolved)
                 };
                 let selected: u32 = match attached != SYMBOL_NONE {
                     true -> attached,
@@ -4170,7 +4133,7 @@ machine enqueue_domain_constraints(
                     false -> {}
                 };
                 enqueue_handle_slice(@tables.type_references.arguments[..], constraint.arguments, WORK_TYPE, scope_symbol, stack, resolved);
-                walk_constraints(source, tables, owner, type_slot, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
+                walk_constraints(source, tables, base_type, structural, owner, type_slot, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
             false -> {}
         }
@@ -4487,7 +4450,11 @@ machine drain_worklist(
                                         resolved.type_syms[slot] = const_val;
                                     },
                                     false -> {
-                                        resolved.type_syms[slot] = |declarations|::resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
+                                        let namespace: u32 = match allow_const_value && name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
+                                            true -> |rside|::NS_CONSTANT,
+                                            false -> NS_TYPE
+                                        };
+                                        resolved.type_syms[slot] = |declarations|::resolve_static_name(source, tables, name, scope_symbol, namespace, resolved);
                                     }
                                 };
                             },
@@ -4568,16 +4535,9 @@ machine drain_worklist(
                             },
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                                 let base_slot: u64 = base_type.arena_index as u64;
-                                let domain: u32 = match shared_referee || (base_slot > 0 && base_slot <= tables.type_references.nodes.length && tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::FixedArray) {
-                                    true -> resolve_structural_domain(source, tables, base_type, constraints, resolved),
-                                    false -> SYMBOL_NONE
-                                };
-                                match domain != SYMBOL_NONE {
-                                    true -> {
-                                        resolved.type_syms[slot] = domain;
-                                    },
-                                    false -> enqueue_domain_constraints(source, tables, base_type, constraints, slot, scope_symbol, stack, resolved)
-                                };
+                                let structural: bool = base_slot > 0 && base_slot <= tables.type_references.nodes.length && (tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::FixedArray
+                                    || (shared_referee && tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::Slice));
+                                enqueue_domain_constraints(source, tables, base_type, structural, constraints, slot, scope_symbol, stack, resolved);
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::SomeOpening { name } -> {

@@ -16,7 +16,10 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 
-public const MAX_SYMBOLS: u64 = 4096u64;
+// One batch retains declarations, parameters and locals from every selected
+// page. Keep the symbol hash tables at most half full and links within u16.
+public const MAX_SYMBOLS: u64 = 8192u64;
+public const MAX_FILE_ALIASES: u64 = 256u64;
 // The installed Build vocabulary and the imported modules share one pool.
 // Budget one distinct spelling per symbol. A name can also come from a
 // reference, so interning still checks both capacities independently.
@@ -69,6 +72,7 @@ public const KIND_REQUIREMENT_SELECTION: u8 = 27u8;
 public const NS_BUILTIN_FUNCTION: u32 = 16u32;
 public const NS_CONFORMANCE: u32 = 32u32;
 public const NS_MEASURE: u32 = 64u32;
+public const NS_CONSTANT: u32 = 128u32;
 public const NS_TYPE: u32 = 1u32;
 public const NS_VALUE: u32 = 2u32;
 public const NS_DOMAIN: u32 = 4u32;
@@ -116,10 +120,10 @@ public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
 public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
 
-const NAME_HASH_BUCKETS: u64 = 8192u64;
-const NAME_HASH_MASK: u64 = 8191u64;
-const SYMBOL_HASH_BUCKETS: u64 = 8192u64;
-const SYMBOL_HASH_MASK: u64 = 8191u64;
+const NAME_HASH_BUCKETS: u64 = MAX_NAMES * 2;
+const NAME_HASH_MASK: u64 = NAME_HASH_BUCKETS - 1;
+const SYMBOL_HASH_BUCKETS: u64 = MAX_SYMBOLS * 2;
+const SYMBOL_HASH_MASK: u64 = SYMBOL_HASH_BUCKETS - 1;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -243,7 +247,7 @@ public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
     active_module: u32;
-    file_aliases: [FileAlias; 128];
+    file_aliases: [FileAlias; MAX_FILE_ALIASES];
     file_alias_count: u64;
     has_file_selection: bool;
     // Shared declarations are indexed directly after the entry. Named
@@ -298,6 +302,8 @@ public data ResolvedSyntaxSideTable {
     boundary_parents: [BoundaryParent; 256];
     boundary_parent_count: u64;
     generic_binders: [GenericBinders; MAX_SYMBOLS];
+    // Per binder symbol, independent of the caller's syntax page.
+    value_parameter: [bool; MAX_SYMBOLS];
     implementation_heads: [ImplementationHead; MAX_SYMBOLS];
     provider_aliases: [ProviderAlias; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
@@ -871,9 +877,9 @@ public machine kind_in_namespace(
         || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
     let is_domain: bool = kind == KIND_DOMAIN;
     let is_mathematical: bool = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
-    ((namespace_mask & NS_MEASURE) != 0u32 && kind == KIND_MEASURE) || ((namespace_mask & NS_CONFORMANCE) != 0u32 && kind == KIND_CONFORMANCE)
-        || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION) || ((namespace_mask & NS_MATHEMATICAL) != 0u32 && is_mathematical)
-        || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32
+    ((namespace_mask & NS_CONSTANT) != 0u32 && kind == KIND_CONSTANT) || ((namespace_mask & NS_MEASURE) != 0u32 && kind == KIND_MEASURE) || ((namespace_mask & NS_CONFORMANCE) != 0u32
+        && kind == KIND_CONFORMANCE) || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION) || ((namespace_mask & NS_MATHEMATICAL) != 0u32
+        && is_mathematical) || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32
         && is_domain)
 }
 
@@ -1741,6 +1747,7 @@ public machine insert_symbol_raw(
             resolved.symbol_is_boundary_trait[slot] = false;
             resolved.has_applied_boundary_parent[slot] = false;
             resolved.generic_binders[slot] = GenericBinders { .. };
+            resolved.value_parameter[slot] = false;
             resolved.implementation_heads[slot] = ImplementationHead { .. };
             resolved.provider_aliases[slot] = ProviderAlias { .. };
             resolved.module_is_toolchain[slot] = false;
