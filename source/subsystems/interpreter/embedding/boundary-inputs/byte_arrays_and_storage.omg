@@ -214,3 +214,423 @@ public machine compute_frame_byte_array_window(
         }
     }
 }
+
+// Collection storage, extent, and byte-sequence binding classifications for
+// `byte_arrays.rs::{loaned_byte_array_frame, establish_byte_array_binding, prepare_array_view_argument_staged, prepare_fixed_array_argument_staged}`.
+public const COLLECTION_STORAGE_BORROWED: u8 = 0u8;
+public const COLLECTION_STORAGE_BACKING: u8 = 1u8;
+
+public const COLLECTION_EXTENT_FIXED: u8 = 0u8;
+public const COLLECTION_EXTENT_STORED_LENGTH: u8 = 1u8;
+public const COLLECTION_EXTENT_LIVE_LENGTH: u8 = 2u8;
+public const COLLECTION_EXTENT_OTHER: u8 = 3u8;
+
+public const BYTE_BINDING_IMMUTABLE: u8 = 0u8;
+public const BYTE_BINDING_MUTABLE_ARRAY: u8 = 1u8;
+public const BYTE_BINDING_MUTABLE_OWNER: u8 = 2u8;
+public const BYTE_BINDING_MUTABLE_FIELD: u8 = 3u8;
+public const BYTE_BINDING_REPRESENTATION: u8 = 4u8;
+
+public const BYTE_CARRIER_BOUNDED_VIEW: u8 = 0u8;
+public const BYTE_CARRIER_BORROWED_VIEW: u8 = 1u8;
+public const BYTE_CARRIER_OTHER: u8 = 2u8;
+
+// `establish_byte_array_binding` outcomes.
+public const ESTABLISH_ERR_INVALID_ACCESS: u8 = 1u8;
+public const ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT: u8 = 2u8;
+public const ESTABLISH_ERR_INVALID_BINDING: u8 = 3u8;
+public const ESTABLISH_ERR_INVALID_AGGREGATE: u8 = 4u8;
+public const ESTABLISH_ERR_INVALID_BACKING: u8 = 5u8;
+public const ESTABLISH_BORROWED_SHARED_PRESENTATION: u8 = 10u8;
+public const ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_HOME: u8 = 11u8;
+public const ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_REFERENT: u8 = 12u8;
+public const ESTABLISH_BORROWED_MUTABLE_IMMUTABLE: u8 = 13u8;
+public const ESTABLISH_BORROWED_MUTABLE_OWNER: u8 = 14u8;
+public const ESTABLISH_BOUNDED_OWNER_SNAPSHOT: u8 = 15u8;
+public const ESTABLISH_SHARED_AGGREGATE_ARRAY: u8 = 16u8;
+public const ESTABLISH_BACKING_SHARED_SNAPSHOT: u8 = 17u8;
+public const ESTABLISH_BACKING_MUTABLE_ARRAY: u8 = 18u8;
+
+// `prepare_array_view_argument_staged` outcomes.
+public const ARRAY_VIEW_NOT_APPLICABLE: u8 = 0u8;
+public const ARRAY_VIEW_ERR_INVALID: u8 = 1u8;
+public const ARRAY_VIEW_ERR_HANDBACK_MISMATCH: u8 = 2u8;
+public const ARRAY_VIEW_FIXED_ARRAY_PREPARED: u8 = 10u8;
+public const ARRAY_VIEW_SAME_TYPE_IMMUTABLE: u8 = 11u8;
+public const ARRAY_VIEW_SAME_TYPE_MUTABLE_DIRECT: u8 = 12u8;
+public const ARRAY_VIEW_SAME_TYPE_MUTABLE_REMAP_HOME: u8 = 13u8;
+public const ARRAY_VIEW_REBOUND_IMMUTABLE: u8 = 14u8;
+
+// `prepare_fixed_array_argument_staged` outcomes.
+public const FIXED_ARRAY_ARG_NOT_APPLICABLE: u8 = 0u8;
+public const FIXED_ARRAY_ARG_ERR_INVALID: u8 = 1u8;
+public const FIXED_ARRAY_ARG_ERR_LENGTH_MISMATCH: u8 = 2u8;
+public const FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW: u8 = 3u8;
+public const FIXED_ARRAY_ARG_SHARED_SNAPSHOT: u8 = 10u8;
+public const FIXED_ARRAY_ARG_MUTABLE_ARRAY: u8 = 11u8;
+
+public data LoanedByteArrayFrameSpec [copy] {
+    has_element_view_loan: bool;
+    has_complete_scalar_array_frame: bool;
+    has_frame_array: bool;
+    frame_structural_type: u64;
+    loan_structural_type: u64;
+    loan_matches_descriptor_home: bool;
+    leaf_shape_valid: bool;
+    leaf_shape_count: u64;
+    frame_array_len: u64;
+}
+
+public data EstablishByteArrayBindingSpec [copy] {
+    source_access: u8;
+    collection_storage: u8;
+    extent_kind: u8;
+    extent_fixed_capacity: u64;
+    // Borrowed-storage inputs.
+    descriptor_length: u64;
+    value_qualifications_empty: bool;
+    reborrowed_binding_kind: u8;
+    reborrowed_has_descriptor_home: bool;
+    // Aggregate-view inputs.
+    has_aggregate_view_tip: bool;
+    aggregate_view_is_byte_array: bool;
+    aggregate_view_array_length: u64;
+    aggregate_view_byte_length: u64;
+    has_backing_collection: bool;
+    // Backing-storage inputs.
+    backing_is_byte_array: bool;
+    backing_array_length: u64;
+    stored_byte_length: u64;
+    referent_qualifications_empty: bool;
+}
+
+public data ArrayViewArgumentSpec [copy] {
+    parameter_access: u8;
+    parameter_is_borrowed_byte_carrier: bool;
+    argument_access: u8;
+    place_is_claimed: bool;
+    fixed_array_handled: bool;
+    is_view_descriptor_parameter: bool;
+    argument_path_is_empty: bool;
+    has_byte_sequence_binding: bool;
+    binding_is_immutable: bool;
+    mutable_array_has_descriptor_home: bool;
+    // Handback checks (`check_byte_view_handback`).
+    value_projected_qualifications_empty: bool;
+    original_implies_required: bool;
+    required_implies_original: bool;
+    // Type identity & re-presentation fields.
+    value_structural_type: u64;
+    parameter_structural_type: u64;
+    source_found: bool;
+    source_structural_type: u64;
+    source_access: u8;
+    binding_access: u8;
+    source_carrier_kind: u8;
+    parameter_carrier_kind: u8;
+    window_valid: bool;
+    window_backing_path_empty: bool;
+    window_offset: u64;
+    window_length: u64;
+    reborrowed_is_immutable: bool;
+    reborrowed_byte_length: u64;
+}
+
+public data FixedArrayArgumentSpec [copy] {
+    is_byte_array: bool;
+    array_length: u64;
+    has_producing_operation: bool;
+    producing_result_is_structural: bool;
+    producing_result_multiplicity: u8;
+    producing_result_claims_empty: bool;
+    source_found: bool;
+    source_type_matches_root: bool;
+    loan_window_valid: bool;
+    stored_byte_length: u64;
+    parameter_access: u8;
+    window_offset: u64;
+    window_length: u64;
+}
+
+public data FixedArrayArgumentResult [copy] {
+    status: u8;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+machine is_reading_borrow(
+    access: u8
+) -> bool
+    reaches none
+{
+    access == BYTE_ACCESS_SHARED_BORROW || access == BYTE_ACCESS_MUTABLE_BORROW
+}
+
+// Mirrors `byte_arrays.rs::loaned_byte_array_frame`: accepts a loaned element
+// view as a complete scalar-array frame only when its type, descriptor home,
+// and leaf count all match the live frame array.
+public machine validate_loaned_byte_array_frame(
+    spec: LoanedByteArrayFrameSpec
+) -> bool
+    reaches none
+{
+    spec.has_element_view_loan && spec.has_complete_scalar_array_frame && spec.has_frame_array && spec.frame_structural_type == spec.loan_structural_type
+        && spec.loan_matches_descriptor_home && spec.leaf_shape_valid && spec.leaf_shape_count == spec.frame_array_len
+}
+
+// Mirrors `byte_arrays.rs::establish_byte_array_binding`: classifies all four
+// establishment routes (borrowed descriptor, live-length bounded owner snapshot,
+// shared aggregate view tip, and direct backing storage) and enforces access,
+// qualification, extent, and mutable-referent invariants.
+public machine classify_byte_array_establishment(
+    spec: EstablishByteArrayBindingSpec
+) -> u8
+    reaches none
+{
+    match !is_reading_borrow(spec.source_access) {
+        true -> ESTABLISH_ERR_INVALID_ACCESS,
+        false ->
+            match spec.collection_storage == COLLECTION_STORAGE_BORROWED {
+                true -> classify_borrowed_establishment(spec),
+                false ->
+                    match spec.source_access == BYTE_ACCESS_SHARED_BORROW && spec.extent_kind == COLLECTION_EXTENT_LIVE_LENGTH {
+                        true -> ESTABLISH_BOUNDED_OWNER_SNAPSHOT,
+                        false ->
+                            match spec.has_aggregate_view_tip {
+                                true -> classify_aggregate_tip_establishment(spec),
+                                false -> classify_backing_establishment(spec)
+                            }
+                    }
+            }
+    }
+
+    machine classify_borrowed_establishment(
+        s: EstablishByteArrayBindingSpec
+    ) -> u8
+        reaches none
+    {
+        let extent_ok: bool = match s.extent_kind == COLLECTION_EXTENT_FIXED {
+            true -> s.descriptor_length == s.extent_fixed_capacity,
+            false -> s.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
+        };
+        let mutable_qual_blocked: bool = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.value_qualifications_empty;
+        match mutable_qual_blocked || !extent_ok {
+            true -> ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT,
+            false ->
+                match s.source_access == BYTE_ACCESS_SHARED_BORROW {
+                    true -> ESTABLISH_BORROWED_SHARED_PRESENTATION,
+                    false ->
+                        match s.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+                            true ->
+                                match s.reborrowed_has_descriptor_home {
+                                    true -> ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_HOME,
+                                    false -> ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_REFERENT
+                                },
+                            false ->
+                                match s.reborrowed_binding_kind == BYTE_BINDING_IMMUTABLE {
+                                    true -> ESTABLISH_BORROWED_MUTABLE_IMMUTABLE,
+                                    false ->
+                                        match s.reborrowed_binding_kind == BYTE_BINDING_MUTABLE_OWNER && s.reborrowed_has_descriptor_home {
+                                            true -> ESTABLISH_BORROWED_MUTABLE_OWNER,
+                                            false -> ESTABLISH_ERR_INVALID_BINDING
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine classify_aggregate_tip_establishment(
+        s: EstablishByteArrayBindingSpec
+    ) -> u8
+        reaches none
+    {
+        let valid: bool = s.aggregate_view_is_byte_array && s.source_access == BYTE_ACCESS_SHARED_BORROW && s.extent_kind == COLLECTION_EXTENT_FIXED
+            && s.extent_fixed_capacity == s.aggregate_view_array_length && s.aggregate_view_byte_length == s.aggregate_view_array_length && s.has_backing_collection;
+        match valid {
+            true -> ESTABLISH_SHARED_AGGREGATE_ARRAY,
+            false -> ESTABLISH_ERR_INVALID_AGGREGATE
+        }
+    }
+
+    machine classify_backing_establishment(
+        s: EstablishByteArrayBindingSpec
+    ) -> u8
+        reaches none
+    {
+        let mutable_qual_blocked: bool = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.referent_qualifications_empty;
+        let extent_ok: bool = s.extent_kind == COLLECTION_EXTENT_FIXED && s.extent_fixed_capacity == s.backing_array_length;
+        let length_ok: bool = s.stored_byte_length == s.backing_array_length;
+        match !s.backing_is_byte_array || mutable_qual_blocked || !extent_ok || !length_ok {
+            true -> ESTABLISH_ERR_INVALID_BACKING,
+            false ->
+                match s.source_access == BYTE_ACCESS_SHARED_BORROW {
+                    true -> ESTABLISH_BACKING_SHARED_SNAPSHOT,
+                    false -> ESTABLISH_BACKING_MUTABLE_ARRAY
+                }
+        }
+    }
+}
+
+// Mirrors `byte_arrays.rs::prepare_array_view_argument_staged`: handles
+// borrowed byte-carrier call arguments, delegating fixed arrays, checking
+// handback qualification implication, and gating BoundedView -> BorrowedView or
+// MutableArray -> Shared BoundedView re-presentations.
+public machine classify_array_view_argument(
+    spec: ArrayViewArgumentSpec
+) -> u8
+    reaches none
+{
+    match !is_reading_borrow(spec.parameter_access) || !spec.parameter_is_borrowed_byte_carrier {
+        true -> ARRAY_VIEW_NOT_APPLICABLE,
+        false ->
+            match spec.argument_access != spec.parameter_access || spec.place_is_claimed {
+                true -> ARRAY_VIEW_ERR_INVALID,
+                false ->
+                    match spec.fixed_array_handled {
+                        true -> ARRAY_VIEW_FIXED_ARRAY_PREPARED,
+                        false ->
+                            match !spec.is_view_descriptor_parameter {
+                                true -> ARRAY_VIEW_ERR_INVALID,
+                                false ->
+                                    match !spec.argument_path_is_empty || !spec.has_byte_sequence_binding {
+                                        true -> ARRAY_VIEW_NOT_APPLICABLE,
+                                        false -> classify_bound_view(spec)
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine classify_bound_view(
+        s: ArrayViewArgumentSpec
+    ) -> u8
+        reaches none
+    {
+        match s.binding_is_immutable && s.parameter_access != BYTE_ACCESS_SHARED_BORROW {
+            true -> ARRAY_VIEW_ERR_INVALID,
+            false -> {
+                let handback: u8 = validate_byte_view_handback(
+                    s.value_projected_qualifications_empty,
+                    s.original_implies_required,
+                    s.required_implies_original,
+                    s.argument_access
+                );
+                match handback != BYTE_ARRAY_OK {
+                    true -> ARRAY_VIEW_ERR_HANDBACK_MISMATCH,
+                    false ->
+                        match s.value_structural_type == s.parameter_structural_type {
+                            true ->
+                                match s.binding_is_immutable {
+                                    true -> ARRAY_VIEW_SAME_TYPE_IMMUTABLE,
+                                    false ->
+                                        match s.mutable_array_has_descriptor_home {
+                                            true -> ARRAY_VIEW_SAME_TYPE_MUTABLE_REMAP_HOME,
+                                            false -> ARRAY_VIEW_SAME_TYPE_MUTABLE_DIRECT
+                                        }
+                                },
+                            false -> classify_widened_view(s)
+                        }
+                }
+            }
+        }
+    }
+
+    machine classify_widened_view(
+        s: ArrayViewArgumentSpec
+    ) -> u8
+        reaches none
+    {
+        let source_matches: bool = s.source_found && s.source_structural_type == s.value_structural_type && s.source_access == s.binding_access;
+        let carrier_ok: bool = match s.binding_is_immutable {
+            true -> s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BORROWED_VIEW,
+            false ->
+                s.parameter_access == BYTE_ACCESS_SHARED_BORROW && s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW
+        };
+        let window_ok: bool = s.window_valid && s.window_backing_path_empty && s.window_offset == 0u64 && s.reborrowed_is_immutable && s.reborrowed_byte_length == s.window_length
+            && (s.binding_is_immutable || s.value_projected_qualifications_empty);
+        match source_matches && carrier_ok && window_ok {
+            true -> ARRAY_VIEW_REBOUND_IMMUTABLE,
+            false -> ARRAY_VIEW_ERR_INVALID
+        }
+    }
+}
+
+// Mirrors `byte_arrays.rs::prepare_fixed_array_argument_staged`: authenticates
+// fixed-array backing storage, rejects linear or claimed producing operations,
+// validates stored length and window bounds, and dispatches shared snapshot vs
+// mutable array loans.
+public machine classify_fixed_array_argument(
+    spec: FixedArrayArgumentSpec
+) -> FixedArrayArgumentResult
+    reaches none
+{
+    match !spec.is_byte_array {
+        true -> FixedArrayArgumentResult {
+                status: FIXED_ARRAY_ARG_NOT_APPLICABLE,
+                start_offset: 0u64,
+                end_offset: 0u64
+            },
+        false -> {
+            let producing_nonlinear: bool = spec.producing_result_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.producing_result_multiplicity == BYTE_MULTIPLICITY_AFFINE;
+            let producing_blocked: bool = spec.has_producing_operation && spec.producing_result_is_structural && (!producing_nonlinear || !spec.producing_result_claims_empty);
+            match producing_blocked || !spec.source_found || !spec.source_type_matches_root || !spec.loan_window_valid {
+                true -> FixedArrayArgumentResult {
+                        status: FIXED_ARRAY_ARG_ERR_INVALID,
+                        start_offset: 0u64,
+                        end_offset: 0u64
+                    },
+                false ->
+                    match spec.stored_byte_length != spec.array_length {
+                        true -> FixedArrayArgumentResult {
+                                status: FIXED_ARRAY_ARG_ERR_LENGTH_MISMATCH,
+                                start_offset: 0u64,
+                                end_offset: 0u64
+                            },
+                        false ->
+                            match spec.window_length > U64_MAXIMUM - spec.window_offset {
+                                true -> FixedArrayArgumentResult {
+                                        status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW,
+                                        start_offset: 0u64,
+                                        end_offset: 0u64
+                                    },
+                                false -> {
+                                    let end_offset: u64 = spec.window_offset + spec.window_length;
+                                    match end_offset > spec.stored_byte_length {
+                                        true -> FixedArrayArgumentResult {
+                                                status: FIXED_ARRAY_ARG_ERR_WINDOW_OVERFLOW,
+                                                start_offset: 0u64,
+                                                end_offset: 0u64
+                                            },
+                                        false ->
+                                            match spec.parameter_access == BYTE_ACCESS_SHARED_BORROW {
+                                                true ->
+                                                    FixedArrayArgumentResult {
+                                                        status: FIXED_ARRAY_ARG_SHARED_SNAPSHOT,
+                                                        start_offset: spec.window_offset,
+                                                        end_offset: end_offset
+                                                    },
+                                                false ->
+                                                    match spec.parameter_access == BYTE_ACCESS_MUTABLE_BORROW {
+                                                        true ->
+                                                            FixedArrayArgumentResult {
+                                                                status: FIXED_ARRAY_ARG_MUTABLE_ARRAY,
+                                                                start_offset: spec.window_offset,
+                                                                end_offset: end_offset
+                                                            },
+                                                        false ->
+                                                            FixedArrayArgumentResult {
+                                                                status: FIXED_ARRAY_ARG_ERR_INVALID,
+                                                                start_offset: 0u64,
+                                                                end_offset: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

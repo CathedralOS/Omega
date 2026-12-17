@@ -1109,3 +1109,296 @@ public machine test_case_tags_use_the_full_nonzero_identity()
     require_true(|cmha|::evaluate_case_projection_discriminators(@checks[..]) == |cmha|::CASE_PROJ_INACTIVE);
     require_true(|cmha|::evaluate_case_projection_discriminators(@checks[2..]) == |cmha|::CASE_PROJ_ERR_MISSING_DISCRIMINATOR);
 }
+
+public machine test_byte_array_establishment_and_view_argument_rules()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. loaned_byte_array_frame positive and negative twins.
+    let loan_ok: |bas|::LoanedByteArrayFrameSpec = |bas|::LoanedByteArrayFrameSpec {
+        has_element_view_loan: true,
+        has_complete_scalar_array_frame: true,
+        has_frame_array: true,
+        frame_structural_type: 7u64,
+        loan_structural_type: 7u64,
+        loan_matches_descriptor_home: true,
+        leaf_shape_valid: true,
+        leaf_shape_count: 32u64,
+        frame_array_len: 32u64
+    };
+    require_true(|bas|::validate_loaned_byte_array_frame(loan_ok));
+    let loan_len_mismatch: |bas|::LoanedByteArrayFrameSpec = |bas|::LoanedByteArrayFrameSpec {
+        has_element_view_loan: true,
+        has_complete_scalar_array_frame: true,
+        has_frame_array: true,
+        frame_structural_type: 7u64,
+        loan_structural_type: 7u64,
+        loan_matches_descriptor_home: true,
+        leaf_shape_valid: true,
+        leaf_shape_count: 32u64,
+        frame_array_len: 16u64
+    };
+    require_true(!|bas|::validate_loaned_byte_array_frame(loan_len_mismatch));
+
+    // 2. establish_byte_array_binding: borrowed, live-length owner, aggregate tip, backing.
+    let est_borrowed_mut_home: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BORROWED,
+        extent_kind: |bas|::COLLECTION_EXTENT_FIXED,
+        extent_fixed_capacity: 16u64,
+        descriptor_length: 16u64,
+        value_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_MUTABLE_ARRAY,
+        reborrowed_has_descriptor_home: true,
+        has_aggregate_view_tip: false,
+        aggregate_view_is_byte_array: false,
+        aggregate_view_array_length: 0u64,
+        aggregate_view_byte_length: 0u64,
+        has_backing_collection: false,
+        backing_is_byte_array: false,
+        backing_array_length: 0u64,
+        stored_byte_length: 0u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_borrowed_mut_home) == |bas|::ESTABLISH_BORROWED_MUTABLE_ARRAY_UPDATE_HOME);
+
+    // Negative twin: MutableBorrow on borrowed descriptor with non-empty qualifications.
+    let est_borrowed_mut_qual: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BORROWED,
+        extent_kind: |bas|::COLLECTION_EXTENT_FIXED,
+        extent_fixed_capacity: 16u64,
+        descriptor_length: 16u64,
+        value_qualifications_empty: false,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_MUTABLE_ARRAY,
+        reborrowed_has_descriptor_home: true,
+        has_aggregate_view_tip: false,
+        aggregate_view_is_byte_array: false,
+        aggregate_view_array_length: 0u64,
+        aggregate_view_byte_length: 0u64,
+        has_backing_collection: false,
+        backing_is_byte_array: false,
+        backing_array_length: 0u64,
+        stored_byte_length: 0u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_borrowed_mut_qual) == |bas|::ESTABLISH_ERR_INVALID_QUAL_OR_EXTENT);
+
+    // Negative twin: MutableOwner without descriptor home is refused.
+    let est_borrowed_owner_no_home: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BORROWED,
+        extent_kind: |bas|::COLLECTION_EXTENT_STORED_LENGTH,
+        extent_fixed_capacity: 0u64,
+        descriptor_length: 16u64,
+        value_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_MUTABLE_OWNER,
+        reborrowed_has_descriptor_home: false,
+        has_aggregate_view_tip: false,
+        aggregate_view_is_byte_array: false,
+        aggregate_view_array_length: 0u64,
+        aggregate_view_byte_length: 0u64,
+        has_backing_collection: false,
+        backing_is_byte_array: false,
+        backing_array_length: 0u64,
+        stored_byte_length: 0u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_borrowed_owner_no_home) == |bas|::ESTABLISH_ERR_INVALID_BINDING);
+
+    // Shared aggregate view tip positive & negative twins.
+    let est_agg_ok: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BACKING,
+        extent_kind: |bas|::COLLECTION_EXTENT_FIXED,
+        extent_fixed_capacity: 8u64,
+        descriptor_length: 0u64,
+        value_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_IMMUTABLE,
+        reborrowed_has_descriptor_home: false,
+        has_aggregate_view_tip: true,
+        aggregate_view_is_byte_array: true,
+        aggregate_view_array_length: 8u64,
+        aggregate_view_byte_length: 8u64,
+        has_backing_collection: true,
+        backing_is_byte_array: false,
+        backing_array_length: 0u64,
+        stored_byte_length: 0u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_agg_ok) == |bas|::ESTABLISH_SHARED_AGGREGATE_ARRAY);
+
+    let est_agg_mut: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BACKING,
+        extent_kind: |bas|::COLLECTION_EXTENT_FIXED,
+        extent_fixed_capacity: 8u64,
+        descriptor_length: 0u64,
+        value_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_IMMUTABLE,
+        reborrowed_has_descriptor_home: false,
+        has_aggregate_view_tip: true,
+        aggregate_view_is_byte_array: true,
+        aggregate_view_array_length: 8u64,
+        aggregate_view_byte_length: 8u64,
+        has_backing_collection: true,
+        backing_is_byte_array: false,
+        backing_array_length: 0u64,
+        stored_byte_length: 0u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_agg_mut) == |bas|::ESTABLISH_ERR_INVALID_AGGREGATE);
+
+    // Direct backing storage positive & negative twins.
+    let est_backing_shared: |bas|::EstablishByteArrayBindingSpec = |bas|::EstablishByteArrayBindingSpec {
+        source_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        collection_storage: |bas|::COLLECTION_STORAGE_BACKING,
+        extent_kind: |bas|::COLLECTION_EXTENT_FIXED,
+        extent_fixed_capacity: 12u64,
+        descriptor_length: 0u64,
+        value_qualifications_empty: true,
+        reborrowed_binding_kind: |bas|::BYTE_BINDING_IMMUTABLE,
+        reborrowed_has_descriptor_home: false,
+        has_aggregate_view_tip: false,
+        aggregate_view_is_byte_array: false,
+        aggregate_view_array_length: 0u64,
+        aggregate_view_byte_length: 0u64,
+        has_backing_collection: false,
+        backing_is_byte_array: true,
+        backing_array_length: 12u64,
+        stored_byte_length: 12u64,
+        referent_qualifications_empty: true
+    };
+    require_true(|bas|::classify_byte_array_establishment(est_backing_shared) == |bas|::ESTABLISH_BACKING_SHARED_SNAPSHOT);
+
+    // 3. prepare_array_view_argument_staged: same-type mutable remap, BoundedView -> BorrowedView, and rejected mutable immutable.
+    let arg_remap: |bas|::ArrayViewArgumentSpec = |bas|::ArrayViewArgumentSpec {
+        parameter_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        parameter_is_borrowed_byte_carrier: true,
+        argument_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        place_is_claimed: false,
+        fixed_array_handled: false,
+        is_view_descriptor_parameter: true,
+        argument_path_is_empty: true,
+        has_byte_sequence_binding: true,
+        binding_is_immutable: false,
+        mutable_array_has_descriptor_home: true,
+        value_projected_qualifications_empty: true,
+        original_implies_required: true,
+        required_implies_original: true,
+        value_structural_type: 5u64,
+        parameter_structural_type: 5u64,
+        source_found: true,
+        source_structural_type: 5u64,
+        source_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        binding_access: |bas|::BYTE_ACCESS_MUTABLE_BORROW,
+        source_carrier_kind: |bas|::BYTE_CARRIER_BOUNDED_VIEW,
+        parameter_carrier_kind: |bas|::BYTE_CARRIER_BOUNDED_VIEW,
+        window_valid: true,
+        window_backing_path_empty: true,
+        window_offset: 0u64,
+        window_length: 16u64,
+        reborrowed_is_immutable: false,
+        reborrowed_byte_length: 16u64
+    };
+    require_true(|bas|::classify_array_view_argument(arg_remap) == |bas|::ARRAY_VIEW_SAME_TYPE_MUTABLE_REMAP_HOME);
+
+    let arg_widen_ok: |bas|::ArrayViewArgumentSpec = |bas|::ArrayViewArgumentSpec {
+        parameter_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        parameter_is_borrowed_byte_carrier: true,
+        argument_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        place_is_claimed: false,
+        fixed_array_handled: false,
+        is_view_descriptor_parameter: true,
+        argument_path_is_empty: true,
+        has_byte_sequence_binding: true,
+        binding_is_immutable: true,
+        mutable_array_has_descriptor_home: false,
+        value_projected_qualifications_empty: true,
+        original_implies_required: true,
+        required_implies_original: false,
+        value_structural_type: 5u64,
+        parameter_structural_type: 6u64,
+        source_found: true,
+        source_structural_type: 5u64,
+        source_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        binding_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        source_carrier_kind: |bas|::BYTE_CARRIER_BOUNDED_VIEW,
+        parameter_carrier_kind: |bas|::BYTE_CARRIER_BORROWED_VIEW,
+        window_valid: true,
+        window_backing_path_empty: true,
+        window_offset: 0u64,
+        window_length: 16u64,
+        reborrowed_is_immutable: true,
+        reborrowed_byte_length: 16u64
+    };
+    require_true(|bas|::classify_array_view_argument(arg_widen_ok) == |bas|::ARRAY_VIEW_REBOUND_IMMUTABLE);
+
+    let arg_widen_bad_offset: |bas|::ArrayViewArgumentSpec = |bas|::ArrayViewArgumentSpec {
+        parameter_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        parameter_is_borrowed_byte_carrier: true,
+        argument_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        place_is_claimed: false,
+        fixed_array_handled: false,
+        is_view_descriptor_parameter: true,
+        argument_path_is_empty: true,
+        has_byte_sequence_binding: true,
+        binding_is_immutable: true,
+        mutable_array_has_descriptor_home: false,
+        value_projected_qualifications_empty: true,
+        original_implies_required: true,
+        required_implies_original: false,
+        value_structural_type: 5u64,
+        parameter_structural_type: 6u64,
+        source_found: true,
+        source_structural_type: 5u64,
+        source_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        binding_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        source_carrier_kind: |bas|::BYTE_CARRIER_BOUNDED_VIEW,
+        parameter_carrier_kind: |bas|::BYTE_CARRIER_BORROWED_VIEW,
+        window_valid: true,
+        window_backing_path_empty: true,
+        window_offset: 1u64,
+        window_length: 16u64,
+        reborrowed_is_immutable: true,
+        reborrowed_byte_length: 16u64
+    };
+    require_true(|bas|::classify_array_view_argument(arg_widen_bad_offset) == |bas|::ARRAY_VIEW_ERR_INVALID);
+
+    // 4. prepare_fixed_array_argument_staged positive & negative twins.
+    let fixed_shared_ok: |bas|::FixedArrayArgumentSpec = |bas|::FixedArrayArgumentSpec {
+        is_byte_array: true,
+        array_length: 32u64,
+        has_producing_operation: true,
+        producing_result_is_structural: true,
+        producing_result_multiplicity: |bas|::BYTE_MULTIPLICITY_AFFINE,
+        producing_result_claims_empty: true,
+        source_found: true,
+        source_type_matches_root: true,
+        loan_window_valid: true,
+        stored_byte_length: 32u64,
+        parameter_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        window_offset: 4u64,
+        window_length: 12u64
+    };
+    let fixed_res: |bas|::FixedArrayArgumentResult = |bas|::classify_fixed_array_argument(fixed_shared_ok);
+    require_true(fixed_res.status == |bas|::FIXED_ARRAY_ARG_SHARED_SNAPSHOT && fixed_res.start_offset == 4u64 && fixed_res.end_offset == 16u64);
+
+    // Negative twin: linear producing operation is rejected.
+    let fixed_linear_blocked: |bas|::FixedArrayArgumentSpec = |bas|::FixedArrayArgumentSpec {
+        is_byte_array: true,
+        array_length: 32u64,
+        has_producing_operation: true,
+        producing_result_is_structural: true,
+        producing_result_multiplicity: |bas|::BYTE_MULTIPLICITY_LINEAR,
+        producing_result_claims_empty: true,
+        source_found: true,
+        source_type_matches_root: true,
+        loan_window_valid: true,
+        stored_byte_length: 32u64,
+        parameter_access: |bas|::BYTE_ACCESS_SHARED_BORROW,
+        window_offset: 4u64,
+        window_length: 12u64
+    };
+    require_true(|bas|::classify_fixed_array_argument(fixed_linear_blocked).status == |bas|::FIXED_ARRAY_ARG_ERR_INVALID);
+}
