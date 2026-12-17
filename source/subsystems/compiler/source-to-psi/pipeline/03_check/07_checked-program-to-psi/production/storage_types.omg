@@ -135,9 +135,17 @@ public machine scalar_field(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
-    fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || (kind == |typed_table|::TY_KIND_INT
-        && |typed_table|::type_data_b(@typed.pool, ty) == 128 && value_scalar(scalar_type_for_type_id(typed, ty)))
+    // An interned integer has an explicit bit count. Pointer-sized
+    // integers can use the same register but have no fixed storage width.
+    transition {
+        fixed_storage_scalar(ty) != |typed_table|::TYPE_NONE || ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 -> true,
+        ty == |typed_table|::TYPE_USIZE || ty == |typed_table|::TYPE_ISIZE || |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_INT -> false,
+        _ ->
+            |typed_table|::type_data_a(@typed.pool, ty) <= 1 && |typed_table|::type_data_b(@typed.pool, ty) > 0 && value_scalar(scalar_type_for_type_id(
+                typed,
+                ty
+            ))
+    }
 }
 
 public machine fixed_cast_scalar(

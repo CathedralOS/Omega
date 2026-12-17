@@ -835,6 +835,19 @@ public machine test_checked_trapping_arithmetic_application()
     }
 }
 
+public machine test_application_publishes_fixed_width_integer_projections()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let code: @[u8] = "data Row { a: i7; b: u13; } machine get() -> Row { Row { a: -33, b: 8109 } } machine main() crashes? Trap { let r: Row = get(); transition r.a == -33 && r.b == 8109 { true -> {}, false -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
+}
+
 public machine test_application_publishes_wide_integer_locals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
