@@ -53,6 +53,24 @@ public const IS_OK: u64 = 0u64;
 public const IS_ERR_ROSTER_LEN: u64 = 1u64;
 public const IS_ERR_FRAGMENT_READ: u64 = 2u64;
 public const IS_ERR_ATOMIC_TARGET: u64 = 3u64;
+public const IS_ERR_PHASE_INPUTS_AND_CALLS: u64 = 4u64;
+public const IS_ERR_PHASE_CONTROL_AND_FLOATS: u64 = 5u64;
+public const IS_ERR_PHASE_PLACES_AND_RANGES: u64 = 6u64;
+public const IS_ERR_PHASE_VECTOR_AND_STORAGE: u64 = 7u64;
+public const IS_ERR_PHASE_STRUCTURAL_AND_TRANSPORT: u64 = 8u64;
+
+public data Stage01InstructionSelectionClosureSpec [copy] {
+    scalar_storage_matches: bool;
+    float_object_format: u8;
+    field_storage_bytes: u64;
+    slp_op: u8;
+    has_x86_target: bool;
+}
+
+public data Stage01InstructionSelectionClosureResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
 
 public data Stage01InstructionSelectionEnvelopeResult [copy] {
     status: u64;
@@ -64,9 +82,202 @@ public data Stage01InstructionSelectionEnvelopeResult [copy] {
     is_wide_128: bool;
 }
 
+public machine default_stage01_instruction_selection_closure_spec(
+) -> Stage01InstructionSelectionClosureSpec {
+    Stage01InstructionSelectionClosureSpec {
+        scalar_storage_matches: true,
+        float_object_format: |is_ifa|::FMT_ELF,
+        field_storage_bytes: 8u64,
+        slp_op: |is_slp|::SLP_OP_ADD,
+        has_x86_target: true
+    }
+}
+
+machine check_aps_zero_scalar_no_widen(
+) -> bool {
+    let zero_scalar: |is_aps|::ScalarTypeDesc;
+    !|is_aps|::can_widen_int(zero_scalar, zero_scalar)
+}
+
+machine check_bco_empty_byte_owner(
+) -> bool {
+    let empty_byte_ops: [|is_bco|::ByteOwnerOpResult; 0] = [];
+    let empty_bools: [bool; 0] = [];
+    !|is_bco|::find_owned_byte_seq_type(@empty_byte_ops[..], @empty_bools[..], 0u64).found
+}
+
+machine check_bvh_empty_extent_chunks(
+) -> bool {
+    mutable empty_chunks: [|is_bvh|::ExtentChunk; 0] = [];
+    |is_bvh|::plan_extent_chunks(0u64, 8u64, @mutable empty_chunks[..]) == 0u64
+}
+
+machine check_etar_empty_count(
+) -> bool {
+    let empty_u64: [u64; 0] = [];
+    |is_etar|::count_function_instructions(@empty_u64[..]) == 0u64
+}
+
+machine check_etc_empty_fallthrough(
+) -> bool {
+    let empty_bools: [bool; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    !|is_etc|::can_fall_through_directly(0u32, 0u32, 0u32, @empty_bools[..], @empty_u32[..])
+}
+
+machine check_sav_empty_immutable_prop(
+) -> bool {
+    let empty_edges: [|is_sav|::PlaceDerivationEdge; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    mutable empty_immut: [bool; 0] = [];
+    |is_sav|::propagate_immutable_byte_sequences(@empty_edges[..], @empty_u32[..], @mutable empty_immut[..])
+}
+
+machine check_sr_zero_range_union(
+) -> bool {
+    let zero_interval: |is_sr|::ClosedInterval;
+    let joined: |is_sr|::ClosedInterval = |is_sr|::range_union(zero_interval, zero_interval);
+    joined.min_value == 0i64 && joined.max_value == 0i64
+}
+
+machine check_sif_syscall_family(
+) -> bool {
+    match |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall) {
+        |is_sif|::ConstraintFamilyKind::SystemCall -> true,
+        _ -> false
+    }
+}
+
+machine check_srar_empty_merge(
+) -> bool {
+    let empty_ranges: [|is_srar|::ByteRange; 0] = [];
+    mutable empty_ranges_out: [|is_srar|::ByteRange; 0] = [];
+    |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]) == 0u64
+}
+
+machine verify_phase1_inputs_and_calls(
+    scalar_storage_matches: bool
+) -> bool {
+    let ok0: bool = |is_aaz|::validate_scalar_array_storage(false, true, false, scalar_storage_matches);
+    let ok1: bool = check_aps_zero_scalar_no_widen();
+    let ok2: bool = |is_av|::element_domain_info(0u8, 4u8).valid;
+    let ok3: bool = !|is_bbf|::is_conditional_branch(0u64);
+    let ok4: bool = |is_bvc|::comparison_signedness(|is_bvc|::SCALAR_BOOL, false, true, |is_bvc|::PRED_EQUAL).ok;
+    let ok5: bool = check_bco_empty_byte_owner();
+    let ok6: bool = check_bvh_empty_extent_chunks();
+    let ok7: bool = !|is_cai|::installation_call_slot(0u64, 0u64).found;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+}
+
+machine verify_phase2_control_and_floats(
+    float_object_format: u8
+) -> bool {
+    let ok0: bool = |is_cmd|::classify_invocation_provenance(0u64) == |is_cmd|::PROVENANCE_OPERATION;
+    let ok1: bool = |is_cft|::empty_value_use_summary().instruction_block_id == 0u64;
+    let ok2: bool = check_etar_empty_count();
+    let ok3: bool = check_etc_empty_fallthrough();
+    let ok4: bool = |is_etd|::empty_resolved_binding_entry().binding_index == 0u64;
+    let ok5: bool = !|is_ffv|::is_pure_copy_kind(0u64);
+    let ok6: bool = |is_ifa|::target_float_residency_caps(|is_ifa|::ARCH_X86_64, float_object_format).max_pure_vec_live > 0u64;
+    let ok7: bool = |is_jc|::invert_branch_for_fallthrough(0u8, false) == 0u8;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+}
+
+machine verify_phase3_places_and_ranges(
+    field_storage_bytes: u64
+) -> bool {
+    let ok0: bool = !|is_lsf|::blank_local_addr().is_some;
+    let ok1: bool = |is_psc|::blank_emitted_instruction().operand_count == 0u8;
+    let ok2: bool = |is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView).offset == 8u64;
+    let ok3: bool = match field_storage_bytes <= 1073741824u64 {
+        false -> false,
+        true -> |is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, field_storage_bytes, 8u64, 16u64).valid
+    };
+    let ok4: bool = check_sav_empty_immutable_prop();
+    let ok5: bool = check_sr_zero_range_union();
+    let ok6: bool = |is_srrq|::value_order_less().bits == 1u8;
+    let ok7: bool = |is_sci|::build_validation_receipt(3u64, 5u64).optimization_unit == 3u64;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+}
+
+machine verify_phase4_vector_and_storage(
+    slp_op: u8
+) -> bool {
+    let ok0: bool = |is_sp|::lattice_top().tag == |is_sp|::LATTICE_TOP;
+    let ok1: bool = |is_saf|::classify_alu_kind(0u64).op == |is_saf|::ALU_NONE;
+    let ok2: bool = |is_slp|::slp_op_is_commutative(slp_op);
+    let ok3: bool = check_sif_syscall_family();
+    let ok4: bool = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
+    let ok5: bool = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64).valid;
+    let ok6: bool = |is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true).ready == 1u64;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6
+}
+
+machine verify_phase5_structural_and_transport(
+    has_x86_target: bool
+) -> bool {
+    let ok0: bool = check_srar_empty_merge();
+    let ok1: bool = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, has_x86_target).valid;
+    let ok2: bool = |is_ssa|::plan_byte_field_presentation(0u64).valid;
+    let ok3: bool = |is_ssc|::plan_byte_concatenation_establish(true, 16u64, false, true, true).valid;
+    let ok4: bool = |is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64).valid;
+    let ok5: bool = |is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64);
+    let ok6: bool = |is_tfc|::zero_extended_width_for_constant(false, 255u64) > 0u64;
+    ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6
+}
+
+public machine admit_stage01_instruction_selection_closure(
+    spec: Stage01InstructionSelectionClosureSpec
+) -> Stage01InstructionSelectionClosureResult {
+    transition !verify_phase1_inputs_and_calls(spec.scalar_storage_matches) {
+        true -> Stage01InstructionSelectionClosureResult {
+                status: IS_ERR_PHASE_INPUTS_AND_CALLS,
+                checked_subpackages: 0u64
+            },
+        false -> {
+            transition !verify_phase2_control_and_floats(spec.float_object_format) {
+                true -> Stage01InstructionSelectionClosureResult {
+                        status: IS_ERR_PHASE_CONTROL_AND_FLOATS,
+                        checked_subpackages: 8u64
+                    },
+                false -> {
+                    transition !verify_phase3_places_and_ranges(spec.field_storage_bytes) {
+                        true -> Stage01InstructionSelectionClosureResult {
+                                status: IS_ERR_PHASE_PLACES_AND_RANGES,
+                                checked_subpackages: 16u64
+                            },
+                        false -> {
+                            transition !verify_phase4_vector_and_storage(spec.slp_op) {
+                                true -> Stage01InstructionSelectionClosureResult {
+                                        status: IS_ERR_PHASE_VECTOR_AND_STORAGE,
+                                        checked_subpackages: 24u64
+                                    },
+                                false -> {
+                                    transition !verify_phase5_structural_and_transport(spec.has_x86_target) {
+                                        true ->
+                                            Stage01InstructionSelectionClosureResult {
+                                                status: IS_ERR_PHASE_STRUCTURAL_AND_TRANSPORT,
+                                                checked_subpackages: 31u64
+                                            },
+                                        false -> Stage01InstructionSelectionClosureResult { status: IS_OK, checked_subpackages: 38u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine stage01_instruction_selection_ready(
 ) -> bool {
-    |is_iig|::validate_installation_roster_len(6u64) && |is_pa|::direct_fragment_scalar_read_ok(0u32, 8u32) && |is_wis|::is_wide_integer(true, 128u64)
+    let closure: Stage01InstructionSelectionClosureResult = admit_stage01_instruction_selection_closure(default_stage01_instruction_selection_closure_spec());
+    closure.status == IS_OK && |is_iig|::validate_installation_roster_len(6u64) && |is_pa|::direct_fragment_scalar_read_ok(0u32, 8u32) && |is_wis|::is_wide_integer(
+        true,
+        128u64
+    )
 }
 
 public machine validate_stage01_instruction_selection_envelope(
@@ -112,69 +323,35 @@ public machine validate_stage01_instruction_selection_envelope(
                                 is_wide_128: false
                             },
                         true -> {
-                            let zero_scalar: |is_aps|::ScalarTypeDesc;
-                            let empty_byte_ops: [|is_bco|::ByteOwnerOpResult; 0] = [];
-                            let empty_bools: [bool; 0] = [];
-                            let empty_u32: [u32; 0] = [];
-                            let empty_u64: [u64; 0] = [];
-                            mutable empty_chunks: [|is_bvh|::ExtentChunk; 0] = [];
-                            let empty_edges: [|is_sav|::PlaceDerivationEdge; 0] = [];
-                            mutable empty_immut: [bool; 0] = [];
-                            let zero_interval: |is_sr|::ClosedInterval;
-                            let empty_ranges: [|is_srar|::ByteRange; 0] = [];
-                            mutable empty_ranges_out: [|is_srar|::ByteRange; 0] = [];
-                            _ = |is_aaz|::validate_scalar_array_storage(false, true, false, true);
-                            _ = |is_aps|::can_widen_int(zero_scalar, zero_scalar);
-                            _ = |is_av|::element_domain_info(0u8, 4u8);
-                            _ = |is_bbf|::is_conditional_branch(0u64);
-                            _ = |is_bvc|::comparison_signedness(0u64, false, true, 0u64);
-                            _ = |is_bco|::find_owned_byte_seq_type(@empty_byte_ops[..], @empty_bools[..], 0u64);
-                            _ = |is_bvh|::plan_extent_chunks(0u64, 8u64, @mutable empty_chunks[..]);
-                            _ = |is_cai|::installation_call_slot(0u64, 0u64);
-                            _ = |is_cmd|::classify_invocation_provenance(0u64);
-                            _ = |is_cft|::empty_value_use_summary();
-                            _ = |is_etar|::count_function_instructions(@empty_u64[..]);
-                            _ = |is_etc|::can_fall_through_directly(0u32, 0u32, 0u32, @empty_bools[..], @empty_u32[..]);
-                            _ = |is_etd|::empty_resolved_binding_entry();
-                            let bmask: u64 = |is_fch|::bit_mask_u64(3u64);
-                            _ = |is_ffv|::is_pure_copy_kind(0u64);
-                            _ = |is_ifa|::target_float_residency_caps(0u8, 0u8);
-                            _ = |is_jc|::invert_branch_for_fallthrough(0u8, true);
-                            _ = |is_lsf|::blank_local_addr();
-                            _ = |is_psc|::blank_emitted_instruction();
-                            _ = |is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView);
-                            _ = |is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, 8u64, 8u64, 16u64);
-                            _ = |is_sav|::propagate_immutable_byte_sequences(@empty_edges[..], @empty_u32[..], @mutable empty_immut[..]);
-                            _ = |is_sr|::range_union(zero_interval, zero_interval);
-                            _ = |is_srrq|::value_order_less();
-                            _ = |is_sci|::build_validation_receipt(0u64, 0u64);
-                            _ = |is_sp|::lattice_top();
-                            _ = |is_saf|::classify_alu_kind(0u64);
-                            _ = |is_slp|::slp_op_is_commutative(0u8);
-                            _ = |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall);
-                            _ = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
-                            _ = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64);
-                            _ = |is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true);
-                            _ = |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]);
-                            _ = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, true);
-                            let lmask: u64 = |is_ssb|::low_bit_mask_u64(8u64);
-                            _ = |is_ssa|::plan_byte_field_presentation(0u64);
-                            _ = |is_ssc|::plan_byte_concatenation_establish(true, 16u64, true, true, true);
-                            _ = |is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64);
-                            let vz_width: u64 = |is_szf|::vector_zero_max_width(true, false, true);
-                            _ = |is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64);
-                            _ = |is_tfc|::zero_extended_width_for_constant(false, 255u64);
-                            let pop: u64 = |is_vdl|::popcount_u64(0x0fu64);
-                            let p2: u64 = |is_wia|::pow2_u64(4u64);
-                            let wide128: bool = |is_wis|::is_wide_integer(true, 128u64);
-                            Stage01InstructionSelectionEnvelopeResult {
-                                status: IS_OK,
-                                bit_mask: bmask,
-                                low_bit_mask: lmask,
-                                popcount: pop,
-                                pow2_val: p2,
-                                vector_zero_width: vz_width,
-                                is_wide_128: wide128
+                            let closure: Stage01InstructionSelectionClosureResult = admit_stage01_instruction_selection_closure(default_stage01_instruction_selection_closure_spec());
+                            match closure.status == IS_OK {
+                                false ->
+                                    Stage01InstructionSelectionEnvelopeResult {
+                                        status: closure.status,
+                                        bit_mask: 0u64,
+                                        low_bit_mask: 0u64,
+                                        popcount: 0u64,
+                                        pow2_val: 0u64,
+                                        vector_zero_width: 0u64,
+                                        is_wide_128: false
+                                    },
+                                true -> {
+                                    let bmask: u64 = |is_fch|::bit_mask_u64(3u64);
+                                    let lmask: u64 = |is_ssb|::low_bit_mask_u64(8u64);
+                                    let vz_width: u64 = |is_szf|::vector_zero_max_width(true, false, true);
+                                    let pop: u64 = |is_vdl|::popcount_u64(0x0fu64);
+                                    let p2: u64 = |is_wia|::pow2_u64(4u64);
+                                    let wide128: bool = |is_wis|::is_wide_integer(true, 128u64);
+                                    Stage01InstructionSelectionEnvelopeResult {
+                                        status: IS_OK,
+                                        bit_mask: bmask,
+                                        low_bit_mask: lmask,
+                                        popcount: pop,
+                                        pow2_val: p2,
+                                        vector_zero_width: vz_width,
+                                        is_wide_128: wide128
+                                    }
+                                }
                             }
                         }
                     }
