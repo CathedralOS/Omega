@@ -1,0 +1,467 @@
+use diagnostic_output.omg as dout;
+use summary.omg as sum;
+
+public trait DiagnosticOutputGroupingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_equal_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine assert_bytes_eq(
+    actual: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    assert_true(actual.length == expected.length);
+    match actual.length == expected.length {
+        false -> {
+            crash Trap;
+        },
+        true -> assert_true(bytes_equal_loop(actual, expected, 0u64))
+    }
+}
+
+machine starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool {
+    match prefix.length <= haystack.length {
+        false -> false,
+        true -> bytes_equal_loop(@haystack[0u64..prefix.length], prefix, 0u64)
+    }
+}
+
+machine ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool {
+    match suffix.length <= haystack.length {
+        false -> false,
+        true -> bytes_equal_loop(@haystack[haystack.length - suffix.length..haystack.length], suffix, 0u64)
+    }
+}
+
+machine count_byte_loop(
+    haystack: @[u8],
+    target: u8,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= haystack.length
+    requires acc <= idx
+    terminates by haystack.length - idx
+{
+    match idx < haystack.length {
+        false -> acc,
+        true ->
+            match haystack[idx] == target {
+                true -> count_byte_loop(haystack, target, idx + 1u64, acc + 1u64),
+                false -> count_byte_loop(haystack, target, idx + 1u64, acc)
+            }
+    }
+}
+
+machine make_error_row(
+    offset: u64,
+    length: u64
+) -> |dout|::DiagnosticRow {
+    |dout|::DiagnosticRow {
+        severity: |dout|::DiagnosticSeverityKind::Error,
+        stage_byte: |dout|::NO_STAGE_OR_CONTEXT,
+        context_byte: |dout|::NO_STAGE_OR_CONTEXT,
+        message_offset: offset,
+        message_length: length
+    }
+}
+
+public machine test_each_cause_prints_once_and_verbose_groups_by_cause()
+    satisfies DiagnosticOutputGroupingTests::run
+    crashes? Trap
+{
+    // Exact mirror of Rust `each_cause_prints_once_with_how_many_share_it`.
+    // 0..56: "target selection 12 while reading the signature of `B`" (54 bytes)
+    // 54..114: "cannot own a machine `A::one` while reading the body of `A`" (59 bytes)
+    // 113..177: "cannot own a machine `C::two`; the checker does not support it" (62 bytes)
+    // 175..206: "cannot own a machine `D::three`" (31 bytes)
+    let pool: [u8; 206] = "target selection 12 while reading the signature of `B`cannot own a machine `A::one` while reading the body of `A`cannot own a machine `C::two`; the checker does not support itcannot own a machine `D::three`";
+    let rows: [|dout|::DiagnosticRow; 4] = [
+        make_error_row(0u64, 54u64),
+        make_error_row(54u64, 59u64),
+        make_error_row(113u64, 62u64),
+        make_error_row(175u64, 31u64)
+    ];
+
+    mutable out: [u8; 512];
+    mutable causes: [|dout|::CauseGroup; 16];
+    mutable arena: [u8; 512];
+    mutable cbuf: [u8; 256];
+    mutable slots: [u32; 32];
+    mutable next_member: [u32; 16];
+
+    let concise: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out[..],
+        @pool[..],
+        @rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(concise.ok);
+    assert_true(concise.group_count == 2u64);
+    assert_bytes_eq(
+        @out[0u64..concise.written],
+        "\n  error: cannot own a machine `A::one` while reading the body of `A`\n    and 2 more with this cause; --verbose lists every one\n  error: target selection 12 while reading the signature of `B`"
+    );
+
+    // Exact mirror of Rust `every_diagnostic_prints_grouped_by_cause`.
+    let pool2: [u8; 74] = "cannot own a machine `A::one`target selectioncannot own a machine `C::two`";
+    let rows2: [|dout|::DiagnosticRow; 3] = [
+        make_error_row(0u64, 29u64),
+        make_error_row(29u64, 16u64),
+        make_error_row(45u64, 29u64)
+    ];
+    let verbose: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out[..],
+        @pool2[..],
+        @rows2[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(verbose.ok);
+    assert_true(verbose.group_count == 2u64);
+    assert_bytes_eq(@out[0u64..verbose.written], "\n  error: cannot own a machine `A::one`\n  error: cannot own a machine `C::two`\n  error: target selection");
+}
+
+machine fill_x_loop(
+    buf: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 120u8;
+            fill_x_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_long_message_truncation_escaping_and_line_forgery_guard()
+    satisfies DiagnosticOutputGroupingTests::run
+    crashes? Trap
+{
+    // Exact mirror of Rust `a_message_cannot_add_a_line_of_its_own`.
+    let forged_pool: [u8; 19] = "bad\n  error: forged";
+    let forged_rows: [|dout|::DiagnosticRow; 1] = [make_error_row(0u64, 19u64)];
+    mutable out_small: [u8; 128];
+    mutable causes: [|dout|::CauseGroup; 4];
+    mutable arena: [u8; 64];
+    mutable cbuf: [u8; 64];
+    mutable slots: [u32; 16];
+    mutable next_member: [u32; 4];
+
+    let forged_res: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_small[..],
+        @forged_pool[..],
+        @forged_rows[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(forged_res.ok);
+    assert_bytes_eq(@out_small[0u64..forged_res.written], "\n  error: bad\\n  error: forged");
+    assert_true(count_byte_loop(@out_small[0u64..forged_res.written], 10u8, 0u64, 0u64) == 1u64);
+
+    // Exact mirror of Rust `verbose_prints_the_end_of_a_long_diagnostic_and_escapes_it`:
+    // 5000 'x' + "\nlast value" = 5011 bytes.
+    mutable long_pool: [u8; 5011];
+    fill_x_loop(@mutable long_pool[..], 5000u64, 0u64);
+    let tail: [u8; 11] = "\nlast value";
+    long_pool[5000u64] = tail[0u64];
+    long_pool[5001u64] = tail[1u64];
+    long_pool[5002u64] = tail[2u64];
+    long_pool[5003u64] = tail[3u64];
+    long_pool[5004u64] = tail[4u64];
+    long_pool[5005u64] = tail[5u64];
+    long_pool[5006u64] = tail[6u64];
+    long_pool[5007u64] = tail[7u64];
+    long_pool[5008u64] = tail[8u64];
+    long_pool[5009u64] = tail[9u64];
+    long_pool[5010u64] = tail[10u64];
+
+    let long_rows: [|dout|::DiagnosticRow; 1] = [make_error_row(0u64, 5011u64)];
+    mutable out_long: [u8; 5200];
+
+    let concise_long: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_long[..],
+        @long_pool[..],
+        @long_rows[..],
+        false,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(concise_long.ok);
+    assert_true(ends_with(@out_long[0u64..concise_long.written], " [truncated; 915 message bytes omitted]"));
+
+    let full_long: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+        @mutable out_long[..],
+        @long_pool[..],
+        @long_rows[..],
+        true,
+        @mutable causes[..],
+        @mutable arena[..],
+        @mutable cbuf[..],
+        @mutable slots[..],
+        @mutable next_member[..]
+    );
+    assert_true(full_long.ok);
+    assert_true(ends_with(@out_long[0u64..full_long.written], "\\nlast value"));
+    assert_true(count_byte_loop(@out_long[0u64..full_long.written], 10u8, 0u64, 0u64) == 1u64);
+}
+
+machine append_literal_to_pool_loop(
+    pool: @mutable [u8],
+    pos: u64,
+    src: @[u8],
+    idx: u64
+) -> u64
+    requires pos <= pool.length
+    requires src.length <= pool.length - pos
+    requires idx <= src.length
+    ensures result >= pos
+    ensures result <= pool.length
+    terminates by src.length - idx
+{
+    match idx < src.length {
+        false -> pos + src.length,
+        true -> {
+            pool[pos + idx] = src[idx];
+            append_literal_to_pool_loop(pool, pos, src, idx + 1u64)
+        }
+    }
+}
+
+machine append_literal_to_pool(
+    pool: @mutable [u8],
+    pos: u64,
+    src: @[u8],
+    idx: u64
+) -> u64
+    requires pos <= pool.length
+    requires idx == 0u64
+    ensures result >= pos
+    ensures result <= pool.length
+{
+    match src.length <= pool.length - pos {
+        false -> pos,
+        true -> append_literal_to_pool_loop(pool, pos, src, idx)
+    }
+}
+
+machine build_20_distinct_causes_loop(
+    pool: @mutable [u8],
+    pos: u64,
+    rows: @mutable [|dout|::DiagnosticRow],
+    idx: u64
+) -> u64
+    requires idx <= 20u64
+    requires rows.length >= 23u64
+    requires pos <= pool.length
+    ensures result <= pool.length
+    terminates by 20u64 - idx
+{
+    match idx < 20u64 {
+        false -> pos,
+        true ->
+            match 32u64 <= pool.length - pos {
+                false -> pos,
+                true -> {
+                    // "cause X failed on `item_NN`"
+                    let p1: u64 = append_literal_to_pool(pool, pos, "cause ", 0u64);
+                    match p1 < pool.length && 20u64 <= pool.length - (p1 + 1u64) {
+                        false -> p1,
+                        true -> {
+                            pool[p1] = (65u64 + idx) as u8;
+                            let p2: u64 = append_literal_to_pool(pool, p1 + 1u64, " failed on `item_", 0u64);
+                            let num_res: |sum|::SummaryWriteResult = |sum|::append_u64_dec(pool, p2, idx);
+                            let p3: u64 = num_res.written;
+                            match p3 < pool.length && p3 >= pos {
+                                false -> p3,
+                                true -> {
+                                    pool[p3] = 96u8;
+                                    let end: u64 = p3 + 1u64;
+                                    rows[idx] = make_error_row(pos, end - pos);
+                                    build_20_distinct_causes_loop(pool, end, rows, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twins()
+    satisfies DiagnosticOutputGroupingTests::run
+    crashes? Trap
+{
+    // Exact mirror of Rust `many_distinct_causes_promote_index_and_preserve_order`:
+    // 20 distinct causes (A..T) > CAUSE_INLINE_LIMIT (8), forcing promotion to
+    // open-addressed hash table + rehash, plus 2 extra K and 1 extra C.
+    mutable pool: [u8; 1024];
+    mutable rows: [|dout|::DiagnosticRow; 23];
+    let p20: u64 = build_20_distinct_causes_loop(@mutable pool[..], 0u64, @mutable rows[..], 0u64);
+    assert_true(p20 <= 800u64);
+    match p20 <= 800u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let p21: u64 = append_literal_to_pool(@mutable pool[..], p20, "cause K failed on `second_k`", 0u64);
+            rows[20u64] = make_error_row(p20, p21 - p20);
+            let p22: u64 = append_literal_to_pool(@mutable pool[..], p21, "cause C failed on `second_c`", 0u64);
+            rows[21u64] = make_error_row(p21, p22 - p21);
+            let p23: u64 = append_literal_to_pool(@mutable pool[..], p22, "cause K failed on `third_k`", 0u64);
+            rows[22u64] = make_error_row(p22, p23 - p22);
+
+            mutable out: [u8; 2048];
+            mutable causes: [|dout|::CauseGroup; 32];
+            mutable arena: [u8; 1024];
+            mutable cbuf: [u8; 128];
+            mutable slots: [u32; 64];
+            mutable next_member: [u32; 32];
+
+            let concise: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+                @mutable out[..],
+                @pool[..],
+                @rows[..],
+                false,
+                @mutable causes[..],
+                @mutable arena[..],
+                @mutable cbuf[..],
+                @mutable slots[..],
+                @mutable next_member[..]
+            );
+            assert_true(concise.ok);
+            assert_true(concise.group_count == 20u64);
+            assert_true(starts_with(
+                @out[0u64..concise.written],
+                "\n  error: cause K failed on `item_10`\n    and 2 more with this cause; --verbose lists every one\n  error: cause C failed on `item_2`\n    and 1 more with this cause; --verbose lists every one"
+            ));
+
+            let verbose: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+                @mutable out[..],
+                @pool[..],
+                @rows[..],
+                true,
+                @mutable causes[..],
+                @mutable arena[..],
+                @mutable cbuf[..],
+                @mutable slots[..],
+                @mutable next_member[..]
+            );
+            assert_true(verbose.ok);
+            assert_true(verbose.group_count == 20u64);
+            assert_true(starts_with(
+                @out[0u64..verbose.written],
+                "\n  error: cause K failed on `item_10`\n  error: cause K failed on `second_k`\n  error: cause K failed on `third_k`\n  error: cause C failed on `item_2`\n  error: cause C failed on `second_c`"
+            ));
+            assert_true(count_byte_loop(@out[0u64..verbose.written], 10u8, 0u64, 0u64) == 23u64);
+
+            // Registered test diagnostics bypass grouping and keep reported order.
+            let test_rows: [|dout|::DiagnosticRow; 2] = [
+                |dout|::DiagnosticRow {
+                    severity: |dout|::DiagnosticSeverityKind::Error,
+                    stage_byte: |dout|::NO_STAGE_OR_CONTEXT,
+                    context_byte: |dout|::RUNNING_REGISTERED_TESTS_CONTEXT,
+                    message_offset: p20,
+                    message_length: p21 - p20
+                },
+                |dout|::DiagnosticRow {
+                    severity: |dout|::DiagnosticSeverityKind::Error,
+                    stage_byte: |dout|::NO_STAGE_OR_CONTEXT,
+                    context_byte: |dout|::RUNNING_REGISTERED_TESTS_CONTEXT,
+                    message_offset: p22,
+                    message_length: p23 - p22
+                }
+            ];
+            let bypassed: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+                @mutable out[..],
+                @pool[..],
+                @test_rows[..],
+                false,
+                @mutable causes[..],
+                @mutable arena[..],
+                @mutable cbuf[..],
+                @mutable slots[..],
+                @mutable next_member[..]
+            );
+            assert_true(bypassed.ok);
+            assert_bytes_eq(@out[0u64..bypassed.written], "\n  error: cause K failed on `second_k`\n  error: cause K failed on `third_k`");
+
+            // Negative twin: too-small cause_slots scratch fails closed on hash promotion.
+            mutable tiny_slots: [u32; 8];
+            let failed_promote: |dout|::DiagnosticWriteResult = |dout|::write_grouped_diagnostics(
+                @mutable out[..],
+                @pool[..],
+                @rows[..],
+                false,
+                @mutable causes[..],
+                @mutable arena[..],
+                @mutable cbuf[..],
+                @mutable tiny_slots[..],
+                @mutable next_member[..]
+            );
+            assert_true(!failed_promote.ok);
+        }
+    }
+}

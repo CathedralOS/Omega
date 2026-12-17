@@ -1,6 +1,7 @@
 use metrics_test.omg as metrics_tests;
 use diagnostics_test.omg as diagnostics_tests;
 use summary_test.omg as summary_tests;
+use diagnostic_output_test.omg as diagnostic_output_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|diagnostics_tests|::InspectionAndDiagnosticsTests::run>();
     _ = builder.tests.group::<|metrics_tests|::CompileReportingAndMetricsTests::run>();
     _ = builder.tests.group::<|summary_tests|::TerminalSummaryTests::run>();
+    _ = builder.tests.group::<|diagnostic_output_tests|::DiagnosticOutputGroupingTests::run>();
 }

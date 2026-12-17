@@ -1,0 +1,1084 @@
+// Group command-line diagnostics by normalized cause and render concise or
+// verbose diagnostic streams.
+//
+// 1:1 Omega port of `source-rust/application/src/diagnostic_output.rs` and the
+// row-escaping / truncation rules in `source-rust/foundation/diagnostics/text.rs`:
+// - `write_cause_of`: strips ` while reading ` and `; ` tails, collapses
+//   backtick-quoted names to `` ` `` and ASCII digit runs to `#`.
+// - `fnv1a_cause_hash`: exact 64-bit FNV-1a over `(stage_byte, context_byte, cause)`.
+// - `write_grouped_diagnostics`: bypasses grouping when `diagnostics.length <= 1`
+//   or all rows are `RUNNING_REGISTERED_TESTS_CONTEXT`; otherwise deduplicates
+//   distinct causes in a flat caller-owned cause table + cause-byte arena +
+//   open-addressed power-of-two `u32` slot index (promoted past `CAUSE_INLINE_LIMIT = 8`)
+//   + intrusive `next_member` chain (`END_OF_CHAIN = 0xFFFF_FFFF`), stably sorts
+//   groups by descending count (preserving first-seen order on ties), and renders
+//   either concise (`and N more with this cause; --verbose lists every one`,
+//   4096-byte message cap) or verbose (full escaped lines in cause-grouped order).
+// - Zero heap allocations and zero hard caps; fails closed on buffer or scratch
+//   exhaustion.
+
+use diagnostics.omg as diag;
+use summary.omg as sum;
+
+public const CAUSE_INLINE_LIMIT: u64 = 8u64;
+public const EMPTY_CAUSE_SLOT: u32 = 4294967295u32;
+public const END_OF_CHAIN: u32 = 4294967295u32;
+public const MAXIMUM_MESSAGE_BYTES: u64 = 4096u64;
+public const NO_STAGE_OR_CONTEXT: u8 = 255u8;
+public const RUNNING_REGISTERED_TESTS_CONTEXT: u8 = 1u8;
+
+public data DiagnosticSeverityKind [copy] {
+    case Error;
+    case Warning;
+    case Note;
+}
+
+public data DiagnosticRow [copy] {
+    severity: DiagnosticSeverityKind;
+    stage_byte: u8;
+    context_byte: u8;
+    message_offset: u64;
+    message_length: u64;
+}
+
+public data CauseGroup [copy] {
+    stage_byte: u8;
+    context_byte: u8;
+    cause_hash: u64;
+    cause_offset: u64;
+    cause_length: u64;
+    first_position: u64;
+    last_position: u64;
+    count: u64;
+}
+
+public data DiagnosticWriteResult [copy] {
+    ok: bool;
+    written: u64;
+    group_count: u64;
+}
+
+machine fail_diag(
+    written: u64,
+    groups: u64
+) -> DiagnosticWriteResult
+    ensures result.written == written
+{
+    DiagnosticWriteResult { ok: false, written: written, group_count: groups }
+}
+
+machine append_byte_raw(
+    out: @mutable [u8],
+    pos: u64,
+    byte: u8
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length
+{
+    match pos < out.length {
+        false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+        true -> {
+            out[pos] = byte;
+            |sum|::SummaryWriteResult { ok: true, written: pos + 1u64 }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    out: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires out.length == src.length
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx < src.length {
+        false -> {},
+        true -> {
+            out[idx] = src[idx];
+            copy_bytes_loop(out, src, idx + 1u64)
+        }
+    }
+}
+
+machine append_bytes_raw(
+    out: @mutable [u8],
+    pos: u64,
+    src: @[u8]
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length
+{
+    match src.length <= out.length - pos {
+        false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+        true -> {
+            copy_bytes_loop(@mutable out[pos..pos + src.length], src, 0u64);
+            |sum|::SummaryWriteResult { ok: true, written: pos + src.length }
+        }
+    }
+}
+
+machine then_bytes(
+    out: @mutable [u8],
+    prev: |sum|::SummaryWriteResult,
+    src: @[u8]
+) -> |sum|::SummaryWriteResult
+    requires prev.written <= out.length
+    ensures result.written <= out.length
+{
+    match prev.ok {
+        false -> prev,
+        true -> append_bytes_raw(out, prev.written, src)
+    }
+}
+
+machine then_u64(
+    out: @mutable [u8],
+    prev: |sum|::SummaryWriteResult,
+    value: u64
+) -> |sum|::SummaryWriteResult
+    requires prev.written <= out.length
+    ensures result.written <= out.length
+{
+    match prev.ok {
+        false -> prev,
+        true -> |sum|::append_u64_dec(out, prev.written, value)
+    }
+}
+
+machine write_cause_of_loop(
+    message: @[u8],
+    limit: u64,
+    idx: u64,
+    quoted: bool,
+    digits: bool,
+    out: @mutable [u8],
+    written: u64
+) -> |sum|::SummaryWriteResult
+    requires limit <= message.length
+    requires idx <= limit
+    requires written <= out.length
+    ensures result.written <= out.length
+    terminates by limit - idx
+{
+    match idx < limit {
+        false -> |sum|::SummaryWriteResult { ok: true, written: written },
+        true -> {
+            let b: u8 = message[idx];
+            match b == 96u8 {
+                true ->
+                    match quoted {
+                        false -> {
+                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 96u8);
+                            match r.ok {
+                                false -> r,
+                                true -> write_cause_of_loop(message, limit, idx + 1u64, true, false, out, r.written)
+                            }
+                        },
+                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, written)
+                    },
+                false ->
+                    match quoted {
+                        true -> write_cause_of_loop(message, limit, idx + 1u64, true, digits, out, written),
+                        false ->
+                            match |diag|::is_ascii_digit(b) {
+                                true ->
+                                    match digits {
+                                        false -> {
+                                            let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, 35u8);
+                                            match r.ok {
+                                                false -> r,
+                                                true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, r.written)
+                                            }
+                                        },
+                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, true, out, written)
+                                    },
+                                false -> {
+                                    let r: |sum|::SummaryWriteResult = append_byte_raw(out, written, b);
+                                    match r.ok {
+                                        false -> r,
+                                        true -> write_cause_of_loop(message, limit, idx + 1u64, false, false, out, r.written)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine write_cause_of(
+    message: @[u8],
+    out: @mutable [u8]
+) -> |sum|::SummaryWriteResult
+    ensures result.written <= out.length
+{
+    let end: u64 = |diag|::find_cause_cutoff(message);
+    write_cause_of_loop(message, end, 0u64, false, false, out, 0u64)
+}
+
+machine fnv1a_step(
+    hash: u64,
+    byte: u8
+) -> u64 {
+    (hash ^ (byte as u64)) *% 1099511628211u64
+}
+
+machine fnv1a_bytes_loop(
+    hash: u64,
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> hash,
+        true -> fnv1a_bytes_loop(fnv1a_step(hash, bytes[idx]), bytes, idx + 1u64)
+    }
+}
+
+public machine fnv1a_cause_hash(
+    stage_byte: u8,
+    context_byte: u8,
+    cause: @[u8]
+) -> u64 {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = fnv1a_step(h0, stage_byte);
+    let h2: u64 = fnv1a_step(h1, context_byte);
+    fnv1a_bytes_loop(h2, cause, 0u64)
+}
+
+machine write_escaped_literal_bytes_loop(
+    out: @mutable [u8],
+    pos: u64,
+    bytes: @[u8],
+    idx: u64
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    requires idx <= bytes.length
+    ensures result.written <= out.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> |sum|::SummaryWriteResult { ok: true, written: pos },
+        true -> {
+            let b: u8 = bytes[idx];
+            let is_unescaped_ascii: bool = b >= 32u8 && b <= 126u8 && b != 92u8 && b != 34u8;
+            let r: |sum|::SummaryWriteResult = match is_unescaped_ascii {
+                true -> append_byte_raw(out, pos, b),
+                false ->
+                    match b == 92u8 {
+                        true -> append_bytes_raw(out, pos, "\\\\"),
+                        false ->
+                            match b == 34u8 {
+                                true -> append_bytes_raw(out, pos, "\\\""),
+                                false ->
+                                    match b == 10u8 {
+                                        true -> append_bytes_raw(out, pos, "\\n"),
+                                        false ->
+                                            match b == 13u8 {
+                                                true -> append_bytes_raw(out, pos, "\\r"),
+                                                false ->
+                                                    match b == 9u8 {
+                                                        true -> append_bytes_raw(out, pos, "\\t"),
+                                                        false -> {
+                                                            let p1: |sum|::SummaryWriteResult = append_bytes_raw(out, pos, "\\x");
+                                                            match p1.ok {
+                                                                false -> p1,
+                                                                true -> |sum|::append_hex_u8_2(out, p1.written, b)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            match r.ok {
+                false -> r,
+                true -> write_escaped_literal_bytes_loop(out, r.written, bytes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine write_diagnostic_row(
+    out: @mutable [u8],
+    pos: u64,
+    messages_pool: @[u8],
+    row: DiagnosticRow,
+    verbose: bool
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    ensures result.written <= out.length
+{
+    match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
+        false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+        true -> {
+            let r_prefix: |sum|::SummaryWriteResult = match row.severity {
+                DiagnosticSeverityKind::Error -> append_bytes_raw(out, pos, "\n  error: "),
+                DiagnosticSeverityKind::Warning -> append_bytes_raw(out, pos, "\n  warning: "),
+                DiagnosticSeverityKind::Note -> append_bytes_raw(out, pos, "\n  note: ")
+            };
+            match r_prefix.ok {
+                false -> r_prefix,
+                true -> {
+                    let msg: @[u8] = @messages_pool[row.message_offset..row.message_offset + row.message_length];
+                    let display_len: u64 = match verbose {
+                        true -> msg.length,
+                        false ->
+                            match msg.length <= MAXIMUM_MESSAGE_BYTES {
+                                true -> msg.length,
+                                false -> MAXIMUM_MESSAGE_BYTES
+                            }
+                    };
+                    let r_msg: |sum|::SummaryWriteResult = write_escaped_literal_bytes_loop(out, r_prefix.written, @msg[0u64..display_len], 0u64);
+                    match r_msg.ok {
+                        false -> r_msg,
+                        true ->
+                            match display_len == row.message_length {
+                                true -> r_msg,
+                                false -> {
+                                    let omitted: u64 = row.message_length - display_len;
+                                    let r1: |sum|::SummaryWriteResult = then_bytes(out, r_msg, " [truncated; ");
+                                    let r2: |sum|::SummaryWriteResult = then_u64(out, r1, omitted);
+                                    then_bytes(out, r2, " message bytes omitted]")
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_ordered_loop(
+    out: @mutable [u8],
+    pos: u64,
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    idx: u64,
+    verbose: bool
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    requires idx <= rows.length
+    ensures result.written <= out.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> |sum|::SummaryWriteResult { ok: true, written: pos },
+        true -> {
+            let r: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[idx], verbose);
+            match r.ok {
+                false -> r,
+                true -> write_ordered_loop(out, r.written, messages_pool, rows, idx + 1u64, verbose)
+            }
+        }
+    }
+}
+
+public machine write_ordered_diagnostics(
+    out: @mutable [u8],
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    verbose: bool
+) -> DiagnosticWriteResult
+    ensures result.written <= out.length
+{
+    let r: |sum|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose);
+    DiagnosticWriteResult { ok: r.ok, written: r.written, group_count: rows.length }
+}
+
+machine all_running_registered_tests_loop(
+    rows: @[DiagnosticRow],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> true,
+        true ->
+            match rows[idx].context_byte == RUNNING_REGISTERED_TESTS_CONTEXT {
+                false -> false,
+                true -> all_running_registered_tests_loop(rows, idx + 1u64)
+            }
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length
+    requires idx <= a.length
+    terminates by a.length - idx
+{
+    match idx < a.length {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> bytes_equal_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+machine cause_matches_group(
+    group: CauseGroup,
+    cause_arena: @[u8],
+    stage_byte: u8,
+    context_byte: u8,
+    cause_hash: u64,
+    cause: @[u8]
+) -> bool {
+    match group.cause_hash == cause_hash && group.stage_byte == stage_byte && group.context_byte == context_byte && group.cause_length == cause.length {
+        false -> false,
+        true ->
+            match group.cause_offset <= cause_arena.length && group.cause_length <= cause_arena.length - group.cause_offset {
+                false -> false,
+                true -> bytes_equal_loop(@cause_arena[group.cause_offset..group.cause_offset + group.cause_length], cause, 0u64)
+            }
+    }
+}
+
+machine find_cause_linear_loop(
+    causes: @[CauseGroup],
+    cause_count: u64,
+    cause_arena: @[u8],
+    stage_byte: u8,
+    context_byte: u8,
+    cause_hash: u64,
+    cause: @[u8],
+    idx: u64
+) -> u64
+    requires cause_count <= causes.length
+    requires idx <= cause_count
+    ensures result <= cause_count
+    terminates by cause_count - idx
+{
+    match idx < cause_count {
+        false -> cause_count,
+        true ->
+            match cause_matches_group(causes[idx], cause_arena, stage_byte, context_byte, cause_hash, cause) {
+                true -> idx,
+                false -> find_cause_linear_loop(causes, cause_count, cause_arena, stage_byte, context_byte, cause_hash, cause, idx + 1u64)
+            }
+    }
+}
+
+machine is_power_of_two_at_least_16(
+    n: u64
+) -> bool {
+    n >= 16u64 && (n & (n - 1u64)) == 0u64
+}
+
+machine fill_u32_loop(
+    buf: @mutable [u32],
+    val: u32,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            fill_u32_loop(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine find_cause_slot_loop(
+    slots: @[u32],
+    slot_count: u64,
+    causes: @[CauseGroup],
+    cause_count: u64,
+    cause_arena: @[u8],
+    stage_byte: u8,
+    context_byte: u8,
+    cause_hash: u64,
+    cause: @[u8],
+    slot: u64,
+    probes: u64
+) -> u64
+    requires slot_count >= 16u64
+    requires slot_count <= slots.length
+    requires cause_count <= causes.length
+    requires slot < slot_count
+    requires probes <= slot_count
+    ensures result <= cause_count
+    terminates by slot_count - probes
+{
+    match probes < slot_count {
+        false -> cause_count,
+        true -> {
+            let raw: u32 = slots[slot];
+            match raw == EMPTY_CAUSE_SLOT {
+                true -> cause_count,
+                false -> {
+                    let g_idx: u64 = raw as u64;
+                    match g_idx < cause_count && cause_matches_group(causes[g_idx], cause_arena, stage_byte, context_byte, cause_hash, cause) {
+                        true -> g_idx,
+                        false -> {
+                            let mask: u64 = slot_count - 1u64;
+                            let next_slot: u64 = ((slot + 1u64) & mask) % slot_count;
+                            find_cause_slot_loop(
+                                slots,
+                                slot_count,
+                                causes,
+                                cause_count,
+                                cause_arena,
+                                stage_byte,
+                                context_byte,
+                                cause_hash,
+                                cause,
+                                next_slot,
+                                probes + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_cause_slot_loop(
+    slots: @mutable [u32],
+    slot_count: u64,
+    cause_index: u32,
+    slot: u64,
+    probes: u64
+) -> bool
+    requires slot_count >= 16u64
+    requires slot_count <= slots.length
+    requires slot < slot_count
+    requires probes <= slot_count
+    terminates by slot_count - probes
+{
+    match probes < slot_count {
+        false -> false,
+        true ->
+            match slots[slot] == EMPTY_CAUSE_SLOT {
+                true -> {
+                    slots[slot] = cause_index;
+                    true
+                },
+                false -> {
+                    let mask: u64 = slot_count - 1u64;
+                    let next_slot: u64 = ((slot + 1u64) & mask) % slot_count;
+                    insert_cause_slot_loop(slots, slot_count, cause_index, next_slot, probes + 1u64)
+                }
+            }
+    }
+}
+
+machine rehash_insert_all_loop(
+    slots: @mutable [u32],
+    slot_count: u64,
+    causes: @[CauseGroup],
+    cause_count: u64,
+    idx: u64
+) -> bool
+    requires slot_count >= 16u64
+    requires slot_count <= slots.length
+    requires cause_count <= causes.length
+    requires cause_count <= 4294967294u64
+    requires idx <= cause_count
+    terminates by cause_count - idx
+{
+    match idx < cause_count {
+        false -> true,
+        true -> {
+            let mask: u64 = slot_count - 1u64;
+            let start_slot: u64 = (causes[idx].cause_hash & mask) % slot_count;
+            let inserted: bool = insert_cause_slot_loop(slots, slot_count, idx as u32, start_slot, 0u64);
+            match inserted {
+                false -> false,
+                true -> rehash_insert_all_loop(slots, slot_count, causes, cause_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine next_pow2_slot_count_loop(
+    needed: u64,
+    current: u64,
+    max_cap: u64,
+    steps: u64
+) -> u64
+    requires current >= 16u64
+    requires steps <= 64u64
+    terminates by 64u64 - steps
+{
+    match current >= needed || current > max_cap / 2u64 || current > 4611686018427387904u64 || steps == 64u64 {
+        true -> current,
+        false -> next_pow2_slot_count_loop(needed, current * 2u64, max_cap, steps + 1u64)
+    }
+}
+
+data GroupBuildResult [copy] {
+    ok: bool;
+    cause_count: u64;
+}
+
+machine build_cause_groups_loop(
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    every: bool,
+    causes: @mutable [CauseGroup],
+    cause_arena: @mutable [u8],
+    cause_buf: @mutable [u8],
+    cause_slots: @mutable [u32],
+    next_member: @mutable [u32],
+    cause_count: u64,
+    arena_used: u64,
+    active_slots: u64,
+    position: u64
+) -> GroupBuildResult
+    requires cause_count <= causes.length
+    requires arena_used <= cause_arena.length
+    requires active_slots == 0u64 || (active_slots >= 16u64 && active_slots <= cause_slots.length)
+    requires !every || next_member.length >= rows.length
+    requires position <= rows.length
+    ensures result.cause_count <= causes.length
+    terminates by rows.length - position
+{
+    match position < rows.length {
+        false -> GroupBuildResult { ok: true, cause_count: cause_count },
+        true -> {
+            let row: DiagnosticRow = rows[position];
+            match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
+                false -> GroupBuildResult { ok: false, cause_count: cause_count },
+                true -> {
+                    let c_res: |sum|::SummaryWriteResult = write_cause_of(
+                        @messages_pool[row.message_offset..row.message_offset + row.message_length],
+                        cause_buf
+                    );
+                    match c_res.ok {
+                        false -> GroupBuildResult { ok: false, cause_count: cause_count },
+                        true -> {
+                            let c_hash: u64 = fnv1a_cause_hash(row.stage_byte, row.context_byte, @cause_buf[0u64..c_res.written]);
+                            let found_idx: u64 = match active_slots == 0u64 {
+                                true ->
+                                    find_cause_linear_loop(
+                                        @causes[..],
+                                        cause_count,
+                                        @cause_arena[..],
+                                        row.stage_byte,
+                                        row.context_byte,
+                                        c_hash,
+                                        @cause_buf[0u64..c_res.written],
+                                        0u64
+                                    ),
+                                false -> {
+                                    let mask: u64 = active_slots - 1u64;
+                                    let start_slot: u64 = (c_hash & mask) % active_slots;
+                                    find_cause_slot_loop(
+                                        @cause_slots[..],
+                                        active_slots,
+                                        @causes[..],
+                                        cause_count,
+                                        @cause_arena[..],
+                                        row.stage_byte,
+                                        row.context_byte,
+                                        c_hash,
+                                        @cause_buf[0u64..c_res.written],
+                                        start_slot,
+                                        0u64
+                                    )
+                                }
+                            };
+                            match found_idx < cause_count {
+                                true -> {
+                                    let prev_group: CauseGroup = causes[found_idx];
+                                    match every && prev_group.last_position < next_member.length && position <= 4294967294u64 {
+                                        true -> {
+                                            next_member[prev_group.last_position] = position as u32;
+                                        },
+                                        false -> {}
+                                    };
+                                    let next_count: u64 = match prev_group.count < 18446744073709551615u64 {
+                                        true -> prev_group.count + 1u64,
+                                        false -> prev_group.count
+                                    };
+                                    causes[found_idx] = CauseGroup {
+                                        stage_byte: prev_group.stage_byte,
+                                        context_byte: prev_group.context_byte,
+                                        cause_hash: prev_group.cause_hash,
+                                        cause_offset: prev_group.cause_offset,
+                                        cause_length: prev_group.cause_length,
+                                        first_position: prev_group.first_position,
+                                        last_position: position,
+                                        count: next_count
+                                    };
+                                    build_cause_groups_loop(
+                                        messages_pool,
+                                        rows,
+                                        every,
+                                        causes,
+                                        cause_arena,
+                                        cause_buf,
+                                        cause_slots,
+                                        next_member,
+                                        cause_count,
+                                        arena_used,
+                                        active_slots,
+                                        position + 1u64
+                                    )
+                                },
+                                false ->
+                                    match cause_count < causes.length && cause_count < 4294967294u64 && c_res.written <= cause_arena.length - arena_used {
+                                        false -> GroupBuildResult { ok: false, cause_count: cause_count },
+                                        true -> {
+                                            let g_idx: u64 = cause_count;
+                                            let arena_start: u64 = arena_used;
+                                            copy_bytes_loop(
+                                                @mutable cause_arena[arena_start..arena_start + c_res.written],
+                                                @cause_buf[0u64..c_res.written],
+                                                0u64
+                                            );
+                                            causes[g_idx] = CauseGroup {
+                                                stage_byte: row.stage_byte,
+                                                context_byte: row.context_byte,
+                                                cause_hash: c_hash,
+                                                cause_offset: arena_start,
+                                                cause_length: c_res.written,
+                                                first_position: position,
+                                                last_position: position,
+                                                count: 1u64
+                                            };
+                                            let new_count: u64 = g_idx + 1u64;
+                                            let new_arena: u64 = arena_start + c_res.written;
+                                            match active_slots > 0u64 {
+                                                true ->
+                                                    match new_count <= active_slots / 2u64 {
+                                                        true -> {
+                                                            let mask: u64 = active_slots - 1u64;
+                                                            let start_slot: u64 = (c_hash & mask) % active_slots;
+                                                            let ok_ins: bool = insert_cause_slot_loop(cause_slots, active_slots, g_idx as u32, start_slot, 0u64);
+                                                            match ok_ins {
+                                                                false -> GroupBuildResult { ok: false, cause_count: new_count },
+                                                                true ->
+                                                                    build_cause_groups_loop(
+                                                                        messages_pool,
+                                                                        rows,
+                                                                        every,
+                                                                        causes,
+                                                                        cause_arena,
+                                                                        cause_buf,
+                                                                        cause_slots,
+                                                                        next_member,
+                                                                        new_count,
+                                                                        new_arena,
+                                                                        active_slots,
+                                                                        position + 1u64
+                                                                    )
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let desired: u64 = next_pow2_slot_count_loop(new_count * 2u64, 16u64, cause_slots.length, 0u64);
+                                                            match desired >= 16u64 && desired <= cause_slots.length && desired >= new_count * 2u64
+                                                                    && is_power_of_two_at_least_16(desired) {
+                                                                false -> GroupBuildResult { ok: false, cause_count: new_count },
+                                                                true -> {
+                                                                    fill_u32_loop(@mutable cause_slots[0u64..desired], EMPTY_CAUSE_SLOT, 0u64);
+                                                                    let ok_rehash: bool = rehash_insert_all_loop(
+                                                                        cause_slots,
+                                                                        desired,
+                                                                        @causes[..],
+                                                                        new_count,
+                                                                        0u64
+                                                                    );
+                                                                    match ok_rehash {
+                                                                        false -> GroupBuildResult { ok: false, cause_count: new_count },
+                                                                        true ->
+                                                                            build_cause_groups_loop(
+                                                                                messages_pool,
+                                                                                rows,
+                                                                                every,
+                                                                                causes,
+                                                                                cause_arena,
+                                                                                cause_buf,
+                                                                                cause_slots,
+                                                                                next_member,
+                                                                                new_count,
+                                                                                new_arena,
+                                                                                desired,
+                                                                                position + 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match new_count > CAUSE_INLINE_LIMIT {
+                                                        false ->
+                                                            build_cause_groups_loop(
+                                                                messages_pool,
+                                                                rows,
+                                                                every,
+                                                                causes,
+                                                                cause_arena,
+                                                                cause_buf,
+                                                                cause_slots,
+                                                                next_member,
+                                                                new_count,
+                                                                new_arena,
+                                                                0u64,
+                                                                position + 1u64
+                                                            ),
+                                                        true -> {
+                                                            let desired: u64 = next_pow2_slot_count_loop(new_count * 2u64, 16u64, cause_slots.length, 0u64);
+                                                            match desired >= 16u64 && desired <= cause_slots.length && desired >= new_count * 2u64
+                                                                    && is_power_of_two_at_least_16(desired) {
+                                                                false -> GroupBuildResult { ok: false, cause_count: new_count },
+                                                                true -> {
+                                                                    fill_u32_loop(@mutable cause_slots[0u64..desired], EMPTY_CAUSE_SLOT, 0u64);
+                                                                    let ok_rehash: bool = rehash_insert_all_loop(
+                                                                        cause_slots,
+                                                                        desired,
+                                                                        @causes[..],
+                                                                        new_count,
+                                                                        0u64
+                                                                    );
+                                                                    match ok_rehash {
+                                                                        false -> GroupBuildResult { ok: false, cause_count: new_count },
+                                                                        true ->
+                                                                            build_cause_groups_loop(
+                                                                                messages_pool,
+                                                                                rows,
+                                                                                every,
+                                                                                causes,
+                                                                                cause_arena,
+                                                                                cause_buf,
+                                                                                cause_slots,
+                                                                                next_member,
+                                                                                new_count,
+                                                                                new_arena,
+                                                                                desired,
+                                                                                position + 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Stable insertion sort of causes[0..count] by descending group.count
+// (preserves first-seen order on ties, matching Rust sort_by_key(Reverse(count))).
+machine insert_desc_loop(
+    causes: @mutable [CauseGroup],
+    key: CauseGroup,
+    pos: u64
+)
+    requires pos < causes.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            causes[0u64] = key;
+        },
+        false -> {
+            let prev: CauseGroup = causes[pos - 1u64];
+            match prev.count < key.count {
+                false -> {
+                    causes[pos] = key;
+                },
+                true -> {
+                    causes[pos] = prev;
+                    insert_desc_loop(causes, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_causes_desc_loop(
+    causes: @mutable [CauseGroup],
+    count: u64,
+    idx: u64
+)
+    requires count <= causes.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let key: CauseGroup = causes[idx];
+            insert_desc_loop(causes, key, idx);
+            sort_causes_desc_loop(causes, count, idx + 1u64)
+        }
+    }
+}
+
+machine write_verbose_chain_loop(
+    out: @mutable [u8],
+    pos: u64,
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    next_member: @[u32],
+    current: u64,
+    remaining: u64
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    requires next_member.length >= rows.length
+    ensures result.written <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> |sum|::SummaryWriteResult { ok: true, written: pos },
+        false ->
+            match current < rows.length {
+                false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+                true -> {
+                    let r: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[current], true);
+                    match r.ok {
+                        false -> r,
+                        true -> {
+                            let next_raw: u32 = next_member[current];
+                            match next_raw == END_OF_CHAIN {
+                                true -> r,
+                                false -> write_verbose_chain_loop(out, r.written, messages_pool, rows, next_member, next_raw as u64, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine write_sorted_groups_loop(
+    out: @mutable [u8],
+    pos: u64,
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    causes: @[CauseGroup],
+    cause_count: u64,
+    next_member: @[u32],
+    every: bool,
+    idx: u64
+) -> |sum|::SummaryWriteResult
+    requires pos <= out.length
+    requires cause_count <= causes.length
+    requires idx <= cause_count
+    requires !every || next_member.length >= rows.length
+    ensures result.written <= out.length
+    terminates by cause_count - idx
+{
+    match idx < cause_count {
+        false -> |sum|::SummaryWriteResult { ok: true, written: pos },
+        true -> {
+            let group: CauseGroup = causes[idx];
+            let r_group: |sum|::SummaryWriteResult = match every {
+                true -> write_verbose_chain_loop(out, pos, messages_pool, rows, next_member, group.first_position, group.count),
+                false ->
+                    match group.first_position < rows.length {
+                        false -> |sum|::SummaryWriteResult { ok: false, written: pos },
+                        true -> {
+                            let r_first: |sum|::SummaryWriteResult = write_diagnostic_row(out, pos, messages_pool, rows[group.first_position], false);
+                            match r_first.ok {
+                                false -> r_first,
+                                true ->
+                                    match group.count > 1u64 {
+                                        false -> r_first,
+                                        true -> {
+                                            let r1: |sum|::SummaryWriteResult = then_bytes(out, r_first, "\n    and ");
+                                            let r2: |sum|::SummaryWriteResult = then_u64(out, r1, group.count - 1u64);
+                                            then_bytes(out, r2, " more with this cause; --verbose lists every one")
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            };
+            match r_group.ok {
+                false -> r_group,
+                true -> write_sorted_groups_loop(out, r_group.written, messages_pool, rows, causes, cause_count, next_member, every, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine write_grouped_diagnostics(
+    out: @mutable [u8],
+    messages_pool: @[u8],
+    rows: @[DiagnosticRow],
+    every: bool,
+    causes_scratch: @mutable [CauseGroup],
+    cause_arena_scratch: @mutable [u8],
+    cause_buf_scratch: @mutable [u8],
+    cause_slots_scratch: @mutable [u32],
+    next_member_scratch: @mutable [u32]
+) -> DiagnosticWriteResult
+    ensures result.written <= out.length
+{
+    let all_tests: bool = all_running_registered_tests_loop(rows, 0u64);
+    match |diag|::should_bypass_diagnostic_grouping(rows.length, all_tests) {
+        true -> write_ordered_diagnostics(out, messages_pool, rows, every),
+        false ->
+            match every && next_member_scratch.length < rows.length {
+                true -> fail_diag(0u64, 0u64),
+                false -> {
+                    match every {
+                        true -> fill_u32_loop(@mutable next_member_scratch[0u64..rows.length], END_OF_CHAIN, 0u64),
+                        false -> {}
+                    };
+                    let built: GroupBuildResult = build_cause_groups_loop(
+                        messages_pool,
+                        rows,
+                        every,
+                        causes_scratch,
+                        cause_arena_scratch,
+                        cause_buf_scratch,
+                        cause_slots_scratch,
+                        next_member_scratch,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    match built.ok {
+                        false -> fail_diag(0u64, built.cause_count),
+                        true -> {
+                            sort_causes_desc_loop(causes_scratch, built.cause_count, 0u64);
+                            let rendered: |sum|::SummaryWriteResult = write_sorted_groups_loop(
+                                out,
+                                0u64,
+                                messages_pool,
+                                rows,
+                                @causes_scratch[..],
+                                built.cause_count,
+                                @next_member_scratch[..],
+                                every,
+                                0u64
+                            );
+                            DiagnosticWriteResult {
+                                ok: rendered.ok,
+                                written: rendered.written,
+                                group_count: built.cause_count
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
