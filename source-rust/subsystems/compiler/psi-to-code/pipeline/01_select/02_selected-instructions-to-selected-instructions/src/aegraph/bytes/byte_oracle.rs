@@ -35,20 +35,35 @@ fn check_size(graph: &Graph) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct SearchFrame {
+    next_choice: u32,
+    checkpoint: u32,
+    lower_bound: u64,
+}
+
 /// Validate every alternative reachable from a root before pruning anything.
 /// A missing cost on a losing branch still prevents an exact certificate.
 /// Peel the union of the directed edges to detect cycles independently of the
 /// order in which the compiler numbered the classes.
 fn minimum_costs(graph: &Graph) -> Result<Vec<u32>, &'static str> {
     check_size(graph)?;
-    let mut minimum = vec![0; graph.classes.len()];
-    let mut reached = vec![false; graph.classes.len()];
-    let mut incoming = vec![0usize; graph.classes.len()];
-    let mut pending = graph.roots.clone();
-    let mut remaining_classes = 0usize;
+    let class_count = graph.classes.len();
+    let mut minimum = vec![0u32; class_count];
+    let mut reached = vec![false; class_count];
+    let mut incoming = vec![0u32; class_count];
+    let mut pending = Vec::with_capacity(graph.roots.len());
+    for &root in &graph.roots {
+        if root >= class_count {
+            return Err("invalid_graph");
+        }
+        pending.push(root as u32);
+    }
+    let mut remaining_classes = 0u32;
     let mut remaining = MAX_ITEMS;
-    while let Some(class) = pending.pop() {
-        let choices = graph.classes.get(class).ok_or("invalid_graph")?;
+    while let Some(class_u32) = pending.pop() {
+        let class = class_u32 as usize;
+        let choices = &graph.classes[class];
         if std::mem::replace(&mut reached[class], true) {
             continue;
         }
@@ -65,18 +80,23 @@ fn minimum_costs(graph: &Graph) -> Result<Vec<u32>, &'static str> {
                 .ok_or("graph_limit")?;
             for &child in &choice.children {
                 *incoming.get_mut(child).ok_or("invalid_graph")? += 1;
-                pending.push(child);
+                pending.push(child as u32);
             }
         }
     }
-    pending.extend((0..reached.len()).filter(|&class| reached[class] && incoming[class] == 0));
-    while let Some(class) = pending.pop() {
+    pending.extend(
+        (0..class_count)
+            .filter(|&class| reached[class] && incoming[class] == 0)
+            .map(|class| class as u32),
+    );
+    while let Some(class_u32) = pending.pop() {
+        let class = class_u32 as usize;
         remaining_classes -= 1;
         for choice in &graph.classes[class] {
             for &child in &choice.children {
                 incoming[child] -= 1;
                 if incoming[child] == 0 {
-                    pending.push(child);
+                    pending.push(child as u32);
                 }
             }
         }
@@ -109,11 +129,11 @@ pub(super) fn search<Witness>(
 ) -> Result<Option<(Solution, Witness)>, &'static str> {
     let minimum = minimum_costs(graph)?;
     let mut demanded = vec![false; graph.classes.len()];
-    let mut order = Vec::new();
+    let mut order: Vec<u32> = Vec::new();
     let mut bound = 0u64;
     for &root in &graph.roots {
         if !std::mem::replace(&mut demanded[root], true) {
-            order.push(root);
+            order.push(root as u32);
             bound += u64::from(minimum[root]);
         }
     }
@@ -129,14 +149,9 @@ pub(super) fn search<Witness>(
 
     // Each frame owns one position in the demand list. Removing a suffix
     // undoes precisely the new demands made by the previous choice.
-    struct Frame {
-        next_choice: usize,
-        checkpoint: usize,
-        lower_bound: u64,
-    }
-    let mut stack = vec![Frame {
+    let mut stack = vec![SearchFrame {
         next_choice: 0,
-        checkpoint: order.len(),
+        checkpoint: order.len() as u32,
         lower_bound: bound,
     }];
     let mut remaining = budget.min(MAX_STEPS);
@@ -144,12 +159,12 @@ pub(super) fn search<Witness>(
     while !stack.is_empty() {
         let depth = stack.len() - 1;
         let frame = &mut stack[depth];
-        for removed in order.drain(frame.checkpoint..) {
-            demanded[removed] = false;
+        for removed in order.drain(frame.checkpoint as usize..) {
+            demanded[removed as usize] = false;
         }
-        let class = order[depth];
+        let class = order[depth] as usize;
         plan[class] = None;
-        let index = frame.next_choice;
+        let index = frame.next_choice as usize;
         let Some(choice) = graph.classes[class].get(index) else {
             stack.pop();
             continue;
@@ -164,7 +179,7 @@ pub(super) fn search<Witness>(
         let mut next_bound = frame.lower_bound + u64::from(extra);
         for &child in &choice.children {
             if !std::mem::replace(&mut demanded[child], true) {
-                order.push(child);
+                order.push(child as u32);
                 next_bound += u64::from(minimum[child]);
             }
         }
@@ -193,9 +208,9 @@ pub(super) fn search<Witness>(
                 break;
             }
         } else {
-            stack.push(Frame {
+            stack.push(SearchFrame {
                 next_choice: 0,
-                checkpoint: order.len(),
+                checkpoint: order.len() as u32,
                 lower_bound: next_bound,
             });
         }
@@ -208,18 +223,23 @@ pub(super) fn search<Witness>(
 /// reject choices for any class that traversal did not demand.
 pub(super) fn verify(graph: &Graph, plan: &[Option<usize>]) -> Result<u64, &'static str> {
     check_size(graph)?;
-    if graph.classes.len() != plan.len() {
+    let class_count = graph.classes.len();
+    if class_count != plan.len() {
         return Err("invalid_plan");
     }
     let mut active = vec![false; plan.len()];
     let mut complete = vec![false; plan.len()];
-    let mut stack = Vec::new();
+    let mut stack: Vec<(u32, bool)> = Vec::new();
     let mut bytes = 0u64;
     let mut remaining = MAX_ITEMS;
     for &root in &graph.roots {
-        stack.push((root, false));
-        while let Some((class, leaving)) = stack.pop() {
-            let choices = graph.classes.get(class).ok_or("invalid_graph")?;
+        if root >= class_count {
+            return Err("invalid_graph");
+        }
+        stack.push((root as u32, false));
+        while let Some((class_u32, leaving)) = stack.pop() {
+            let class = class_u32 as usize;
+            let choices = &graph.classes[class];
             if leaving {
                 complete[class] = true;
                 active[class] = false;
@@ -237,8 +257,13 @@ pub(super) fn verify(graph: &Graph, plan: &[Option<usize>]) -> Result<u64, &'sta
                 .checked_sub(choice.children.len())
                 .ok_or("graph_limit")?;
             bytes += u64::from(choice.bytes.ok_or("unknown_bytes")?);
-            stack.push((class, true));
-            stack.extend(choice.children.iter().map(|&child| (child, false)));
+            stack.push((class_u32, true));
+            for &child in &choice.children {
+                if child >= class_count {
+                    return Err("invalid_graph");
+                }
+                stack.push((child as u32, false));
+            }
         }
     }
     if plan
@@ -370,5 +395,37 @@ mod tests {
             classes: vec![Vec::new(); MAX_CLASSES + 1],
         };
         assert_eq!(solve(&oversized, 1), Err("graph_limit"));
+    }
+
+    #[test]
+    fn compact_search_frame_and_300_class_shared_diamond() {
+        assert_eq!(std::mem::size_of::<SearchFrame>(), 16);
+        // Classes 0..297 form a 297-class chain (class 0 = 0B leaf, class k = 1B -> k-1).
+        // Classes 297 and 298 are two consumers that either emit standalone 4B or share
+        // class 296 via 1B edges; class 299 joins both consumers (0B).
+        let mut classes = vec![vec![choice(0, &[])]];
+        for class in 1..297 {
+            classes.push(vec![choice(1, &[class - 1])]);
+        }
+        classes.push(vec![choice(4, &[]), choice(1, &[296])]);
+        classes.push(vec![choice(4, &[]), choice(1, &[296])]);
+        classes.push(vec![choice(0, &[297, 298])]);
+        // Only root 299: standalone 4 + 4 = 8 beats 1 + 1 + 296 = 298.
+        let graph = Graph {
+            roots: vec![299],
+            classes,
+        };
+        let standalone = solve(&graph, 2000).unwrap();
+        assert_eq!(standalone.bytes, 8);
+        assert_eq!(verify(&graph, &standalone.plan), Ok(8));
+
+        // When root 296 is also demanded, sharing reverses both decisions: 296 + 1 + 1 = 298 vs 296 + 8 = 304.
+        let mut shared_graph = graph;
+        shared_graph.roots = vec![299, 296];
+        let shared = solve(&shared_graph, 2000).unwrap();
+        assert_eq!(shared.bytes, 298);
+        assert_eq!(shared.plan[297], Some(1));
+        assert_eq!(shared.plan[298], Some(1));
+        assert_eq!(verify(&shared_graph, &shared.plan), Ok(298));
     }
 }
