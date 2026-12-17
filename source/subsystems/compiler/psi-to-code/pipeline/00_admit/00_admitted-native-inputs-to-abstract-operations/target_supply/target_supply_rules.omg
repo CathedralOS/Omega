@@ -7,6 +7,16 @@ public const BOUNDARY_KIND_MACHINE: u64 = 2u64;
 public const EXECUTION_KIND_PROVIDER: u64 = 1u64;
 public const EXECUTION_KIND_COMPILER_CATALOG: u64 = 2u64;
 public const EXECUTION_KIND_EXTERNAL: u64 = 3u64;
+public const EXECUTION_KIND_OWNED_ACTIVATION: u64 = 4u64;
+public const EXECUTION_KIND_EMPTY_RUN_RELEASE: u64 = 5u64;
+public const EXECUTION_KIND_RUN_PARTITION: u64 = 6u64;
+public const EXECUTION_KIND_RUN_SLICE: u64 = 7u64;
+public const EXECUTION_KIND_BYTE_RUN: u64 = 8u64;
+public const EXECUTION_KIND_ZEROED_RUN: u64 = 9u64;
+public const EXECUTION_KIND_ACCESS_INITIALIZE: u64 = 10u64;
+public const EXECUTION_KIND_ACCESS_MOVE_OUT: u64 = 11u64;
+public const EXECUTION_KIND_ACCESS_RELOCATE: u64 = 12u64;
+public const EXECUTION_KIND_ACCESS_VIEW: u64 = 13u64;
 
 // Composition modes matching `CompositionMode` in `realized_supply.rs`.
 public const COMPOSITION_MODE_FUSED: u64 = 1u64;
@@ -28,6 +38,41 @@ public const COMPOSITION_VALID: u64 = 0u64;
 public const COMPOSITION_REFUSE_FUSED_WITH_COMPONENT: u64 = 1u64;
 public const COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT: u64 = 2u64;
 public const COMPOSITION_REFUSE_INDEPENDENT_MISMATCH: u64 = 3u64;
+
+// Sentinel returned when a service ID lookup fails (`installation_reach.rs`).
+public const SERVICE_INDEX_NOT_FOUND: u64 = 18446744073709551615u64;
+
+// Verdicts for authored installation reach resolution (`installation_reach.rs`).
+public const INSTALLATION_REACH_ADMIT: u64 = 0u64;
+public const INSTALLATION_REACH_SKIP_UNREQUESTED: u64 = 1u64;
+public const INSTALLATION_REACH_REFUSE_MISSING_CENSUS: u64 = 2u64;
+public const INSTALLATION_REACH_REFUSE_UNSORTED_INPUT: u64 = 3u64;
+public const INSTALLATION_REACH_REFUSE_MISSING_BOUNDARY: u64 = 4u64;
+public const INSTALLATION_REACH_REFUSE_IDENTITY_MISMATCH: u64 = 5u64;
+public const INSTALLATION_REACH_REFUSE_CEILING_EXCEEDED: u64 = 6u64;
+
+// Verdicts for incomplete target-supply row validation (`incomplete.rs`).
+public const INCOMPLETE_ROW_ADMIT_DIRECT_PROPOSAL: u64 = 0u64;
+public const INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_CONTRACT: u64 = 1u64;
+public const INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_MACHINES: u64 = 2u64;
+public const INCOMPLETE_ROW_REFUSE_LOST_PROPOSAL: u64 = 3u64;
+public const INCOMPLETE_ROW_REFUSE_NO_ENTRY_CONTRACT: u64 = 4u64;
+public const INCOMPLETE_ROW_REFUSE_MISSING_PROOF_SCOPE: u64 = 5u64;
+
+// Diagnostic classification for missing target supplies (`incomplete.rs`).
+public const MISSING_DIAG_SOURCE_LABEL: u64 = 1u64;
+public const MISSING_DIAG_BOUNDARY_IDENTITY: u64 = 2u64;
+public const MISSING_DIAG_ANONYMOUS_BOUNDARY: u64 = 3u64;
+
+// Verdicts for folded entry closure (`realized_supply.rs`).
+public const FOLDED_ENTRY_NO_DEPENDENCIES: u64 = 0u64;
+public const FOLDED_ENTRY_CLOSE_AND_REBIND: u64 = 1u64;
+public const FOLDED_ENTRY_REFUSE_PROGRAM_MISMATCH: u64 = 2u64;
+public const FOLDED_ENTRY_REFUSE_MISSING_TARGET: u64 = 3u64;
+
+// Verdicts for shared inherited receiver conflict checking (`plan_realization.rs`).
+public const SHARED_RECEIVER_ADMIT: u64 = 0u64;
+public const SHARED_RECEIVER_REFUSE_CONFLICT: u64 = 1u64;
 
 public data DirectLeafKey [copy] {
     declaration_identity_hash: u64;
@@ -661,5 +706,325 @@ public machine admit_calling_application_by_commitment(
                 shift_index_right(entries, slot_index - 1u64, stop)
             }
         }
+    }
+}
+
+public data ProviderReceiverRow [copy] {
+    provider_identity_hash: u64;
+    provider_application_hash: u64;
+    shared_receiver_app_hash: u64;
+    calling_promise_hash: u64;
+    calling_commitment_hash: u64;
+}
+
+machine u64_slice_strictly_sorted(
+    values: @[u64],
+    count: u64
+) -> bool
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> step(values, count, 1u64)
+    }
+
+    machine step(
+        values: @[u64],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= values.length && idx >= 1u64 && idx <= count
+        terminates by (count - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match values[idx - 1u64] < values[idx] {
+                    true -> step(values, count, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine binary_search_sorted_u64(
+    values: @[u64],
+    low_index: u64,
+    high_index: u64,
+    needle: u64
+) -> u64
+    requires low_index <= high_index && high_index <= values.length
+    terminates by (high_index - low_index) -> |nat|::Nat::Descending
+{
+    transition low_index < high_index {
+        false -> SERVICE_INDEX_NOT_FOUND,
+        true -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let value: u64 = values[middle_index];
+            match value == needle {
+                true -> middle_index,
+                false ->
+                    match value < needle {
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                true -> binary_search_sorted_u64(values, next_low, high_index, needle),
+                                false -> SERVICE_INDEX_NOT_FOUND
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_sorted_u64(values, low_index, middle_index, needle),
+                                false -> SERVICE_INDEX_NOT_FOUND
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Fast O(1) direct-indexed lookup with fail-closed O(log N) binary-search fallback,
+// mirroring `service_name` in `installation_reach.rs`.
+public machine resolve_service_index_fast(
+    service_ids: @[u64],
+    target_service_id: u64
+) -> u64 {
+    match target_service_id == 0u64 {
+        true -> SERVICE_INDEX_NOT_FOUND,
+        false -> {
+            let direct_index: u64 = target_service_id - 1u64;
+            let direct_hit: bool = match direct_index < service_ids.length {
+                true -> service_ids[direct_index] == target_service_id,
+                false -> false
+            };
+            match direct_hit {
+                true -> direct_index,
+                false ->
+                    match u64_slice_strictly_sorted(service_ids, service_ids.length) {
+                        true -> binary_search_sorted_u64(service_ids, 0u64, service_ids.length, target_service_id),
+                        false -> SERVICE_INDEX_NOT_FOUND
+                    }
+            }
+        }
+    }
+}
+
+// Validates the empty-requirements fast path of `resolve_installation_reach`:
+// an empty `installation_requirements` slice is admitted only when the root service
+// reach has no installation dependencies.
+public machine validate_empty_installation_requirements(
+    root_installation_dependency_count: u64
+) -> u64 {
+    match root_installation_dependency_count == 0u64 {
+        true -> INSTALLATION_REACH_ADMIT,
+        false -> INSTALLATION_REACH_REFUSE_MISSING_CENSUS
+    }
+}
+
+// Classifies one conformance candidate during `resolve_installation_reach`:
+// fails closed on unsorted `installation_requirements`, skips unrequested boundaries,
+// and verifies boundary presence, non-empty dependency identities, and exact requirement identity.
+public machine classify_installation_reach_candidate(
+    supplied_boundary_id: u64,
+    installation_requirements: @[u64],
+    has_boundary_declaration: bool,
+    boundary_identity_hash: u64,
+    row_requirement_identity_hash: u64,
+    has_valid_dependency_identities: bool
+) -> u64 {
+    match u64_slice_strictly_sorted(installation_requirements, installation_requirements.length) {
+        false -> INSTALLATION_REACH_REFUSE_UNSORTED_INPUT,
+        true -> {
+            let found: u64 = binary_search_sorted_u64(installation_requirements, 0u64, installation_requirements.length, supplied_boundary_id);
+            match found == SERVICE_INDEX_NOT_FOUND {
+                true -> INSTALLATION_REACH_SKIP_UNREQUESTED,
+                false ->
+                    match has_boundary_declaration {
+                        false -> INSTALLATION_REACH_REFUSE_MISSING_BOUNDARY,
+                        true ->
+                            match has_valid_dependency_identities && boundary_identity_hash != 0u64 && boundary_identity_hash == row_requirement_identity_hash {
+                                true -> INSTALLATION_REACH_ADMIT,
+                                false -> INSTALLATION_REACH_REFUSE_IDENTITY_MISMATCH
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Verifies that every concretely reached service ID stays within the strictly sorted
+// `published_service_ceiling` (`upper_bound`) declared on the boundary.
+public machine validate_installation_reach_ceiling(
+    concrete_service_ids: @[u64],
+    upper_bound_service_ids: @[u64]
+) -> u64 {
+    match u64_slice_strictly_sorted(upper_bound_service_ids, upper_bound_service_ids.length) {
+        false -> INSTALLATION_REACH_REFUSE_UNSORTED_INPUT,
+        true -> scan_concrete(concrete_service_ids, upper_bound_service_ids, 0u64)
+    }
+
+    machine scan_concrete(
+        concrete: @[u64],
+        ceiling: @[u64],
+        idx: u64
+    ) -> u64
+        requires idx <= concrete.length
+        terminates by (concrete.length - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < concrete.length {
+            false -> INSTALLATION_REACH_ADMIT,
+            true -> {
+                let sid: u64 = concrete[idx];
+                let admitted: bool = match sid == 0u64 {
+                    true -> false,
+                    false -> binary_search_sorted_u64(ceiling, 0u64, ceiling.length, sid) != SERVICE_INDEX_NOT_FOUND
+                };
+                match admitted {
+                    true -> scan_concrete(concrete, ceiling, idx + 1u64),
+                    false -> INSTALLATION_REACH_REFUSE_CEILING_EXCEEDED
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `MissingTargetSupplies::validate_declared_row` in `incomplete.rs`:
+// admits directly when there are no scalar conditions; otherwise requires either a
+// target `program_entry_contract` or (when none are declared) non-empty block machines,
+// and requires every entry root to have a checked proof-scope declaration.
+public machine classify_incomplete_row_validation(
+    has_provider_proposal: bool,
+    scalar_condition_count: u64,
+    has_program_entry_contract: bool,
+    program_entry_contract_count: u64,
+    non_empty_machine_count: u64,
+    all_entries_have_proof_scope: bool
+) -> u64 {
+    match has_provider_proposal {
+        false -> INCOMPLETE_ROW_REFUSE_LOST_PROPOSAL,
+        true ->
+            match scalar_condition_count == 0u64 {
+                true -> INCOMPLETE_ROW_ADMIT_DIRECT_PROPOSAL,
+                false ->
+                    match has_program_entry_contract {
+                        true ->
+                            match all_entries_have_proof_scope {
+                                true -> INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_CONTRACT,
+                                false -> INCOMPLETE_ROW_REFUSE_MISSING_PROOF_SCOPE
+                            },
+                        false ->
+                            match program_entry_contract_count == 0u64 && non_empty_machine_count > 0u64 {
+                                true ->
+                                    match all_entries_have_proof_scope {
+                                        true -> INCOMPLETE_ROW_COMPLETE_SCALAR_WITH_MACHINES,
+                                        false -> INCOMPLETE_ROW_REFUSE_MISSING_PROOF_SCOPE
+                                    },
+                                false -> INCOMPLETE_ROW_REFUSE_NO_ENTRY_CONTRACT
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `From<MissingTargetSupplies> for Vec<Diagnostic>` in `incomplete.rs`.
+public machine classify_missing_supply_diagnostic(
+    has_source_label: bool,
+    has_boundary_identity: bool
+) -> u64 {
+    match has_source_label {
+        true -> MISSING_DIAG_SOURCE_LABEL,
+        false ->
+            match has_boundary_identity {
+                true -> MISSING_DIAG_BOUNDARY_IDENTITY,
+                false -> MISSING_DIAG_ANONYMOUS_BOUNDARY
+            }
+    }
+}
+
+// Mirrors the runtime-handled boundary admission check in `assess_target_supply_with_analyses`
+// (`plan_realization.rs`): access-view boundaries, owned activation / run-storage operations,
+// static interrupts, access-lifecycle operations with a matching plan, and hosted program
+// launchers do not require ordinary provider leaves.
+public machine is_runtime_handled_boundary_execution(
+    execution_kind: u64,
+    is_access_view_boundary: bool,
+    is_static_interrupt: bool,
+    has_access_lifecycle_plan: bool,
+    is_hosted_program_launcher: bool
+) -> bool {
+    let is_run_or_activation: bool = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_EMPTY_RUN_RELEASE || execution_kind == EXECUTION_KIND_RUN_PARTITION
+        || execution_kind == EXECUTION_KIND_RUN_SLICE || execution_kind == EXECUTION_KIND_BYTE_RUN || execution_kind == EXECUTION_KIND_ZEROED_RUN;
+    let is_access_lifecycle_kind: bool = execution_kind == EXECUTION_KIND_ACCESS_INITIALIZE || execution_kind == EXECUTION_KIND_ACCESS_MOVE_OUT
+        || execution_kind == EXECUTION_KIND_ACCESS_RELOCATE || execution_kind == EXECUTION_KIND_ACCESS_VIEW;
+    is_access_view_boundary || is_run_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher
+}
+
+// Rejects two distinct selected providers that share an inherited receiver application
+// with agreeing calling promises, even when their owner-bound commitments differ
+// (`check_shared_receiver_conflicts` in `plan_realization.rs`).
+public machine check_shared_receiver_conflicts(
+    rows: @[ProviderReceiverRow]
+) -> u64 {
+    outer(rows, 0u64)
+
+    machine outer(
+        rows: @[ProviderReceiverRow],
+        left_index: u64
+    ) -> u64
+        requires left_index <= rows.length
+        terminates by (rows.length - left_index) -> |nat|::Nat::Descending
+    {
+        transition left_index < rows.length {
+            false -> SHARED_RECEIVER_ADMIT,
+            true ->
+                match inner(rows, left_index, left_index + 1u64) {
+                    true -> SHARED_RECEIVER_REFUSE_CONFLICT,
+                    false -> outer(rows, left_index + 1u64)
+                }
+        }
+    }
+
+    machine inner(
+        rows: @[ProviderReceiverRow],
+        left_index: u64,
+        right_index: u64
+    ) -> bool
+        requires left_index < rows.length && right_index <= rows.length
+        terminates by (rows.length - right_index) -> |nat|::Nat::Descending
+    {
+        transition right_index < rows.length {
+            false -> false,
+            true -> {
+                let left: ProviderReceiverRow = rows[left_index];
+                let right: ProviderReceiverRow = rows[right_index];
+                let same_provider: bool = left.provider_identity_hash == right.provider_identity_hash && left.provider_application_hash == right.provider_application_hash;
+                let conflicting_shared_receiver: bool = !same_provider && left.shared_receiver_app_hash != 0u64 && left.shared_receiver_app_hash == right.shared_receiver_app_hash
+                    && left.calling_promise_hash == right.calling_promise_hash;
+                match conflicting_shared_receiver {
+                    true -> true,
+                    false -> inner(rows, left_index, right_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RealizedTargetSupply::close_folded_entry` in `realized_supply.rs`.
+public machine classify_folded_entry_closure(
+    program_matches: bool,
+    has_target: bool,
+    dependency_count: u64
+) -> u64 {
+    match program_matches {
+        false -> FOLDED_ENTRY_REFUSE_PROGRAM_MISMATCH,
+        true ->
+            match has_target {
+                false -> FOLDED_ENTRY_REFUSE_MISSING_TARGET,
+                true ->
+                    match dependency_count == 0u64 {
+                        true -> FOLDED_ENTRY_NO_DEPENDENCIES,
+                        false -> FOLDED_ENTRY_CLOSE_AND_REBIND
+                    }
+            }
     }
 }
