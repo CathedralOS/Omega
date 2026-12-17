@@ -2292,7 +2292,7 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
         .invoke_recorded(target(&facts), &mut accounting)
         .expect("nonempty plan is constructed and returned through ordinary checked source");
     let result = last_receipt(&accounting);
-    let normalized = super::returned_plan::normalize(query_entry, query, &builder, &result)
+    let normalized = super::legacy_returned_plan::normalize(query_entry, query, &builder, &result)
         .expect("exact query and result correspondence");
     // Domain snapshots retain this same complete result, including borrowed
     // function descriptions and the schema's original query visibility.
@@ -2408,9 +2408,13 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
         entry
             .invoke_recorded(target(&facts), &mut accounting)
             .unwrap();
-        let error =
-            super::returned_plan::normalize(query_entry, query, &entry, &last_receipt(&accounting))
-                .unwrap_err();
+        let error = super::legacy_returned_plan::normalize(
+            query_entry,
+            query,
+            &entry,
+            &last_receipt(&accounting),
+        )
+        .unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
     let mut altered = produced.clone();
@@ -2430,9 +2434,13 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
     entry
         .invoke_recorded(target(&facts), &mut accounting)
         .unwrap();
-    let error =
-        super::returned_plan::normalize(query_entry, query, &entry, &last_receipt(&accounting))
-            .unwrap_err();
+    let error = super::legacy_returned_plan::normalize(
+        query_entry,
+        query,
+        &entry,
+        &last_receipt(&accounting),
+    )
+    .unwrap_err();
     assert!(
         error.contains("callable description is not bound to the actual source"),
         "{error}"
@@ -2448,9 +2456,13 @@ fn actual_access_plan_normalization_preserves_rules_and_authenticates_descriptio
     entry
         .invoke_recorded(target(&facts), &mut accounting)
         .unwrap();
-    let error =
-        super::returned_plan::normalize(query_entry, query, &entry, &last_receipt(&accounting))
-            .unwrap_err();
+    let error = super::legacy_returned_plan::normalize(
+        query_entry,
+        query,
+        &entry,
+        &last_receipt(&accounting),
+    )
+    .unwrap_err();
     assert!(
         error.contains("not the genuine core AccessPlan declaration"),
         "{error}"

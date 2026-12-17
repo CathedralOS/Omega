@@ -24,6 +24,8 @@ use crate::compile_time_invocations::{
     BuildTimeValue, InvocationTarget, SourceCompletionAccounting,
 };
 
+mod legacy_placements;
+mod legacy_reflection;
 mod placements;
 mod recasts;
 mod reflection;
@@ -56,7 +58,7 @@ impl super::PreparedBuildMachineEntry {
         target: InvocationTarget<'_>,
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<EvaluatedLayout, String> {
-        let sites = placements::executed_sites(self.accepted(), produced.view().module())?;
+        let sites = legacy_placements::executed_sites(self.accepted(), produced.view().module())?;
         let calls = sites.iter().map(|site| site.call).collect::<Vec<_>>();
         self.invoke_with_observations(
             Arc::clone(&produced),
@@ -64,7 +66,7 @@ impl super::PreparedBuildMachineEntry {
             accounting,
             &calls,
             |value, events| {
-                let private_layout_placements = placements::decode(
+                let private_layout_placements = legacy_placements::decode(
                     &terminal_interpreter::TerminalProgram::borrow(produced.view())
                         .map_err(|error| error.to_string())?,
                     &sites,
@@ -905,7 +907,7 @@ fn layout_call(
     let data = typed
         .closed_data_definition(storage.semantic_type)
         .ok_or("layout application lost its closed semantic type")?;
-    let schema = reflection::layout_schema(typed, data, facts)?;
+    let schema = legacy_reflection::layout_schema(typed, data, facts)?;
     let argument = schema::argument(&schema)?;
     // The public call entrance checks the selected plan and its body using
     // this exact policy application.
@@ -980,7 +982,42 @@ fn evaluate_application(
     )?;
     let returned = validation::returned_plan(&result.value)?;
     let validated_layout = if schema.cases.is_empty() {
-        validation::record_plan(typed, data, &schema.fields, returned, facts.little_endian)?
+        {
+            let data_members = typed.data_members(data);
+            let schema_fingerprint =
+                crate::source_state::identity::normalized_schema_report_fingerprint(typed, data);
+            validation::record_plan(
+                schema_fingerprint,
+                |source| {
+                    let declared = data_members
+                        .get(source.declaration_position as usize)
+                        .and_then(|member| member.as_field())
+                        .filter(|field| field.symbol == source.schema_field)
+                        .or_else(|| {
+                            data_members
+                                .iter()
+                                .filter_map(|member| member.as_field())
+                                .find(|field| field.symbol == source.schema_field)
+                        })
+                        .ok_or_else(|| {
+                            "layout field no longer belongs to its semantic schema".to_owned()
+                        })?;
+                    let width = match typed.primitive_type_reference(declared.type_reference) {
+                        Some(crate::source_state::types::PrimitiveType::Bool) => Some(1),
+                        Some(crate::source_state::types::PrimitiveType::Integer(carrier)) => {
+                            Some(carrier.width())
+                        }
+                        Some(crate::source_state::types::PrimitiveType::F32) => Some(32),
+                        Some(crate::source_state::types::PrimitiveType::F64) => Some(64),
+                        _ => None,
+                    };
+                    Ok((declared.name.as_str(), width))
+                },
+                &schema.fields,
+                returned,
+                facts.little_endian,
+            )?
+        }
     } else {
         FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
     };
@@ -993,7 +1030,7 @@ fn evaluate_application(
     let data_name = data.name.to_string();
     let geometry = PlanLaidGeometry {
         validated_layout,
-        private_callback_demands: placements::close(
+        private_callback_demands: legacy_placements::close(
             typed,
             accepted,
             &result.private_layout_placements,
@@ -1003,7 +1040,7 @@ fn evaluate_application(
             program.exact_toolchain_sources(),
         )?,
     };
-    placements::validate(typed, &geometry, &fields, facts)?;
+    legacy_placements::validate(typed, &geometry, &fields, facts)?;
     let mut case_rows = Vec::with_capacity(cases.len());
     for case in cases {
         case_rows.push(PlanLaidSchemaCase {

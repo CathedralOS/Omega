@@ -38,6 +38,7 @@ use reflection::{
     core_reflection_data, subject_schema, symbol_dependency_scope, type_schema_identity,
 };
 
+mod legacy_returned_plan;
 mod returned_plan;
 pub(crate) mod side_table;
 #[cfg(test)]
@@ -451,8 +452,13 @@ fn evaluate_domain(
     if receipt.requester() != domain || receipt.emitted_site().is_none() {
         return Err("the plan result belongs to another selected invocation".into());
     }
-    let normalized =
-        returned_plan::normalize_for_schema(&entry, receipt, schema_graph, &schema, &revision)?;
+    let normalized = legacy_returned_plan::normalize_for_schema(
+        &entry,
+        receipt,
+        schema_graph,
+        &schema,
+        &revision,
+    )?;
     let issuance = match &normalized.issuance {
         None => CheckedIssuance::Unrestricted,
         Some(routes) if routes.is_empty() => CheckedIssuance::Only(Vec::new()),

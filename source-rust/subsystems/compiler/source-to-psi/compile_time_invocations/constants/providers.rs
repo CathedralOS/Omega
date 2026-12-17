@@ -149,25 +149,29 @@ fn choices(
 }
 
 fn same_provider_identity(
-    source: &crate::source_state::TypedTrees,
+    resolve_head: &impl Fn(symbols::SymbolHandle) -> symbols::SymbolHandle,
     left: &provider_choice_inputs::ProviderSelectionIdentity,
     right: &provider_choice_inputs::ProviderSelectionIdentity,
 ) -> bool {
-    source.implementation_value_head(left.symbol) == source.implementation_value_head(right.symbol)
+    resolve_head(left.symbol) == resolve_head(right.symbol)
         && left.package == right.package
         && left.applied == right.applied
         && left.application_identity == right.application_identity
 }
 
 fn provider_varies_across_build(
-    source: &crate::source_state::TypedTrees,
+    resolve_head: impl Fn(symbols::SymbolHandle) -> symbols::SymbolHandle,
     supplied: &[ProviderSelection],
     inputs: ConstantProviderInputs<'_>,
 ) -> bool {
     supplied.iter().any(|chosen| {
         if inputs.build.iter().any(|other| {
             other.subject.same_declaration_as(&chosen.subject)
-                && !same_provider_identity(source, &chosen.provider_type, &other.provider_type)
+                && !same_provider_identity(
+                    &resolve_head,
+                    &chosen.provider_type,
+                    &other.provider_type,
+                )
         }) {
             return true;
         }
@@ -190,7 +194,7 @@ fn provider_varies_across_build(
                 && group.selections.iter().any(|other| {
                     other.subject.same_declaration_as(&chosen.subject)
                         && !same_provider_identity(
-                            source,
+                            &resolve_head,
                             &chosen.provider_type,
                             &other.provider_type,
                         )
@@ -246,8 +250,11 @@ pub(super) fn bind<'target>(
             }
         }
         if supplied.len() == before {
-            let varies_across_build =
-                provider_varies_across_build(entry.accepted().source(), &supplied, inputs);
+            let varies_across_build = provider_varies_across_build(
+                |symbol| entry.accepted().source().implementation_value_head(symbol),
+                &supplied,
+                inputs,
+            );
             return Ok(Dispatch::Selected {
                 target: anchor,
                 varies_across_build,
