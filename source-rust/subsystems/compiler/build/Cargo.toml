@@ -63,6 +63,7 @@ syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
+native-binding-admission = { path = "../psi-to-code/verification/native-bindings" }
 native-behavior-exclusions = { path = "../psi-to-code/verification/behavior-exclusions" }
 native-artifact = { path = "../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 component-description = { path = "../psi-to-code/verification/component-description" }

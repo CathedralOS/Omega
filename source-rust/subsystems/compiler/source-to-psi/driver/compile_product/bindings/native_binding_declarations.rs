@@ -209,6 +209,12 @@ pub fn collect_captured_from_side_tables(
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
             ]);
         };
+        if !sources.selected_files().any(|file| {
+            file.dependency_scope == source_provenance::DependencyScope::Product
+                && file.continues_capture_of(captured.requirement.source())
+        }) {
+            continue;
+        }
         let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
             syntax,
             dense_index,
@@ -242,7 +248,7 @@ pub fn collect_captured_from_side_tables(
 }
 
 /// A Build often binds several methods of the same service on several targets.
-/// Memoized SHA-256 commitment over a boundary trait's declaration header,
+/// Memoized service schema commitment over a boundary trait's declaration header,
 /// computed directly from frozen `SyntaxTrees` + `ResolvedSideTable` with zero `TypedTrees`.
 pub(in super::super) fn service_commitments_from_side_tables<'a>(
     syntax: &'a SyntaxTrees,
@@ -275,26 +281,14 @@ pub(in super::super) fn service_commitments_from_side_tables<'a>(
             ))
             .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid));
         };
-        let mut digest = [0u8; 32];
-        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
-        let mix_bytes = |acc: &mut u64, bytes: &[u8]| {
-            for &byte in bytes {
-                *acc ^= u64::from(byte);
-                *acc = acc.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        };
-        mix_bytes(&mut state, b"omega.side_table.boundary_trait.v1:");
-        mix_bytes(&mut state, definition.name.as_str(syntax).as_bytes());
-        for &sig_handle in syntax.tables.items.state_signatures(definition.machines) {
-            let sig = syntax.tables.items.state_signature(sig_handle);
-            mix_bytes(&mut state, b"::");
-            mix_bytes(&mut state, sig.name.as_str(syntax).as_bytes());
-        }
-        for chunk in 0..4 {
-            let lane = state.rotate_left((chunk * 17) as u32)
-                ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul((chunk + 1) as u64));
-            digest[chunk * 8..(chunk + 1) * 8].copy_from_slice(&lane.to_le_bytes());
-        }
+        let digest =
+            prepared_typed_trees_to_lowered_program::side_table_lowering::native_service_surface(
+                syntax, definition,
+            )
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+            })?
+            .declaration_commitment();
         commitments.push((symbol, digest));
         Ok(digest)
     }

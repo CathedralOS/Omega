@@ -938,7 +938,7 @@ pub fn compile_adapted_test_via_side_tables(
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
         methods: Vec<PreparedAdapterProviderMethod>,
     }
-    let mut provider_conformance_symbols: Vec<u32> = Vec::new();
+    let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedAdapterProviderSelection> = Vec::new();
     if let Some(prepared) = prepared_product.as_ref() {
         let mut fallback_targets: Vec<&str> = source
@@ -982,8 +982,12 @@ pub fn compile_adapted_test_via_side_tables(
                 continue;
             };
             let conf_sym = selection.provider.symbol.raw();
-            if !provider_conformance_symbols.contains(&conf_sym) {
-                provider_conformance_symbols.push(conf_sym);
+            if !provider_conformance_symbols
+                .iter()
+                .any(|&(symbol, _)| symbol == conf_sym)
+            {
+                provider_conformance_symbols
+                    .push((conf_sym, prepared.providers.contains(selection)));
             }
             let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
             let provider_name = conformance

@@ -19,6 +19,8 @@ mod build_ops;
 mod context;
 mod contracts;
 mod declarations;
+mod native_services;
+pub use native_services::{attach_native_services, native_service_surface};
 #[path = "indexed/indexed.rs"]
 mod indexed;
 mod structural_laws;
@@ -472,9 +474,16 @@ pub fn attach_side_table_program_entry_contracts(
             .iter()
             .any(|row| row.declaration == declaration_id && row.application == application_id)
         {
+            let owner_package = match entry.custody {
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(owner) => {
+                    Some(owner)
+                }
+                _ => None,
+            };
             let mut surface = service_surface::ServiceSurface::default();
             let trait_name = surface.identities.intern(entry.boundary_schema);
             surface.trait_name = trait_name;
+            surface.trait_package_identity = owner_package;
             let mut requirement_identities = Vec::new();
             for (requirement, params, result) in arrivals.clone() {
                 let (owner, name) = requirement
@@ -506,12 +515,17 @@ pub fn attach_side_table_program_entry_contracts(
                 });
                 requirement_identities.push(req_id);
             }
+            requirement_identities.sort_unstable_by(|left, right| {
+                surface
+                    .identity_text(*left)
+                    .cmp(surface.identity_text(*right))
+            });
             surface
                 .receiver_applications
                 .push(service_surface::ServiceReceiverApplication {
                     application: trait_name,
                     trait_name,
-                    trait_package_identity: None,
+                    trait_package_identity: owner_package,
                     argument_identities: Vec::new(),
                     lifetime_argument_identities: Vec::new(),
                     requirement_identities,
@@ -751,6 +765,11 @@ pub fn attach_side_table_provider_selections(
                 });
                 requirement_identities.push(req_id);
             }
+            requirement_identities.sort_unstable_by(|left, right| {
+                surface
+                    .identity_text(*left)
+                    .cmp(surface.identity_text(*right))
+            });
             surface
                 .receiver_applications
                 .push(service_surface::ServiceReceiverApplication {
@@ -815,7 +834,14 @@ pub fn attach_side_table_provider_selections(
                     .interfaces
                     .boundary_machines
                     .iter()
-                    .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
+                    .find(|row| {
+                        identities.text(row.identity).is_some_and(|text| {
+                            text == method.requirement_name
+                                || text.contains(&format!("path\\({}\\)", method.requirement_name))
+                                || text
+                                    .contains(&format!("path\\\\({}\\\\)", method.requirement_name))
+                        })
+                    }),
             }) else {
                 continue;
             };
@@ -953,7 +979,7 @@ pub fn attach_side_table_provider_selections(
             };
             let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
                 service_reach: terminal_check_tables::contracts::StaticServiceCeiling::Closed(
-                    Vec::new(),
+                    boundary.published_service_ceiling.clone(),
                 ),
                 invocations: Vec::new(),
                 suspends: boundary
@@ -1042,7 +1068,7 @@ pub fn lower_from_side_tables_with_extra_roots(
 pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     input: SideTableLoweringInput<'_>,
     extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
     address_type: IntegerType,
 ) -> Checked<(
     Elaboration,
@@ -1327,7 +1353,7 @@ fn lower_from_side_tables_internal(
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     address_type: IntegerType,
     extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
     publication: terminal_codec::TerminalPublication,
     mathematics: Option<&mut MathematicalSignature>,
     seed_primary_file: bool,
@@ -1616,12 +1642,12 @@ fn lower_from_side_tables_internal(
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
             if !machine_decl.service_reach_keyword_source_spans.is_empty() {
-                let has_const_trait_param = context
+                let open_conformance = context
                     .syntax
                     .items
                     .type_parameters(machine_decl.type_parameters)
                     .iter()
-                    .any(|param| {
+                    .enumerate().any(|(ordinal,param)| {
                         let syntax_trees::item::TypeParameterKind::Const { type_reference } =
                             param.kind
                         else {
@@ -1647,15 +1673,30 @@ fn lower_from_side_tables_internal(
                             return false;
                         };
                         let leaf = name.rsplit("::").next().unwrap_or(name);
-                        context.syntax.root_items().any(|candidate| {
+                        let is_trait = context.syntax.root_items().any(|candidate| {
                             matches!(
                                 candidate,
                                 syntax_trees::item::Item::Trait(trait_def)
                                     if trait_def.name.as_str(context.syntax) == leaf
                             )
-                        })
+                        });
+                        if !is_trait { return false; }
+                        // A finite ceiling may only consume closed evidence.
+                        // Require a unique, monomorphic named implementation of
+                        // this very trait and a planned concrete method. Its
+                        // ordinary calls retain the declared ceiling at Stage 06.
+                        let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {return true;};
+                        let mut choices = context.syntax.root_item_handles().iter().copied().filter(|&item| {
+                            matches!(context.syntax.root_item(item),syntax_trees::item::Item::Conformance(record)
+                                if record.alias.as_ref().is_some_and(|alias|contracts::fnv1a_static_tag(alias.as_str(context.syntax)) == argument))
+                        });
+                        let (Some(item),None) = (choices.next(),choices.next()) else {return true;};
+                        let syntax_trees::item::Item::Conformance(record) = context.syntax.root_item(item) else {return true;};
+                        !record.type_parameters.is_empty() || !record.trait_arguments.is_empty()
+                            || record.trait_name.as_str(context.syntax).rsplit("::").next()!=Some(leaf)
+                            || !context.machine_plans.iter().any(|candidate|candidate.source.conformance()==Some(item))
                     });
-                if has_const_trait_param {
+                if open_conformance {
                     return Err(refuse(
                         machine_id,
                         Construct::Machine,
@@ -2515,6 +2556,11 @@ fn lower_from_side_tables_internal(
             qualified.qualifications = qual;
         }
     }
+    attach_side_table_hosted_process_exit_primitive(
+        &context,
+        &mut elaboration.module,
+        &mut identities,
+    );
     attach_side_table_closed_reach_applications(&context, &mut elaboration.module, &mut identities);
     access::publish_conformers(&mut elaboration.module, &mut identities, &domains)?;
     elaboration.module.identities = identities.build();
@@ -3380,6 +3426,262 @@ pub fn lower_side_table_declaration_forms(
     }
 
     Ok(forms)
+}
+
+fn attach_side_table_hosted_process_exit_primitive(
+    context: &self::context::SideTableContext<'_>,
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+) {
+    use application_identity::type_identity::encoding::{
+        CoordinateTag, atom, bare, byte_atom, callable_declaration_path, compound,
+    };
+    use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm, TypeForm};
+    use language_core::bundled_files::core_revision;
+    use semantic_vocabulary::{
+        BoundaryRequirementKind, ExternalCompletionKind, IntegerSign, IntegerType, ScalarType,
+        ServiceId,
+    };
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryMachineResult, CheckedBoundaryExecution,
+        NominalDeclarationIdentity, ServiceDeclaration, TerminalCallableTermination,
+    };
+
+    let Ok(i32_type) = IntegerType::new(IntegerSign::Signed, 32) else {
+        return;
+    };
+    let expected_scalar = [ScalarType::Integer(i32_type)];
+    let Some(primitive_index) = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .position(|boundary| {
+            boundary.kind == BoundaryRequirementKind::Machine
+                && boundary.structural_parameters.is_empty()
+                && boundary.completion
+                    == BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
+                && boundary.scalar_parameters == expected_scalar
+                && matches!(boundary.result, BoundaryMachineResult::Structural(_))
+                && identities.text(boundary.identity) == Some("ProcessExitPrimitive")
+        })
+    else {
+        return;
+    };
+    let Some(canonical_index) = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .position(|boundary| {
+            boundary.kind == BoundaryRequirementKind::Trait
+                && boundary.structural_parameters.is_empty()
+                && boundary.completion
+                    == BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
+                && boundary.scalar_parameters == expected_scalar
+                && matches!(boundary.result, BoundaryMachineResult::Structural(_))
+                && identities.text(boundary.identity) == Some("ProcessExit::exit_process")
+        })
+    else {
+        return;
+    };
+    let canonical_id = module.interfaces.boundary_machines[canonical_index].id;
+    let primitive_id = module.interfaces.boundary_machines[primitive_index].id;
+
+    let service_identity = identities.intern("ProcessExit");
+    let service_id = if let Some(position) = context
+        .service_names
+        .iter()
+        .position(|entry| entry == "ProcessExit")
+    {
+        ServiceId::new((position + 1) as u64).expect("nonzero service id")
+    } else if let Some(existing) = module
+        .interfaces
+        .services
+        .iter()
+        .find(|service| service.identity == service_identity)
+    {
+        existing.id
+    } else {
+        let next_raw = module
+            .interfaces
+            .services
+            .iter()
+            .map(|service| service.id.get())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        ServiceId::new(next_raw).expect("nonzero service id")
+    };
+    if let Some(existing) = module
+        .interfaces
+        .services
+        .iter_mut()
+        .find(|service| service.id == service_id)
+    {
+        existing.identity = service_identity;
+    } else {
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service_id,
+            identity: service_identity,
+            parents: Vec::new(),
+        });
+        module
+            .interfaces
+            .services
+            .sort_unstable_by_key(|row| row.id);
+    }
+
+    let exact_nominal = |digest: &[u8; 32], declaration: &str| {
+        compound(
+            NameForm::Nominal,
+            [
+                byte_atom(OwnerForm::ToolchainSource, digest),
+                atom(Label::Path, declaration),
+            ],
+        )
+    };
+    let signature_nominal = |declaration| {
+        compound(
+            NameForm::Nominal,
+            [bare(OwnerForm::Toolchain), atom(Label::Path, declaration)],
+        )
+    };
+    let integer = numerics::integer_carrier::FixedInteger::signed(32).to_string();
+    let argument = compound(TypeForm::Named, [atom(Label::Name, &integer)]);
+    let parameter = compound(
+        TypeForm::Named,
+        [atom(
+            Label::Name,
+            &compound(NameForm::CompilerType, [atom(Label::Atom, &integer)]),
+        )],
+    );
+    let result_type = compound(
+        TypeForm::Named,
+        [atom(Label::Name, &signature_nominal("Never"))],
+    );
+    let parameters = compound(
+        CoordinateTag::Parameter,
+        [
+            atom(CoordinateTag::Mutable, "no"),
+            atom(CoordinateTag::Const, "no"),
+            argument,
+        ],
+    );
+    let callable = |declaration| {
+        compound(
+            CoordinateTag::NamedCallable,
+            [
+                atom(CoordinateTag::Path, &signature_nominal(declaration)),
+                atom(CoordinateTag::Parameters, &parameters),
+                atom(CoordinateTag::ResultDispatch, ""),
+            ],
+        )
+    };
+    let primitive_name = "ProcessExitPrimitive";
+    let requirement_name = "ProcessExit";
+    let requirement_member_name = "ProcessExit::exit_process";
+    let primitive_callable_text = callable(primitive_name);
+    let requirement_callable_text = callable(requirement_member_name);
+    let primitive_owner_id = identities.intern(&exact_nominal(
+        &core_revision::PROCESS_EXIT_NATIVE,
+        primitive_name,
+    ));
+    let primitive_entry_id = identities.intern(&exact_nominal(
+        &core_revision::PROCESS_EXIT_NATIVE,
+        "ProcessExitPrimitive::entry",
+    ));
+    let primitive_semantic_id = identities.intern(&format!(
+        "toolchain::{}",
+        callable_declaration_path(primitive_name, &primitive_callable_text)
+    ));
+    let primitive_callable_id = identities.intern(&primitive_callable_text);
+    let requirement_owner_id = identities.intern(&exact_nominal(
+        &core_revision::PROCESS_EXIT,
+        requirement_name,
+    ));
+    let requirement_member_id = identities.intern(&exact_nominal(
+        &core_revision::PROCESS_EXIT,
+        requirement_member_name,
+    ));
+    let requirement_semantic_id = identities.intern(&format!(
+        "toolchain::{}",
+        callable_declaration_path(requirement_member_name, &requirement_callable_text)
+    ));
+    let requirement_callable_id = identities.intern(&requirement_callable_text);
+    let parameter_id = identities.intern(&parameter);
+    let result_id = identities.intern(&result_type);
+
+    {
+        let canonical = &mut module.interfaces.boundary_machines[canonical_index];
+        canonical.owner = NominalDeclarationIdentity::new(requirement_owner_id);
+        canonical.identity = requirement_callable_id;
+        canonical.owning_service = Some(service_id);
+        canonical.attachment = None;
+        canonical.completion = BoundaryCompletion::External(ExternalCompletionKind::ProcessExit);
+        canonical.unconditional_termination = true;
+        canonical.fixed_service_reach = vec![service_id];
+        canonical.published_service_ceiling = vec![service_id];
+        canonical.published_synchronous_entries.clear();
+        canonical.crash_routes.clear();
+        if let Some(declaration) = canonical.declaration.as_mut() {
+            declaration.execution = CheckedBoundaryExecution::Provider;
+            declaration.source.machine = NominalDeclarationIdentity::new(requirement_owner_id);
+            declaration.source.state = NominalDeclarationIdentity::new(requirement_member_id);
+            declaration.source.semantic_declaration = requirement_semantic_id;
+            declaration.source.callable = requirement_callable_id;
+            declaration.source.parameter_types = vec![parameter_id];
+            declaration.source.result_type = result_id;
+            declaration.source.published_may_suspend = false;
+            declaration.source.published_may_block = false;
+        }
+    }
+    let canonical_result = module.interfaces.boundary_machines[canonical_index]
+        .result
+        .clone();
+    {
+        let primitive = &mut module.interfaces.boundary_machines[primitive_index];
+        primitive.owner = NominalDeclarationIdentity::new(primitive_owner_id);
+        primitive.identity = primitive_callable_id;
+        primitive.owning_service = None;
+        primitive.attachment = None;
+        primitive.completion = BoundaryCompletion::External(ExternalCompletionKind::ProcessExit);
+        primitive.unconditional_termination = true;
+        primitive.result = canonical_result;
+        primitive.fixed_service_reach = vec![service_id];
+        primitive.published_service_ceiling = vec![service_id];
+        primitive.published_synchronous_entries.clear();
+        primitive.crash_routes.clear();
+        if let Some(declaration) = primitive.declaration.as_mut() {
+            declaration.execution = CheckedBoundaryExecution::HostedPrimitive {
+                operation: language_core::sealed_intrinsics::HostedOperation::ProcessExit,
+                requirement: canonical_id,
+            };
+            declaration.source.machine = NominalDeclarationIdentity::new(primitive_owner_id);
+            declaration.source.state = NominalDeclarationIdentity::new(primitive_entry_id);
+            declaration.source.semantic_declaration = primitive_semantic_id;
+            declaration.source.callable = primitive_callable_id;
+            declaration.source.parameter_types = vec![parameter_id];
+            declaration.source.result_type = result_id;
+            declaration.source.published_may_suspend = false;
+            declaration.source.published_may_block = false;
+        }
+    }
+    for envelope_entry in module
+        .execution
+        .callables
+        .boundary_envelopes
+        .iter_mut()
+        .flatten()
+    {
+        if envelope_entry.boundary == primitive_id || envelope_entry.boundary == canonical_id {
+            envelope_entry.envelope.service_reach = vec![service_id];
+            envelope_entry.envelope.invocations.clear();
+            envelope_entry.envelope.suspends = false;
+            envelope_entry.envelope.blocks = false;
+            envelope_entry.envelope.termination = TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
+    }
 }
 
 fn attach_side_table_closed_reach_applications(

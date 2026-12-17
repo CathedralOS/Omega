@@ -106,7 +106,7 @@ impl ResolveSink<'_> {
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, None, &mut Vec::new())
+    resolve(request, None, &mut Vec::new(), false)
 }
 
 /// A selected Product header and the types a declaration description observes.
@@ -122,17 +122,21 @@ pub fn resolve_member_types(
     member: &MemberTypes,
 ) -> ResolvedMemberTypes {
     let mut declarations = Vec::new();
-    let program = resolve(request, Some(member), &mut declarations);
+    let program = resolve(request, Some(member), &mut declarations, false);
     ResolvedMemberTypes {
         program,
         declarations,
     }
 }
 
+pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
+    resolve(request, None, &mut Vec::new(), true)
+}
 fn resolve(
     request: ResolutionRequest,
     member: Option<&MemberTypes>,
     declarations: &mut Vec<ItemHandle>,
+    index_only: bool,
 ) -> ResolvedSyntaxProgram {
     let ResolutionRequest {
         syntax,
@@ -159,6 +163,9 @@ fn resolve(
             &top_level_bindings,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index);
+        if index_only {
+            return program;
+        }
         if let Some(member) = member {
             if !member.references.is_empty()
                 && let Some(scope) = sink.item_symbol(member.owner)

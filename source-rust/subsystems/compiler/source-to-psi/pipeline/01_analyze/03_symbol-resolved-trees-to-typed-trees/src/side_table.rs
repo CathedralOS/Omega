@@ -6656,6 +6656,71 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
+    /// Close the three const indices on the installed external binding types.
+    /// An unused byte coordinate has zero width. The selected variant still
+    /// undergoes ordinary field typing and the host checks the exact layout.
+    fn infer_locator_literal(
+        &mut self,
+        owner: u32,
+        literal: &syntax_trees::expression::TableStructLiteral,
+    ) -> Option<TypeId> {
+        if !self.data_sources.iter().any(|&(symbol, source)| {
+            symbol == owner && self.resolved.external_binding_sources.contains(&source)
+        }) {
+            return None;
+        }
+        let name = self
+            .data_names
+            .iter()
+            .find(|(symbol, _)| *symbol == owner)?
+            .1
+            .as_str();
+        let case = literal
+            .constructor_name
+            .as_str(self.ast)
+            .rsplit("::")
+            .next()?;
+        let mut widths = [0; 3];
+        let import = match (name, case) {
+            ("ForeignBinding", "Syscall") => None,
+            ("ForeignBinding", "DllImport") => {
+                let [field] = self.ast.expressions.struct_fields(literal.fields) else {
+                    return None;
+                };
+                let ExpressionNode::StructLiteral(import) =
+                    self.ast.expressions.expression(field.value)
+                else {
+                    return None;
+                };
+                Some(import)
+            }
+            ("DllImport", _) => Some(literal),
+            _ => return None,
+        };
+        if let Some(import) = import {
+            for field in self.ast.expressions.struct_fields(import.fields) {
+                let index = match field.name.as_str(self.ast) {
+                    "library" | "object" | "install_name" | "module" => 0,
+                    "export" | "symbol" | "name" => 1,
+                    "version" => 2,
+                    "ordinal" => continue,
+                    _ => return None,
+                };
+                widths[index] = match self.ast.expressions.expression(field.value) {
+                    ExpressionNode::String(bytes) => bytes.len() as u64,
+                    ExpressionNode::ArrayLiteral(elements) => elements.len() as u64,
+                    _ => return None,
+                };
+            }
+        }
+        let arguments = widths.map(|width| self.typed.type_pool.intern_const_u64(width).raw());
+        Some(
+            self.typed
+                .type_pool
+                .intern_generic_instance(owner, &arguments),
+        )
+    }
+
     fn type_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -7244,6 +7309,7 @@ impl<'input> SideTableTyper<'input> {
                                     && row.data_first == owner_sym
                             })
                         })
+                        .or_else(|| self.infer_locator_literal(owner_sym, struct_literal))
                         .or_else(|| Some(self.typed.type_pool.intern_data(owner_sym)))
                 } else if let Some(symbol) =
                     self.resolved.expression_symbol(self.dense_index, handle)

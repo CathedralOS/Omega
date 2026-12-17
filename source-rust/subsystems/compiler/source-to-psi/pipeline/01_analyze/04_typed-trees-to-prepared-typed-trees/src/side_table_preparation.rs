@@ -5674,7 +5674,24 @@ fn collect_static_call_args(
                 out.push(1);
             }
         } else if let Some(last_ident) = static_arg.path.last() {
-            let name = last_ident.as_str(syntax);
+            let authored = last_ident.as_str(syntax);
+            let name = resolved
+                .static_conformances
+                .iter()
+                .find(|(span, _)| *span == last_ident.source_span())
+                .and_then(|(_, symbol)| {
+                    index
+                        .conformance_methods
+                        .iter()
+                        .find(|record| record.conformance_symbol_id == symbol.raw())
+                })
+                .and_then(|record| match syntax.items.item(record.conformance_item) {
+                    Item::Conformance(definition) => {
+                        definition.alias.as_ref().map(|alias| alias.as_str(syntax))
+                    }
+                    _ => None,
+                })
+                .unwrap_or(authored);
             if let Some(&(_, const_id)) = spec_const_env.iter().find(|(param, _)| *param == name) {
                 out.push(encode_spec_const_value(const_id));
             } else if let Some(resolved_arg) = resolve_static_type_argument_name(

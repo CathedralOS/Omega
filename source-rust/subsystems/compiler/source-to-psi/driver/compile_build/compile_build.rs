@@ -424,11 +424,12 @@ impl SideTableBuildInterval {
             .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
 
         // Stage 07: source-free publication + AcceptedTerminalSummary.
-        let produced = checked_program_to_psi::publish_checked_program(
+        let produced = checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
             checked.program(),
             publication,
-            timings,
-        )?;
+        )?
+        .with_build_sources(&files, entry_span)?
+        .publish(timings)?;
         let closure = Arc::clone(checked.program());
         let accepted = Arc::new(
             production::AcceptedTerminalSummary::from_checked_program(closure, publication)

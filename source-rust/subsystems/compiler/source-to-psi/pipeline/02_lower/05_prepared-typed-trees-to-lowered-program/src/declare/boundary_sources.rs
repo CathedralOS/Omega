@@ -24,6 +24,11 @@ pub(crate) struct BoundaryDeclarationSource {
 }
 
 impl BoundaryDeclarationSource {
+    pub(crate) fn set_declared_types(&mut self, parameters: Vec<String>, result: String) {
+        self.parameter_types = parameters;
+        self.result_type = result;
+    }
+
     pub(crate) fn empty() -> Self {
         Self::default()
     }

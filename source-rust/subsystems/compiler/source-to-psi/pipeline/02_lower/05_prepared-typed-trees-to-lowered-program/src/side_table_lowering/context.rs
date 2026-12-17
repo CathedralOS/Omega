@@ -323,7 +323,7 @@ pub(crate) struct SideTableContext<'a> {
     /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
     item_to_machine: Vec<(ItemHandle, MachineId)>,
     /// Interned service names indexed by 1-based `ServiceId`.
-    service_names: Vec<String>,
+    pub(crate) service_names: Vec<String>,
     /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
     trait_records: Vec<(StructuralTypeId, String)>,
     /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
@@ -3590,17 +3590,37 @@ impl<'a> SideTableContext<'a> {
             }
         }
         if type_reference.is_valid()
-            && let syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } =
-                *self.syntax.type_references.type_reference(type_reference)
-            && self.type_reference_has_nested_policy(element_type)
+            && let syntax_trees::types::TypeReferenceNode::FixedArray {
+                element_type,
+                ref length,
+            } = *self.syntax.type_references.type_reference(type_reference)
+            && (self.type_reference_has_nested_policy(element_type)
+                || matches!(
+                    length,
+                    syntax_trees::types::FixedArrayLength::ConstParameter(_)
+                ))
             && let Some(row) = self.typed.type_pool.row(type_id)
             && row.kind == TypeKind::Array
         {
+            let parameter = if let syntax_trees::types::FixedArrayLength::ConstParameter(name) =
+                length
+                && let Some(parameters) = self.active_type_parameters
+            {
+                self.syntax
+                    .items
+                    .type_parameters(parameters)
+                    .iter()
+                    .position(|parameter| {
+                        parameter.name.as_str(self.syntax) == name.as_str(self.syntax)
+                    })
+            } else {
+                None
+            };
             return self.lower_fixed_array(
                 machine_id,
                 type_id,
                 row.data_first,
-                Some(element_type),
+                Some((element_type, parameter)),
                 spec_type_args,
             );
         }
@@ -4526,7 +4546,7 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         type_id: TypeId,
         element_type: u32,
-        element_reference: Option<TypeReferenceHandle>,
+        element_reference: Option<(TypeReferenceHandle, Option<usize>)>,
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
         if element_reference.is_none()
@@ -4542,9 +4562,32 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("array type missing element TypeId"),
             )
         })?;
-        let extent_value = match self.typed.type_pool.array_extent(type_id) {
-            FixedArrayExtent::Literal(length) => length,
-            FixedArrayExtent::ConstParameter { symbol_slot } => {
+        let extent_value = match (
+            self.typed.type_pool.array_extent(type_id),
+            element_reference,
+        ) {
+            (FixedArrayExtent::Literal(length), _) => length,
+            (FixedArrayExtent::ConstParameter { .. }, Some((_, Some(index)))) => {
+                // Each field uses its own const parameter, even when several
+                // parameters of this application have the same scalar type.
+                spec_type_args
+                    .get(index)
+                    .and_then(|&argument| self.resolve_raw_const_arg_u64(argument))
+                    .or_else(|| {
+                        self.active_const_overrides
+                            .iter()
+                            .find(|(slot, _)| *slot == index)
+                            .map(|&(_, value)| value)
+                    })
+                    .ok_or_else(|| {
+                        refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type("missing array extent argument"),
+                        )
+                    })?
+            }
+            (FixedArrayExtent::ConstParameter { symbol_slot }, _) => {
                 let resolved_const = self
                     .prepared
                     .symbol_const_value(symbol_slot)
@@ -4571,9 +4614,12 @@ impl<'a> SideTableContext<'a> {
                     )
                 })?
             }
-            FixedArrayExtent::Expression {
-                expression_slot, ..
-            } => {
+            (
+                FixedArrayExtent::Expression {
+                    expression_slot, ..
+                },
+                _,
+            ) => {
                 let resolved_expr = self
                     .prepared
                     .expression_const_value(expression_slot)
@@ -4606,7 +4652,7 @@ impl<'a> SideTableContext<'a> {
             }
         };
         let element_value = match element_reference {
-            Some(reference) => self.lower_type_for_reference(
+            Some((reference, _)) => self.lower_type_for_reference(
                 machine_id,
                 reference,
                 element_type_id,

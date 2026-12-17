@@ -327,6 +327,12 @@ pub struct ResolvedSideTable {
     conformance_members: Vec<(u64, SymbolId)>,
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
+    pub static_conformances: Vec<(source_text::SourceSpan, SymbolId)>,
+    pub build_sources: Vec<SourceId>,
+    pub core_exit_sources: Vec<SourceId>,
+    pub core_exit_primitive_sources: Vec<SourceId>,
+    pub prelude_sources: Vec<SourceId>,
+    pub external_binding_sources: Vec<SourceId>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     pub resolve_refusals: Vec<ResolveRefusal>,
@@ -356,6 +362,12 @@ impl PartialEq for ResolvedSideTable {
             && self.conformance_members == other.conformance_members
             && self.file_aliases == other.file_aliases
             && self.machine_overloads == other.machine_overloads
+            && self.static_conformances == other.static_conformances
+            && self.build_sources == other.build_sources
+            && self.core_exit_sources == other.core_exit_sources
+            && self.core_exit_primitive_sources == other.core_exit_primitive_sources
+            && self.prelude_sources == other.prelude_sources
+            && self.external_binding_sources == other.external_binding_sources
             && self.build_prelude_members == other.build_prelude_members
             && self.resolve_refusals == other.resolve_refusals
     }
@@ -377,6 +389,12 @@ impl ResolvedSideTable {
             conformance_members: Vec::new(),
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
+            static_conformances: Vec::new(),
+            build_sources: Vec::new(),
+            core_exit_sources: Vec::new(),
+            core_exit_primitive_sources: Vec::new(),
+            prelude_sources: Vec::new(),
+            external_binding_sources: Vec::new(),
             build_prelude_members: Vec::new(),
             resolve_refusals: Vec::new(),
             call_route_index: SparseKeyIndex::default(),

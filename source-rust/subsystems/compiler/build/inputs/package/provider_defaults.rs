@@ -35,6 +35,15 @@ impl<'a> CompletedProviderDefaults<'a> {
         self.supplier.provider_selections()
     }
 
+    // The consumer may check entries for other targets. It can only
+    // install defaults from the deployment that supplied these sources.
+    fn applies_to_deployment(&self, selection: &RetainedProviderSelection) -> bool {
+        selection.target.is_none_or(|target| {
+            target.canonical_name() == self.supplier.target().target_name()
+                || target == semantic_vocabulary::source_selections::ProductTarget::Interpreter
+        })
+    }
+
     pub(crate) fn reached_source_seeds_into(
         &self,
         inputs: &PackageCompilationInputs,
@@ -103,7 +112,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                     admit(file, is_subject)?;
                 }
             }
-            if !subject_reached {
+            if !subject_reached || !self.applies_to_deployment(selection) {
                 seed_indices.truncate(start);
             }
         }
@@ -162,7 +171,9 @@ impl<'a> CompletedProviderDefaults<'a> {
                     verified_sources,
                 )?;
             }
-            selections.push(selected);
+            if self.applies_to_deployment(&selected) {
+                selections.push(selected);
+            }
         }
         Ok(selections)
     }

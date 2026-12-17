@@ -1171,6 +1171,8 @@ machine build(builder: @mutable BuildPlan) {
     fn side_table_build_bind_emits_protocol_calls_and_records_root_binding_request() {
         let mut files = SourceMap::default();
         let prelude = r#"
+public data BuildTarget [copy] { case WindowsX86_64; }
+public const windows_x86_64: BuildTarget = BuildTarget::WindowsX86_64;
 public data Build {}
 public data BuildProduct<'storage> {
     case Unselected;
@@ -1188,6 +1190,7 @@ public data BuildPlan<'storage> {
 public boundary trait BuildBindingOperations {
     machine prepare(builder: @BuildPlan) -> u64 reaches none;
     machine bind(activation: u64) reaches none;
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
 }
 "#;
         let build_text = r#"
@@ -1195,6 +1198,7 @@ use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "demo_app" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Output, |app|::Writer>(builder, windows_x86_64);
 }
 "#;
         let main_text = "public machine main() -> u64 reaches none { 0 }
@@ -1275,6 +1279,23 @@ machine build(builder: @mutable BuildPlan) {
         )
         .expect("execute compiled Build::bind invocation");
         assert_eq!(evaluated.configuration.root_binding_requests.len(), 1);
+        let [selection] = evaluated
+            .configuration
+            .product_selection_requests
+            .as_slice()
+        else {
+            panic!("expected one executed provider selection");
+        };
+        assert_eq!(selection.target.unwrap().canonical_name(), "windows_x86_64");
+        assert_eq!(
+            selection.selecting_machine,
+            Some(SourceSpan::new(
+                build_id,
+                Span::new(build_name_offset, build_name_offset + "build".len())
+            ))
+        );
+        assert_eq!(selection.request.operands[0].path, "|app|::Output");
+        assert_eq!(selection.request.operands[1].path, "|app|::Writer");
         let binding = &evaluated.configuration.root_binding_requests[0];
         assert_eq!(binding.slot, "linux_x86_64::ProgramEntry");
         assert_eq!(

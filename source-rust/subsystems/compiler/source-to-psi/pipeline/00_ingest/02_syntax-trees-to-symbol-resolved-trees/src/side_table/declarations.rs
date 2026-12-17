@@ -72,6 +72,7 @@ pub(crate) fn index_file_aliases(
         for file in source_map.files() {
             if file.dependency_scope == source_provenance::DependencyScope::Build {
                 symbols.mark_build_scope_source(file.source_id);
+                sink.side_table.build_sources.push(file.source_id);
             }
             if file.origin != source_admission::SourceOrigin::Toolchain {
                 continue;
@@ -94,10 +95,28 @@ pub(crate) fn index_file_aliases(
                 let module = symbols.ensure_source_module(file.source_id);
                 symbols.build_reflection_modules.push(module);
             }
+            if source_map.source_is_selected(file.source_id) {
+                use language_core::bundled_files::BundledFile;
+                match crate::source_symbols::recognize_bundled_core_file(file) {
+                    Some(BundledFile::CoreExternalBinding) => sink
+                        .side_table
+                        .external_binding_sources
+                        .push(file.source_id),
+                    Some(BundledFile::CoreProcessExit) => {
+                        sink.side_table.core_exit_sources.push(file.source_id)
+                    }
+                    Some(BundledFile::CoreProcessExitNative) => sink
+                        .side_table
+                        .core_exit_primitive_sources
+                        .push(file.source_id),
+                    _ => {}
+                }
+            }
             let normalized_path = file.path.to_string_lossy().replace('\\', "/");
             if normalized_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
+                sink.side_table.prelude_sources.push(file.source_id);
             } else if normalized_path == "<build-prelude>/Build/mod.omg" {
                 let build_module_scope = symbols.ensure_source_module(file.source_id);
                 for &operation_name in BUILD_DESIGNATED_OPERATIONS {
