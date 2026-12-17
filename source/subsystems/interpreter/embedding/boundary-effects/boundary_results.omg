@@ -668,3 +668,727 @@ public machine validate_commit_host_boundary_result(
             }
     }
 }
+
+// 1:1 Omega port of `source-rust/subsystems/interpreter/embedding/boundary_effects/normal_qualifications.rs`.
+
+public const NQ_SUBJECT_ACTIVE: u8 = 0u8;
+public const NQ_SUBJECT_INACTIVE: u8 = 1u8;
+
+public const NQ_OK: u8 = 0u8;
+public const NQ_ERR_MALFORMED: u8 = 1u8;
+public const NQ_ERR_MISSING_ENTRY_MEMBERSHIP: u8 = 2u8;
+public const NQ_ERR_ALL_ELEMENTS_REQUIRES_EXACT: u8 = 3u8;
+public const NQ_ERR_CASE_REPLACEMENT_UNCAPTURED: u8 = 4u8;
+public const NQ_ERR_CAPACITY_EXCEEDED: u8 = 5u8;
+
+public const NQ_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public data CapturedNormalQualificationKey [copy] {
+    domain_id: u64;
+    carrier_type_id: u64;
+    subject_kind: u8;
+    place_identity: u64;
+    place_path_hash: u64;
+    guard_carrier_id: u64;
+    suffix_hash: u64;
+}
+
+public data NormalQualificationDomainRow [copy] {
+    domain_id: u64;
+    carrier_type_id: u64;
+}
+
+public data ExistingQualificationOutcome [copy] {
+    status: u8;
+    captured: bool;
+}
+
+public data NormalQualificationSubjectStep [copy] {
+    is_all_elements: bool;
+    is_case_segment: bool;
+    expected_case_id: u64;
+    projection_resolved: bool;
+    actual_case_present: bool;
+    actual_case_type_matches: bool;
+    actual_case_id: u64;
+    guard_identity: u64;
+    guard_path_hash: u64;
+    guard_carrier_id: u64;
+    suffix_hash: u64;
+}
+
+public data SubjectResolutionOutcome [copy] {
+    status: u8;
+    subject_kind: u8;
+    place_identity: u64;
+    place_path_hash: u64;
+    guard_carrier_id: u64;
+    suffix_hash: u64;
+}
+
+public data NormalQualificationCaptureCandidate [copy] {
+    is_boundary_guarantee: bool;
+    is_parameter_projected: bool;
+    is_current_structural_ensure: bool;
+    argument_index: u64;
+    root_place_id: u64;
+    storage_path_valid: bool;
+    is_intrinsic: bool;
+    carrier_resolved: bool;
+    carrier_type_id: u64;
+    domain_id: u64;
+    subject_kind: u8;
+    value_type_id: u64;
+    value_has_domain: bool;
+    place_identity: u64;
+    place_path_hash: u64;
+    guard_carrier_id: u64;
+    suffix_hash: u64;
+}
+
+public data CaptureNormalQualificationsResult [copy] {
+    status: u8;
+    captured_count: u64;
+}
+
+public data NormalQualificationCoverQuery [copy] {
+    is_intrinsic: bool;
+    key: CapturedNormalQualificationKey;
+}
+
+public data InactiveCaseGuardRow [copy] {
+    is_inactive: bool;
+    step_start: u64;
+    step_count: u64;
+}
+
+public data InactiveCaseStep [copy] {
+    is_case_segment: bool;
+    expected_case_id: u64;
+    carrier_resolved: bool;
+    actual_case_present: bool;
+    actual_case_type_matches: bool;
+    actual_case_id: u64;
+    home_identity: u64;
+    home_path_hash: u64;
+}
+
+public data ChangedCasePlaceEntry [copy] {
+    home_identity: u64;
+    home_path_hash: u64;
+    returned_case_id: u64;
+}
+
+machine cmp_u64(
+    lhs: u64,
+    rhs: u64
+) -> i8 {
+    match lhs < rhs {
+        true -> -1i8,
+        false ->
+            match lhs > rhs {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+// Mirrors `CapturedNormalQualification::key()` total order (`normal_qualifications.rs:16-35`).
+public machine compare_captured_normal_qualification_keys(
+    lhs: CapturedNormalQualificationKey,
+    rhs: CapturedNormalQualificationKey
+) -> i8 {
+    let c0: i8 = cmp_u64(lhs.domain_id, rhs.domain_id);
+    match c0 != 0i8 {
+        true -> c0,
+        false -> {
+            let c1: i8 = cmp_u64(lhs.carrier_type_id, rhs.carrier_type_id);
+            match c1 != 0i8 {
+                true -> c1,
+                false -> {
+                    let c2: i8 = cmp_u64(lhs.subject_kind as u64, rhs.subject_kind as u64);
+                    match c2 != 0i8 {
+                        true -> c2,
+                        false -> {
+                            let c3: i8 = cmp_u64(lhs.place_identity, rhs.place_identity);
+                            match c3 != 0i8 {
+                                true -> c3,
+                                false -> {
+                                    let c4: i8 = cmp_u64(lhs.place_path_hash, rhs.place_path_hash);
+                                    match c4 != 0i8 {
+                                        true -> c4,
+                                        false -> {
+                                            let c5: i8 = cmp_u64(lhs.guard_carrier_id, rhs.guard_carrier_id);
+                                            match c5 != 0i8 {
+                                                true -> c5,
+                                                false -> cmp_u64(lhs.suffix_hash, rhs.suffix_hash)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:144-146`: lazy sort only when unordered.
+public machine sort_captured_normal_qualifications(
+    rows: @mutable [CapturedNormalQualificationKey],
+    count: u64
+)
+    requires count <= rows.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match is_sorted(rows, count, 1u64) {
+                true -> {},
+                false -> sort_step(rows, count, 1u64)
+            }
+    }
+
+    machine is_sorted(
+        rows: @[CapturedNormalQualificationKey],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= rows.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match compare_captured_normal_qualification_keys(rows[index], rows[index - 1u64]) < 0i8 {
+                    true -> false,
+                    false -> is_sorted(rows, count, index + 1u64)
+                }
+        }
+    }
+
+    machine insert_down(
+        rows: @mutable [CapturedNormalQualificationKey],
+        cursor: u64,
+        key: CapturedNormalQualificationKey
+    )
+        requires cursor < rows.length
+        terminates by cursor
+    {
+        transition cursor > 0u64 {
+            false -> {
+                rows[0u64] = key;
+            },
+            true -> {
+                let prev: CapturedNormalQualificationKey = rows[cursor - 1u64];
+                match compare_captured_normal_qualification_keys(key, prev) < 0i8 {
+                    true -> {
+                        rows[cursor] = prev;
+                        insert_down(rows, cursor - 1u64, key)
+                    },
+                    false -> {
+                        rows[cursor] = key;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_step(
+        rows: @mutable [CapturedNormalQualificationKey],
+        count: u64,
+        index: u64
+    )
+        requires count <= rows.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let key: CapturedNormalQualificationKey = rows[index];
+                insert_down(rows, index, key);
+                sort_step(rows, count, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:200-222`: first-element fast path,
+// last-element fast path, and interior binary search on `captured[1..last_index]`.
+public machine captured_normal_qualification_contains(
+    sorted_rows: @[CapturedNormalQualificationKey],
+    count: u64,
+    target: CapturedNormalQualificationKey
+) -> bool
+    requires count <= sorted_rows.length
+{
+    match count == 0u64 {
+        true -> false,
+        false -> {
+            let cmp_first: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[0u64]);
+            match cmp_first < 0i8 {
+                true -> false,
+                false ->
+                    match cmp_first == 0i8 {
+                        true -> true,
+                        false -> {
+                            let last_index: u64 = count - 1u64;
+                            match last_index == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let cmp_last: i8 = compare_captured_normal_qualification_keys(target, sorted_rows[last_index]);
+                                    match cmp_last > 0i8 {
+                                        true -> false,
+                                        false ->
+                                            match cmp_last == 0i8 {
+                                                true -> true,
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> binary_search(sorted_rows, last_index, target, 1u64, last_index, last_index)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine binary_search(
+        rows: @[CapturedNormalQualificationKey],
+        end_exclusive: u64,
+        target: CapturedNormalQualificationKey,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> bool
+        requires end_exclusive <= rows.length && lo <= hi && hi <= end_exclusive
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            false -> false,
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cmp: i8 = compare_captured_normal_qualification_keys(rows[mid], target);
+                match cmp == 0i8 {
+                    true -> true,
+                    false ->
+                        match cmp < 0i8 {
+                            true -> binary_search(rows, end_exclusive, target, mid + 1u64, hi, remaining - 1u64),
+                            false -> binary_search(rows, end_exclusive, target, lo, mid, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:150-181` (`existing_normal_qualification`).
+public machine evaluate_existing_normal_qualification(
+    subject_kind: u8,
+    value_type_id: u64,
+    carrier_type_id: u64,
+    value_has_domain: bool,
+    required_on_entry: bool
+) -> ExistingQualificationOutcome {
+    match subject_kind == NQ_SUBJECT_ACTIVE {
+        false -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
+        true ->
+            match value_type_id != carrier_type_id {
+                true -> ExistingQualificationOutcome { status: NQ_ERR_MALFORMED, captured: false },
+                false ->
+                    match value_has_domain {
+                        true -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
+                        false ->
+                            match required_on_entry {
+                                true -> ExistingQualificationOutcome { status: NQ_ERR_MISSING_ENTRY_MEMBERSHIP, captured: false },
+                                false -> ExistingQualificationOutcome { status: NQ_OK, captured: false }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:336-382` (`normal_qualification_subject`).
+public machine resolve_normal_qualification_subject(
+    steps: @[NormalQualificationSubjectStep],
+    final_projection_resolved: bool,
+    final_place_identity: u64,
+    final_place_path_hash: u64
+) -> SubjectResolutionOutcome {
+    scan_steps(steps, 0u64, final_projection_resolved, final_place_identity, final_place_path_hash)
+
+    machine scan_steps(
+        steps: @[NormalQualificationSubjectStep],
+        index: u64,
+        final_projection_resolved: bool,
+        final_place_identity: u64,
+        final_place_path_hash: u64
+    ) -> SubjectResolutionOutcome
+        requires index <= steps.length
+        terminates by steps.length - index
+    {
+        transition index < steps.length {
+            false ->
+                match !final_projection_resolved {
+                    true ->
+                        SubjectResolutionOutcome {
+                            status: NQ_ERR_MALFORMED,
+                            subject_kind: NQ_SUBJECT_ACTIVE,
+                            place_identity: 0u64,
+                            place_path_hash: 0u64,
+                            guard_carrier_id: 0u64,
+                            suffix_hash: 0u64
+                        },
+                    false ->
+                        SubjectResolutionOutcome {
+                            status: NQ_OK,
+                            subject_kind: NQ_SUBJECT_ACTIVE,
+                            place_identity: final_place_identity,
+                            place_path_hash: final_place_path_hash,
+                            guard_carrier_id: 0u64,
+                            suffix_hash: 0u64
+                        }
+                },
+            true -> {
+                let step: NormalQualificationSubjectStep = steps[index];
+                match step.is_all_elements {
+                    true ->
+                        SubjectResolutionOutcome {
+                            status: NQ_ERR_ALL_ELEMENTS_REQUIRES_EXACT,
+                            subject_kind: NQ_SUBJECT_ACTIVE,
+                            place_identity: 0u64,
+                            place_path_hash: 0u64,
+                            guard_carrier_id: 0u64,
+                            suffix_hash: 0u64
+                        },
+                    false ->
+                        match !step.is_case_segment {
+                            true -> scan_steps(steps, index + 1u64, final_projection_resolved, final_place_identity, final_place_path_hash),
+                            false ->
+                                match !step.projection_resolved || !step.actual_case_present || !step.actual_case_type_matches {
+                                    true ->
+                                        SubjectResolutionOutcome {
+                                            status: NQ_ERR_MALFORMED,
+                                            subject_kind: NQ_SUBJECT_ACTIVE,
+                                            place_identity: 0u64,
+                                            place_path_hash: 0u64,
+                                            guard_carrier_id: 0u64,
+                                            suffix_hash: 0u64
+                                        },
+                                    false ->
+                                        match step.actual_case_id != step.expected_case_id {
+                                            true ->
+                                                SubjectResolutionOutcome {
+                                                    status: NQ_OK,
+                                                    subject_kind: NQ_SUBJECT_INACTIVE,
+                                                    place_identity: step.guard_identity,
+                                                    place_path_hash: step.guard_path_hash,
+                                                    guard_carrier_id: step.guard_carrier_id,
+                                                    suffix_hash: step.suffix_hash
+                                                },
+                                            false -> scan_steps(steps, index + 1u64, final_projection_resolved, final_place_identity, final_place_path_hash)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:73-148` (`capture_normal_qualifications`).
+public machine capture_normal_qualifications_batch(
+    argument_index: u64,
+    parameter_access: u8,
+    parameter_place_id: u64,
+    structural_domains: @[NormalQualificationDomainRow],
+    candidates: @[NormalQualificationCaptureCandidate],
+    out_captured: @mutable [CapturedNormalQualificationKey]
+) -> CaptureNormalQualificationsResult {
+    let collected: CaptureNormalQualificationsResult = scan_candidates(
+        argument_index,
+        parameter_access,
+        parameter_place_id,
+        structural_domains,
+        candidates,
+        0u64,
+        out_captured,
+        0u64
+    );
+    match collected.status != NQ_OK {
+        true -> collected,
+        false ->
+            match collected.captured_count <= out_captured.length {
+                false -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
+                true -> {
+                    sort_captured_normal_qualifications(out_captured, collected.captured_count);
+                    collected
+                }
+            }
+    }
+
+    machine domain_matches_carrier(
+        domains: @[NormalQualificationDomainRow],
+        domain_id: u64,
+        carrier_type_id: u64,
+        index: u64
+    ) -> bool
+        requires index <= domains.length
+        terminates by domains.length - index
+    {
+        transition index < domains.length {
+            false -> false,
+            true -> {
+                let row: NormalQualificationDomainRow = domains[index];
+                match row.domain_id == domain_id && row.carrier_type_id == carrier_type_id {
+                    true -> true,
+                    false -> domain_matches_carrier(domains, domain_id, carrier_type_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_candidates(
+        argument_index: u64,
+        parameter_access: u8,
+        parameter_place_id: u64,
+        domains: @[NormalQualificationDomainRow],
+        candidates: @[NormalQualificationCaptureCandidate],
+        index: u64,
+        out_captured: @mutable [CapturedNormalQualificationKey],
+        captured_count: u64
+    ) -> CaptureNormalQualificationsResult
+        requires index <= candidates.length && captured_count <= out_captured.length
+        terminates by candidates.length - index
+    {
+        transition index < candidates.length {
+            false -> CaptureNormalQualificationsResult { status: NQ_OK, captured_count: captured_count },
+            true -> {
+                let cand: NormalQualificationCaptureCandidate = candidates[index];
+                let from_guarantee: bool = cand.is_boundary_guarantee && cand.argument_index == argument_index;
+                let from_projected: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
+                let from_ensure: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
+                match !from_guarantee && !from_projected && !from_ensure {
+                    true ->
+                        scan_candidates(argument_index, parameter_access, parameter_place_id, domains, candidates, index + 1u64, out_captured, captured_count),
+                    false -> {
+                        let required_on_entry: bool = from_guarantee || from_projected;
+                        match (from_ensure && !cand.storage_path_valid) || !cand.carrier_resolved || !domain_matches_carrier(
+                                domains,
+                                cand.domain_id,
+                                cand.carrier_type_id,
+                                0u64
+                            ) {
+                            true -> CaptureNormalQualificationsResult { status: NQ_ERR_MALFORMED, captured_count: 0u64 },
+                            false ->
+                                match cand.is_intrinsic {
+                                    true ->
+                                        scan_candidates(
+                                            argument_index,
+                                            parameter_access,
+                                            parameter_place_id,
+                                            domains,
+                                            candidates,
+                                            index + 1u64,
+                                            out_captured,
+                                            captured_count
+                                        ),
+                                    false -> {
+                                        let outcome: ExistingQualificationOutcome = evaluate_existing_normal_qualification(
+                                            cand.subject_kind,
+                                            cand.value_type_id,
+                                            cand.carrier_type_id,
+                                            cand.value_has_domain,
+                                            required_on_entry
+                                        );
+                                        match outcome.status != NQ_OK {
+                                            true -> CaptureNormalQualificationsResult { status: outcome.status, captured_count: 0u64 },
+                                            false ->
+                                                match !outcome.captured {
+                                                    true ->
+                                                        scan_candidates(
+                                                            argument_index,
+                                                            parameter_access,
+                                                            parameter_place_id,
+                                                            domains,
+                                                            candidates,
+                                                            index + 1u64,
+                                                            out_captured,
+                                                            captured_count
+                                                        ),
+                                                    false ->
+                                                        match captured_count == out_captured.length {
+                                                            true -> CaptureNormalQualificationsResult { status: NQ_ERR_CAPACITY_EXCEEDED, captured_count: 0u64 },
+                                                            false -> {
+                                                                out_captured[captured_count] = CapturedNormalQualificationKey {
+                                                                    domain_id: cand.domain_id,
+                                                                    carrier_type_id: cand.carrier_type_id,
+                                                                    subject_kind: cand.subject_kind,
+                                                                    place_identity: cand.place_identity,
+                                                                    place_path_hash: cand.place_path_hash,
+                                                                    guard_carrier_id: cand.guard_carrier_id,
+                                                                    suffix_hash: cand.suffix_hash
+                                                                };
+                                                                scan_candidates(
+                                                                    argument_index,
+                                                                    parameter_access,
+                                                                    parameter_place_id,
+                                                                    domains,
+                                                                    candidates,
+                                                                    index + 1u64,
+                                                                    out_captured,
+                                                                    captured_count + 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:54-72, 183-224` (`normal_qualifications_cover`).
+public machine check_normal_qualifications_cover(
+    whole_queries: @[NormalQualificationCoverQuery],
+    projected_queries: @[NormalQualificationCoverQuery],
+    sorted_captured: @[CapturedNormalQualificationKey],
+    captured_count: u64
+) -> bool
+    requires captured_count <= sorted_captured.length
+{
+    all_covered(whole_queries, sorted_captured, captured_count, 0u64) && all_covered(projected_queries, sorted_captured, captured_count, 0u64)
+
+    machine all_covered(
+        queries: @[NormalQualificationCoverQuery],
+        sorted_captured: @[CapturedNormalQualificationKey],
+        captured_count: u64,
+        index: u64
+    ) -> bool
+        requires captured_count <= sorted_captured.length && index <= queries.length
+        terminates by queries.length - index
+    {
+        transition index < queries.length {
+            false -> true,
+            true -> {
+                let query: NormalQualificationCoverQuery = queries[index];
+                match query.is_intrinsic || captured_normal_qualification_contains(sorted_captured, captured_count, query.key) {
+                    false -> false,
+                    true -> all_covered(queries, sorted_captured, captured_count, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs:275-320` (`validate_normal_case_preservation`).
+public machine validate_normal_case_preservation_batch(
+    rows: @[InactiveCaseGuardRow],
+    steps: @[InactiveCaseStep],
+    changed_places: @[ChangedCasePlaceEntry]
+) -> u8 {
+    scan_rows(rows, steps, changed_places, 0u64)
+
+    machine lookup_returned_case(
+        changed_places: @[ChangedCasePlaceEntry],
+        home_identity: u64,
+        home_path_hash: u64,
+        fallback_case: u64,
+        index: u64
+    ) -> u64
+        requires index <= changed_places.length
+        terminates by changed_places.length - index
+    {
+        transition index < changed_places.length {
+            false -> fallback_case,
+            true -> {
+                let entry: ChangedCasePlaceEntry = changed_places[index];
+                match entry.home_identity == home_identity && entry.home_path_hash == home_path_hash {
+                    true -> entry.returned_case_id,
+                    false -> lookup_returned_case(changed_places, home_identity, home_path_hash, fallback_case, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_row_steps(
+        steps: @[InactiveCaseStep],
+        changed_places: @[ChangedCasePlaceEntry],
+        cursor: u64,
+        end_exclusive: u64
+    ) -> u8
+        requires end_exclusive <= steps.length && cursor <= end_exclusive
+        terminates by end_exclusive - cursor
+    {
+        transition cursor < end_exclusive {
+            false -> NQ_OK,
+            true -> {
+                let step: InactiveCaseStep = steps[cursor];
+                match !step.is_case_segment {
+                    true -> scan_row_steps(steps, changed_places, cursor + 1u64, end_exclusive),
+                    false ->
+                        match !step.carrier_resolved || !step.actual_case_present || !step.actual_case_type_matches {
+                            true -> NQ_ERR_MALFORMED,
+                            false -> {
+                                let returned: u64 = lookup_returned_case(changed_places, step.home_identity, step.home_path_hash, step.actual_case_id, 0u64);
+                                match step.actual_case_id != step.expected_case_id {
+                                    true ->
+                                        match returned == step.expected_case_id {
+                                            true -> NQ_ERR_CASE_REPLACEMENT_UNCAPTURED,
+                                            false -> NQ_OK
+                                        },
+                                    false ->
+                                        match returned != step.expected_case_id {
+                                            true -> NQ_OK,
+                                            false -> scan_row_steps(steps, changed_places, cursor + 1u64, end_exclusive)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_rows(
+        rows: @[InactiveCaseGuardRow],
+        steps: @[InactiveCaseStep],
+        changed_places: @[ChangedCasePlaceEntry],
+        index: u64
+    ) -> u8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index < rows.length {
+            false -> NQ_OK,
+            true -> {
+                let row: InactiveCaseGuardRow = rows[index];
+                match !row.is_inactive {
+                    true -> scan_rows(rows, steps, changed_places, index + 1u64),
+                    false ->
+                        match row.step_start <= steps.length && row.step_count <= steps.length - row.step_start {
+                            false -> NQ_ERR_MALFORMED,
+                            true -> {
+                                let row_status: u8 = scan_row_steps(steps, changed_places, row.step_start, row.step_start + row.step_count);
+                                match row_status != NQ_OK {
+                                    true -> row_status,
+                                    false -> scan_rows(rows, steps, changed_places, index + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

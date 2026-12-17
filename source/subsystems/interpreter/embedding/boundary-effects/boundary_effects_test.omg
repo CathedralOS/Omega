@@ -1713,3 +1713,194 @@ public machine test_scalar_loans_restoration_restrictions_and_owner_selection()
     );
     require_true(sel_pres.status == |cal|::SCALAR_LOAN_OK && !sel_pres.uses_qualification_owner && sel_pres.opaque_identity == 77u64);
 }
+
+public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    let domains: [|br|::NormalQualificationDomainRow; 3] = [
+        |br|::NormalQualificationDomainRow { domain_id: 10u64, carrier_type_id: 1u64 },
+        |br|::NormalQualificationDomainRow { domain_id: 20u64, carrier_type_id: 1u64 },
+        |br|::NormalQualificationDomainRow { domain_id: 30u64, carrier_type_id: 2u64 }
+    ];
+    let candidates: [|br|::NormalQualificationCaptureCandidate; 5] = [
+        // 1. Boundary guarantee (domain 30, Active) -> captured.
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: true,
+            is_parameter_projected: false,
+            is_current_structural_ensure: false,
+            argument_index: 1u64,
+            root_place_id: 0u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 2u64,
+            domain_id: 30u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 2u64,
+            value_has_domain: true,
+            place_identity: 500u64,
+            place_path_hash: 50u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        },
+        // 2. Mutable parameter projected qualification (domain 10, Active) -> captured.
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: false,
+            is_parameter_projected: true,
+            is_current_structural_ensure: false,
+            argument_index: 1u64,
+            root_place_id: 7u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 10u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 1u64,
+            value_has_domain: true,
+            place_identity: 500u64,
+            place_path_hash: 10u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        },
+        // 3. Mutable Current membership_ensure already present (domain 20, Active) -> captured.
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: false,
+            is_parameter_projected: false,
+            is_current_structural_ensure: true,
+            argument_index: 1u64,
+            root_place_id: 7u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 20u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 1u64,
+            value_has_domain: true,
+            place_identity: 500u64,
+            place_path_hash: 20u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        },
+        // 4. Mutable Current membership_ensure NOT yet present on entry -> Ok(None), skipped (not error!).
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: false,
+            is_parameter_projected: false,
+            is_current_structural_ensure: true,
+            argument_index: 1u64,
+            root_place_id: 7u64,
+            storage_path_valid: true,
+            is_intrinsic: false,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 20u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 1u64,
+            value_has_domain: false,
+            place_identity: 500u64,
+            place_path_hash: 21u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        },
+        // 5. Intrinsic membership -> skipped.
+        |br|::NormalQualificationCaptureCandidate {
+            is_boundary_guarantee: true,
+            is_parameter_projected: false,
+            is_current_structural_ensure: false,
+            argument_index: 1u64,
+            root_place_id: 7u64,
+            storage_path_valid: true,
+            is_intrinsic: true,
+            carrier_resolved: true,
+            carrier_type_id: 1u64,
+            domain_id: 10u64,
+            subject_kind: |br|::NQ_SUBJECT_ACTIVE,
+            value_type_id: 1u64,
+            value_has_domain: false,
+            place_identity: 500u64,
+            place_path_hash: 22u64,
+            guard_carrier_id: 0u64,
+            suffix_hash: 0u64
+        }
+    ];
+    let zero_key: |br|::CapturedNormalQualificationKey = |br|::CapturedNormalQualificationKey {
+        domain_id: 0u64,
+        carrier_type_id: 0u64,
+        subject_kind: 0u8,
+        place_identity: 0u64,
+        place_path_hash: 0u64,
+        guard_carrier_id: 0u64,
+        suffix_hash: 0u64
+    };
+    mutable captured: [|br|::CapturedNormalQualificationKey; 4] = [zero_key, zero_key, zero_key, zero_key];
+    let res: |br|::CaptureNormalQualificationsResult = |br|::capture_normal_qualifications_batch(
+        1u64,
+        |br|::NQ_ACCESS_MUTABLE_BORROW,
+        7u64,
+        @domains[..],
+        @candidates[..],
+        @mutable captured[..]
+    );
+    require_true(res.status == |br|::NQ_OK && res.captured_count == 3u64);
+    // Sorted order: domain 10, domain 20, domain 30.
+    require_true(captured[0u64].domain_id == 10u64 && captured[1u64].domain_id == 20u64 && captured[2u64].domain_id == 30u64);
+
+    // First, middle (interior binary search), last, intrinsic, and miss queries.
+    let whole_ok: [|br|::NormalQualificationCoverQuery; 2] = [
+        |br|::NormalQualificationCoverQuery { is_intrinsic: false, key: captured[0u64] },
+        |br|::NormalQualificationCoverQuery { is_intrinsic: true, key: zero_key }
+    ];
+    let proj_ok: [|br|::NormalQualificationCoverQuery; 2] = [
+        |br|::NormalQualificationCoverQuery { is_intrinsic: false, key: captured[1u64] },
+        |br|::NormalQualificationCoverQuery { is_intrinsic: false, key: captured[2u64] }
+    ];
+    require_true(|br|::check_normal_qualifications_cover(@whole_ok[..], @proj_ok[..], @captured[..], res.captured_count));
+    // Negative twin: uncaptured key fails coverage.
+    let missing_query: [|br|::NormalQualificationCoverQuery; 1] = [|br|::NormalQualificationCoverQuery { is_intrinsic: false, key: |br|::CapturedNormalQualificationKey { domain_id: 25u64, carrier_type_id: 1u64, subject_kind: |br|::NQ_SUBJECT_ACTIVE, place_identity: 500u64, place_path_hash: 20u64, guard_carrier_id: 0u64, suffix_hash: 0u64 } }];
+    require_true(!|br|::check_normal_qualifications_cover(@whole_ok[..], @missing_query[..], @captured[..], res.captured_count));
+
+    // Negative twin: required-on-entry guarantee missing from value fails with NQ_ERR_MISSING_ENTRY_MEMBERSHIP.
+    let missing_entry_cand: [|br|::NormalQualificationCaptureCandidate; 1] = [|br|::NormalQualificationCaptureCandidate { is_boundary_guarantee: true, is_parameter_projected: false, is_current_structural_ensure: false, argument_index: 1u64, root_place_id: 0u64, storage_path_valid: true, is_intrinsic: false, carrier_resolved: true, carrier_type_id: 1u64, domain_id: 10u64, subject_kind: |br|::NQ_SUBJECT_ACTIVE, value_type_id: 1u64, value_has_domain: false, place_identity: 500u64, place_path_hash: 10u64, guard_carrier_id: 0u64, suffix_hash: 0u64 }];
+    require_true(|br|::capture_normal_qualifications_batch(
+        1u64,
+        |br|::NQ_ACCESS_MUTABLE_BORROW,
+        7u64,
+        @domains[..],
+        @missing_entry_cand[..],
+        @mutable captured[..]
+    ).status == |br|::NQ_ERR_MISSING_ENTRY_MEMBERSHIP);
+}
+
+public machine test_normal_qualifications_subject_and_case_preservation_batch()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. normal_qualification_subject: active, inactive case guard, and AllElements refusal.
+    let active_steps: [|br|::NormalQualificationSubjectStep; 1] = [|br|::NormalQualificationSubjectStep { is_all_elements: false, is_case_segment: true, expected_case_id: 2u64, projection_resolved: true, actual_case_present: true, actual_case_type_matches: true, actual_case_id: 2u64, guard_identity: 10u64, guard_path_hash: 100u64, guard_carrier_id: 5u64, suffix_hash: 900u64 }];
+    let subj_active: |br|::SubjectResolutionOutcome = |br|::resolve_normal_qualification_subject(@active_steps[..], true, 10u64, 101u64);
+    require_true(subj_active.status == |br|::NQ_OK && subj_active.subject_kind == |br|::NQ_SUBJECT_ACTIVE && subj_active.place_path_hash == 101u64);
+
+    mutable inactive_steps: [|br|::NormalQualificationSubjectStep; 1] = active_steps;
+    inactive_steps[0u64].actual_case_id = 1u64;
+    let subj_inactive: |br|::SubjectResolutionOutcome = |br|::resolve_normal_qualification_subject(@inactive_steps[..], false, 0u64, 0u64);
+    require_true(subj_inactive.status == |br|::NQ_OK && subj_inactive.subject_kind == |br|::NQ_SUBJECT_INACTIVE && subj_inactive.guard_carrier_id == 5u64
+        && subj_inactive.suffix_hash == 900u64);
+
+    mutable all_elem_steps: [|br|::NormalQualificationSubjectStep; 1] = active_steps;
+    all_elem_steps[0u64].is_all_elements = true;
+    require_true(|br|::resolve_normal_qualification_subject(@all_elem_steps[..], true, 10u64, 101u64).status == |br|::NQ_ERR_ALL_ELEMENTS_REQUIRES_EXACT);
+
+    // 2. validate_normal_case_preservation_batch: inactive row switching into expected case fails closed!
+    let rows: [|br|::InactiveCaseGuardRow; 2] = [
+        |br|::InactiveCaseGuardRow { is_inactive: false, step_start: 0u64, step_count: 1u64 },
+        |br|::InactiveCaseGuardRow { is_inactive: true, step_start: 0u64, step_count: 1u64 }
+    ];
+    let steps: [|br|::InactiveCaseStep; 1] = [|br|::InactiveCaseStep { is_case_segment: true, expected_case_id: 2u64, carrier_resolved: true, actual_case_present: true, actual_case_type_matches: true, actual_case_id: 1u64, home_identity: 10u64, home_path_hash: 100u64 }];
+    let unchanged: [|br|::ChangedCasePlaceEntry; 1] = [|br|::ChangedCasePlaceEntry { home_identity: 10u64, home_path_hash: 100u64, returned_case_id: 1u64 }];
+    require_true(|br|::validate_normal_case_preservation_batch(@rows[..], @steps[..], @unchanged[..]) == |br|::NQ_OK);
+    // Negative twin: host switches case from 1 -> 2 (the uncaptured expected case) -> refused!
+    let switched_into_expected: [|br|::ChangedCasePlaceEntry; 1] = [|br|::ChangedCasePlaceEntry { home_identity: 10u64, home_path_hash: 100u64, returned_case_id: 2u64 }];
+    require_true(|br|::validate_normal_case_preservation_batch(@rows[..], @steps[..], @switched_into_expected[..]) == |br|::NQ_ERR_CASE_REPLACEMENT_UNCAPTURED);
+}
