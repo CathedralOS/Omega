@@ -1,0 +1,137 @@
+// Unified entrypoints for all 9 `native_image_elf` modules:
+// `dynamic_executable`, `dynamic_layout`, `dynamic_relocation`,
+// `dynamic_tables`, `imports`, `linked_executable`, `shared_component`,
+// `static_executable`, and `version_requirements`.
+
+use {wire}/codec_bytes.omg as cb;
+use dynamic_executable.omg as de;
+use dynamic_layout.omg as dl;
+use dynamic_relocation.omg as dr;
+use dynamic_tables.omg as dt;
+use imports.omg as imp;
+use linked_executable.omg as le;
+use shared_component.omg as sc;
+use static_executable.omg as se;
+use version_requirements.omg as vr;
+
+// 1. dynamic_executable.omg
+public machine elf_emit_dynamic_executable(
+    plan: @|dl|::DynamicLayoutPlan,
+    text_bytes: @[u8],
+    data_bytes: @[u8],
+    interp_bytes: @[u8],
+    dynstr_bytes: @[u8],
+    dynsym_bytes: @[u8],
+    sysv_hash_bytes: @[u8],
+    versym_bytes: @[u8],
+    verneed_bytes: @[u8],
+    gnu_hash_bytes: @[u8],
+    plt_bytes: @[u8],
+    got_plt_bytes: @[u8],
+    rela_plt_bytes: @[u8],
+    rela_dyn_bytes: @[u8],
+    dynamic_bytes: @[u8],
+    out: @mutable [u8],
+    frags: @mutable [|dt|::FileFragment]
+) -> |de|::DynamicEmitResult
+    ensures result.total_bytes <= out.length
+    reaches none
+{
+    |de|::emit_dynamic_elf_executable(
+        plan,
+        text_bytes,
+        data_bytes,
+        interp_bytes,
+        dynstr_bytes,
+        dynsym_bytes,
+        sysv_hash_bytes,
+        versym_bytes,
+        verneed_bytes,
+        gnu_hash_bytes,
+        plt_bytes,
+        got_plt_bytes,
+        rela_plt_bytes,
+        rela_dyn_bytes,
+        dynamic_bytes,
+        out,
+        frags
+    )
+}
+
+// 2. dynamic_layout.omg
+public machine elf_complete_section_name_table(
+) -> @[u8]
+    reaches none
+{
+    |dl|::complete_section_name_table()
+}
+
+// 3. dynamic_relocation.omg
+public machine elf_validate_general_slot(
+    data_len: u64,
+    offset: u64,
+    byte_width: u64
+) -> u8
+    reaches none
+{
+    |dr|::validate_general_slot(data_len, offset, byte_width)
+}
+
+// 4. dynamic_tables.omg
+public machine elf_sysv_hash(
+    bytes: @[u8]
+) -> u32 {
+    |dt|::elf_hash(bytes)
+}
+
+// 5. imports.omg
+public machine elf_format_origin_component_path(
+    filename: @[u8],
+    out: @mutable [u8]
+) -> |cb|::WriteResult
+    ensures result.next_pos <= out.length
+{
+    |imp|::format_origin_component_path(filename, out)
+}
+
+// 6. linked_executable.omg
+public machine elf_emit_versioned_calls(
+    arch: u8,
+    entry: u64,
+    text: @[u8],
+    data: @[u8],
+    interpreter: @[u8],
+    strings: @[u8],
+    requests: @[|imp|::ElfImportRequest],
+    calls: @[|le|::Call],
+    text_scratch: @mutable [u8],
+    workspace: @mutable |le|::Workspace,
+    output: @mutable [u8]
+) -> |de|::DynamicEmitResult
+    ensures result.total_bytes <= output.length
+{
+    |le|::emit_versioned_calls(arch, entry, text, data, interpreter, strings, requests, calls, text_scratch, workspace, output)
+}
+
+// 7. shared_component.omg
+public machine elf_shared_section_names(
+) -> @[u8]
+    reaches none
+{
+    |sc|::shared_section_names()
+}
+
+// 8. static_executable.omg
+public machine elf_page_size(
+    arch: u8
+) -> u64 {
+    |se|::elf_page_size(arch)
+}
+
+// 9. version_requirements.omg
+public machine elf_valid_version_name(
+    strings: @[u8],
+    span: |dt|::NameSpan
+) -> bool {
+    |vr|::valid_name(strings, span)
+}

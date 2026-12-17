@@ -1,0 +1,69 @@
+// Unified entrypoints for all 8 `backend_x86_64_encoding` modules:
+// `crypto`, `evex`, `packed_integer`, `packed_types`, `port_write`,
+// `sse`, `vex_decode`, and `vex_encode`.
+
+use crypto.omg as cr;
+use evex.omg as ev;
+use packed_integer.omg as pi;
+use packed_types.omg as pt;
+use port_write.omg as pw;
+use sse.omg;
+use vex_decode.omg as vd;
+use vex_encode.omg as ve;
+
+// 1. crypto.omg
+public machine x86_decode_crypto_instruction(
+    bytes: @[u8]
+) -> |cr|::DecodedCryptoInsn {
+    |cr|::decode_crypto_instruction(bytes)
+}
+
+// 2. evex.omg
+public machine x86_is_evex_opcode(
+    opcode_id: u16
+) -> bool {
+    |ev|::is_evex_opcode(opcode_id)
+}
+
+// 3. packed_integer.omg
+public machine x86_encode_packed_instruction(
+    insn: |pt|::PackedInstruction
+) -> |pt|::EncodedInsn {
+    |pi|::encode_instruction(insn)
+}
+
+// 4. packed_types.omg
+public machine x86_insn_none(
+    op: u16
+) -> |pt|::PackedInstruction {
+    |pt|::insn_none(op)
+}
+
+// 5. port_write.omg
+public machine x86_encode_immediate_port_write(
+    port: u16,
+    value: u8
+) -> [u8; 27] {
+    |pw|::encode_immediate_port_write(port, value)
+}
+
+// 6. sse.omg
+public machine x86_encode_sse_or_special(
+    insn: |pt|::PackedInstruction
+) -> |pt|::EncodedInsn {
+    |sse|::encode_sse_or_special(insn)
+}
+
+// 7. vex_decode.omg
+public machine x86_decode_vex(
+    bytes: @[u8]
+) -> |pt|::DecodedInsn {
+    |vd|::decode_vex(bytes)
+}
+
+// 8. vex_encode.omg
+public machine x86_vex_spec_of(
+    insn: |pt|::PackedInstruction
+) -> |pt|::VexSpec {
+    |ve|::vex_spec_of(insn)
+}

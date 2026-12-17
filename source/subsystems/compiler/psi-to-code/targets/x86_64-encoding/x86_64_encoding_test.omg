@@ -5,6 +5,7 @@ use port_write.omg as pw;
 use packed_types.omg as pt;
 use crypto.omg as cr;
 use packed_integer.omg as pi;
+use x86_64_encoding_entrypoints.omg as xee;
 
 public trait X86EncodingTests {
     machine run()
@@ -591,4 +592,40 @@ public machine test_evex_ymm_and_zmm_encodings()
     assert_true(!|pi|::decode_instruction(@bad_vmovups_vvvv[..]).ok);
     assert_true(!|pi|::decode_instruction(@bad_store_mod11[..]).ok);
     assert_true(!|pi|::decode_instruction(@bad_sib_byte[..]).ok);
+}
+
+public machine test_wired_all_x86_64_encoding_entrypoints()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+{
+    let empty_bytes: [u8; 0] = [];
+
+    // 1. crypto.omg (fail-closed empty buffer)
+    assert_true(!|xee|::x86_decode_crypto_instruction(@empty_bytes[..]).ok);
+
+    // 2. evex.omg (positive EVEX opcode vs non-EVEX opcode)
+    assert_true(|xee|::x86_is_evex_opcode(|pt|::OP_EVEX_VPDPBUSD_YMM));
+    assert_true(!|xee|::x86_is_evex_opcode(|pt|::OP_VZEROUPPER));
+
+    // 3. packed_integer.omg + 4. packed_types.omg (VZEROUPPER encodes cleanly; unknown opcode fails closed)
+    let vzeroupper: |pt|::PackedInstruction = |xee|::x86_insn_none(|pt|::OP_VZEROUPPER);
+    let enc_vz: |pt|::EncodedInsn = |xee|::x86_encode_packed_instruction(vzeroupper);
+    assert_true(enc_vz.ok && enc_vz.len == 3u8);
+    assert_true(!|xee|::x86_encode_packed_instruction(|xee|::x86_insn_none(65535u16)).ok);
+
+    // 5. port_write.omg
+    let pw_bytes: [u8; 27] = |xee|::x86_encode_immediate_port_write(0x3f8u16, 65u8);
+    assert_true(pw_bytes[0u64] != 0u8);
+
+    // 6. sse.omg (positive VZEROUPPER vs fail-closed invalid opcode)
+    let enc_sse: |pt|::EncodedInsn = |xee|::x86_encode_sse_or_special(vzeroupper);
+    assert_true(enc_sse.ok && enc_sse.len == 3u8);
+    assert_true(!|xee|::x86_encode_sse_or_special(|xee|::x86_insn_none(65535u16)).ok);
+
+    // 7. vex_decode.omg (fail-closed empty bytes)
+    assert_true(!|xee|::x86_decode_vex(@empty_bytes[..]).ok);
+
+    // 8. vex_encode.omg (fail-closed non-VEX opcode)
+    let non_vex: |pt|::VexSpec = |xee|::x86_vex_spec_of(|xee|::x86_insn_none(65535u16));
+    assert_true(!non_vex.ok);
 }
