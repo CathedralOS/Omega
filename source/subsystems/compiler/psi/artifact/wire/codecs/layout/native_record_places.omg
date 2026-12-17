@@ -159,7 +159,7 @@ machine inventory_rows(
         },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let row: |catalog|::StructuralRow = records[index];
-            let element: u64 = record_index(records, row.target_type, 0);
+            let element: u64 = record_index(records, row.target_type, false, 0);
             let primitive: bool = index > 0 && row.target_type == records[0].header.type_id && scalar_type(bytes, @records[0], false).tag != 0;
             let extent: ArrayExtent = array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0);
             transition (element < index || primitive) && extent.ok && extent.length != 0 {
@@ -252,6 +252,7 @@ public data Place [copy] {
 // The call boundary carries a single plain record. Keep the
 // storage id for call linking and its identity for the checked declaration.
 public data RecordParameter [copy] {
+    multiplicity: u8;
     access: u8;
     place: u64;
     storage: u64;
@@ -336,21 +337,31 @@ public machine declarations(
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
-            let row: u64 = record_index(records, parameter.storage, 0);
+            let row: u64 = record_index(records, parameter.storage, true, 0);
             pos.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != parameter.place || decoded.status != |codec|::CODEC_OK -> false,
                 decoded.value.tag != |places|::PLACE_PARAMETER || decoded.value.ordinal_or_pos != 0 || row >= records.length -> false,
+                // A shared view carries no cleanup even for an affine referent.
+                parameter.access == |tags|::ACCESS_SHARED_BORROW && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
                 !read_record(bytes, records, @records[row], locals, false) -> false,
                 _ -> {
                     parameter.identity = records[row].header.identity;
                     parameter.count = locals.total;
                     locals.slots[first] = Place {
                         storage: parameter.storage,
-                        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                        multiplicity: records[row].header.multiplicity,
                         count: locals.total,
                         live: true,
                         ..
+                    };
+                    match parameter.multiplicity == |tags|::MULTIPLICITY_AFFINE {
+                        true -> {
+                            locals.roots[0] = parameter.place;
+                            locals.root_count = 1;
+                        },
+                        false -> {}
                     };
                     locals.established = 1;
                     read_places(bytes, pos, records, locals, first + 1, (n.value as u64) - 1)
@@ -447,6 +458,7 @@ machine read_places(
 machine record_index(
     records: @[|catalog|::StructuralRow],
     id: u64,
+    allow_affine: bool,
     index: u64
 ) -> u64
     requires index <= records.length
@@ -454,8 +466,8 @@ machine record_index(
 {
     transition {
         index == records.length -> records.length,
-        records[index].header.type_id != id -> record_index(records, id, index + 1),
-        records[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(@records[index]) ->
+        records[index].header.type_id != id -> record_index(records, id, allow_affine, index + 1),
+        records[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && (allow_affine || records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) && plain_local(@records[index]) ->
             index,
         _ -> records.length
     }
@@ -501,7 +513,7 @@ machine read_storage(
             let anonymous: bool = records[index].header.declaration_identity == 0;
             let extent: ArrayExtent = array_extent(bytes, @records[index], element, anonymous);
             place.extent = extent.length;
-            let target: u64 = record_index(records, element, 0);
+            let target: u64 = record_index(records, element, false, 0);
             transition {
                 !extent.ok || (target < records.length && place.extent == 0) -> false,
                 target < records.length -> {
@@ -921,13 +933,58 @@ public machine stable_record(
 
 // A whole affine record can be observed along the checked jump chain.
 // Only its current root survives a move. A branch consumes that root on
-// both edges and closes the ordered prefix. Copies and calls still need
-// the stronger unrestricted guarantee from stable_record.
+// both edges and closes the ordered prefix. A borrowed parameter remains
+// readable for the duration of the call without owning a root.
 public machine readable_record(
     locals: @Locals,
     place: u64
 ) -> bool {
-    stable_record(locals, place) || (locals.ordered && !locals.closed && locals.root_count == 1 && locals.roots[0] == place)
+    stable_record(locals, place) || (place != 0 && place == locals.shared_parameter) || (locals.ordered && owns_root(locals, place))
+}
+
+machine owns_root(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    !locals.closed && locals.root_count == 1 && locals.roots[0] == place
+}
+
+// Unrestricted temporaries can have a RetireHome on the next jump.
+// An affine argument transfers its cleanup obligation to the callee.
+// A shared argument leaves the caller's owner unchanged.
+public machine pass_record(
+    locals: @mutable Locals,
+    place: u64,
+    access: u8
+) -> bool {
+    let shared: bool = access == |tags|::ACCESS_SHARED_BORROW;
+    transition {
+        place == 0 || place > locals.count || place > locals.slots.length -> false,
+        !shared && (access != |tags|::ACCESS_OWNED || place == locals.shared_parameter) -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            transition {
+                !home.live || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
+                place == locals.shared_parameter -> shared,
+                home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> {
+                    match !shared {
+                        true -> {
+                            locals.retire = place;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                home.multiplicity != |tags|::MULTIPLICITY_AFFINE || !owns_root(locals, place) -> false,
+                shared -> true,
+                _ -> {
+                    locals.slots[place - 1].live = false;
+                    locals.root_count = 0;
+                    true
+                }
+            }
+        }
+    }
 }
 
 public machine array_field_position(
@@ -1081,27 +1138,40 @@ public machine move_local(
         dest == 0 || dest > locals.slots.length || pos.offset == 0 || locals.discard != 0 -> 0,
         |stores|::decode_store_structural_field(@mutable reader, bytes, @mutable store) != |codec|::CODEC_OK -> 0,
         store.disposition != |storage|::DISPOSITION_VACANT || store.streaming || store.destination != dest || store.field != 0 || store.path.len != 0 -> 0,
-        store.value.access != |tags|::ACCESS_OWNED || store.value.path.len != 0 -> 0,
+        !transfer(locals, dest, @store.value) -> 0,
         _ -> {
-            let source: u64 = store.value.place;
-            let target: Place = locals.slots[dest - 1];
+            locals.root_count = 0;
+            locals.vacant = 0;
+            locals.discard = dest;
+            pos.offset = reader.offset;
+            store.value.place
+        }
+    }
+}
+
+// Both a vacant store and a direct MoveStructuralValue establish the
+// destination just before supplying the whole source. Collapse those
+// two roots to the new owner without manufacturing a second value.
+public machine transfer(
+    locals: @mutable Locals,
+    destination: u64,
+    argument: @|operands|::StructuralArgument
+) -> bool {
+    let source: u64 = argument.place;
+    transition {
+        argument.access != |tags|::ACCESS_OWNED || argument.path.len != 0 -> false,
+        locals.closed || locals.root_count != 2 || locals.roots[0] != source || locals.roots[1] != destination -> false,
+        source == 0 || source > locals.slots.length || source == destination || destination == 0 || destination > locals.slots.length -> false,
+        _ -> {
+            let value: Place = locals.slots[source - 1];
+            let target: Place = locals.slots[destination - 1];
             transition {
-                locals.root_count != 2 || locals.roots[0] != source || locals.roots[1] != dest -> 0,
-                // An unrestricted home needs RetireHome instead.
-                target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
-                source == 0 || source == dest || source > locals.slots.length || !target.live -> 0,
+                !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 _ -> {
-                    let value: Place = locals.slots[source - 1];
-                    transition !value.live || value.storage != target.storage {
-                        true -> 0,
-                        false -> {
-                            locals.root_count = 0;
-                            locals.vacant = 0;
-                            locals.discard = dest;
-                            pos.offset = reader.offset;
-                            source
-                        }
-                    }
+                    locals.slots[source - 1].live = false;
+                    locals.roots[0] = destination;
+                    locals.root_count = 1;
+                    true
                 }
             }
         }

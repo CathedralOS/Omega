@@ -522,6 +522,158 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
         input.struct_op_results[0].place_id = 2;
         input.struct_args[0].place_id = 2;
     }
+}
+
+public machine test_record_call_transfers_only_the_owned_cleanup(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    owned_record(@mutable bufs.publish_input, 2);
+    bufs.publish_input.structural_types[0].multiplicity = |selectors|::MULTIPLICITY_AFFINE;
+    bufs.publish_input.struct_op_results[0].multiplicity = |selectors|::MULTIPLICITY_AFFINE;
+    bufs.publish_input.structural_params[0].multiplicity = |selectors|::MULTIPLICITY_AFFINE;
+    require_ok(!compile_helper(bufs));
+
+    // By value, the helper owes the discard for its parameter.
+    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+        block_slot: 1,
+        has_cleanup_override: true,
+        cleanup_count: 1,
+        ..
+    };
+    bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 2, .. };
+    bufs.publish_input.cleanup_action_count = 1;
+    bufs.publish_input.block_ext_count = 1;
+    bufs.publish_input.machines[1].block_ext_count = 1;
+    require_ok(compile_helper(bufs));
+    bufs.publish_input.cleanup_actions[0].place_id = 1;
+    require_ok(!compile_helper(bufs));
+
+    // Returning the obligation to the caller requires a shared view.
+    bufs.publish_input.machines[1].block_ext_count = 0;
+    bufs.publish_input.machines[0].block_ext_count = 1;
+    bufs.publish_input.block_exts[0].block_slot = 0;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.structural_params[0].multiplicity = |selectors|::MULTIPLICITY_UNRESTRICTED;
+    require_ok(compile_helper(bufs));
+    bufs.publish_input.block_exts[0].cleanup_count = 0;
+    require_ok(!compile_helper(bufs));
+}
+
+machine owned_record(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    count: u64
+)
+    crashes? Trap
+    requires 2 <= count && count <= 16
+{
+    let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
+    let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
+    let tag: u64 = |canonical_publish|::push_name_bytes(input, "tag");
+    input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: name,
+        name_len: 9,
+        multiplicity: 1,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: 1,
+        field_count: count,
+        ..
+    };
+    input.structural_type_count = 1;
+    input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+        id: 7,
+        name_start: value,
+        name_len: 5,
+        relevance: 1,
+        field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+            kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+            width: 64
+        }),
+        ..
+    };
+    input.structural_fields[1] = |canonical_publish|::PublishedStructuralField {
+        id: 8,
+        name_start: tag,
+        name_len: 3,
+        relevance: 1,
+        field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+            kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+            width: 8
+        }),
+        ..
+    };
+    input.structural_field_count = count;
+    input.ops[0] = input.ops[3];
+    input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(8);
+    input.op_count = 2;
+    input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+        field_id: 7,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: input.ops[0].result.id,
+        ..
+    };
+    input.record_field_inits[1] = |canonical_publish|::PublishedRecordFieldInit {
+        field_id: 8,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: input.ops[1].result.id,
+        ..
+    };
+    additional_fields(input, count, 2);
+    input.record_field_init_count = count;
+    require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, count) == 1);
+    input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
+    input.struct_arg_count = 1;
+    input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2,
+        count_a: 1,
+        ..
+    };
+    input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4,
+        result: input.machines[0].result,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        ..
+    };
+    input.blocks.rows[0].op_count = 4;
+    input.machines[0].structural_place_count = 1;
+
+    require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 2);
+    input.machine_param_order[0] = 1;
+    input.machine_param_order_count = 1;
+    input.machines[1].param_order_count = 1;
+    input.machines[1].first_structural_place = 1;
+    input.machines[1].structural_place_count = 1;
+    input.machines[1].structural_param_count = 1;
+    input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 2,
+        id_b: 7,
+        ..
+    };
+    input.machines[1].result.id = 1;
+    input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 1,
+        result: input.machines[1].result,
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 2,
+        ..
+    };
+    input.blocks.rows[1].first_op = 4;
+    input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
+    input.struct_op_count = 3;
+    input.op_count = 5;
 
     machine additional_fields(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
@@ -545,116 +697,6 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
                 additional_fields(input, count, i + 1)
             }
         }
-    }
-
-    machine owned_record(
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
-        count: u64
-    )
-        crashes? Trap
-        requires 2 <= count && count <= 16
-    {
-        let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
-        let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
-        let tag: u64 = |canonical_publish|::push_name_bytes(input, "tag");
-        input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
-            id: 1,
-            name_start: name,
-            name_len: 9,
-            multiplicity: 1,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: true,
-            shape_tag: 1,
-            field_count: count,
-            ..
-        };
-        input.structural_type_count = 1;
-        input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
-            id: 7,
-            name_start: value,
-            name_len: 5,
-            relevance: 1,
-            field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
-                kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
-                width: 64
-            }),
-            ..
-        };
-        input.structural_fields[1] = |canonical_publish|::PublishedStructuralField {
-            id: 8,
-            name_start: tag,
-            name_len: 3,
-            relevance: 1,
-            field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
-                kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
-                width: 8
-            }),
-            ..
-        };
-        input.structural_field_count = count;
-        input.ops[0] = input.ops[3];
-        input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(8);
-        input.op_count = 2;
-        input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
-            field_id: 7,
-            value_tag: |structural|::RECORD_FIELD_SCALAR,
-            scalar_value: input.ops[0].result.id,
-            ..
-        };
-        input.record_field_inits[1] = |canonical_publish|::PublishedRecordFieldInit {
-            field_id: 8,
-            value_tag: |structural|::RECORD_FIELD_SCALAR,
-            scalar_value: input.ops[1].result.id,
-            ..
-        };
-        additional_fields(input, count, 2);
-        input.record_field_init_count = count;
-        require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, count) == 1);
-        input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
-        input.struct_arg_count = 1;
-        input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
-            op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
-            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-            id_a: 2,
-            count_a: 1,
-            ..
-        };
-        input.ops[3] = |scalar_body|::ScalarOperation {
-            id: 4,
-            result: input.machines[0].result,
-            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-            constant: 1,
-            ..
-        };
-        input.blocks.rows[0].op_count = 4;
-        input.machines[0].structural_place_count = 1;
-
-        require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 2);
-        input.machine_param_order[0] = 1;
-        input.machine_param_order_count = 1;
-        input.machines[1].param_order_count = 1;
-        input.machines[1].first_structural_place = 1;
-        input.machines[1].structural_place_count = 1;
-        input.machines[1].structural_param_count = 1;
-        input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
-            op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
-            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-            id_a: 2,
-            id_b: 7,
-            ..
-        };
-        input.machines[1].result.id = 1;
-        input.ops[4] = |scalar_body|::ScalarOperation {
-            id: 1,
-            result: input.machines[1].result,
-            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
-            constant: 2,
-            ..
-        };
-        input.blocks.rows[1].first_op = 4;
-        input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
-        input.struct_op_count = 3;
-        input.op_count = 5;
     }
 }
 

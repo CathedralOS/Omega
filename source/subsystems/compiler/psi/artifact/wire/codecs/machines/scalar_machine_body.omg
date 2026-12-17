@@ -61,7 +61,7 @@ public machine case_constructor(
 public machine local_move(
     kind: u8
 ) -> bool {
-    kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
+    kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
 }
 
 // Ordered scalar operands live in the same table as call arguments.
@@ -1119,7 +1119,7 @@ machine read_operations(
                     };
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR;
                     transition {
-                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
+                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
                             false,
                         (call && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != call || !read_operands(bytes, pos, @mutable op, site, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
@@ -1257,10 +1257,7 @@ machine record_call(
             pos.offset = reader.offset;
             transition {
                 status != |err|::CODEC_OK || source.path.len != 0 -> false,
-                source.access != |tags|::ACCESS_OWNED && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
-                source.place == locals.shared_parameter && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
-                source.place == 0 || source.place > locals.slots.length || !|local_records|::stable_record(locals, source.place) -> false,
-                !empty_lists(bytes, pos, 2) -> false,
+                source.place == 0 || source.place > locals.slots.length || !empty_lists(bytes, pos, 2) -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[source.place - 1];
                     let mask: u8 = read_crash_routes_mask(bytes, pos);
@@ -1271,15 +1268,7 @@ machine record_call(
                     op.constant_high = home.count;
                     op.constant = mask as u64;
                     op.record_access = source.access;
-                    // Only a by-value call may retire a temporary on the
-                    // following jump. A shared call leaves its source live.
-                    match source.access == |tags|::ACCESS_OWNED {
-                        true -> {
-                            locals.retire = source.place;
-                        },
-                        false -> {}
-                    };
-                    mask != 255u8
+                    mask != 255u8 && |local_records|::pass_record(locals, source.place, source.access)
                 }
             }
         }
@@ -1301,10 +1290,24 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
-        op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> entry && record_call(bytes, pos, op, site, locals),
+        op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> (entry || (locals.ordered && !locals.closed)) && record_call(bytes, pos, op, site, locals),
         locals.closed && (case_constructor(op.kind) || local_move(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
         op.kind == |structural|::OP_FIXED_ARRAY_LENGTH -> read_fixed_array_length(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
+        op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
+            let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = |operands|::decode_structural_argument(@mutable reader, bytes, @mutable source);
+            pos.offset = reader.offset;
+            op.left = produced.prefix.slot_id;
+            op.right = source.place;
+            status == |err|::CODEC_OK && home.live && home.extent == 0 && home.count != 0 && home.case_count == 0 && |local_records|::transfer(
+                locals,
+                op.left,
+                @source
+            )
+        },
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL -> {
             let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
             op.left = produced.prefix.slot_id;
@@ -2474,10 +2477,11 @@ machine record_parameter(
             let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, @mutable pos);
             transition {
                 !place.ok || place.value == 0 || !position.ok || position.value != 0 || !storage.ok || storage.value == 0 -> false,
-                !multiplicity.ok || multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE) -> false,
                 !access.ok || (access.value != |tags|::ACCESS_OWNED && access.value != |tags|::ACCESS_SHARED_BORROW) -> false,
                 !empty_lists(bytes, @mutable pos, 3) -> false,
                 _ -> {
+                    out.multiplicity = multiplicity.value;
                     out.access = access.value;
                     out.place = place.value;
                     out.storage = storage.value;
