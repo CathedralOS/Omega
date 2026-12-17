@@ -1,0 +1,60 @@
+// Unified entrypoints for all 6 `structural_scalars_and_bitfields` modules:
+// `structural_scalars_and_bitfields`, `fragmented_and_scalar_lowering`,
+// `packed_f32x8_lowering`, `packed_int256_lowering`,
+// `packed_primitive_map_lowering`, and `packed_integer_lowering`.
+
+use structural_scalars_and_bitfields.omg as sc;
+use fragmented_and_scalar_lowering.omg as fsl;
+use packed_f32x8_lowering.omg as pf8;
+use packed_int256_lowering.omg as pi256;
+use packed_primitive_map_lowering.omg as ppm;
+use packed_integer_lowering.omg as pi128;
+
+// 1. structural_scalars_and_bitfields.omg
+public machine ssb_low_bit_mask_u64(
+    width: u64
+) -> u64 {
+    |sc|::low_bit_mask_u64(width)
+}
+
+// 2. fragmented_and_scalar_lowering.omg
+public machine ssb_emit_constant(
+    st: @mutable |fsl|::EmitState,
+    insts: @mutable [|fsl|::EmittedInst],
+    value: u64
+) -> |fsl|::EmitVregResult {
+    |fsl|::emit_constant(st, insts, value)
+}
+
+// 3. packed_f32x8_lowering.omg
+public machine ssb_is_f32x8_op(
+    family: u8,
+    op: u8
+) -> bool {
+    |pf8|::is_f32x8_op(family, op)
+}
+
+// 4. packed_int256_lowering.omg
+public machine ssb_is_int256_op(
+    family: |pi256|::Int256Family,
+    bin_op: |pi256|::Int256BinOp,
+    un_op: |pi256|::Int256UnOp,
+    tern_op: |pi256|::Int256TernOp,
+    float_un_op: |pi256|::Int256FloatUnOp
+) -> bool {
+    |pi256|::is_int256_op(family, bin_op, un_op, tern_op, float_un_op)
+}
+
+// 5. packed_primitive_map_lowering.omg
+public machine ssb_is_f32x8_op_id(
+    op_id: u64
+) -> bool {
+    |ppm|::is_f32x8_op_id(op_id)
+}
+
+// 6. packed_integer_lowering.omg
+public machine ssb_classify_packed_route(
+    op_id: u64
+) -> |pi128|::PackedDispatchRoute {
+    |pi128|::classify_packed_route(op_id)
+}

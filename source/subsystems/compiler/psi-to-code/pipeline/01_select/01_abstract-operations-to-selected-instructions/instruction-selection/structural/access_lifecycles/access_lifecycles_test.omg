@@ -2,6 +2,7 @@ use access_lifecycles.omg as al;
 use image_transfer.omg as it;
 use resource_profile.omg as rp;
 use lifecycle_emit_lowering.omg as lce;
+use access_lifecycles_entrypoints.omg as ale;
 
 public trait AccessLifecyclesTests {
     machine run()
@@ -1069,4 +1070,40 @@ public machine test_lifecycle_emit_relocation_and_move_out_lowering()
     // Negative twin: mismatched schema type refused.
     mspec.schema_type_matches = false;
     assert_true(|lce|::emit_move_out_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], mspec) == |lce|::LC_ERR_CUSTODY);
+}
+
+public machine test_wired_all_access_lifecycles_entrypoints()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    // 1. access_lifecycles.omg (positive checked offset vs fail-closed u32 overflow)
+    let ok_off: |al|::OptU32 = |ale|::al_checked_offset_u32(16u32, 8u64);
+    assert_true(ok_off.ok && ok_off.value == 24u32);
+    let bad_off: |al|::OptU32 = |ale|::al_checked_offset_u32(4294967295u32, 1u64);
+    assert_true(!bad_off.ok);
+
+    // 2. image_transfer.omg (positive align-up vs fail-closed zero alignment)
+    let ok_align: |al|::OptU32 = |ale|::al_checked_align_up_u32(13u32, 8u32);
+    assert_true(ok_align.ok && ok_align.value == 16u32);
+    let bad_align: |al|::OptU32 = |ale|::al_checked_align_up_u32(13u32, 0u32);
+    assert_true(!bad_align.ok);
+
+    // 3. lifecycle_emit_lowering.omg (fail-closed zero keys -> LC_ERR_CUSTODY, positive emit, fail-closed capacity)
+    mutable st: |lce|::LifecycleEmitState;
+    st.next_vreg = 10u32;
+    mutable insts: [|lce|::LifecycleInst; 4];
+    let no_keys_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
+    assert_true(no_keys_cmp.status == |lce|::LC_ERR_CUSTODY);
+    st.keys.compare_i64 = 1u32;
+    st.keys.materialize_boolean = 2u32;
+    let ok_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
+    assert_true(ok_cmp.status == |lce|::LC_OK && st.inst_len == 2u64);
+    let bad_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[0u64..1u64], 1u64, 1u32, 2u32, true);
+    assert_true(bad_cmp.status == |lce|::LC_ERR_CAPACITY);
+
+    // 4. resource_profile.omg (positive power of two & add vs fail-closed overflow)
+    assert_true(|ale|::al_is_power_of_two_u64(16u64));
+    assert_true(!|ale|::al_is_power_of_two_u64(0u64));
+    assert_true(|ale|::al_checked_add_u64_ok(10u64, 20u64));
+    assert_true(!|ale|::al_checked_add_u64_ok(18446744073709551615u64, 1u64));
 }

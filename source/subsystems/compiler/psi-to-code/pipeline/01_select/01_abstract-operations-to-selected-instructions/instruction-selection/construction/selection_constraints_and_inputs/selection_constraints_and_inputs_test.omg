@@ -2,6 +2,7 @@ use selection_constraints_and_inputs.omg as sci;
 use caller_ranges.omg as cr;
 use caller_ranges_forwarding.omg as fwd;
 use scalar_graph_builder.omg as sgb;
+use selection_constraints_and_inputs_entrypoints.omg as scie;
 
 public trait SelectionConstraintsAndInputsTests {
     machine run()
@@ -2405,4 +2406,34 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     mutable passes: [u64; 14];
     assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_AARCH64), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
     assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_X86_64), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
+}
+
+public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    // 1. selection_constraints_and_inputs.omg
+    let receipt: |sci|::ValidationReceipt = |scie|::sci_build_validation_receipt(7u64, 11u64);
+    assert_true(receipt.optimization_unit == 7u64 && receipt.work_schedule == 11u64);
+
+    // 2. caller_ranges.omg
+    let a: |cr|::Signed128 = |scie|::sci_s128_from_u64(42u64);
+    let b: |cr|::Signed128 = |scie|::sci_s128_from_u64(42u64);
+    let c: |cr|::Signed128 = |scie|::sci_s128_from_u64(43u64);
+    assert_true(|scie|::sci_s128_eq(a, b));
+    assert_true(!|scie|::sci_s128_eq(a, c));
+
+    // 3. caller_ranges_forwarding.omg
+    let empty_fwd: |fwd|::ForwardingState = |scie|::sci_forwarding_state_empty();
+    assert_true(empty_fwd.entries_len == 0u64 && empty_fwd.edges_len == 0u64);
+    let fp: |fwd|::ForwardingParameter = |scie|::sci_make_function_param(1u64, 2u64, 3u64, 4u64);
+    assert_true(fp.value_id == 3u64);
+
+    // 4. scalar_graph_builder.omg (positive unique vs fail-closed duplicate block param ids)
+    let ok_ids: [u64; 2] = [1u64, 2u64];
+    let dup_ids: [u64; 2] = [2u64, 2u64];
+    assert_true(|scie|::sci_validate_structural_block_param_ids(@ok_ids[..]));
+    assert_true(!|scie|::sci_validate_structural_block_param_ids(@dup_ids[..]));
+    let empty_prov: |sgb|::SgProvenance = |scie|::sci_empty_provenance();
+    assert_true(empty_prov.op_count == 0u64 && empty_prov.val_count == 0u64);
 }
