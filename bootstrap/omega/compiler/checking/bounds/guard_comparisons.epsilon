@@ -598,14 +598,18 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
                 return ((strict >= strength) &&
                     (self.slice_length_operand(other, slice) == 1) &&
-                    ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
+                    ((self.same_unsigned_value(subject, index) == 1) ||
+                     (self.same_scalar_place(subject, index) == 1) ||
+                     (self.same_index_read(subject, index) == 1))) ||
                     (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
                     ((self.slice_length_operand(other, slice) == 1) &&
                         (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
                     ((self.slice_length_operand(other, slice) == 1) &&
                         (self.call_result_param_lower_matches(subject, index, (strength == 1) && (strict == 0)) == 1)) ||
                     ((depth > 0) &&
-                        ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
+                        ((self.same_unsigned_value(subject, index) == 1) ||
+                         (self.same_scalar_place(subject, index) == 1) ||
+                         (self.same_index_read(subject, index) == 1)) &&
                         (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                     ((depth > 0) &&
                         (self.slice_length_operand(other, slice) == 1) &&
@@ -1406,6 +1410,7 @@ machine OmegaScalarCompiler::guard_diff_at_bound(
 ) -> i32 {
     transition limit_off {
         8 -> check_slice(self.slice_length_operand(other, limit))
+        2 -> check_scalar(self.guard_place(other, limit, 0))
         0 -> check_scalar(self.same_unsigned_value(other, limit))
         _ -> return 0
     }

@@ -3430,6 +3430,31 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine guarded_place(expr: i32) {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::Place -> guarded_place_direct(expr)
+            OmegaCheckedValueKind::IndexedRead -> guarded_indexed_point(expr)
+            OmegaCheckedValueKind::SliceRead -> guarded_indexed_point(expr)
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_indexed_point(expr: i32) {
+        transition expr == index {
+            true -> guarded_indexed_check(expr, before)
+            _ -> guarded_indexed_snapshot(expr)
+        }
+    }
+    machine guarded_indexed_snapshot(expr: i32) {
+        transition (self.value_states[expr] == state_index) &&
+            ((self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) ||
+             ((slot >= 65536) && (slot < 81920) &&
+              (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(slot)) > 0))) {
+            true -> guarded_indexed_check(expr, self.value_befores[expr])
+            _ -> subtraction(expr)
+        }
+    }
+    machine guarded_indexed_check(expr: i32, check_before: i32) {
+        transition self.statement_arm_indexed_goal(state_index, check_before, expr,
+            OmegaGuardGoal::IndexAtLength(expr, slot, strict)) {
+            1 -> return 1
             _ -> subtraction(expr)
         }
     }

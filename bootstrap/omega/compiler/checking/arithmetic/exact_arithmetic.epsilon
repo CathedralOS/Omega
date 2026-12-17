@@ -201,6 +201,10 @@ machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
 ) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Place -> place_check()
+        OmegaCheckedValueKind::IndexedRead -> return self.statement_arm_indexed_goal(state_index, before, expression,
+            OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
+        OmegaCheckedValueKind::SliceRead -> return self.statement_arm_indexed_goal(state_index, before, expression,
+            OmegaGuardGoal::U64BelowMax(state_index, before, expression, low))
         _ -> return 0
     }
     machine place_check() {
@@ -222,8 +226,14 @@ machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
     machine origin_kind(origin: i32) {
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Place -> origin_place(origin, self.value_befores[origin])
+            OmegaCheckedValueKind::IndexedRead -> origin_indexed(origin, self.value_befores[origin])
+            OmegaCheckedValueKind::SliceRead -> origin_indexed(origin, self.value_befores[origin])
             _ -> return 0
         }
+    }
+    machine origin_indexed(origin: i32, origin_before: i32) {
+        return self.statement_arm_indexed_goal(state_index, origin_before, origin,
+            OmegaGuardGoal::U64BelowMax(state_index, origin_before, origin, low));
     }
     machine origin_place(origin: i32, origin_before: i32) {
         return (self.place_roots[origin] >= 0) && (self.place_offsets[origin] >= 0) &&
@@ -1940,8 +1950,8 @@ machine OmegaScalarCompiler::expr_u64_upper(
     machine local_field_slice_kind(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
         strict: i32, arg: i32, best: OmegaWordUpper) {
         transition self.value_kinds[arg] {
-            OmegaCheckedValueKind::ForwardedReference -> local_field_tighten(index, fld, callee, crow, offset, strict, best,
-                self.entry_word_upper(state_index, self.value_payloads[arg], 8, -1))
+            OmegaCheckedValueKind::ForwardedReference -> local_field_slice_slot(index, fld, callee, crow, offset, strict,
+                self.value_payloads[arg], best)
             OmegaCheckedValueKind::SliceSubrange -> local_field_subrange(index, fld, callee, crow, offset, strict, arg,
                 self.slice_subranges[arg], best)
             _ -> local_field_slice_known(index, fld, callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
@@ -1950,9 +1960,22 @@ machine OmegaScalarCompiler::expr_u64_upper(
     machine local_field_subrange(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
         strict: i32, arg: i32, sub: OmegaSliceSubrange, best: OmegaWordUpper) {
         transition sub.backing {
-            OmegaSliceBacking::Descriptor{slot} -> local_field_tighten(index, fld, callee, crow, offset, strict, best,
-                self.entry_word_upper(state_index, slot, 8, -1))
+            OmegaSliceBacking::Descriptor{slot} -> local_field_slice_slot(index, fld, callee, crow, offset, strict,
+                slot, best)
             _ -> local_field_slice_known(index, fld, callee, crow, offset, strict, self.checked_known_slice_length(arg), best)
+        }
+    }
+    machine local_field_slice_slot(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        strict: i32, slot: i32, best: OmegaWordUpper) {
+        let base_up: OmegaWordUpper = omega_word_upper_min(
+            self.entry_word_upper(state_index, slot, 8, -1),
+            self.place_guard_upper(source, state_index, self.local_befores[index], slot, 8,
+                self.local_guard_conditions[index] - 1, self.local_guard_truths[index], depth - 1));
+        transition self.immutable_slice_length_cell(state_index, slot, 8, -1) {
+            1 -> local_field_tighten(index, fld, callee, crow, offset, strict, best,
+                omega_word_upper_min(base_up,
+                    self.place_guard_upper(source, state_index, before, slot, 8, guard, truth, depth - 1)))
+            _ -> local_field_tighten(index, fld, callee, crow, offset, strict, best, base_up)
         }
     }
     machine local_field_slice_known(index: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,

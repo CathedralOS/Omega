@@ -1339,6 +1339,15 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, c_lim, -1, 0) == 1) &&
             (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, weight - 1, -1, 0) == 1) {
             true -> return 1
+            _ -> check_weighted_const_diff_u64_bounded(slot, b_slot, weight, pkind, c_lim)
+        }
+    }
+    machine check_weighted_const_diff_u64_bounded(slot: i32, b_slot: i32, weight: i32, pkind: i32, c_lim: i32) {
+        transition (omega_unsigned_width(pkind) == 64) && (weight >= 2) && (weight <= 1048576) &&
+            (c_lim <= 1073741823) &&
+            (self.prove_place_bound(source, state, 0, slot, 0, -1, pkind, 0, c_lim, -1, 0) == 1) &&
+            (self.prove_place_bound(source, state, 0, b_slot, 0, -1, pkind, 0, 1073741823, -1, 0) == 1) {
+            true -> return 1
             _ -> reject()
         }
     }
@@ -2071,18 +2080,18 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine wcd_a_guard(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition self.guard_diff_rank(caller, target, before, first, guard, truth, 3, -1, c_lim, caller_a) {
-            1 -> weighted_pair_b_bound(weight, b_actual)
+            1 -> weighted_pair_b_bound(caller_b, weight, b_actual)
             _ -> wcd_a_kind(value, caller_a, caller_b, weight, c_lim, b_actual)
         }
     }
     machine wcd_a_kind(value: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::Place -> wcd_a_place(value, caller_a, caller_b, weight, b_actual)
-            OmegaCheckedValueKind::Literal -> wcd_a_lit(self.value_payloads[value], caller_a, weight, c_lim, b_actual)
-            OmegaCheckedValueKind::ExactAddition -> wcd_a_add(self.parser.binary_expressions[self.value_payloads[value]], caller_a, weight, c_lim, b_actual)
-            OmegaCheckedValueKind::ExactWordArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, weight, c_lim, b_actual)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, weight, c_lim, b_actual)
-            OmegaCheckedValueKind::MatchExpr -> wcd_a_match(caller_a, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::Literal -> wcd_a_lit(self.value_payloads[value], caller_a, caller_b, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::ExactAddition -> wcd_a_add(self.parser.binary_expressions[self.value_payloads[value]], caller_a, caller_b, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::ExactWordArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, caller_b, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> wcd_a_word(self.parser.binary_expressions[self.parser.expressions[value].payload0], caller_a, caller_b, weight, c_lim, b_actual)
+            OmegaCheckedValueKind::MatchExpr -> wcd_a_match(caller_a, caller_b, weight, c_lim, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -2093,30 +2102,30 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine wcd_a_lit(lit: i32, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+    machine wcd_a_lit(lit: i32, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (lit > 0) && (lit <= c_lim) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, lit - 1, guard, truth) == 1) {
-            true -> weighted_pair_b_bound(weight, b_actual)
+            true -> weighted_pair_b_bound(caller_b, weight, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine wcd_a_word(row: OmegaBinaryExpressionSyntax, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+    machine wcd_a_word(row: OmegaBinaryExpressionSyntax, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> wcd_a_add(row, caller_a, weight, c_lim, b_actual)
+            OmegaBinaryOperatorKind::Add -> wcd_a_add(row, caller_a, caller_b, weight, c_lim, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine wcd_a_add(row: OmegaBinaryExpressionSyntax, caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+    machine wcd_a_add(row: OmegaBinaryExpressionSyntax, caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_a, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
-            true -> weighted_pair_b_bound(weight, b_actual)
+            true -> weighted_pair_b_bound(caller_b, weight, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine wcd_a_match(caller_a: i32, weight: i32, c_lim: i32, b_actual: i32) {
+    machine wcd_a_match(caller_a: i32, caller_b: i32, weight: i32, c_lim: i32, b_actual: i32) {
         transition (self.rank_at_least_entry(source, caller, before, actual, caller_a, guard, truth, 1, 0) == 1) &&
             (self.prove_place_bound(source, caller, before, caller_a, 0, -1, self.parameter_types[caller_a], 0, c_lim - 1, guard, truth) == 1) {
-            true -> weighted_pair_b_bound(weight, b_actual)
+            true -> weighted_pair_b_bound(caller_b, weight, b_actual)
             _ -> return OmegaRankChange::Unknown
         }
     }
@@ -2165,15 +2174,16 @@ machine OmegaScalarCompiler::base_rank_change(
     }
     machine weighted_pair_a(caller_b: i32, weight: i32, b_actual: i32, a_change: OmegaRankChange) {
         transition a_change {
-            OmegaRankChange::Strict -> weighted_pair_b_bound(weight, b_actual)
+            OmegaRankChange::Strict -> weighted_pair_b_bound(caller_b, weight, b_actual)
             OmegaRankChange::Equal -> return self.base_rank_change(source, caller, target, before, first, count,
                 guard, truth, b_actual, caller_b, 0)
             _ -> return OmegaRankChange::Unknown
         }
     }
-    machine weighted_pair_b_bound(weight: i32, b_actual: i32) {
-        transition self.prove_bound(source, caller, before, b_actual, 0, weight - 1, guard, truth) {
-            1 -> return OmegaRankChange::Strict
+    machine weighted_pair_b_bound(caller_b: i32, weight: i32, b_actual: i32) {
+        transition (self.prove_bound(source, caller, before, b_actual, 0, weight - 1, guard, truth) == 1) ||
+            (self.rank_increase_at_most(source, caller, before, b_actual, caller_b, weight - 1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }

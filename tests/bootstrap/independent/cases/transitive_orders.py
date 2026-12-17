@@ -23576,6 +23576,220 @@ machine main() -> u8 {
     )
 
 
+def mut_slice_guard_field_slice_upper_wcd_u64_diff_exit_cases():
+    pos_src = rb"""
+data Span [copy] {
+    next_offset: u64;
+}
+
+data Lookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u64) -> bool {
+    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+        false -> false,
+        true -> {
+            let sp: u64 = stack_len[0u64];
+            stack[sp] = value;
+            stack_len[0u64] = sp + 1u64;
+            true
+        }
+    }
+}
+
+machine read_span(input: @[u8], off: u64) -> Span
+    ensures result.next_offset <= input.length
+{
+    match off <= input.length {
+        true -> Span { next_offset: off },
+        false -> Span { next_offset: input.length }
+    }
+}
+
+machine guarded_field_slice_add(input: @[u8]) -> u64 {
+    match input.length > 1073741824u64 {
+        true -> 0u64,
+        false -> {
+            let s: Span = read_span(input, 2u64);
+            s.next_offset + 12u64
+        }
+    }
+}
+
+machine bounded_span_exit(input: @[u8]) -> Span
+    requires input.length <= 100u64
+    ensures result.next_offset <= 100u64
+{
+    read_span(input, 3u64)
+}
+
+machine euler_wcd(sp: u64, clock: u64, acc: u64) -> u64
+    requires sp <= 65u64 && clock <= 256u64 && acc <= 1000u64
+    terminates by 2u64 * (256u64 - clock) + sp
+{
+    transition sp > 0u64 {
+        false -> acc,
+        true -> match clock < 2u64 && sp < 65u64 && acc < 1000u64 {
+            true -> euler_wcd(sp + 1u64, clock + 1u64, acc + 1u64),
+            false -> euler_wcd(sp - 1u64, clock, acc)
+        }
+    }
+}
+
+machine diff_exit_lookup(blocks: @[u64], count: u64, target: u64) -> Lookup
+    requires count <= blocks.length
+    ensures !result.found || result.position < count
+{
+    match count == 0u64 {
+        true -> Lookup { found: false, position: 0u64 },
+        _ -> match target > 0u64 && target - 1u64 < count && blocks[target - 1u64] == target {
+            true -> Lookup { found: true, position: target - 1u64 },
+            _ -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_len: [u64; 1] = [0u64];
+    let ok1: bool = push_guarded(@mutable stack[..], @mutable stack_len[..], 77u64);
+    let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let added: u64 = guarded_field_slice_add(@bytes[..]);
+    let bsp: Span = bounded_span_exit(@bytes[..]);
+    let ew: u64 = euler_wcd(1u64, 0u64, 0u64);
+    let blocks: [u64; 3] = [1u64, 2u64, 3u64];
+    let lk: Lookup = diff_exit_lookup(@blocks[..], 3u64, 2u64);
+    transition ok1 && (stack[0u64] == 77u64) && (stack_len[0u64] == 1u64) &&
+        (added == 14u64) && (bsp.next_offset == 3u64) && (ew == 2u64) &&
+        lk.found && (lk.position == 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])[0]
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "mut-slice-guard-clobbered-before-snapshot-refused",
+            rb"machine bad(stack: @mutable [u64], stack_len: @mutable [u64]) -> u64 {" + b"\n"
+            + rb"    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> { stack_len[0u64] = 99u64; let sp: u64 = stack_len[0u64]; stack[sp] }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"stack[sp]",
+        ),
+        neg_case(
+            "mut-slice-guard-inclusive-le-refused",
+            rb"machine bad(stack: @mutable [u64], stack_len: @mutable [u64]) -> u64 {" + b"\n"
+            + rb"    match stack_len.length > 0u64 && stack_len[0u64] <= stack.length {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> { let sp: u64 = stack_len[0u64]; stack[sp] }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"stack[sp]",
+        ),
+        neg_case(
+            "mut-slice-guard-u64-add-clobbered-refused",
+            rb"machine bad(stack: @mutable [u64], stack_len: @mutable [u64]) -> u64 {" + b"\n"
+            + rb"    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {" + b"\n"
+            + rb"        false -> 0u64," + b"\n"
+            + rb"        true -> { stack_len[0u64] = 99u64; let sp: u64 = stack_len[0u64]; sp + 1u64 }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "field-slice-guard-unbounded-add-refused",
+            rb"data Span [copy] { next_offset: u64; }" + b"\n"
+            + rb"machine read_span(input: @[u8]) -> Span ensures result.next_offset <= input.length { Span { next_offset: input.length } }" + b"\n"
+            + rb"machine bad(input: @[u8]) -> u64 { let s: Span = read_span(input); s.next_offset + 12u64 }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 12u64",
+        ),
+        neg_case(
+            "field-const-exit-slice-too-large-refused",
+            rb"data Span [copy] { next_offset: u64; }" + b"\n"
+            + rb"machine read_span(input: @[u8]) -> Span ensures result.next_offset <= input.length { Span { next_offset: input.length } }" + b"\n"
+            + rb"machine bad(input: @[u8]) -> Span requires input.length <= 101u64 ensures result.next_offset <= 100u64 { read_span(input) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result.next_offset <= 100u64",
+        ),
+        neg_case(
+            "wcd-u64-unbounded-sp-refused",
+            rb"machine bad(sp: u64, clock: u64) -> u64" + b"\n"
+            + rb"    requires clock <= 256u64" + b"\n"
+            + rb"    terminates by 2u64 * (256u64 - clock) + sp" + b"\n"
+            + rb"{ sp }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "wcd-u64-missing-clock-bound-refused",
+            rb"machine bad(sp: u64, clock: u64) -> u64" + b"\n"
+            + rb"    requires sp <= 65u64" + b"\n"
+            + rb"    terminates by 2u64 * (256u64 - clock) + sp" + b"\n"
+            + rb"{ sp }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "wcd-u64-sp-jump-two-refused",
+            rb"machine bad(sp: u64, clock: u64) -> u64" + b"\n"
+            + rb"    requires sp <= 65u64 && clock <= 256u64" + b"\n"
+            + rb"    terminates by 2u64 * (256u64 - clock) + sp" + b"\n"
+            + rb"{ transition clock < 256u64 && sp <= 63u64 { true -> bad(sp + 2u64, clock + 1u64), false -> sp } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(sp + 2u64, clock + 1u64)",
+        ),
+        neg_case(
+            "diff-exit-inclusive-le-refused",
+            rb"data Lookup [copy] { found: bool; position: u64; }" + b"\n"
+            + rb"machine bad(count: u64, target: u64) -> Lookup ensures !result.found || result.position < count {" + b"\n"
+            + rb"    match target > 0u64 && target - 1u64 <= count { true -> Lookup { found: true, position: target - 1u64 }, false -> Lookup { found: false, position: 0u64 } }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures !result.found || result.position < count",
+        ),
+        neg_case(
+            "diff-exit-wrong-param-refused",
+            rb"data Lookup [copy] { found: bool; position: u64; }" + b"\n"
+            + rb"machine bad(count: u64, other: u64, target: u64) -> Lookup ensures !result.found || result.position < other {" + b"\n"
+            + rb"    match target > 0u64 && target - 1u64 < count { true -> Lookup { found: true, position: target - 1u64 }, false -> Lookup { found: false, position: 0u64 } }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures !result.found || result.position < other",
+        ),
+    ]
+
+    return (
+        [
+            ("mut-slice-guard-field-slice-upper-wcd-u64-diff-exit",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -23945,6 +24159,9 @@ if __name__ == "__main__":
     so_pr119_pos, so_pr119_neg = subrange_oob_call_param_slice_diff_lit_eq_extent_and_sum_rank_cases()
     programs.extend(so_pr119_pos)
     refusals.extend(so_pr119_neg)
+    mg_pr120_pos, mg_pr120_neg = mut_slice_guard_field_slice_upper_wcd_u64_diff_exit_cases()
+    programs.extend(mg_pr120_pos)
+    refusals.extend(mg_pr120_neg)
     run_cases(__doc__, programs, refusals)
 
 
