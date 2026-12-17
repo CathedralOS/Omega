@@ -4,6 +4,7 @@
 // `scalar_abi.rs`, `structural_signature.rs`, `structural_type_lookup.rs`, and `native_boundaries.rs`
 // with full positive and negative twins for every public machine.
 
+use function_signature_and_abi_entrypoints.omg as ep;
 use scalar_and_structural_shapes.omg as abi_shapes;
 use signature_and_contract_preparation.omg as signature_preparation;
 
@@ -1923,4 +1924,17 @@ public machine test_direct_signature_preparation_borrowed_layouts_and_contracts(
         @differing_function_entries[..],
         @mutable test_buffers.structural_contract_flags[..]
     ).status == |signature_preparation|::CONTRACT_STATUS_CAPACITY_EXCEEDED);
+}
+
+public machine test_wired_function_signature_and_abi_entrypoints(
+    test_buffers: @mutable SignatureTestBuffers
+)
+    satisfies FunctionSignatureAndAbiTests::run
+    crashes? Trap
+{
+    let empty_shape: |abi_shapes|::ValueShape = |ep|::fn_sig_empty_value_shape();
+    require_true(empty_shape.value_class == |abi_shapes|::VALUE_CLASS_NONE);
+    test_buffers.prepared_structurals[0u64].place_id = 77u32;
+    require_true(|ep|::fn_sig_find_structural_param_by_place(@test_buffers.prepared_structurals[..], 1u64, 77u32) == 0u64);
+    require_true(|ep|::fn_sig_find_structural_param_by_place(@test_buffers.prepared_structurals[..], 1u64, 99u32) == 1u64);
 }

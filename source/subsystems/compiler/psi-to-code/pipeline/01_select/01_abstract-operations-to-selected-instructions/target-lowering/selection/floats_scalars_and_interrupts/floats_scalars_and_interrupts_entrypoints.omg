@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 01 target-lowering floats, scalars,
+// interrupts, and scalar expressions/views.
+
+use floats_scalars_and_interrupts.omg as fsi;
+use scalar_expressions_and_views.omg as sev;
+
+public machine floats_scalars_can_widen_int(
+    src_signed: bool,
+    src_bits: u16,
+    dst_signed: bool,
+    dst_bits: u16
+) -> bool {
+    |fsi|::can_widen_int(src_signed, src_bits, dst_signed, dst_bits)
+}
+
+public machine floats_scalars_empty_known_scalar(
+) -> |sev|::KnownScalar {
+    |sev|::empty_known_scalar()
+}

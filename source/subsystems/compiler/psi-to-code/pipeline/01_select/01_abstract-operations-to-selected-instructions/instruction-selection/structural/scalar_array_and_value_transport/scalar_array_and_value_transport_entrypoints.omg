@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 01 scalar-array value transport and lowering.
+
+use scalar_array_and_value_transport.omg as svt;
+use scalar_array_lowering.omg as sal;
+
+public machine scalar_array_is_byte_slice_candidate(
+    element_count: u64,
+    element_is_u8: bool,
+    shape_byte_size: u64,
+    shape_alignment: u64
+) -> bool {
+    |svt|::is_byte_slice_array_candidate_shape(element_count, element_is_u8, shape_byte_size, shape_alignment)
+}
+
+public machine scalar_array_hash_place_id(
+    place_id: u64
+) -> u64 {
+    |sal|::hash_place_id(place_id)
+}

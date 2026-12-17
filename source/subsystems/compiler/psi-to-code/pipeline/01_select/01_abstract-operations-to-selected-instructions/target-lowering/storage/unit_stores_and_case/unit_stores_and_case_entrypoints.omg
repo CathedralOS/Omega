@@ -1,0 +1,19 @@
+// Unified package entrypoints for Stage 01 target-lowering unit stores,
+// case operations, and storage-operation lowering.
+
+use storage_operations_lowering.omg as sol;
+use unit_stores_and_case.omg as usc;
+
+public machine unit_stores_has_store_fragments_slices(
+    is_integer_class: bool,
+    placement_byte_size: u64,
+    locs: @[|usc|::PlacementLocation]
+) -> bool {
+    |usc|::has_store_fragments_slices(is_integer_class, placement_byte_size, locs)
+}
+
+public machine unit_stores_native_scalar_shape(
+    scalar_kind: u8
+) -> |sol|::ValueShapeKey {
+    |sol|::native_scalar_shape(scalar_kind)
+}

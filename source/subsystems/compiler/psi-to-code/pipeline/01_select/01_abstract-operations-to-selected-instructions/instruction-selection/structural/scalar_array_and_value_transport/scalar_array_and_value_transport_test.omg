@@ -1,4 +1,5 @@
 use scalar_array_and_value_transport.omg as svt;
+use scalar_array_and_value_transport_entrypoints.omg as ep;
 use scalar_array_lowering.omg as sal;
 
 public trait ScalarArrayAndValueTransportTests {
@@ -700,4 +701,15 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
             _ -> false
         }
     );
+}
+
+public machine test_wired_scalar_array_and_value_transport_entrypoints()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    require_true(|ep|::scalar_array_is_byte_slice_candidate(16u64, true, 16u64, 1u64));
+    require_true(!|ep|::scalar_array_is_byte_slice_candidate(16u64, false, 16u64, 1u64));
+    let h1: u64 = |ep|::scalar_array_hash_place_id(11u64);
+    let h2: u64 = |ep|::scalar_array_hash_place_id(12u64);
+    require_true(h1 == |ep|::scalar_array_hash_place_id(11u64) && h1 != h2);
 }
