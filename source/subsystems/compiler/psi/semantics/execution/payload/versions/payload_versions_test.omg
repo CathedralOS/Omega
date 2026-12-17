@@ -1,5 +1,6 @@
 use versions.omg as ver;
 use scalar_captures.omg as cap;
+use payload_versions_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()
@@ -318,4 +319,18 @@ public machine dense_version_flow_and_entry_fast_path_test()
         16u64
     );
     assert_true(bad_res == |ver|::VER_OK_FALSE);
+}
+
+public machine test_wired_all_payload_versions_entrypoints()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
+    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
+    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);
+
+    let mask: [u64; 1] = [5u64];
+    assert_true(|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 0u64));
+    assert_true(!|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 1u64));
+    assert_true(|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 2u64));
 }

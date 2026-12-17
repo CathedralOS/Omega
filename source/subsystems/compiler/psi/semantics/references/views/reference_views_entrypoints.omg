@@ -1,0 +1,45 @@
+// Canonical package entrypoint facade for references/views.
+// Wires entry_values and reference_views through one package boundary.
+
+use entry_values.omg;
+use reference_views.omg;
+
+public machine reference_views_validate_accessor_structural_read(
+    op_kind: u8,
+    is_copyable: bool
+) -> u8 {
+    |entry_values|::validate_accessor_structural_read(op_kind, is_copyable)
+}
+
+public machine reference_views_validate_access_region_leaf(
+    logical_scalar_tag: u32,
+    stored_scalar_tag: u32,
+    width_bytes: u64,
+    region_transfer_width_bits: u64,
+    region_byte_offset: u64,
+    region_byte_length: u64,
+    leaf_byte_offset: u64
+) -> |entry_values|::AccessRegionProjectionResult {
+    |entry_values|::validate_access_region_leaf(
+        logical_scalar_tag,
+        stored_scalar_tag,
+        width_bytes,
+        region_transfer_width_bits,
+        region_byte_offset,
+        region_byte_length,
+        leaf_byte_offset
+    )
+}
+
+public machine reference_views_descriptor_declared_access(
+    shape: |reference_views|::ViewShapeSpec
+) -> u8 {
+    |reference_views|::descriptor_declared_access(shape)
+}
+
+public machine reference_views_descriptor_geometry_matches(
+    source: |reference_views|::ViewShapeSpec,
+    dest: |reference_views|::ViewShapeSpec
+) -> bool {
+    |reference_views|::descriptor_geometry_matches(source, dest)
+}

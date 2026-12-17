@@ -2,6 +2,7 @@
 
 use entry_snapshots.omg as snap;
 use retirement.omg as ret;
+use payload_retirement_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadRetirementTests {
     machine run()
@@ -335,4 +336,20 @@ public machine retirement_and_scalar_observation_test()
     assert_true(|ret|::provider_referent_prefix_len(@no_ref[..]) == 18446744073709551615u64);
     let bad_steps: [u8; 3] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT, 9u8];
     assert_true(|ret|::provider_referent_prefix_len(@bad_steps[..]) == 18446744073709551615u64);
+}
+
+public machine test_wired_all_payload_retirement_entrypoints()
+    satisfies PsiSemanticsPayloadRetirementTests::run
+    crashes? Trap
+{
+    let se: |snap|::SnapshotEntry = |entrypoints|::payload_retirement_empty_snapshot_entry();
+    let sf: |snap|::SnapshotFrame = |entrypoints|::payload_retirement_empty_snapshot_frame();
+    assert_true(se.root == 0u64 && sf.depth == 0u64);
+
+    let a: [u64; 2] = [1u64, 2u64];
+    let b: [u64; 1] = [2u64];
+    assert_true(|entrypoints|::payload_retirement_contains_rebound_premises(@a[..], 2u64, @b[..], 1u64));
+
+    let steps: [u8; 2] = [|ret|::STEP_FIELD, |ret|::STEP_REFERENT];
+    assert_true(|entrypoints|::payload_retirement_provider_referent_prefix_len(@steps[..]) == 1u64);
 }

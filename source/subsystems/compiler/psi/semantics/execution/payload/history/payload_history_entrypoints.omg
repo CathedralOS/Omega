@@ -1,0 +1,35 @@
+// Canonical package entrypoint facade for payload/history.
+// Wires contract_at_cut and history through one package boundary.
+
+use contract_at_cut.omg;
+use history.omg;
+
+public machine payload_history_classify_call_write_effect(
+    q: |contract_at_cut|::CallEffectQuery
+) -> u8 {
+    |contract_at_cut|::classify_call_write_effect(q)
+}
+
+public machine payload_history_should_skip_derivation(
+    has_storage_derivations: bool,
+    is_storage_derivation_hit: bool,
+    is_producer_dest: bool
+) -> bool {
+    |contract_at_cut|::should_skip_derivation(has_storage_derivations, is_storage_derivation_hit, is_producer_dest)
+}
+
+public machine payload_history_empty_slot(
+) -> |history|::ContractSlot {
+    |history|::empty_slot()
+}
+
+public machine payload_history_materialize_contract(
+    state: |history|::HistoryState,
+    slots: @[|history|::ContractSlot],
+    place_id: u64,
+    extra_pred_mask: u64
+) -> |history|::ContractSlot
+    requires state.slot_count <= slots.length
+{
+    |history|::state_materialize_contract(state, slots, place_id, extra_pred_mask)
+}

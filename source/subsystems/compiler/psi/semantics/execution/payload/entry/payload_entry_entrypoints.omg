@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for payload/entry.
+// Wires entry and order through one package boundary.
+
+use entry.omg;
+use order.omg;
+
+public machine payload_entry_empty_work_item(
+) -> |entry|::EntryWorkItem {
+    |entry|::empty_work_item()
+}
+
+public machine payload_entry_has_eligible_open_domain(
+    domains: @[|entry|::EntryDomainRow]
+) -> bool {
+    |entry|::has_eligible_open_domain(domains)
+}
+
+public machine payload_entry_can_apply_discreteness(
+    premise_kind: u8,
+    goal_kind: u8
+) -> bool {
+    |order|::can_apply_discreteness(premise_kind, goal_kind)
+}
+
+public machine payload_entry_replace_endpoint_decision(
+    original_id: u64,
+    replacement_id: u64
+) -> |order|::EndpointDecision {
+    |order|::replace_endpoint_decision(original_id, replacement_id)
+}

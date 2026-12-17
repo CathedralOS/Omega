@@ -1,0 +1,33 @@
+// Canonical package entrypoint facade for payload/retirement.
+// Wires entry_snapshots and retirement through one package boundary.
+
+use entry_snapshots.omg;
+use retirement.omg;
+
+public machine payload_retirement_empty_snapshot_entry(
+) -> |entry_snapshots|::SnapshotEntry {
+    |entry_snapshots|::empty_snapshot_entry()
+}
+
+public machine payload_retirement_empty_snapshot_frame(
+) -> |entry_snapshots|::SnapshotFrame {
+    |entry_snapshots|::empty_snapshot_frame()
+}
+
+public machine payload_retirement_contains_rebound_premises(
+    retained: @[u64],
+    ret_len: u64,
+    rebound: @[u64],
+    reb_len: u64
+) -> bool
+    requires ret_len <= retained.length
+    requires reb_len <= rebound.length
+{
+    |retirement|::contains_rebound_premises(retained, ret_len, rebound, reb_len)
+}
+
+public machine payload_retirement_provider_referent_prefix_len(
+    steps: @[u8]
+) -> u64 {
+    |retirement|::provider_referent_prefix_len(steps)
+}
