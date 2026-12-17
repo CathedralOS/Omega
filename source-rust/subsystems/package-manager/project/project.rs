@@ -203,7 +203,7 @@ fn materialize_bundled_live_build(
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
         project_core: Default::default(),
-        active_bundled_children: Vec::new(),
+        active_bundled_children: Default::default(),
     };
     let purpose = restored.inputs().compilation_purpose();
     let executed = host
@@ -281,7 +281,7 @@ pub fn resolve_build_sources(
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
         project_core: Default::default(),
-        active_bundled_children: Vec::new(),
+        active_bundled_children: Default::default(),
     };
     let result = host.resolve(&acquired.entry_path(), acquired, inputs.snapshot);
     if let Err(error) = &result {
@@ -474,7 +474,7 @@ struct SourceHost<'session, 'policy> {
     target_profiles: Vec<TargetProfile>,
     project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>,
-    active_bundled_children: Vec<Vec<bundled_store::StoredBundledChild>>,
+    active_bundled_children: bundled_store::BundledChildStack,
 }
 
 impl SourceHost<'_, '_> {
@@ -1115,7 +1115,7 @@ fn open_products_with(
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,
             project_core: Default::default(),
-            active_bundled_children: Vec::new(),
+            active_bundled_children: Default::default(),
         };
         let entry = if matches!(purpose, OpenPurpose::Check(..))
             && root.file_name().is_some_and(|name| name == "main.omg")

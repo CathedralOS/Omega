@@ -55,6 +55,117 @@ pub(super) struct StoredBundledChild {
     pub(super) store_key: [u8; 32],
 }
 
+/// Flat LIFO stack of active bundled-child frames reusing a single contiguous
+/// backing buffer across nested bundled package evaluations.
+#[derive(Default)]
+pub(super) struct BundledChildStack {
+    items: Vec<StoredBundledChild>,
+    frame_starts: Vec<u32>,
+}
+
+impl BundledChildStack {
+    pub(super) fn push_frame(&mut self) {
+        self.frame_starts
+            .push(u32::try_from(self.items.len()).expect("active bundled child stack exceeds u32"));
+    }
+
+    pub(super) fn pop_frame(&mut self) -> Vec<StoredBundledChild> {
+        let Some(start) = self.frame_starts.pop() else {
+            return Vec::new();
+        };
+        let start = start as usize;
+        if start >= self.items.len() {
+            return Vec::new();
+        }
+        self.items.drain(start..).collect()
+    }
+
+    pub(super) fn has_active_frame(&self) -> bool {
+        !self.frame_starts.is_empty()
+    }
+
+    pub(super) fn merge_into_top_frame(
+        &mut self,
+        transitive_children: &[StoredBundledChild],
+        self_child: StoredBundledChild,
+    ) {
+        let Some(&start) = self.frame_starts.last() else {
+            return;
+        };
+        let start = start as usize;
+        let frame_len = self.items.len().saturating_sub(start);
+        let total_entries = frame_len + transitive_children.len() + 1;
+        if total_entries > 9 {
+            let bucket_count = (total_entries * 2).next_power_of_two().max(16);
+            let mask = bucket_count - 1;
+            let mut buckets = vec![usize::MAX; bucket_count];
+            for offset in 0..frame_len {
+                let key = &self.items[start + offset].store_key;
+                let mut slot = digest_bucket_seed(key) & mask;
+                loop {
+                    let occupied = buckets[slot];
+                    if occupied == usize::MAX {
+                        buckets[slot] = offset;
+                        break;
+                    }
+                    if self.items[start + occupied].store_key == *key {
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+            for child in transitive_children {
+                let mut slot = digest_bucket_seed(&child.store_key) & mask;
+                loop {
+                    let occupied = buckets[slot];
+                    if occupied == usize::MAX {
+                        buckets[slot] = self.items.len() - start;
+                        self.items.push(child.clone());
+                        break;
+                    }
+                    if self.items[start + occupied].store_key == child.store_key {
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+            let mut slot = digest_bucket_seed(&self_child.store_key) & mask;
+            loop {
+                let occupied = buckets[slot];
+                if occupied == usize::MAX {
+                    self.items.push(self_child);
+                    break;
+                }
+                if self.items[start + occupied].store_key == self_child.store_key {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        } else {
+            for child in transitive_children {
+                if !self.items[start..]
+                    .iter()
+                    .any(|existing| existing.store_key == child.store_key)
+                {
+                    self.items.push(child.clone());
+                }
+            }
+            if !self.items[start..]
+                .iter()
+                .any(|existing| existing.store_key == self_child.store_key)
+            {
+                self.items.push(self_child);
+            }
+        }
+    }
+}
+
+fn digest_bucket_seed(digest: &[u8; 32]) -> usize {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&digest[..8]);
+    u64::from_le_bytes(bytes) as usize
+}
+
 #[derive(Clone)]
 pub(super) struct BundledStoreRecord {
     pub(super) declaration: BuildDeclaration,
@@ -293,29 +404,22 @@ pub(super) fn restore_bundled_into_host(
         bundled_store_key: Some(key),
         transitive_bundled_children: record.transitive_children.clone(),
     })?;
-    if let Some(frame) = host.active_bundled_children.last_mut() {
-        for gc in &record.transitive_children {
-            if !frame
-                .iter()
-                .any(|existing| existing.store_key == gc.store_key)
-            {
-                frame.push(gc.clone());
-            }
-        }
-        if !frame.iter().any(|existing| existing.store_key == key) {
-            let child_name = match child.root_request() {
-                PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
-                _ => host.settled[restored_source_index]
-                    .declaration
-                    .package_name()
-                    .to_owned(),
-            };
-            frame.push(StoredBundledChild {
+    if host.active_bundled_children.has_active_frame() {
+        let child_name = match child.root_request() {
+            PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
+            _ => host.settled[restored_source_index]
+                .declaration
+                .package_name()
+                .to_owned(),
+        };
+        host.active_bundled_children.merge_into_top_frame(
+            &record.transitive_children,
+            StoredBundledChild {
                 package_name: child_name,
                 purpose,
                 store_key: key,
-            });
-        }
+            },
+        );
     }
     Ok(Some(restored_source_index))
 }
@@ -562,5 +666,57 @@ pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
 fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
     if let Ok(mut entries) = retained_records().lock() {
         entries.insert(key, record);
+    }
+}
+
+#[cfg(test)]
+mod bundled_child_stack_tests {
+    use super::*;
+
+    fn child(tag: u8) -> StoredBundledChild {
+        let mut store_key = [0u8; 32];
+        store_key[0] = tag;
+        store_key[31] = tag;
+        StoredBundledChild {
+            package_name: format!("pkg_{tag}"),
+            purpose: DependencyPurpose::Product,
+            store_key,
+        }
+    }
+
+    #[test]
+    fn nested_frames_deduplicate_in_both_linear_and_hash_paths() {
+        let mut stack = BundledChildStack::default();
+        assert!(!stack.has_active_frame());
+        assert!(stack.pop_frame().is_empty());
+
+        // Outer frame with linear dedup (<= 9 entries).
+        stack.push_frame();
+        assert!(stack.has_active_frame());
+        stack.merge_into_top_frame(&[child(1), child(2)], child(3));
+        stack.merge_into_top_frame(&[child(2)], child(3));
+
+        // Inner frame with > 9 entries exercising open-addressed hash-table dedup.
+        stack.push_frame();
+        let batch: Vec<_> = (10u8..22u8).map(child).collect();
+        stack.merge_into_top_frame(&batch, child(22));
+        stack.merge_into_top_frame(&[child(10), child(15), child(23)], child(22));
+        let inner = stack.pop_frame();
+        assert_eq!(inner.len(), 14);
+        assert_eq!(inner[0].store_key[0], 10);
+        assert_eq!(inner[12].store_key[0], 22);
+        assert_eq!(inner[13].store_key[0], 23);
+
+        // Empty nested frame returns empty Vec without disturbing outer frame.
+        stack.push_frame();
+        assert!(stack.pop_frame().is_empty());
+
+        // Outer frame preserved intact.
+        let outer = stack.pop_frame();
+        assert_eq!(outer.len(), 3);
+        assert_eq!(outer[0].store_key[0], 1);
+        assert_eq!(outer[1].store_key[0], 2);
+        assert_eq!(outer[2].store_key[0], 3);
+        assert!(!stack.has_active_frame());
     }
 }

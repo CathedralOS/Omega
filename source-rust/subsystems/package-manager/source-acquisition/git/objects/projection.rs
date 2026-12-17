@@ -20,9 +20,47 @@ use super::batch::read_git_blobs_batch;
 use super::tree::{git_path_from_bytes, validate_git_path};
 use super::{GitTreeEntry, GitTreeEntryKind};
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct FlatBytePaths {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
+}
+
+impl FlatBytePaths {
+    fn from_iter_owned(paths: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        let iter = paths.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut bytes = Vec::new();
+        let mut ends = Vec::with_capacity(lower);
+        for path in iter {
+            bytes.extend_from_slice(&path);
+            ends.push(u32::try_from(bytes.len()).expect("git declaration path pool exceeds u32"));
+        }
+        Self { bytes, ends }
+    }
+
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn get(&self, index: usize) -> &[u8] {
+        let start = if index == 0 {
+            0usize
+        } else {
+            self.ends[index - 1] as usize
+        };
+        let end = self.ends[index] as usize;
+        &self.bytes[start..end]
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+        (0..self.ends.len()).map(|index| self.get(index))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitTreeProjectionRequest {
-    declaration_paths: Vec<Vec<u8>>,
+    declaration_paths: FlatBytePaths,
     member_tree_path: Vec<u8>,
 }
 
@@ -32,7 +70,7 @@ impl GitTreeProjectionRequest {
         member_tree_path: Vec<u8>,
     ) -> Self {
         Self {
-            declaration_paths: declaration_paths.into_iter().collect(),
+            declaration_paths: FlatBytePaths::from_iter_owned(declaration_paths),
             member_tree_path,
         }
     }
@@ -96,7 +134,7 @@ impl AuthenticatedGitMemberTree {
 #[derive(Debug)]
 pub(super) struct GitTreeProjectionPlan {
     repository_tree_oid: String,
-    declaration_paths: Vec<Vec<u8>>,
+    declaration_paths: FlatBytePaths,
     member_source_path: Vec<u8>,
     member_tree_oid: String,
     member_rows: Vec<ProjectedGitTreeEntry>,
@@ -202,7 +240,7 @@ impl GitTreeProjectionPlan {
             .declaration_paths
             .iter()
             .map(|path| {
-                let position = find_opened_entry(&opened, path.as_slice())
+                let position = find_opened_entry(&opened, path)
                     .expect("every declaration was selected for opening");
                 opened[position].clone()
             })
@@ -304,17 +342,18 @@ fn find_opened_entry(opened: &[GitTreeEntry], path: &[u8]) -> Option<usize> {
         .map(|offset| offset + 1)
 }
 
-fn validate_declaration_paths<P: AsRef<[u8]>>(
-    declaration_paths: &[P],
+fn validate_declaration_path_slices<'a>(
+    count: usize,
+    path_at: impl Fn(usize) -> &'a [u8],
 ) -> Result<(), SourceResolveError> {
     let validation_limits = LocalSourceLimits {
         max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
         ..LocalSourceLimits::default()
     };
-    let mut seen_unsorted: Option<super::tree::UniqueByteSliceSet<'_>> = None;
-    let mut previous: Option<&[u8]> = None;
-    for (path_index, path) in declaration_paths.iter().enumerate() {
-        let slice = path.as_ref();
+    let mut seen_unsorted: Option<super::tree::UniqueByteSliceSet<'a>> = None;
+    let mut previous: Option<&'a [u8]> = None;
+    for path_index in 0..count {
+        let slice = path_at(path_index);
         validate_git_path(slice, validation_limits)?;
         if let Some(seen) = &mut seen_unsorted {
             if !seen.insert_bytes(slice) {
@@ -333,10 +372,9 @@ fn validate_declaration_paths<P: AsRef<[u8]>>(
                     ));
                 }
                 std::cmp::Ordering::Greater => {
-                    let mut seen =
-                        super::tree::UniqueByteSliceSet::with_capacity(declaration_paths.len());
-                    for prior in &declaration_paths[..path_index] {
-                        seen.insert_bytes(prior.as_ref());
+                    let mut seen = super::tree::UniqueByteSliceSet::with_capacity(count);
+                    for prior_index in 0..path_index {
+                        seen.insert_bytes(path_at(prior_index));
                     }
                     if !seen.insert_bytes(slice) {
                         return Err(git_tree_invalid(
@@ -354,8 +392,18 @@ fn validate_declaration_paths<P: AsRef<[u8]>>(
     Ok(())
 }
 
+fn validate_declaration_paths<P: AsRef<[u8]>>(
+    declaration_paths: &[P],
+) -> Result<(), SourceResolveError> {
+    validate_declaration_path_slices(declaration_paths.len(), |index| {
+        declaration_paths[index].as_ref()
+    })
+}
+
 fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), SourceResolveError> {
-    validate_declaration_paths(&request.declaration_paths)?;
+    validate_declaration_path_slices(request.declaration_paths.len(), |index| {
+        request.declaration_paths.get(index)
+    })?;
     if !request.member_tree_path.is_empty() {
         let validation_limits = LocalSourceLimits {
             max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
@@ -517,4 +565,46 @@ fn hydrate_projected_entry(
     *opened_index += 1;
     row.projected.kind = opened_entry.kind.clone();
     Ok(row.projected)
+}
+
+#[cfg(test)]
+mod flat_byte_paths_tests {
+    use super::*;
+
+    #[test]
+    fn flat_byte_paths_preserves_order_and_validates_duplicates() {
+        let req = GitTreeProjectionRequest::new(
+            vec![
+                b"pkg_b/build.omg".to_vec(),
+                b"pkg_a/build.omg".to_vec(),
+                b"pkg_c/build.omg".to_vec(),
+            ],
+            b"pkg_a".to_vec(),
+        );
+        assert_eq!(req.declaration_paths.len(), 3);
+        assert_eq!(req.declaration_paths.get(0), b"pkg_b/build.omg");
+        assert_eq!(req.declaration_paths.get(1), b"pkg_a/build.omg");
+        assert_eq!(req.declaration_paths.get(2), b"pkg_c/build.omg");
+        let collected: Vec<&[u8]> = req.declaration_paths.iter().collect();
+        assert_eq!(
+            collected,
+            vec![
+                b"pkg_b/build.omg".as_slice(),
+                b"pkg_a/build.omg".as_slice(),
+                b"pkg_c/build.omg".as_slice(),
+            ]
+        );
+        validate_request_paths(&req).unwrap();
+
+        // Duplicate non-adjacent declaration path must be rejected.
+        let dup_req = GitTreeProjectionRequest::new(
+            vec![
+                b"pkg_b/build.omg".to_vec(),
+                b"pkg_a/build.omg".to_vec(),
+                b"pkg_b/build.omg".to_vec(),
+            ],
+            Vec::new(),
+        );
+        assert!(validate_request_paths(&dup_req).is_err());
+    }
 }
