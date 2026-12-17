@@ -1,3 +1,4 @@
+use storage_operations_lowering.omg as sol;
 use unit_stores_and_case.omg as usc;
 
 public trait UnitStoresAndCaseTests {
@@ -614,4 +615,311 @@ public machine test_stores_case_and_borrowed_arrivals()
     |usc|::merge_borrowed_arrival_slices(@mutable wide_left[..], @wide_right[..]);
     require_true(wide_left[17u64].has_sources && wide_left[17u64].source_count == 2u64);
     require_true(wide_left[17u64].sources[0u64].root_id == 3u64 && wide_left[17u64].sources[1u64].root_id == 7u64);
+}
+
+public machine test_aggregate_results_primitive_storage_and_records()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable live: |sol|::LiveStorageState;
+    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
+    let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
+
+    // 1. aggregate_results: publish_established_home + build_block_home + resolve_value_input
+    mutable sum_layout: |sol|::HomeLayoutSpec;
+    sum_layout.type_known = true;
+    sum_layout.structural_type = 100u64;
+    sum_layout.shape_kind = |sol|::SHAPE_SUM;
+    sum_layout.sum_layout_ok = true;
+    sum_layout.sum_shape = sh16;
+    let bh_ok: |sol|::StorageLoweringOut = |sol|::build_block_home(7u64, 1u64, |usc|::MULT_AFFINE, true, sum_layout);
+    require_true(bh_ok.err == |sol|::SOL_OK && bh_ok.home_layout_kind == |sol|::HOME_LAYOUT_SUM);
+    // Negative twin: non-owned block param fails closed
+    require_true(|sol|::build_block_home(7u64, 1u64, |usc|::MULT_AFFINE, false, sum_layout).err == |sol|::SOL_ERR_UNSUPPORTED_STRUCTURAL_SUM);
+
+    // Establish primitive local (place 10) + duplicate home rejection + primitive store
+    mutable pl: |sol|::PrimitiveLocalSpec;
+    pl.op_id = 11u64;
+    pl.place = 10u64;
+    pl.structural_type = 200u64;
+    pl.multiplicity = |usc|::MULT_UNRESTRICTED;
+    pl.proj_quals_empty = true;
+    pl.claims_empty = true;
+    pl.qual_estabs_empty = true;
+    pl.value_scalar_kind = |sol|::SCALAR_U64;
+    pl.type_matches_scalar = true;
+    pl.source_scalar_matches = true;
+    let pl_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_primitive_local(@mutable live, pl);
+    require_true(pl_ok.err == |sol|::SOL_OK && pl_ok.shape.byte_size == 8u64);
+    // Duplicate place fails closed
+    require_true(|sol|::lower_establish_primitive_local(@mutable live, pl).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    // Primitive local store succeeds on live home, fails on unknown destination
+    require_true(|sol|::lower_primitive_local_store(@live, 12u64, 10u64, true, true).err == |sol|::SOL_OK);
+    require_true(|sol|::lower_primitive_local_store(@live, 12u64, 99u64, true, true).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 2. primitive_storage: byte sequence field length & contents read + write-only borrow rejection
+    mutable bf: |sol|::ByteFieldOpSpec;
+    bf.op_id = 13u64;
+    bf.result_value = 500u64;
+    bf.result_scalar_kind = |sol|::SCALAR_U64;
+    bf.observation_kind = |sol|::OBS_LENGTH;
+    bf.root_spec.place = 10u64;
+    bf.projected_field_ok = true;
+    bf.field_allows_observation = true;
+    bf.indices_ok = true;
+    let bfl_ok: |sol|::StorageLoweringOut = |sol|::lower_byte_sequence_field_op(@mutable live, bf);
+    require_true(bfl_ok.err == |sol|::SOL_OK && live.retained_scalar_count == 1u64);
+
+    // Contents read on WriteOnlyBorrow arrival fails closed
+    bf.observation_kind = |sol|::OBS_CONTENTS;
+    bf.result_scalar_kind = |sol|::SCALAR_U8;
+    bf.root_spec.place = 15u64;
+    bf.root_spec.has_arrival_param = true;
+    bf.root_spec.arrival_type = 205u64;
+    bf.root_spec.arrival_access = |usc|::ACCESS_WRITE_ONLY_BORROW;
+    bf.has_matching_length_op = true;
+    bf.index_is_live_u64 = true;
+    bf.length_is_live_u64 = true;
+    require_true(|sol|::lower_byte_sequence_field_op(@mutable live, bf).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    bf.root_spec.arrival_access = |usc|::ACCESS_SHARED_BORROW;
+    require_true(|sol|::lower_byte_sequence_field_op(@mutable live, bf).err == |sol|::SOL_OK);
+
+    // Structural scalar field read through live reference + atomic read requires mutating access
+    mutable ref_home: |sol|::HomeLayoutSpec;
+    ref_home.type_known = true;
+    ref_home.structural_type = 300u64;
+    ref_home.shape_kind = |sol|::SHAPE_REFERENCE;
+    ref_home.aggregate_shape = sh8;
+    require_true(|sol|::publish_established_home(@mutable live, 20u64, 20u64, |usc|::MULT_AFFINE, false, true, true, ref_home).err == |sol|::SOL_OK);
+    let empty_path: |sol|::SmallPath;
+    live.refs[0u64] = |sol|::LiveRefEntry {
+        active: true,
+        carrier_place: 20u64,
+        path: empty_path,
+        carrier_type: 300u64,
+        referent_type: 301u64,
+        referent_access: |usc|::ACCESS_MUTABLE_BORROW
+    };
+    live.ref_count = 1u64;
+
+    mutable sfr: |sol|::ScalarFieldReadSpec;
+    sfr.op_id = 21u64;
+    sfr.result_value = 501u64;
+    sfr.result_scalar_kind = |sol|::SCALAR_U32;
+    sfr.place = 20u64;
+    sfr.backing_access_ok = true;
+    sfr.backing_access = |usc|::ACCESS_MUTABLE_BORROW;
+    sfr.field_declared = true;
+    sfr.field_is_atomic = true;
+    sfr.field_scalar_kind = |sol|::SCALAR_U32;
+    sfr.storage_path_ok = true;
+    let sfr_ok: |sol|::StorageLoweringOut = |sol|::lower_structural_scalar_field_read(@mutable live, sfr);
+    require_true(sfr_ok.err == |sol|::SOL_OK && sfr_ok.through_reference && sfr_ok.selected_type == 301u64);
+    // Negative twin: atomic read with SharedBorrow fails closed
+    sfr.backing_access = |usc|::ACCESS_SHARED_BORROW;
+    require_true(|sol|::lower_structural_scalar_field_read(@mutable live, sfr).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // 3. records: establish record consuming affine home, rejecting double-consume overlap, plus trivial affine & descriptor local
+    mutable aff_layout: |sol|::HomeLayoutSpec;
+    aff_layout.type_known = true;
+    aff_layout.structural_type = 400u64;
+    aff_layout.shape_kind = |sol|::SHAPE_RECORD;
+    aff_layout.aggregate_shape = sh8;
+    require_true(|sol|::publish_established_home(@mutable live, 30u64, 30u64, |usc|::MULT_AFFINE, false, true, true, aff_layout).err == |sol|::SOL_OK);
+
+    mutable rec: |sol|::EstablishStructuralSpec;
+    rec.op_id = 31u64;
+    rec.est_kind = |sol|::EST_RECORD;
+    rec.result_place = 31u64;
+    rec.result_type = 401u64;
+    rec.result_multiplicity = |usc|::MULT_AFFINE;
+    rec.result_quals_empty = true;
+    rec.result_proj_quals_empty = true;
+    rec.layout_spec.type_known = true;
+    rec.layout_spec.structural_type = 401u64;
+    rec.layout_spec.shape_kind = |sol|::SHAPE_RECORD;
+    rec.layout_spec.aggregate_shape = sh16;
+    rec.shape_kind = |sol|::SHAPE_RECORD;
+    rec.declared_field_count = 2u64;
+    rec.provided_field_count = 2u64;
+    rec.operand_count = 2u64;
+    rec.operands[0u64].kind = |sol|::OPVAL_SCALAR;
+    rec.operands[0u64].field_id_matches = true;
+    rec.operands[0u64].field_scalar_kind = |sol|::SCALAR_U64;
+    rec.operands[0u64].source_scalar_kind = |sol|::SCALAR_U64;
+    rec.operands[1u64].kind = |sol|::OPVAL_STRUCTURAL;
+    rec.operands[1u64].field_id_matches = true;
+    rec.operands[1u64].field_category = |sol|::FIELD_CAT_STRUCTURAL;
+    rec.operands[1u64].expected_nested_type = 400u64;
+    rec.operands[1u64].carrier_matches = true;
+    rec.operands[1u64].arg_place = 30u64;
+    rec.operands[1u64].arg_access = |usc|::ACCESS_OWNED;
+    rec.operands[1u64].val_input.place = 30u64;
+    rec.operands[1u64].val_input.access = |usc|::ACCESS_OWNED;
+    rec.operands[1u64].val_input.path_empty = true;
+    rec.operands[1u64].val_input.projection_ok = true;
+    rec.operands[1u64].val_input.projected_type = 400u64;
+
+    // Negative twin: duplicate affine consume of place 30 in two fields fails closed
+    mutable dup_rec: |sol|::EstablishStructuralSpec = rec;
+    dup_rec.operands[0u64] = rec.operands[1u64];
+    require_true(|sol|::lower_establish_structural(@mutable live, @dup_rec).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Positive twin: single consume succeeds and removes place 30 from live homes
+    let rec_ok: |sol|::StorageLoweringOut = |sol|::lower_establish_structural(@mutable live, @rec);
+    require_true(rec_ok.err == |sol|::SOL_OK && rec_ok.consumed_count == 1u64);
+    require_true(|sol|::resolve_value_input(@live, rec.operands[1u64].val_input).err == |sol|::SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT);
+
+    // Trivial affine local + descriptor structural local
+    require_true(|sol|::lower_establish_trivial_affine_local(@mutable live, 40u64, 40u64, 410u64, true, true).err == |sol|::SOL_OK);
+    require_true(|sol|::lower_establish_trivial_affine_local(@mutable live, 41u64, 40u64, 410u64, true, true).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|sol|::lower_establish_structural_local(@mutable live, 42u64, 42u64, |usc|::MULT_UNRESTRICTED, false, true, true, true, ref_home).err == |sol|::SOL_OK);
+}
+
+public machine test_borrowed_windows_and_leaf_copy_lowering()
+    satisfies UnitStoresAndCaseTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable live: |sol|::LiveStorageState;
+    let sh8: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 8u64, alignment: 8u64 };
+    let sh16: |sol|::ValueShapeKey = |sol|::ValueShapeKey { valid: true, byte_size: 16u64, alignment: 8u64 };
+
+    // Publish owned destination home (place 50) and owned value input home (place 51)
+    mutable h_dest: |sol|::HomeLayoutSpec;
+    h_dest.type_known = true;
+    h_dest.structural_type = 500u64;
+    h_dest.shape_kind = |sol|::SHAPE_RECORD;
+    h_dest.aggregate_shape = sh16;
+    require_true(|sol|::publish_established_home(@mutable live, 50u64, 50u64, |usc|::MULT_AFFINE, false, true, true, h_dest).err == |sol|::SOL_OK);
+
+    mutable h_val: |sol|::HomeLayoutSpec;
+    h_val.type_known = true;
+    h_val.structural_type = 501u64;
+    h_val.shape_kind = |sol|::SHAPE_RECORD;
+    h_val.aggregate_shape = sh8;
+    require_true(|sol|::publish_established_home(@mutable live, 51u64, 51u64, |usc|::MULT_UNRESTRICTED, false, true, true, h_val).err == |sol|::SOL_OK);
+
+    // Register a live reference under place 50 field 1 so we test ReplaceDiscardable vs FillVacancy
+    live.refs[0u64].active = true;
+    live.refs[0u64].carrier_place = 50u64;
+    live.refs[0u64].path.segs[0u64] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: 1u64 };
+    live.refs[0u64].path.len = 1u64;
+    live.refs[0u64].carrier_type = 500u64;
+    live.refs[0u64].referent_type = 501u64;
+    live.refs[0u64].referent_access = |usc|::ACCESS_SHARED_BORROW;
+    live.ref_count = 1u64;
+
+    // 1. borrowed_windows::store_field
+    mutable sf: |sol|::StoreStructuralFieldSpec;
+    sf.op_id = 60u64;
+    sf.disposition = |sol|::DISP_FILL_VACANCY;
+    sf.destination.root_kind = |sol|::WROOT_OWNED_RESULT;
+    sf.destination.place = 50u64;
+    sf.destination.structural_type = 500u64;
+    sf.destination.block_or_producer_id = 50u64;
+    sf.has_field = true;
+    sf.selects_child = true;
+    sf.field_path_ok = true;
+    sf.field_type = 501u64;
+    sf.field_shape = sh8;
+    sf.byte_offset = 8u64;
+    sf.indices_ok = true;
+    sf.value_access = |usc|::ACCESS_OWNED;
+    sf.value_path_empty = true;
+    sf.val_input.place = 51u64;
+    sf.val_input.access = |usc|::ACCESS_OWNED;
+    sf.val_input.path_empty = true;
+    sf.val_input.projection_ok = true;
+    sf.val_input.projected_type = 501u64;
+    sf.value_home_shape = sh8;
+    sf.custody_path.segs[0u64] = |sol|::PathSegment { kind: |sol|::SEG_FIELD, id: 1u64 };
+    sf.custody_path.len = 1u64;
+
+    // Negative twin: FillVacancy fails closed when an existing reference occupies custody_path
+    require_true(|sol|::lower_store_structural_field(@mutable live, @sf).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Positive twin: ReplaceDiscardable discards the old subtree reference and succeeds
+    sf.disposition = |sol|::DISP_REPLACE_DISCARDABLE;
+    let sf_ok: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(@mutable live, @sf);
+    require_true(sf_ok.err == |sol|::SOL_OK && sf_ok.byte_offset == 8u64 && !live.refs[0u64].active);
+
+    // Native window store consumes without registering Omega storage
+    sf.field_contains_reference = true;
+    sf.is_native_window = true;
+    let sf_nat: |sol|::StorageLoweringOut = |sol|::lower_store_structural_field(@mutable live, @sf);
+    require_true(sf_nat.err == |sol|::SOL_OK && sf_nat.native_window_consumed);
+
+    // Native backing origin in root_window_loan requires ReplaceDiscardable + native_discardable
+    mutable nat_origins: [|sol|::WindowOriginSpec; 16];
+    nat_origins[0u64] = |sol|::WindowOriginSpec {
+        is_native_address: true,
+        omega_root_place: 0u64,
+        omega_origin_admitted: false,
+        native_discardable: true
+    };
+    require_true(|sol|::validate_root_window_loan(false, false, true, false, true, @nat_origins, 1u64, |sol|::DISP_REPLACE_DISCARDABLE));
+    require_true(!|sol|::validate_root_window_loan(false, false, true, false, true, @nat_origins, 1u64, |sol|::DISP_FILL_VACANCY));
+
+    // 2. leaf_copy: byte_carrier_leaf_copy_fits + lower_leaf_transport (claim overlap rejection + byte carrier override)
+    require_true(|sol|::byte_carrier_leaf_copy_fits(|sol|::COPY_PATH_ORDINARY, true, 12u64, true, 16u64, 4u64));
+    require_true(!|sol|::byte_carrier_leaf_copy_fits(|sol|::COPY_PATH_ORDINARY, true, 14u64, true, 16u64, 4u64));
+
+    mutable claimed_home: |sol|::HomeLayoutSpec;
+    claimed_home.type_known = true;
+    claimed_home.structural_type = 600u64;
+    claimed_home.shape_kind = |sol|::SHAPE_FIXED_ARRAY;
+    claimed_home.aggregate_shape = sh16;
+    require_true(|sol|::publish_established_home(@mutable live, 70u64, 70u64, |usc|::MULT_AFFINE, true, true, true, claimed_home).err == |sol|::SOL_OK);
+
+    mutable lt: |sol|::LeafTransportSpec;
+    lt.transport_kind = |sol|::TRANSPORT_LEAF_COPY;
+    lt.root_type_found = true;
+    lt.source_claim_overlaps = true;
+    lt.leaves_ok = true;
+    lt.copy_spec.op_id = 71u64;
+    lt.copy_spec.result_place = 71u64;
+    lt.copy_spec.result_type = 601u64;
+    lt.copy_spec.result_multiplicity = |usc|::MULT_UNRESTRICTED;
+    lt.copy_spec.result_quals_empty = true;
+    lt.copy_spec.result_proj_quals_empty = true;
+    lt.copy_spec.result_layout.type_known = true;
+    lt.copy_spec.result_layout.structural_type = 601u64;
+    lt.copy_spec.result_layout.shape_kind = |sol|::SHAPE_PRIMITIVE_SCALAR;
+    lt.copy_spec.result_layout.aggregate_shape = sh8;
+    lt.copy_spec.source_place = 70u64;
+    lt.copy_spec.copy_path_kind = |sol|::COPY_PATH_ORDINARY;
+    lt.copy_spec.endpoint_type = 602u64;
+    lt.copy_spec.endpoint_shape = |sol|::ValueShapeKey { valid: true, byte_size: 1u64, alignment: 1u64 };
+    lt.copy_spec.byte_offset = 8u64;
+    lt.copy_spec.indices_ok = true;
+    lt.copy_spec.ends_with_fixed_index = true;
+    lt.copy_spec.fixed_index = 8u64;
+    lt.copy_spec.parent_is_u8_fixed_array = true;
+    lt.copy_spec.array_literal_len = 16u64;
+    lt.copy_spec.byte_carrier_scalar_size = 8u64;
+    lt.copy_spec.byte_carrier_result_shape = sh8;
+
+    // Negative twin: overlapping claim on source blocks StructuralLeafCopy
+    require_true(|sol|::lower_leaf_transport(@mutable live, @lt).err == |sol|::SOL_ERR_UNSUPPORTED_CONTROL_FLOW);
+
+    // Positive twin: non-overlapping claim succeeds via byte_carrier_leaf_copy override (8B u64 out of 16B u8 array)
+    lt.source_claim_overlaps = false;
+    let lt_ok: |sol|::StorageLoweringOut = |sol|::lower_leaf_transport(@mutable live, @lt);
+    require_true(lt_ok.err == |sol|::SOL_OK && lt_ok.byte_offset == 8u64 && lt_ok.shape.byte_size == 8u64);
+
+    // 3. borrowed_windows::move_field succeeds into fresh result place 72
+    mutable mf: |sol|::MoveStructuralFieldSpec;
+    mf.source = sf.destination;
+    mf.selects_child = true;
+    mf.field_path_ok = true;
+    mf.subtree_leaves_ok = true;
+    mf.copy_spec = lt.copy_spec;
+    mf.copy_spec.op_id = 72u64;
+    mf.copy_spec.result_place = 72u64;
+    mf.copy_spec.endpoint_type = 601u64;
+    mf.copy_spec.endpoint_shape = sh8;
+    let mf_ok: |sol|::StorageLoweringOut = |sol|::lower_move_structural_field(@mutable live, @mf);
+    require_true(mf_ok.err == |sol|::SOL_OK && mf_ok.result_place == 72u64);
 }
