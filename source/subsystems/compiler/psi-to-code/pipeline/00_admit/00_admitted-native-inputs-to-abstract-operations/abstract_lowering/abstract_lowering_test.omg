@@ -1,5 +1,6 @@
 use establishment_and_atomics.omg as ea;
 use loop_fusion.omg as lf;
+use loop_fusion_tail_chain.omg as lftc;
 use lowering_entrypoints.omg as le;
 
 public trait AdmitAbstractLoweringTests {
@@ -679,4 +680,425 @@ public machine test_loop_fusion_legality_forwarding_and_bridge_guards()
         @no_lens[..],
         @no_defs[..]
     ).status == |lf|::FUSION_ERR_BODY_OP_OR_DEP);
+}
+
+public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    // 1. Reachability BFS + address-taken (direct + conservative SelectMachine).
+    let nodes: [|lftc|::MachineGraphNode; 3] = [
+        |lftc|::MachineGraphNode {
+            machine_id: 10u64,
+            has_select_machine: false,
+            addr_targets_start: 0u64,
+            addr_targets_len: 1u64,
+            callees_start: 0u64,
+            callees_len: 1u64
+        },
+        |lftc|::MachineGraphNode {
+            machine_id: 20u64,
+            has_select_machine: false,
+            addr_targets_start: 0u64,
+            addr_targets_len: 0u64,
+            callees_start: 1u64,
+            callees_len: 0u64
+        },
+        |lftc|::MachineGraphNode {
+            machine_id: 30u64,
+            has_select_machine: false,
+            addr_targets_start: 0u64,
+            addr_targets_len: 0u64,
+            callees_start: 1u64,
+            callees_len: 0u64
+        }
+    ];
+    let addr_targets: [u64; 1] = [30u64];
+    let callees: [u64; 1] = [20u64];
+    mutable reach: [bool; 3] = [false, false, false];
+    mutable addr_t: [bool; 3] = [false, false, false];
+    require_ok(|lftc|::collect_reachable_and_address_taken(@nodes[..], @addr_targets[..], @callees[..], 10u64, @mutable reach[..], @mutable addr_t[..]));
+    require_ok(reach[0u64] && reach[1u64] && !reach[2u64]);
+    require_ok(!addr_t[0u64] && !addr_t[1u64] && addr_t[2u64]);
+
+    let select_nodes: [|lftc|::MachineGraphNode; 2] = [
+        |lftc|::MachineGraphNode {
+            machine_id: 10u64,
+            has_select_machine: true,
+            addr_targets_start: 0u64,
+            addr_targets_len: 0u64,
+            callees_start: 0u64,
+            callees_len: 0u64
+        },
+        |lftc|::MachineGraphNode {
+            machine_id: 20u64,
+            has_select_machine: false,
+            addr_targets_start: 0u64,
+            addr_targets_len: 0u64,
+            callees_start: 0u64,
+            callees_len: 0u64
+        }
+    ];
+    mutable reach2: [bool; 2] = [false, false];
+    mutable addr2: [bool; 2] = [false, false];
+    require_ok(|lftc|::collect_reachable_and_address_taken(@select_nodes[..], @addr_targets[..], @callees[..], 10u64, @mutable reach2[..], @mutable addr2[..]));
+    require_ok(addr2[0u64] && addr2[1u64]);
+
+    // 2. is_noop_return_unit_machine.
+    let noop_ok: |lftc|::NoopMachineShape = |lftc|::NoopMachineShape {
+        result_is_unit: true,
+        scalar_param_count: 0u64,
+        struct_param_count: 0u64,
+        block_entry_claim_count: 0u64,
+        block_count: 1u64,
+        block0_op_count: 1u64,
+        block0_op0_is_clean_return_unit: true
+    };
+    require_ok(|lftc|::is_noop_return_unit_machine(noop_ok));
+    let noop_bad: |lftc|::NoopMachineShape = |lftc|::NoopMachineShape {
+        result_is_unit: true,
+        scalar_param_count: 1u64,
+        struct_param_count: 0u64,
+        block_entry_claim_count: 0u64,
+        block_count: 1u64,
+        block0_op_count: 1u64,
+        block0_op0_is_clean_return_unit: true
+    };
+    require_ok(!|lftc|::is_noop_return_unit_machine(noop_bad));
+
+    // 3. recognize_single_loop_machine with trampoline and 2-block exit chain ending in TailCall.
+    let func_params: [u64; 2] = [1u64, 2u64];
+    let header_params: [|lf|::ScalarParamRow; 2] = [
+        |lf|::ScalarParamRow { val_id: 10u64, is_integer: true, iv_type: 1u32 },
+        |lf|::ScalarParamRow { val_id: 11u64, is_integer: true, iv_type: 1u32 }
+    ];
+    let header_homes: [u64; 1] = [500u64];
+    mutable h_lt: |lf|::LoopOpRow = empty_loop_op();
+    h_lt.kind = |lf|::OP_INTEGER_LESS_THAN;
+    h_lt.result_val = 20u64;
+    h_lt.left_val = 10u64;
+    h_lt.right_val = 11u64;
+    let header_ops: [|lf|::LoopOpRow; 1] = [h_lt];
+
+    mutable b_copy: |lf|::LoopOpRow = empty_loop_op();
+    b_copy.kind = |lftc|::OP_STRUCTURAL_LEAF_COPY;
+    b_copy.extra_sub_empty = true;
+    mutable b_inc: |lf|::LoopOpRow = empty_loop_op();
+    b_inc.kind = |lf|::OP_INTEGER_ARITHMETIC;
+    b_inc.arith_op = |lf|::ARITH_OP_ADD;
+    b_inc.result_val = 14u64;
+    b_inc.result_scalar_type = 1u32;
+    b_inc.left_val = 12u64;
+    b_inc.right_val = 101u64;
+    let body_ops: [|lf|::LoopOpRow; 2] = [b_copy, b_inc];
+
+    let entry_sb: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 1u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 2u64 }
+    ];
+    let h2b_sb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 12u64, arg_id: 10u64 }];
+    let back_sb: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 14u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 11u64 }
+    ];
+    let home_to_sidx: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 500u64, arg_id: 0u64 },
+        |lf|::BindingPair { param_id: 501u64, arg_id: 0u64 }
+    ];
+    let back_hb: [|lf|::BindingPair; 1] = [|lf|::BindingPair { param_id: 500u64, arg_id: 501u64 }];
+    let consts: [|lf|::IntConstRow; 1] = [|lf|::IntConstRow { val_id: 101u64, is_signed: false, bits: 1u64 }];
+    let exit_blocks: [|lftc|::ExitChainBlockRow; 2] = [
+        |lftc|::ExitChainBlockRow {
+            block_id: 4u64,
+            pred_count: 1u64,
+            all_non_term_pure: true,
+            term_is_clean_jump: true,
+            jump_target: 5u64,
+            term_is_clean_return_unit: false,
+            has_valid_single_tail_call: false,
+            has_disallowed_op: false,
+            tail_call_index: 0u64,
+            tail_callee_id: |lf|::NO_VAL_ID
+        },
+        |lftc|::ExitChainBlockRow {
+            block_id: 5u64,
+            pred_count: 1u64,
+            all_non_term_pure: false,
+            term_is_clean_jump: false,
+            jump_target: |lf|::NO_BLOCK_ID,
+            term_is_clean_return_unit: true,
+            has_valid_single_tail_call: true,
+            has_disallowed_op: false,
+            tail_call_index: 2u64,
+            tail_callee_id: 20u64
+        }
+    ];
+    let cand: |lftc|::SingleLoopMachineCandidate = |lftc|::SingleLoopMachineCandidate {
+        result_is_unit: true,
+        block_entry_claim_count: 0u64,
+        entry_block: 0u64,
+        entry_ops_all_pure: true,
+        entry_jumps_cleanly: true,
+        header_block: 1u64,
+        header_pred_count: 2u64,
+        header_pred0: 0u64,
+        header_pred1: 3u64,
+        header_ends_conditional: true,
+        header_cond_val: 20u64,
+        when_true_retire_only: true,
+        when_false_retire_only: true,
+        when_true_target: 2u64,
+        when_false_target: 4u64,
+        uses_trampoline: true,
+        trampoline_pred_is_only_header: true,
+        trampoline_ops_all_empty_leaf_copy: true,
+        trampoline_retire_only: true,
+        trampoline_jump_target: 3u64,
+        body_ends_jump_to_header: true,
+        body_retire_only: true
+    };
+    let slm: |lftc|::SingleLoopMachineSummary = |lftc|::recognize_single_loop_machine(
+        cand,
+        @func_params[..],
+        @header_params[..],
+        @header_homes[..],
+        @header_ops[..],
+        @body_ops[..],
+        @entry_sb[..],
+        @h2b_sb[..],
+        @back_sb[..],
+        @home_to_sidx[..],
+        @back_hb[..],
+        @consts[..],
+        @exit_blocks[..]
+    );
+    require_ok(slm.recognized && slm.body_block == 3u64 && slm.iv_param_idx == 0u64 && slm.bound_param_idx == 1u64 && slm.exit_kind == |lftc|::TC_EXIT_TAIL_CALL
+        && slm.exit_block == 5u64 && slm.tail_callee_id == 20u64);
+}
+
+public machine test_tail_chain_fusion_legality_dce_and_forwarding()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    let l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 3u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 10u64,
+        iv_body: 12u64,
+        iv_next: 14u64,
+        iv_type: 1u32,
+        bound_header: 11u64,
+        exit_kind: |lftc|::TC_EXIT_TAIL_CALL,
+        exit_block: 5u64,
+        tail_call_index: 1u64,
+        tail_callee_id: 20u64
+    };
+    let l2: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
+        recognized: true,
+        body_block: 13u64,
+        iv_param_idx: 0u64,
+        bound_param_idx: 1u64,
+        iv_header: 30u64,
+        iv_body: 32u64,
+        iv_next: 34u64,
+        iv_type: 1u32,
+        bound_header: 31u64,
+        exit_kind: |lftc|::TC_EXIT_RETURN_UNIT,
+        exit_block: 15u64,
+        tail_call_index: 0u64,
+        tail_callee_id: |lf|::NO_VAL_ID
+    };
+    let call_sites: [|lftc|::CallSiteArgRow; 1] = [|lftc|::CallSiteArgRow { callee_id: 10u64, iv_arg_is_zero_const: true }];
+    let tail_scalars: [u64; 2] = [100u64, 11u64];
+    let tail_structs: [|lftc|::TailStructArgRow; 2] = [
+        |lftc|::TailStructArgRow { home_id: 500u64, sub_path_empty: true },
+        |lftc|::TailStructArgRow { home_id: 501u64, sub_path_empty: true }
+    ];
+    let f1_struct_params: [u64; 2] = [500u64, 501u64];
+    let l1_consts: [|lf|::IntConstRow; 1] = [|lf|::IntConstRow { val_id: 100u64, is_signed: false, bits: 0u64 }];
+    let l1_hval_to_pidx: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 10u64, arg_id: 0u64 },
+        |lf|::BindingPair { param_id: 11u64, arg_id: 1u64 }
+    ];
+    let l1_pidx_to_bval: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 0u64, arg_id: 12u64 },
+        |lf|::BindingPair { param_id: 1u64, arg_id: 11u64 }
+    ];
+    let l2_pidx_to_bval: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 0u64, arg_id: 32u64 },
+        |lf|::BindingPair { param_id: 1u64, arg_id: 31u64 }
+    ];
+    let l1_home_to_sidx: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 500u64, arg_id: 0u64 },
+        |lf|::BindingPair { param_id: 501u64, arg_id: 1u64 }
+    ];
+    let l2_home_to_sidx: [|lf|::BindingPair; 2] = [
+        |lf|::BindingPair { param_id: 600u64, arg_id: 0u64 },
+        |lf|::BindingPair { param_id: 601u64, arg_id: 1u64 }
+    ];
+
+    // F1 body writes value 77 (type 2) to home 500 at iv1_body.
+    mutable f1_wr: |lf|::LoopOpRow = empty_loop_op();
+    f1_wr.kind = |lf|::OP_BYTE_SEQUENCE_WRITE;
+    f1_wr.mem_home = 500u64;
+    f1_wr.mem_index_val = 12u64;
+    f1_wr.mem_written_val = 77u64;
+    f1_wr.mem_written_type = 2u32;
+    let f1_ops: [|lf|::LoopOpRow; 1] = [f1_wr];
+
+    // F2 body:
+    //  0: dead pure constant 201 (used only by skipped iv2_next!) -> eliminated by backward DCE
+    //  1: read home 600 at iv2_body (type 2) -> SSA-forwarded & skipped
+    //  2: write home 601 at iv2_body (uses read val 88) -> retained & cloned
+    //  3: iv2_next = iv2_body + 201 -> skipped
+    mutable f2_dead_c: |lf|::LoopOpRow = empty_loop_op();
+    f2_dead_c.kind = |lf|::OP_INTEGER_CONSTANT;
+    f2_dead_c.result_val = 201u64;
+    mutable f2_rd: |lf|::LoopOpRow = empty_loop_op();
+    f2_rd.kind = |lf|::OP_BYTE_SEQUENCE_READ;
+    f2_rd.result_val = 88u64;
+    f2_rd.result_scalar_type = 2u32;
+    f2_rd.mem_home = 600u64;
+    f2_rd.mem_index_val = 32u64;
+    mutable f2_wr: |lf|::LoopOpRow = empty_loop_op();
+    f2_wr.kind = |lf|::OP_BYTE_SEQUENCE_WRITE;
+    f2_wr.mem_home = 601u64;
+    f2_wr.mem_index_val = 32u64;
+    f2_wr.mem_written_val = 88u64;
+    f2_wr.mem_written_type = 2u32;
+    mutable f2_inc: |lf|::LoopOpRow = empty_loop_op();
+    f2_inc.kind = |lf|::OP_INTEGER_ARITHMETIC;
+    f2_inc.arith_op = |lf|::ARITH_OP_ADD;
+    f2_inc.result_val = 34u64;
+    f2_inc.left_val = 32u64;
+    f2_inc.right_val = 201u64;
+    let f2_ops: [|lf|::LoopOpRow; 4] = [f2_dead_c, f2_rd, f2_wr, f2_inc];
+
+    let ok_res: |lftc|::TailChainFusionOutcome = |lftc|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        l1,
+        l2,
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @tail_structs[..],
+        2u64,
+        @f1_struct_params[..],
+        @l1_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @l1_home_to_sidx[..],
+        @l2_home_to_sidx[..],
+        @f1_ops[..],
+        @f2_ops[..],
+        50u64,
+        80u64
+    );
+    require_ok(ok_res.status == |lftc|::TC_OK && ok_res.forwarded_read_count == 1u64 && ok_res.dead_pure_eliminated_count == 1u64 && ok_res.skipped_b2_count == 3u64
+        && ok_res.cloned_b2_count == 1u64 && ok_res.next_op_id == 82u64);
+
+    // Negative twin 1: address-taken M1 rejected.
+    require_ok(|lftc|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        true,
+        l1,
+        l2,
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @tail_structs[..],
+        2u64,
+        @f1_struct_params[..],
+        @l1_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @l1_home_to_sidx[..],
+        @l2_home_to_sidx[..],
+        @f1_ops[..],
+        @f2_ops[..],
+        50u64,
+        80u64
+    ).status == |lftc|::TC_ERR_ENTRY_OR_ADDR_TAKEN);
+
+    // Negative twin 2: aliased structural args (both pointing to home 500) rejected.
+    let aliased_structs: [|lftc|::TailStructArgRow; 2] = [
+        |lftc|::TailStructArgRow { home_id: 500u64, sub_path_empty: true },
+        |lftc|::TailStructArgRow { home_id: 500u64, sub_path_empty: true }
+    ];
+    require_ok(|lftc|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        l1,
+        l2,
+        0u64,
+        0u64,
+        false,
+        @call_sites[..],
+        @tail_scalars[..],
+        @aliased_structs[..],
+        2u64,
+        @f1_struct_params[..],
+        @l1_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @l1_home_to_sidx[..],
+        @l2_home_to_sidx[..],
+        @f1_ops[..],
+        @f2_ops[..],
+        50u64,
+        80u64
+    ).status == |lftc|::TC_ERR_STRUCT_ALIASING);
+
+    // Negative twin 3: caller not starting iv1 at zero rejected.
+    let bad_call_sites: [|lftc|::CallSiteArgRow; 1] = [|lftc|::CallSiteArgRow { callee_id: 10u64, iv_arg_is_zero_const: false }];
+    require_ok(|lftc|::check_tail_chain_fusion_legality(
+        1u64,
+        10u64,
+        20u64,
+        true,
+        true,
+        false,
+        l1,
+        l2,
+        0u64,
+        0u64,
+        false,
+        @bad_call_sites[..],
+        @tail_scalars[..],
+        @tail_structs[..],
+        2u64,
+        @f1_struct_params[..],
+        @l1_consts[..],
+        @l1_hval_to_pidx[..],
+        @l1_pidx_to_bval[..],
+        @l2_pidx_to_bval[..],
+        @l1_home_to_sidx[..],
+        @l2_home_to_sidx[..],
+        @f1_ops[..],
+        @f2_ops[..],
+        50u64,
+        80u64
+    ).status == |lftc|::TC_ERR_CALLER_IV_NOT_ZERO);
 }
