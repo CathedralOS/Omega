@@ -6,5 +6,8 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "build_planning" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "package-review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "product" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source" }));
     _ = builder.tests.group::<|test|::BuildPlanningTests::run>();
 }
