@@ -42,3 +42,9 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 
 - Verify quiet workers against live logs/transcripts before assuming they are working or stalled; kill and replace genuinely dead workers immediately.
 - On every LAN VM, check `df -h ~` before starting and wipe temporary `target/`, `mbx`, and `CathedralOS` caches (`chmod -R u+w` first if read-only) before reporting done.
+
+## 6. Synthesis & Decision Checkpoints (Every Re-Scan)
+
+- **One denominator table, never mixed in prose:** Always report progress out of the actual total corpus, keeping distinct suites (`sample-gate`, standalone pipeline sweeps, `source/` compiler probes) in separate rows with their exact denominators.
+- **Separate fixable bugs from deliberate gates:** Explicitly classify failures into fixable backlog vs. intentional external/spec gates (e.g. Lean-reviewed `synchronization.rs` admissions) and flag any architectural blocker immediately.
+- **Ask "what theme repeats & can we skip waves?":** After every wave, name the recurring cross-bucket patterns (e.g. dropped stage facts, reachability/seeding gaps, specialization identity collapse) and check whether a 1:1 port from a working reference implementation (`source-rust/` -> `source/`) can collapse multiple serial waves into one.
