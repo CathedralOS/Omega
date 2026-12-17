@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine test_scalar_slots_and_runtime_rows()
+public machine test_scalar_slots_and_runtime_rows()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {
@@ -87,7 +87,7 @@ machine test_scalar_slots_and_runtime_rows()
     assert_true(joined.live_rows == 3u64 && joined.leased_cells == 3u64 && joined.peak_cells == 4u64);
 }
 
-machine test_scalar_storage_and_loans()
+public machine test_scalar_storage_and_loans()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {
@@ -142,7 +142,7 @@ machine test_scalar_storage_and_loans()
     assert_true(p_bad_inc.status == |ss|::REPLACE_MALFORMED);
 }
 
-machine test_resident_hint_tracks_promotion_and_transfer()
+public machine test_resident_hint_tracks_promotion_and_transfer()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {
@@ -219,7 +219,7 @@ machine test_resident_hint_tracks_promotion_and_transfer()
     assert_true(ins_res.status == |ss|::ROWS_OK && |ss|::scalar_rows_may_have_residents(ins_res.state));
 }
 
-machine test_entry_identities_borrow_arguments_and_referents()
+public machine test_entry_identities_borrow_arguments_and_referents()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {
@@ -240,7 +240,7 @@ machine test_entry_identities_borrow_arguments_and_referents()
     assert_true(next.ok && next.identity == 2u64);
 }
 
-machine test_structural_identities()
+public machine test_structural_identities()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {
@@ -262,7 +262,7 @@ machine test_structural_identities()
     assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 5u64, 7u64) == |si|::RESERVE_OK);
 }
 
-machine test_resident_custody_transfer_and_receipts()
+public machine test_resident_custody_transfer_and_receipts()
     satisfies InterpreterMemoryStorageTests::run
     crashes? Trap
 {

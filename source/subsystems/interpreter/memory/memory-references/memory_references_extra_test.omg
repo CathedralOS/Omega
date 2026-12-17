@@ -27,7 +27,7 @@ machine assert_condition(
     }
 }
 
-machine test_capture_lookups_carrier_access_and_contracts()
+public machine test_capture_lookups_carrier_access_and_contracts()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -538,7 +538,7 @@ machine test_capture_lookups_carrier_access_and_contracts()
     assert_condition(!release_denied.ok && release_denied.error_code == |capture|::CAPTURE_ERR_AFFINE_FRONTIER_MISMATCH);
 }
 
-machine test_resident_array_cell_matches_only_the_selected_loan()
+public machine test_resident_array_cell_matches_only_the_selected_loan()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -591,7 +591,7 @@ machine test_resident_array_cell_matches_only_the_selected_loan()
     assert_condition(!|capture|::validate_resident_array_region(true, true, 10u64, 16u64, 16u64, 2u64, 8u64, 8u64, false).ok);
 }
 
-machine test_projection_byte_owner_presentation_and_boundaries()
+public machine test_projection_byte_owner_presentation_and_boundaries()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -800,7 +800,7 @@ machine test_projection_byte_owner_presentation_and_boundaries()
     assert_condition(!obs_val.appends_referent);
 }
 
-machine test_placed_authorization_and_backing()
+public machine test_placed_authorization_and_backing()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -867,7 +867,7 @@ machine test_placed_authorization_and_backing()
     assert_condition(|placed|::validate_private_entry_ram_recipe(true, true, true, 300u64, 300u64, true, true, 500u64, pe_table, 1u64, true) == |placed|::PLACED_ERR_MALFORMED);
 }
 
-machine test_placed_private_entry_and_capture()
+public machine test_placed_private_entry_and_capture()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -895,7 +895,7 @@ machine test_placed_private_entry_and_capture()
     assert_condition(|placed|::validate_establish_access_reference_result(|capture|::MULTIPLICITY_AFFINE, false, false, false, false, false) == |placed|::PLACED_ERR_OK);
 }
 
-machine test_placed_projection_and_dispatch()
+public machine test_placed_projection_and_dispatch()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -1044,7 +1044,7 @@ machine test_placed_projection_and_dispatch()
     assert_condition(!bad_accessor_rejected.ok && bad_accessor_rejected.error_code == |placed|::PLACED_ERR_MALFORMED);
 }
 
-machine test_placed_scalar_routes_and_cell_operations()
+public machine test_placed_scalar_routes_and_cell_operations()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {
@@ -1209,7 +1209,7 @@ machine test_placed_scalar_routes_and_cell_operations()
     assert_condition(resident_plan.ok && resident_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_PROVIDER_RESIDENT);
 }
 
-machine test_placed_transfer_geometry_overlap_and_custody()
+public machine test_placed_transfer_geometry_overlap_and_custody()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap
 {

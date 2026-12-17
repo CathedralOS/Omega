@@ -25,7 +25,7 @@ machine assert_true(
     }
 }
 
-machine test_affine_frontier_root_and_projected_claims()
+public machine test_affine_frontier_root_and_projected_claims()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -87,7 +87,7 @@ machine test_affine_frontier_root_and_projected_claims()
     assert_true(!|af|::path_starts_with(p_f1_0, p_oversize));
 }
 
-machine test_restore_store_frontier_overlap_and_collapse()
+public machine test_restore_store_frontier_overlap_and_collapse()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -129,7 +129,7 @@ machine test_restore_store_frontier_overlap_and_collapse()
     assert_true(r_full.outcome == |fs|::STORE_RESTORE_MISMATCH);
 }
 
-machine test_store_counts_only_active_direct_siblings_at_destination()
+public machine test_store_counts_only_active_direct_siblings_at_destination()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -161,7 +161,7 @@ machine test_store_counts_only_active_direct_siblings_at_destination()
     assert_true(absent.outcome == |fs|::STORE_RESTORE_INSERTED && absent.resulting_count == 5u64);
 }
 
-machine test_complete_value_component_prefix()
+public machine test_complete_value_component_prefix()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -272,7 +272,7 @@ machine bind_projected_argument(
     |ab|::bind_structural_arguments(@parameters[..], @arguments[..], @sources[..], @provenance[..], false, @mutable bound_places[..])
 }
 
-machine test_projected_qualifications_and_binding_error_order()
+public machine test_projected_qualifications_and_binding_error_order()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -290,7 +290,7 @@ machine test_projected_qualifications_and_binding_error_order()
     assert_true(malformed_param.status == |ab|::BIND_ERR_MALFORMED);
 }
 
-machine test_argument_binding_scalar_structural_and_retained_lenders()
+public machine test_argument_binding_scalar_structural_and_retained_lenders()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {
@@ -583,7 +583,7 @@ machine test_argument_binding_scalar_structural_and_retained_lenders()
     assert_true(prim_invalid_err.status == |ab|::BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_INVALID);
 }
 
-machine test_primitive_binding_preserves_slot_and_error_order()
+public machine test_primitive_binding_preserves_slot_and_error_order()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
 {

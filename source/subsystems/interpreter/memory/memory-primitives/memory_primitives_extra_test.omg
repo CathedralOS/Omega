@@ -22,7 +22,7 @@ machine expect_true(
     }
 }
 
-machine test_activation_storage_lifecycle_split_merge_and_loans()
+public machine test_activation_storage_lifecycle_split_merge_and_loans()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -182,7 +182,7 @@ machine test_activation_storage_lifecycle_split_merge_and_loans()
     expect_true(|act|::execute_release_activation_claim(@mutable storage, 2u64, second_grant.home_id, @retired_list[..], 2u64) == |act|::ACTIVATION_LIVE_REFERENCE_LOAN);
 }
 
-machine test_runtime_indexes_and_case_guards()
+public machine test_runtime_indexes_and_case_guards()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -310,7 +310,7 @@ machine fill_overlay_positions(
     }
 }
 
-machine test_overlay_bit_storage_groups_and_subtree()
+public machine test_overlay_bit_storage_groups_and_subtree()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -390,7 +390,7 @@ machine test_overlay_bit_storage_groups_and_subtree()
     expect_true(subtree_store.cells[0u64].backing_id == subtree_store.cells[1u64].backing_id);
 }
 
-machine test_primitive_storage_plans_endpoints_and_staged_writes()
+public machine test_primitive_storage_plans_endpoints_and_staged_writes()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -514,7 +514,7 @@ machine test_primitive_storage_plans_endpoints_and_staged_writes()
     expect_true(!|ps|::primitive_local_type_matches(qualified_local, 3u64, |ps|::SCALAR_TYPE_U64));
 }
 
-machine test_aggregate_projection_planning_reading_and_staging()
+public machine test_aggregate_projection_planning_reading_and_staging()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -646,7 +646,7 @@ machine encoded_scalar(
     storage
 }
 
-machine test_signed_byte_codec_round_trip()
+public machine test_signed_byte_codec_round_trip()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -665,7 +665,7 @@ machine test_signed_byte_codec_round_trip()
     expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == minimum && observed.observed_scalar_type == |ps|::SCALAR_TYPE_I64);
 }
 
-machine test_encoded_write_retains_source_type()
+public machine test_encoded_write_retains_source_type()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -675,7 +675,7 @@ machine test_encoded_write_retains_source_type()
     expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_U8 && writes.entries[0u64].raw_bits == 255u64);
 }
 
-machine test_encoded_write_checks_boolean_source()
+public machine test_encoded_write_checks_boolean_source()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -687,7 +687,7 @@ machine test_encoded_write_checks_boolean_source()
     expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_BOOL);
 }
 
-machine test_encoded_reads_extend_by_view_sign()
+public machine test_encoded_reads_extend_by_view_sign()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {
@@ -708,7 +708,7 @@ machine test_encoded_reads_extend_by_view_sign()
     expect_true(writes.write_count == 0u64);
 }
 
-machine test_encoded_boolean_and_width_checks()
+public machine test_encoded_boolean_and_width_checks()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
     crashes? Trap
 {

@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_extent_split_partition_merge_and_loans()
+public machine test_extent_split_partition_merge_and_loans()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
 {
@@ -96,7 +96,7 @@ machine test_extent_split_partition_merge_and_loans()
     assert_true(sh_loan.status == |ext|::EXT_OK && sh_loan.loan.base == 4104u64 && sh_loan.loan.length == 16u64);
 }
 
-machine test_activation_claims_external_loans_and_ordering_events()
+public machine test_activation_claims_external_loans_and_ordering_events()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
 {
@@ -279,7 +279,7 @@ machine test_activation_claims_external_loans_and_ordering_events()
     assert_true(|lc|::admit_acquisition_after_completion(ev_acq, ev_comp) == |lc|::LC_OK);
 }
 
-machine test_mapping_activation_revocation_and_unmap()
+public machine test_mapping_activation_revocation_and_unmap()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
 {
@@ -375,7 +375,7 @@ machine test_mapping_activation_revocation_and_unmap()
     assert_true(unmapped.restored_destination.rights_mask == 15u64 && unmapped.restored_destination.provenance == 21u64 && unmapped.restored_destination.era == 31u64);
 }
 
-machine test_role_set_bitmask_and_detailed_coverage()
+public machine test_role_set_bitmask_and_detailed_coverage()
     satisfies InterpreterMemoryExtentsTests::run
     crashes? Trap
 {

@@ -24,7 +24,7 @@ machine assert_true(
     }
 }
 
-machine test_provider_backing_rw_and_retire()
+public machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
@@ -81,7 +81,7 @@ machine test_provider_backing_rw_and_retire()
     assert_true(ret1.ok && !ret2.ok && !after.ok);
 }
 
-machine test_provider_storage_liveness_and_prepare_view()
+public machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
@@ -125,7 +125,7 @@ machine test_provider_storage_liveness_and_prepare_view()
     assert_true(stale.status == |ps|::VIEW_ERR_NOT_LIVE);
 }
 
-machine test_value_image_carrier_and_endian_codecs()
+public machine test_value_image_carrier_and_endian_codecs()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
@@ -145,7 +145,7 @@ machine test_value_image_carrier_and_endian_codecs()
     assert_true(dec_be.ok && dec_be.bits == val);
 }
 
-machine test_replacement_receipt_sorted_validation()
+public machine test_replacement_receipt_sorted_validation()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {

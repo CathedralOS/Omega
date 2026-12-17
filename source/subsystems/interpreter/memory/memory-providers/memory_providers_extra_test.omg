@@ -60,7 +60,7 @@ machine make_resident_table_one(
     ]
 }
 
-machine test_lifecycle_initialization_and_rejection_claim_transport()
+public machine test_lifecycle_initialization_and_rejection_claim_transport()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
@@ -302,7 +302,7 @@ machine test_lifecycle_initialization_and_rejection_claim_transport()
     assert_true(rej_bad_tag.status == |life|::LIFECYCLE_ERR_MALFORMED);
 }
 
-machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
+public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
@@ -465,7 +465,7 @@ machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
     assert_true(bind_corrupt_desc.status == |supply|::SUPPLY_ERR_OWNER_OVERLAP);
 }
 
-machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()
+public machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
@@ -650,7 +650,7 @@ machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation
     assert_true(bad_lc_out.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 }
 
-machine test_resident_occupancy_holes_field_access_and_extraction()
+public machine test_resident_occupancy_holes_field_access_and_extraction()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
@@ -1016,7 +1016,7 @@ machine test_resident_occupancy_holes_field_access_and_extraction()
     assert_true(!|life|::domain_set_contains(extract_ok.updated_extent_domains, 30u64));
 }
 
-machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
+public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
@@ -1373,7 +1373,7 @@ machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
     assert_true(reloc_overlap.status == |run_ops|::RUN_STATUS_REJECTED && reloc_overlap.rejection_kind == |life|::REJECTION_INCOMPATIBLE_SUPPLY);
 }
 
-machine test_memory_providers_fail_closed_invariants()
+public machine test_memory_providers_fail_closed_invariants()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap
 {
