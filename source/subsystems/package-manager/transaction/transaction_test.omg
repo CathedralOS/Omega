@@ -768,3 +768,44 @@ public machine test_command_lifecycle_admission_and_target_merge()
     mutable tiny_f: [u8; 16];
     require_true(!|txe|::tx_format_published_footer(5u64, 2u64, @mutable tiny_f[..]).ok);
 }
+
+public machine test_unified_transaction_direct_entrypoints()
+    satisfies TransactionPrimitivesTests::run
+    crashes? Trap
+{
+    // proposal_validation: strictly increasing keys & target validation positive + fail-closed.
+    let asc: [u64; 3] = [1u64, 5u64, 9u64];
+    let dup: [u64; 3] = [1u64, 5u64, 5u64];
+    require_true(|txe|::tx_validate_strictly_increasing_keys(@asc[..], 3u64));
+    require_true(!|txe|::tx_validate_strictly_increasing_keys(@dup[..], 3u64));
+    let ok_t: bool = match |txe|::tx_validate_targets(@asc[..], 3u64, 1u64) {
+        |pv|::TargetValidationStatus::Valid -> true,
+        _ -> false
+    };
+    let bad_t: bool = match |txe|::tx_validate_targets(@asc[..], 3u64, 99u64) {
+        |pv|::TargetValidationStatus::SourceTargetMismatch -> true,
+        _ -> false
+    };
+    require_true(ok_t);
+    require_true(bad_t);
+
+    // planning_selection: empty query selects root cleanly; unknown query fails closed.
+    let edges: [|ps|::DepEdgeRow; 0] = [];
+    let pkgs: [|ps|::PackageNodeRow; 1] = [|ps|::PackageNodeRow { pkg_id: 1u64, name_id: 10u32 }];
+    let q_ok: [u32; 0] = [];
+    let q_bad: [u32; 1] = [99u32];
+    mutable scratch: [u64; 4];
+    mutable selected: [u64; 4];
+    let sel_ok: |ps|::SelectionResult = |txe|::tx_select_packages(1u64, @edges[..], @pkgs[..], @q_ok[..], 0u64, @mutable scratch[..], @mutable selected[..]);
+    let sel_bad: |ps|::SelectionResult = |txe|::tx_select_packages(1u64, @edges[..], @pkgs[..], @q_bad[..], 1u64, @mutable scratch[..], @mutable selected[..]);
+    let sel_ok_valid: bool = match sel_ok.status {
+        |ps|::SelectionStatus::Ok -> true,
+        _ -> false
+    };
+    let sel_bad_valid: bool = match sel_bad.status {
+        |ps|::SelectionStatus::Ok -> true,
+        _ -> false
+    };
+    require_true(sel_ok_valid);
+    require_true(!sel_bad_valid);
+}

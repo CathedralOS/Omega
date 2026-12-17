@@ -1,0 +1,82 @@
+// Unified package entrypoint for `package-manager/facade`:
+// wires git/workspace commitments, source-closure subject facades,
+// top-level package-manager limits/transactions, and source acquisition
+// behind one surface.
+
+use git_recorded_and_workspace.omg as grw;
+use graph_subject_facade.omg as gsf;
+use package_manager_facade.omg as pmf;
+use source_acquisition_facade.omg as saf;
+
+public machine derive_build_declaration_commitment(
+    declaration_bytes: @[u8]
+) -> [u8; 32]
+    reaches none
+{
+    |grw|::derive_build_declaration_commitment(declaration_bytes)
+}
+
+public machine commitments_equal(
+    left_digest: [u8; 32],
+    right_digest: [u8; 32]
+) -> bool
+    reaches none
+{
+    |grw|::commitments_equal(left_digest, right_digest)
+}
+
+public machine subject_limits_default(
+) -> |gsf|::CanonicalSourceClosureSubjectLimits
+    reaches none
+{
+    |gsf|::subject_limits_default()
+}
+
+public machine subject_limits_compiler_bounded(
+    requested: |gsf|::CanonicalSourceClosureSubjectLimits
+) -> |gsf|::CanonicalSourceClosureSubjectLimits
+    reaches none
+{
+    |gsf|::subject_limits_compiler_bounded(requested)
+}
+
+public machine clamp_bounded_limits(
+    requested: |pmf|::BoundedResourceLimits,
+    ceiling: |pmf|::BoundedResourceLimits
+) -> |pmf|::BoundedResourceLimits
+    reaches none
+{
+    |pmf|::clamp_bounded_limits(requested, ceiling)
+}
+
+public machine try_reserve_exact_bytes(
+    budget: @mutable |pmf|::ReservationBudget,
+    requested_bytes: u64
+) -> u8
+    reaches none
+{
+    |pmf|::try_reserve_exact_bytes(budget, requested_bytes)
+}
+
+public machine dependency_purpose_name(
+    purpose: u8
+) -> @[u8]
+    reaches none
+{
+    |pmf|::dependency_purpose_name(purpose)
+}
+
+public machine git_sources_lane_name(
+) -> @[u8]
+    reaches none
+{
+    |saf|::git_sources_lane_name()
+}
+
+public machine resolver_require_primary_git(
+    state: |saf|::SourceResolverCustodyState
+) -> u8
+    reaches none
+{
+    |saf|::resolver_require_primary_git(state)
+}
