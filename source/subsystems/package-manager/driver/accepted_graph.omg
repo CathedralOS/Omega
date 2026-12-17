@@ -725,7 +725,7 @@ public machine compute_package_key_identity(
                             transition !hashed_lineage {
                                 true -> false,
                                 false -> {
-                                    let finalized: [u8; 32] = |blake3|::finalize(@mutable hasher);
+                                    let finalized: [u8; 32] = |blake3|::finalize(@hasher);
                                     copy_digest32_loop(@finalized, digest_out, 0u64);
                                     true
                                 }
