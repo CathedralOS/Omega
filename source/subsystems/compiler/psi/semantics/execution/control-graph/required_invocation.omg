@@ -1,0 +1,805 @@
+// 1:1 unbounded flat-u32 CSR + intrusive caller-list Omega port of
+// `psi/semantics/src/execution/control_graph/required_invocation.rs`.
+
+use control_graph.omg as cg;
+
+public const NO_INDEX: u32 = 4294967295u32;
+
+public data DirectBlockSpan [copy] {
+    call_start: u32;
+    call_end: u32;
+    succ_start: u32;
+    succ_end: u32;
+    returns: bool;
+}
+
+public data DirectBodySpan [copy] {
+    entry: u32;
+    block_start: u32;
+    block_end: u32;
+    has_body: bool;
+}
+
+data CallCheckOutcome [copy] {
+    enters: bool;
+    all_return: bool;
+}
+
+/// 1:1 port of `DirectBodiesArena::before_invocation` over flat `u32` CSR
+/// blocks, calls, and successors without any 64-block or 64-machine cap.
+public machine eval_body_before_invocation_u32(
+    body: DirectBodySpan,
+    blocks: @[DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    summaries: @[|cg|::BeforeInvocation],
+    machine_count: u64,
+    visited: @mutable [bool],
+    block_pending: @mutable [u32]
+) -> |cg|::BeforeInvocation
+    requires machine_count <= summaries.length
+    requires machine_count <= 1000000u64
+{
+    let b_start: u64 = body.block_start as u64;
+    let b_end: u64 = body.block_end as u64;
+    transition body.has_body && b_start <= b_end && b_end <= blocks.length && b_end <= 1000000000u64 {
+        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+        true -> {
+            let b_count: u64 = b_end - b_start;
+            let entry: u64 = body.entry as u64;
+            transition b_count > 0u64 && b_count <= 1000000u64 && b_count <= visited.length && b_count <= block_pending.length && entry < b_count
+                    && entry < visited.length {
+                false -> |cg|::BeforeInvocation { enters: false, returns: false },
+                true -> {
+                    clear_bools(visited, b_count, 0u64);
+                    transition entry < visited.length && 0u64 < block_pending.length {
+                        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+                        true -> {
+                            visited[entry] = true;
+                            block_pending[0u64] = entry as u32;
+                            dfs_blocks(
+                                b_start,
+                                b_count,
+                                blocks,
+                                calls,
+                                successors,
+                                summaries,
+                                machine_count,
+                                visited,
+                                block_pending,
+                                1u64,
+                                false,
+                                false,
+                                b_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_bools(
+        flags: @mutable [bool],
+        limit: u64,
+        idx: u64
+    )
+        requires limit <= flags.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                flags[idx] = false;
+                clear_bools(flags, limit, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_block_calls(
+        calls: @[u32],
+        cursor: u64,
+        end_cursor: u64,
+        summaries: @[|cg|::BeforeInvocation],
+        machine_count: u64,
+        enters: bool
+    ) -> CallCheckOutcome
+        requires cursor <= end_cursor && end_cursor <= calls.length
+        requires machine_count <= summaries.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> CallCheckOutcome { enters: enters, all_return: true },
+            true -> {
+                let callee: u64 = calls[cursor] as u64;
+                match callee < machine_count {
+                    false -> CallCheckOutcome { enters: enters, all_return: false },
+                    true -> {
+                        let summary: |cg|::BeforeInvocation = summaries[callee];
+                        let next_enters: bool = enters || summary.enters;
+                        match summary.returns {
+                            false -> CallCheckOutcome { enters: next_enters, all_return: false },
+                            true -> check_block_calls(calls, cursor + 1u64, end_cursor, summaries, machine_count, next_enters)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_unvisited_succs(
+        successors: @[u32],
+        cursor: u64,
+        end_cursor: u64,
+        b_count: u64,
+        visited: @mutable [bool],
+        block_pending: @mutable [u32],
+        stack_len: u64
+    ) -> u64
+        requires cursor <= end_cursor && end_cursor <= successors.length
+        requires b_count <= visited.length && b_count <= block_pending.length
+        requires stack_len <= b_count
+        ensures result <= b_count
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> stack_len,
+            true -> {
+                let succ: u64 = successors[cursor] as u64;
+                transition succ < b_count && !visited[succ] && stack_len < b_count {
+                    true -> {
+                        visited[succ] = true;
+                        block_pending[stack_len] = succ as u32;
+                        push_unvisited_succs(successors, cursor + 1u64, end_cursor, b_count, visited, block_pending, stack_len + 1u64)
+                    },
+                    false -> push_unvisited_succs(successors, cursor + 1u64, end_cursor, b_count, visited, block_pending, stack_len)
+                }
+            }
+        }
+    }
+
+    machine dfs_blocks(
+        b_start: u64,
+        b_count: u64,
+        blocks: @[DirectBlockSpan],
+        calls: @[u32],
+        successors: @[u32],
+        summaries: @[|cg|::BeforeInvocation],
+        machine_count: u64,
+        visited: @mutable [bool],
+        block_pending: @mutable [u32],
+        stack_len: u64,
+        enters: bool,
+        returns: bool,
+        steps: u64
+    ) -> |cg|::BeforeInvocation
+        requires b_start <= 1000000000u64
+        requires b_count <= 1000000u64
+        requires b_start + b_count <=
+        blocks.length
+        requires machine_count <= summaries.length
+        requires b_count <= visited.length && b_count <= block_pending.length
+        requires stack_len <= b_count
+        terminates by steps
+    {
+        transition stack_len == 0u64 || steps == 0u64 {
+            true -> |cg|::BeforeInvocation { enters: enters, returns: returns },
+            false -> {
+                let next_len: u64 = stack_len - 1u64;
+                let local_idx: u64 = block_pending[next_len] as u64;
+                let abs_idx: u64 = match local_idx < b_count {
+                    true -> b_start + local_idx,
+                    false -> blocks.length
+                };
+                transition local_idx < b_count && abs_idx < blocks.length {
+                    false ->
+                        dfs_blocks(
+                            b_start,
+                            b_count,
+                            blocks,
+                            calls,
+                            successors,
+                            summaries,
+                            machine_count,
+                            visited,
+                            block_pending,
+                            next_len,
+                            enters,
+                            returns,
+                            steps - 1u64
+                        ),
+                    true -> {
+                        let blk: DirectBlockSpan = blocks[abs_idx];
+                        let c_start: u64 = blk.call_start as u64;
+                        let c_end: u64 = blk.call_end as u64;
+                        let outcome: CallCheckOutcome = match c_start <= c_end && c_end <= calls.length {
+                            true -> check_block_calls(calls, c_start, c_end, summaries, machine_count, enters),
+                            false -> CallCheckOutcome { enters: enters, all_return: false }
+                        };
+                        match outcome.all_return {
+                            false ->
+                                dfs_blocks(
+                                    b_start,
+                                    b_count,
+                                    blocks,
+                                    calls,
+                                    successors,
+                                    summaries,
+                                    machine_count,
+                                    visited,
+                                    block_pending,
+                                    next_len,
+                                    outcome.enters,
+                                    returns,
+                                    steps - 1u64
+                                ),
+                            true -> {
+                                let next_returns: bool = returns || blk.returns;
+                                let s_start: u64 = blk.succ_start as u64;
+                                let s_end: u64 = blk.succ_end as u64;
+                                let pushed_len: u64 = match s_start <= s_end && s_end <= successors.length {
+                                    true -> push_unvisited_succs(successors, s_start, s_end, b_count, visited, block_pending, next_len),
+                                    false -> next_len
+                                };
+                                dfs_blocks(
+                                    b_start,
+                                    b_count,
+                                    blocks,
+                                    calls,
+                                    successors,
+                                    summaries,
+                                    machine_count,
+                                    visited,
+                                    block_pending,
+                                    pushed_len,
+                                    outcome.enters,
+                                    next_returns,
+                                    steps - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of the interprocedural fixed-point solver in `required_invocation::summarize_direct_paths`
+/// using a flat intrusive `u32` reverse-caller list and caller-provided scratch slices.
+/// Pass `required_machine >= machine_count` (e.g. `NO_INDEX as u64`) when checking
+/// `normal_return_possible_through_direct_calls` without a required target.
+public machine summarize_direct_paths_u32(
+    bodies: @[DirectBodySpan],
+    blocks: @[DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    machine_count: u64,
+    root_machine: u64,
+    required_machine: u64,
+    caller_head: @mutable [u32],
+    caller_nodes_caller: @mutable [u32],
+    caller_nodes_next: @mutable [u32],
+    summaries: @mutable [|cg|::BeforeInvocation],
+    queued: @mutable [bool],
+    machine_pending: @mutable [u32],
+    visited: @mutable [bool],
+    block_pending: @mutable [u32]
+) -> |cg|::BeforeInvocation
+    requires machine_count <= 1000000u64
+    requires machine_count <= bodies.length
+    requires machine_count <= caller_head.length
+    requires calls.length <= caller_nodes_caller.length
+    requires calls.length <= caller_nodes_next.length
+    requires calls.length <= 1000000u64
+    requires machine_count <= summaries.length
+    requires machine_count <= queued.length
+    requires machine_count <= machine_pending.length
+{
+    match root_machine < machine_count {
+        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+        true -> {
+            init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, 0u64);
+            let node_count: u64 = link_all_callers(
+                bodies,
+                blocks,
+                calls,
+                machine_count,
+                required_machine,
+                caller_head,
+                caller_nodes_caller,
+                caller_nodes_next,
+                0u64,
+                0u64
+            );
+            let initial_pending: u64 = seed_pending(bodies, machine_count, required_machine, queued, machine_pending, 0u64, 0u64);
+            let work_budget: u64 = 3u64 * machine_count + 1u64;
+            worklist_loop(
+                bodies,
+                blocks,
+                calls,
+                successors,
+                machine_count,
+                caller_head,
+                caller_nodes_caller,
+                caller_nodes_next,
+                node_count,
+                summaries,
+                queued,
+                machine_pending,
+                initial_pending,
+                visited,
+                block_pending,
+                work_budget
+            );
+            summaries[root_machine]
+        }
+    }
+
+    machine init_machines(
+        bodies: @[DirectBodySpan],
+        machine_count: u64,
+        required_machine: u64,
+        caller_head: @mutable [u32],
+        summaries: @mutable [|cg|::BeforeInvocation],
+        queued: @mutable [bool],
+        idx: u64
+    )
+        requires machine_count <= bodies.length
+        requires machine_count <= caller_head.length
+        requires machine_count <= summaries.length
+        requires machine_count <= queued.length
+        requires idx <= machine_count
+        terminates by machine_count - idx
+    {
+        transition idx < machine_count {
+            false -> {},
+            true -> {
+                caller_head[idx] = NO_INDEX;
+                queued[idx] = false;
+                let is_req: bool = idx == required_machine;
+                let has_b: bool = bodies[idx].has_body;
+                summaries[idx] = match is_req {
+                    true -> |cg|::BeforeInvocation { enters: true, returns: false },
+                    false ->
+                        match has_b {
+                            false -> |cg|::BeforeInvocation { enters: false, returns: true },
+                            true -> |cg|::BeforeInvocation { enters: false, returns: false }
+                        }
+                };
+                init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, idx + 1u64)
+            }
+        }
+    }
+
+    machine link_calls_range(
+        calls: @[u32],
+        cursor: u64,
+        end_cursor: u64,
+        caller_idx: u64,
+        machine_count: u64,
+        caller_head: @mutable [u32],
+        caller_nodes_caller: @mutable [u32],
+        caller_nodes_next: @mutable [u32],
+        node_count: u64
+    ) -> u64
+        requires cursor <= end_cursor && end_cursor <= calls.length
+        requires calls.length <= 1000000u64
+        requires machine_count <= 1000000u64
+        requires caller_idx < machine_count
+        requires machine_count <= caller_head.length
+        requires calls.length <= caller_nodes_caller.length
+        requires calls.length <= caller_nodes_next.length
+        requires node_count <= calls.length
+        ensures result <= calls.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> node_count,
+            true -> {
+                let callee: u64 = calls[cursor] as u64;
+                transition callee < machine_count && node_count < calls.length {
+                    false ->
+                        link_calls_range(
+                            calls,
+                            cursor + 1u64,
+                            end_cursor,
+                            caller_idx,
+                            machine_count,
+                            caller_head,
+                            caller_nodes_caller,
+                            caller_nodes_next,
+                            node_count
+                        ),
+                    true -> {
+                        let head: u32 = caller_head[callee];
+                        let is_dup: bool = match head == NO_INDEX {
+                            true -> false,
+                            false -> {
+                                let head_idx: u64 = head as u64;
+                                match head_idx < node_count {
+                                    true -> caller_nodes_caller[head_idx] == (caller_idx as u32),
+                                    false -> false
+                                }
+                            }
+                        };
+                        transition is_dup {
+                            true ->
+                                link_calls_range(
+                                    calls,
+                                    cursor + 1u64,
+                                    end_cursor,
+                                    caller_idx,
+                                    machine_count,
+                                    caller_head,
+                                    caller_nodes_caller,
+                                    caller_nodes_next,
+                                    node_count
+                                ),
+                            false -> {
+                                caller_nodes_caller[node_count] = caller_idx as u32;
+                                caller_nodes_next[node_count] = head;
+                                caller_head[callee] = node_count as u32;
+                                link_calls_range(
+                                    calls,
+                                    cursor + 1u64,
+                                    end_cursor,
+                                    caller_idx,
+                                    machine_count,
+                                    caller_head,
+                                    caller_nodes_caller,
+                                    caller_nodes_next,
+                                    node_count + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine link_body_blocks(
+        blocks: @[DirectBlockSpan],
+        calls: @[u32],
+        cursor: u64,
+        end_cursor: u64,
+        caller_idx: u64,
+        machine_count: u64,
+        caller_head: @mutable [u32],
+        caller_nodes_caller: @mutable [u32],
+        caller_nodes_next: @mutable [u32],
+        node_count: u64
+    ) -> u64
+        requires cursor <= end_cursor && end_cursor <=
+        blocks.length
+        requires calls.length <= 1000000u64
+        requires machine_count <= 1000000u64
+        requires caller_idx < machine_count
+        requires machine_count <= caller_head.length
+        requires calls.length <= caller_nodes_caller.length
+        requires calls.length <= caller_nodes_next.length
+        requires node_count <= calls.length
+        ensures result <= calls.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> node_count,
+            true -> {
+                let blk: DirectBlockSpan = blocks[cursor];
+                let c_start: u64 = blk.call_start as u64;
+                let c_end: u64 = blk.call_end as u64;
+                let next_count: u64 = match c_start <= c_end && c_end <= calls.length {
+                    true -> link_calls_range(calls, c_start, c_end, caller_idx, machine_count, caller_head, caller_nodes_caller, caller_nodes_next, node_count),
+                    false -> node_count
+                };
+                link_body_blocks(
+                    blocks,
+                    calls,
+                    cursor + 1u64,
+                    end_cursor,
+                    caller_idx,
+                    machine_count,
+                    caller_head,
+                    caller_nodes_caller,
+                    caller_nodes_next,
+                    next_count
+                )
+            }
+        }
+    }
+
+    machine link_all_callers(
+        bodies: @[DirectBodySpan],
+        blocks: @[DirectBlockSpan],
+        calls: @[u32],
+        machine_count: u64,
+        required_machine: u64,
+        caller_head: @mutable [u32],
+        caller_nodes_caller: @mutable [u32],
+        caller_nodes_next: @mutable [u32],
+        m_idx: u64,
+        node_count: u64
+    ) -> u64
+        requires machine_count <= 1000000u64
+        requires calls.length <= 1000000u64
+        requires machine_count <= bodies.length
+        requires machine_count <= caller_head.length
+        requires calls.length <= caller_nodes_caller.length
+        requires calls.length <= caller_nodes_next.length
+        requires m_idx <= machine_count
+        requires node_count <= calls.length
+        ensures result <= calls.length
+        terminates by machine_count - m_idx
+    {
+        transition m_idx < machine_count {
+            false -> node_count,
+            true -> {
+                let body: DirectBodySpan = bodies[m_idx];
+                let b_start: u64 = body.block_start as u64;
+                let b_end: u64 = body.block_end as u64;
+                let next_count: u64 = match m_idx != required_machine && body.has_body && b_start <= b_end && b_end <= blocks.length {
+                    true ->
+                        link_body_blocks(blocks, calls, b_start, b_end, m_idx, machine_count, caller_head, caller_nodes_caller, caller_nodes_next, node_count),
+                    false -> node_count
+                };
+                link_all_callers(
+                    bodies,
+                    blocks,
+                    calls,
+                    machine_count,
+                    required_machine,
+                    caller_head,
+                    caller_nodes_caller,
+                    caller_nodes_next,
+                    m_idx + 1u64,
+                    next_count
+                )
+            }
+        }
+    }
+
+    machine seed_pending(
+        bodies: @[DirectBodySpan],
+        machine_count: u64,
+        required_machine: u64,
+        queued: @mutable [bool],
+        machine_pending: @mutable [u32],
+        idx: u64,
+        p_len: u64
+    ) -> u64
+        requires machine_count <= 1000000u64
+        requires machine_count <= bodies.length
+        requires machine_count <= queued.length
+        requires machine_count <= machine_pending.length
+        requires idx <= machine_count
+        requires p_len <= idx
+        ensures result <= machine_count
+        terminates by machine_count - idx
+    {
+        transition idx < machine_count {
+            false -> p_len,
+            true -> {
+                let active: bool = idx != required_machine && bodies[idx].has_body;
+                transition active {
+                    true -> {
+                        queued[idx] = true;
+                        machine_pending[p_len] = idx as u32;
+                        seed_pending(bodies, machine_count, required_machine, queued, machine_pending, idx + 1u64, p_len + 1u64)
+                    },
+                    false -> seed_pending(bodies, machine_count, required_machine, queued, machine_pending, idx + 1u64, p_len)
+                }
+            }
+        }
+    }
+
+    machine notify_callers(
+        caller_nodes_caller: @[u32],
+        caller_nodes_next: @[u32],
+        node_count: u64,
+        machine_count: u64,
+        node: u32,
+        queued: @mutable [bool],
+        machine_pending: @mutable [u32],
+        p_len: u64,
+        steps: u64
+    ) -> u64
+        requires node_count <= caller_nodes_caller.length
+        requires node_count <= caller_nodes_next.length
+        requires machine_count <= queued.length
+        requires machine_count <= machine_pending.length
+        requires p_len <= machine_count
+        ensures result <= machine_count
+        terminates by steps
+    {
+        transition node == NO_INDEX || steps == 0u64 {
+            true -> p_len,
+            false -> {
+                let n_idx: u64 = node as u64;
+                transition n_idx < node_count {
+                    false -> p_len,
+                    true -> {
+                        let caller: u64 = caller_nodes_caller[n_idx] as u64;
+                        let next_node: u32 = caller_nodes_next[n_idx];
+                        let next_p_len: u64 = match caller < machine_count && !queued[caller] && p_len < machine_count {
+                            true -> {
+                                queued[caller] = true;
+                                machine_pending[p_len] = caller as u32;
+                                p_len + 1u64
+                            },
+                            false -> p_len
+                        };
+                        notify_callers(
+                            caller_nodes_caller,
+                            caller_nodes_next,
+                            node_count,
+                            machine_count,
+                            next_node,
+                            queued,
+                            machine_pending,
+                            next_p_len,
+                            steps - 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine worklist_loop(
+        bodies: @[DirectBodySpan],
+        blocks: @[DirectBlockSpan],
+        calls: @[u32],
+        successors: @[u32],
+        machine_count: u64,
+        caller_head: @[u32],
+        caller_nodes_caller: @[u32],
+        caller_nodes_next: @[u32],
+        node_count: u64,
+        summaries: @mutable [|cg|::BeforeInvocation],
+        queued: @mutable [bool],
+        machine_pending: @mutable [u32],
+        p_len: u64,
+        visited: @mutable [bool],
+        block_pending: @mutable [u32],
+        steps: u64
+    )
+        requires machine_count <= 1000000u64
+        requires machine_count <= bodies.length
+        requires machine_count <= caller_head.length
+        requires node_count <= caller_nodes_caller.length
+        requires node_count <= caller_nodes_next.length
+        requires machine_count <= summaries.length
+        requires machine_count <= queued.length
+        requires machine_count <= machine_pending.length
+        requires p_len <= machine_count
+        terminates by steps
+    {
+        transition p_len == 0u64 || steps == 0u64 {
+            true -> {},
+            false -> {
+                let popped_len: u64 = p_len - 1u64;
+                let m_idx: u64 = machine_pending[popped_len] as u64;
+                transition m_idx < machine_count {
+                    false ->
+                        worklist_loop(
+                            bodies,
+                            blocks,
+                            calls,
+                            successors,
+                            machine_count,
+                            caller_head,
+                            caller_nodes_caller,
+                            caller_nodes_next,
+                            node_count,
+                            summaries,
+                            queued,
+                            machine_pending,
+                            popped_len,
+                            visited,
+                            block_pending,
+                            steps - 1u64
+                        ),
+                    true -> {
+                        queued[m_idx] = false;
+                        let answer: |cg|::BeforeInvocation = eval_body_before_invocation_u32(
+                            bodies[m_idx],
+                            blocks,
+                            calls,
+                            successors,
+                            summaries,
+                            machine_count,
+                            visited,
+                            block_pending
+                        );
+                        let prev: |cg|::BeforeInvocation = summaries[m_idx];
+                        let changed: bool = prev.enters != answer.enters || prev.returns != answer.returns;
+                        let next_p_len: u64 = match changed {
+                            false -> popped_len,
+                            true -> {
+                                summaries[m_idx] = answer;
+                                notify_callers(
+                                    caller_nodes_caller,
+                                    caller_nodes_next,
+                                    node_count,
+                                    machine_count,
+                                    caller_head[m_idx],
+                                    queued,
+                                    machine_pending,
+                                    popped_len,
+                                    node_count
+                                )
+                            }
+                        };
+                        worklist_loop(
+                            bodies,
+                            blocks,
+                            calls,
+                            successors,
+                            machine_count,
+                            caller_head,
+                            caller_nodes_caller,
+                            caller_nodes_next,
+                            node_count,
+                            summaries,
+                            queued,
+                            machine_pending,
+                            next_p_len,
+                            visited,
+                            block_pending,
+                            steps - 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `required_invocation::invocation_on_return` over the flat `u32` CSR solver.
+public machine invocation_on_return_u32(
+    bodies: @[DirectBodySpan],
+    blocks: @[DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    machine_count: u64,
+    root_machine: u64,
+    required_machine: u64,
+    caller_head: @mutable [u32],
+    caller_nodes_caller: @mutable [u32],
+    caller_nodes_next: @mutable [u32],
+    summaries: @mutable [|cg|::BeforeInvocation],
+    queued: @mutable [bool],
+    machine_pending: @mutable [u32],
+    visited: @mutable [bool],
+    block_pending: @mutable [u32]
+) -> u32
+    requires machine_count <= 1000000u64
+    requires machine_count <= bodies.length
+    requires machine_count <= caller_head.length
+    requires calls.length <= caller_nodes_caller.length
+    requires calls.length <= caller_nodes_next.length
+    requires calls.length <= 1000000u64
+    requires machine_count <= summaries.length
+    requires machine_count <= queued.length
+    requires machine_count <= machine_pending.length
+{
+    let summary: |cg|::BeforeInvocation = summarize_direct_paths_u32(
+        bodies,
+        blocks,
+        calls,
+        successors,
+        machine_count,
+        root_machine,
+        required_machine,
+        caller_head,
+        caller_nodes_caller,
+        caller_nodes_next,
+        summaries,
+        queued,
+        machine_pending,
+        visited,
+        block_pending
+    );
+    |cg|::classify_invocation_on_return(summary)
+}

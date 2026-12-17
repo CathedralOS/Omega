@@ -923,3 +923,454 @@ public machine dominance_forest(
         }
     }
 }
+
+/// Unbounded 1:1 Omega port of `dominance::dominance_forest_rpo_u32_csr`.
+/// Computes Cooper-Harvey-Kennedy immediate dominators and Euler-tour intervals
+/// directly over a flat `u32` CSR predecessor graph already numbered in reverse
+/// postorder (`0..count`) with unique root `0`, removing the 64-block bitmask cap.
+public machine dominance_forest_rpo_u32_csr(
+    predecessor_offsets: @[u32],
+    predecessors: @[u32],
+    count: u64,
+    edge_count: u64,
+    immediate_out: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    stack_parent: @mutable [u32],
+    stack_child: @mutable [u32],
+    nodes_out: @mutable [DominanceInterval]
+) -> bool
+    requires count <= 1000000u64
+    requires edge_count <= 1000000u64
+    requires count + 1u64 <= predecessor_offsets.length
+    requires edge_count <= predecessors.length
+    requires count + 1u64 <= immediate_out.length
+    requires count + 1u64 <= first_child.length
+    requires count + 1u64 <= next_sibling.length
+    requires count + 1u64 <= stack_parent.length
+    requires count + 1u64 <= stack_child.length
+    requires count <= nodes_out.length
+{
+    let bounds_ok: bool = predecessor_offsets[0u64] == 0u32 && (predecessor_offsets[count] as u64) == edge_count;
+    let offsets_ok: bool = bounds_ok && check_monotone_offsets(predecessor_offsets, count, 0u64);
+    let preds_ok: bool = offsets_ok && check_pred_slots(predecessors, edge_count, count, 0u64);
+    match preds_ok {
+        false -> false,
+        true ->
+            match count == 0u64 {
+                true -> true,
+                false -> {
+                    init_immediate_u32(immediate_out, count, 0u64);
+                    let converged: bool = fixpoint_rpo_u32(predecessor_offsets, predecessors, count, edge_count, immediate_out, count + 1u64);
+                    let complete: bool = converged && all_assigned_u32(immediate_out, count + 1u64, 0u64);
+                    match complete {
+                        false -> false,
+                        true -> {
+                            fill_u32_loop(first_child, count + 1u64, NO_PARENT, 0u64);
+                            fill_u32_loop(next_sibling, count + 1u64, NO_PARENT, 0u64);
+                            link_children_u32(immediate_out, count, first_child, next_sibling, 1u64);
+                            clear_intervals_loop(nodes_out, count, 0u64);
+                            stack_parent[0u64] = 0u32;
+                            stack_child[0u64] = first_child[0u64];
+                            let tour_steps: u64 = 2u64 * count + 2u64;
+                            euler_tour_identity_u32(count, first_child, next_sibling, stack_parent, stack_child, nodes_out, 1u64, 0u64, tour_steps);
+                            true
+                        }
+                    }
+                }
+            }
+    }
+
+    machine check_monotone_offsets(
+        offsets: @[u32],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= 1000000u64 && count + 1u64 <= offsets.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match offsets[idx] <= offsets[idx + 1u64] {
+                    false -> false,
+                    true -> check_monotone_offsets(offsets, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_pred_slots(
+        preds: @[u32],
+        edge_count: u64,
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires edge_count <= preds.length && idx <= edge_count
+        terminates by edge_count - idx
+    {
+        transition idx < edge_count {
+            false -> true,
+            true ->
+                match (preds[idx] as u64) < count {
+                    false -> false,
+                    true -> check_pred_slots(preds, edge_count, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine fill_u32_loop(
+        buf: @mutable [u32],
+        limit: u64,
+        value: u32,
+        idx: u64
+    )
+        requires limit <= buf.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                buf[idx] = value;
+                fill_u32_loop(buf, limit, value, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_immediate_u32(
+        immediate: @mutable [u32],
+        count: u64,
+        idx: u64
+    )
+        requires count <= 1000000u64 && count + 1u64 <= immediate.length && idx <= count + 1u64
+        terminates by count + 1u64 - idx
+    {
+        transition idx < count + 1u64 {
+            false -> {},
+            true -> {
+                immediate[idx] = match idx <= 1u64 {
+                    true -> 0u32,
+                    false -> NO_PARENT
+                };
+                init_immediate_u32(immediate, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine intersect_rpo_u32(
+        a: u64,
+        b: u64,
+        immediate: @[u32],
+        count: u64,
+        steps: u64
+    ) -> u64
+        requires count <= 1000000u64 && count + 1u64 <= immediate.length && a <= count && b <= count
+        ensures result <= count
+        terminates by steps
+    {
+        transition steps == 0u64 || a == b {
+            true -> a,
+            false ->
+                match a > b {
+                    true -> {
+                        let next_a: u64 = immediate[a] as u64;
+                        match next_a < a && next_a <= count {
+                            true -> intersect_rpo_u32(next_a, b, immediate, count, steps - 1u64),
+                            false -> 0u64
+                        }
+                    },
+                    false -> {
+                        let next_b: u64 = immediate[b] as u64;
+                        match next_b < b && next_b <= count {
+                            true -> intersect_rpo_u32(a, next_b, immediate, count, steps - 1u64),
+                            false -> 0u64
+                        }
+                    }
+                }
+        }
+    }
+
+    machine fold_csr_preds(
+        predecessors: @[u32],
+        cursor: u64,
+        end_cursor: u64,
+        count: u64,
+        immediate: @[u32],
+        common: u64
+    ) -> u64
+        requires count <= 1000000u64
+        requires count + 1u64 <= immediate.length
+        requires cursor <= end_cursor && end_cursor <= predecessors.length
+        terminates by end_cursor - cursor
+    {
+        transition cursor < end_cursor {
+            false -> common,
+            true -> {
+                let pred_u64: u64 = predecessors[cursor] as u64;
+                transition pred_u64 < count {
+                    false -> NO_SLOT,
+                    true -> {
+                        let pred_rank: u64 = pred_u64 + 1u64;
+                        transition pred_rank <= count {
+                            false -> NO_SLOT,
+                            true -> {
+                                transition immediate[pred_rank] == NO_PARENT {
+                                    true -> fold_csr_preds(predecessors, cursor + 1u64, end_cursor, count, immediate, common),
+                                    false -> {
+                                        let next_common: u64 = match common <= count {
+                                            false -> pred_rank,
+                                            true -> intersect_rpo_u32(common, pred_rank, immediate, count, common + pred_rank)
+                                        };
+                                        fold_csr_preds(predecessors, cursor + 1u64, end_cursor, count, immediate, next_common)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine rpo_pass_u32(
+        predecessor_offsets: @[u32],
+        predecessors: @[u32],
+        count: u64,
+        edge_count: u64,
+        immediate: @mutable [u32],
+        block: u64,
+        changed: bool
+    ) -> u32
+        requires count <= 1000000u64
+        requires edge_count <= 1000000u64
+        requires count + 1u64 <= predecessor_offsets.length
+        requires edge_count <= predecessors.length
+        requires count + 1u64 <= immediate.length
+        requires block >= 1u64 && block <= count
+        terminates by count - block
+    {
+        transition block < count {
+            false ->
+                match changed {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+            true -> {
+                let position: u64 = block + 1u64;
+                let start: u64 = predecessor_offsets[block] as u64;
+                let end_pos: u64 = predecessor_offsets[block + 1u64] as u64;
+                match start <= end_pos && end_pos <= edge_count {
+                    false -> 2u32,
+                    true -> {
+                        let common: u64 = fold_csr_preds(predecessors, start, end_pos, count, immediate, NO_SLOT);
+                        match common != NO_SLOT && common >= position {
+                            true -> 2u32,
+                            false -> {
+                                let encoded: u32 = match common == NO_SLOT {
+                                    true -> NO_PARENT,
+                                    false -> common as u32
+                                };
+                                let next_changed: bool = match immediate[position] != encoded {
+                                    true -> {
+                                        immediate[position] = encoded;
+                                        true
+                                    },
+                                    false -> changed
+                                };
+                                rpo_pass_u32(predecessor_offsets, predecessors, count, edge_count, immediate, block + 1u64, next_changed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint_rpo_u32(
+        predecessor_offsets: @[u32],
+        predecessors: @[u32],
+        count: u64,
+        edge_count: u64,
+        immediate: @mutable [u32],
+        remaining_rounds: u64
+    ) -> bool
+        requires count >= 1u64 && count <= 1000000u64
+        requires edge_count <= 1000000u64
+        requires count + 1u64 <= predecessor_offsets.length
+        requires edge_count <= predecessors.length
+        requires count + 1u64 <= immediate.length
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds == 0u64 {
+            true -> false,
+            false -> {
+                let status: u32 = rpo_pass_u32(predecessor_offsets, predecessors, count, edge_count, immediate, 1u64, false);
+                transition status == 0u32 {
+                    true -> true,
+                    false -> {
+                        transition status == 1u32 {
+                            true -> fixpoint_rpo_u32(predecessor_offsets, predecessors, count, edge_count, immediate, remaining_rounds - 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_assigned_u32(
+        immediate: @[u32],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires limit <= immediate.length && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true ->
+                match immediate[idx] == NO_PARENT {
+                    true -> false,
+                    false -> all_assigned_u32(immediate, limit, idx + 1u64)
+                }
+        }
+    }
+
+    machine link_children_u32(
+        immediate: @[u32],
+        count: u64,
+        first_child: @mutable [u32],
+        next_sibling: @mutable [u32],
+        pos: u64
+    )
+        requires count <= 1000000u64
+        requires count + 1u64 <= immediate.length
+        requires count + 1u64 <= first_child.length
+        requires count + 1u64 <= next_sibling.length
+        requires pos >= 1u64 && pos <= count + 1u64
+        terminates by count + 1u64 - pos
+    {
+        transition pos <= count {
+            false -> {},
+            true -> {
+                let parent: u64 = immediate[pos] as u64;
+                match parent <= count {
+                    true -> {
+                        next_sibling[pos] = first_child[parent];
+                        first_child[parent] = pos as u32;
+                    },
+                    false -> {}
+                };
+                link_children_u32(immediate, count, first_child, next_sibling, pos + 1u64)
+            }
+        }
+    }
+
+    machine clear_intervals_loop(
+        nodes_out: @mutable [DominanceInterval],
+        count: u64,
+        idx: u64
+    )
+        requires count <= nodes_out.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                nodes_out[idx] = empty_interval();
+                clear_intervals_loop(nodes_out, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine euler_tour_identity_u32(
+        count: u64,
+        first_child: @[u32],
+        next_sibling: @[u32],
+        stack_parent: @mutable [u32],
+        stack_child: @mutable [u32],
+        nodes_out: @mutable [DominanceInterval],
+        sp: u64,
+        clock: u64,
+        steps: u64
+    )
+        requires count <= 1000000u64
+        requires count + 1u64 <= first_child.length
+        requires count + 1u64 <= next_sibling.length
+        requires count + 1u64 <= stack_parent.length
+        requires count + 1u64 <= stack_child.length
+        requires count <= nodes_out.length
+        requires sp <= count + 1u64
+        requires clock <= 10000000u64
+        terminates by steps
+    {
+        transition sp == 0u64 || steps == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = sp - 1u64;
+                let parent: u64 = stack_parent[top] as u64;
+                let child_raw: u32 = stack_child[top];
+                match child_raw == NO_PARENT {
+                    true -> {
+                        match parent > 0u64 && parent <= count {
+                            true -> {
+                                let p_idx: u64 = parent - 1u64;
+                                let cur: DominanceInterval = nodes_out[p_idx];
+                                nodes_out[p_idx] = DominanceInterval {
+                                    parent: cur.parent,
+                                    traversal_start: cur.traversal_start,
+                                    traversal_end: clock as u32,
+                                    depth: cur.depth
+                                };
+                            },
+                            false -> {}
+                        };
+                        euler_tour_identity_u32(count, first_child, next_sibling, stack_parent, stack_child, nodes_out, top, clock, steps - 1u64)
+                    },
+                    false -> {
+                        let c: u64 = child_raw as u64;
+                        match c > 0u64 && c <= count && sp <= count && clock < 10000000u64 {
+                            false -> {},
+                            true -> {
+                                stack_child[top] = next_sibling[c];
+                                let parent_has: bool = parent > 0u64 && parent <= count;
+                                let depth: u32 = match parent_has {
+                                    true -> {
+                                        let pd: u32 = nodes_out[parent - 1u64].depth;
+                                        match pd < 10000000u32 {
+                                            true -> pd + 1u32,
+                                            false -> 10000000u32
+                                        }
+                                    },
+                                    false -> 1u32
+                                };
+                                let encoded_parent: u32 = match parent_has {
+                                    true -> (parent - 1u64) as u32,
+                                    false -> NO_PARENT
+                                };
+                                nodes_out[c - 1u64] = DominanceInterval {
+                                    parent: encoded_parent,
+                                    traversal_start: clock as u32,
+                                    traversal_end: 0u32,
+                                    depth: depth
+                                };
+                                stack_parent[sp] = c as u32;
+                                stack_child[sp] = first_child[c];
+                                euler_tour_identity_u32(
+                                    count,
+                                    first_child,
+                                    next_sibling,
+                                    stack_parent,
+                                    stack_child,
+                                    nodes_out,
+                                    sp + 1u64,
+                                    clock + 1u64,
+                                    steps - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

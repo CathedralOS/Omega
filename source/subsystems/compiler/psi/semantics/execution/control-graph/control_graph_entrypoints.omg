@@ -1,5 +1,6 @@
 use control_graph.omg as cg;
 use dominance.omg as dom;
+use required_invocation.omg as req;
 
 public machine reach_from(
     adj_masks: @[u64],
@@ -27,4 +28,87 @@ public machine dominates(
     use_iv: |dom|::DominanceInterval
 ) -> bool {
     |dom|::dominates(def_iv, use_iv)
+}
+
+public machine dominance_forest_rpo_u32_csr(
+    predecessor_offsets: @[u32],
+    predecessors: @[u32],
+    count: u64,
+    edge_count: u64,
+    immediate_out: @mutable [u32],
+    first_child: @mutable [u32],
+    next_sibling: @mutable [u32],
+    stack_parent: @mutable [u32],
+    stack_child: @mutable [u32],
+    nodes_out: @mutable [|dom|::DominanceInterval]
+) -> bool
+    requires count <= 1000000u64
+    requires edge_count <= 1000000u64
+    requires count + 1u64 <= predecessor_offsets.length
+    requires edge_count <= predecessors.length
+    requires count + 1u64 <= immediate_out.length
+    requires count + 1u64 <= first_child.length
+    requires count + 1u64 <= next_sibling.length
+    requires count + 1u64 <= stack_parent.length
+    requires count + 1u64 <= stack_child.length
+    requires count <= nodes_out.length
+{
+    |dom|::dominance_forest_rpo_u32_csr(
+        predecessor_offsets,
+        predecessors,
+        count,
+        edge_count,
+        immediate_out,
+        first_child,
+        next_sibling,
+        stack_parent,
+        stack_child,
+        nodes_out
+    )
+}
+
+public machine invocation_on_return_u32(
+    bodies: @[|req|::DirectBodySpan],
+    blocks: @[|req|::DirectBlockSpan],
+    calls: @[u32],
+    successors: @[u32],
+    machine_count: u64,
+    root_machine: u64,
+    required_machine: u64,
+    caller_head: @mutable [u32],
+    caller_nodes_caller: @mutable [u32],
+    caller_nodes_next: @mutable [u32],
+    summaries: @mutable [|cg|::BeforeInvocation],
+    queued: @mutable [bool],
+    machine_pending: @mutable [u32],
+    visited: @mutable [bool],
+    block_pending: @mutable [u32]
+) -> u32
+    requires machine_count <= 1000000u64
+    requires machine_count <= bodies.length
+    requires machine_count <= caller_head.length
+    requires calls.length <= caller_nodes_caller.length
+    requires calls.length <= caller_nodes_next.length
+    requires calls.length <= 1000000u64
+    requires machine_count <= summaries.length
+    requires machine_count <= queued.length
+    requires machine_count <= machine_pending.length
+{
+    |req|::invocation_on_return_u32(
+        bodies,
+        blocks,
+        calls,
+        successors,
+        machine_count,
+        root_machine,
+        required_machine,
+        caller_head,
+        caller_nodes_caller,
+        caller_nodes_next,
+        summaries,
+        queued,
+        machine_pending,
+        visited,
+        block_pending
+    )
 }

@@ -620,36 +620,54 @@ fn dominators_from_finished(
 ) -> DominatorTree {
     ordered_indices.reverse();
     let count = ordered_indices.len();
-    let mut rpo_of_slot = vec![usize::MAX; indexed.outgoing.len()];
+    let mut rpo_of_slot = vec![u32::MAX; indexed.outgoing.len()];
     for (rpo_pos, &slot) in ordered_indices.iter().enumerate() {
-        rpo_of_slot[slot] = rpo_pos;
+        rpo_of_slot[slot] = rpo_pos as u32;
     }
     // `indexed.outgoing` is already sorted by `BlockId`, so filtering to reached
     // blocks yields `positions` sorted by `BlockId` without a second sort.
     let mut positions = Vec::with_capacity(count);
     for (slot, (block_id, _)) in indexed.outgoing.iter().enumerate() {
         let rpo_pos = rpo_of_slot[slot];
-        if rpo_pos != usize::MAX {
-            positions.push((*block_id, rpo_pos));
+        if rpo_pos != u32::MAX {
+            positions.push((*block_id, rpo_pos as usize));
         }
     }
-    let mut predecessors = vec![Vec::new(); count];
-    for slot in 0..indexed.outgoing.len() {
-        let source_position = rpo_of_slot[slot];
-        if source_position == usize::MAX {
+    // Two-pass flat `u32` CSR transpose of reached edges into RPO coordinates.
+    let mut predecessor_offsets = vec![0u32; count + 1];
+    for (slot, &source_position) in rpo_of_slot.iter().enumerate() {
+        if source_position == u32::MAX {
             continue;
         }
         for &target_slot in indexed.targets_of(slot) {
             let target_position = rpo_of_slot[target_slot];
-            if target_position != usize::MAX {
-                predecessors[target_position].push(source_position);
+            if target_position != u32::MAX {
+                predecessor_offsets[target_position as usize + 1] += 1;
             }
         }
     }
-    let mut roots = vec![false; count];
-    roots[0] = true;
-    let slots: Vec<_> = (0..count).collect();
-    let nodes = dominance_forest(&predecessors, &slots, &roots)
+    let mut write_cursors = vec![0u32; count];
+    for target in 0..count {
+        let start = predecessor_offsets[target];
+        write_cursors[target] = start;
+        predecessor_offsets[target + 1] += start;
+    }
+    let total_edges = predecessor_offsets[count] as usize;
+    let mut predecessors = vec![0u32; total_edges];
+    for (slot, &source_position) in rpo_of_slot.iter().enumerate() {
+        if source_position == u32::MAX {
+            continue;
+        }
+        for &target_slot in indexed.targets_of(slot) {
+            let target_position = rpo_of_slot[target_slot];
+            if target_position != u32::MAX {
+                let cursor = &mut write_cursors[target_position as usize];
+                predecessors[*cursor as usize] = source_position;
+                *cursor += 1;
+            }
+        }
+    }
+    let nodes = dominance::dominance_forest_rpo_u32_csr(&predecessor_offsets, &predecessors, count)
         .expect("the validated machine graph is reachable in reverse postorder");
     DominatorTree { positions, nodes }
 }

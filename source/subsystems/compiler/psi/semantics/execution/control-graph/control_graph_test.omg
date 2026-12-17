@@ -1,5 +1,6 @@
 use dominance.omg as dom;
 use control_graph.omg as cg;
+use required_invocation.omg as req;
 use control_graph_entrypoints.omg as entry;
 
 public trait ControlGraphTests {
@@ -379,4 +380,369 @@ public machine test_control_graph_entrypoints_wiring()
         depth: 0u32
     };
     require_true(|entry|::dominates(root_iv, root_iv));
+}
+
+machine build_72_block_rpo_csr(
+    offsets: @mutable [u32],
+    preds: @mutable [u32],
+    block: u64,
+    edge_cursor: u64
+) -> u64
+    requires 73u64 <= offsets.length
+    requires 96u64 <= preds.length
+    requires block <= 72u64
+    requires edge_cursor <= 94u64
+    ensures result <= 96u64
+    terminates by 72u64 - block
+{
+    transition block < 72u64 {
+        false -> {
+            offsets[72u64] = edge_cursor as u32;
+            edge_cursor
+        },
+        true -> {
+            offsets[block] = edge_cursor as u32;
+            transition block == 0u64 {
+                true -> build_72_block_rpo_csr(offsets, preds, block + 1u64, edge_cursor),
+                false -> {
+                    transition block == 71u64 {
+                        true -> {
+                            transition edge_cursor + 2u64 <= 94u64 {
+                                true -> {
+                                    preds[edge_cursor] = 69u32;
+                                    preds[edge_cursor + 1u64] = 70u32;
+                                    build_72_block_rpo_csr(offsets, preds, block + 1u64, edge_cursor + 2u64)
+                                },
+                                false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, edge_cursor)
+                            }
+                        },
+                        false -> {
+                            let primary: u32 = match block == 70u64 {
+                                true -> 68u32,
+                                false -> (block - 1u64) as u32
+                            };
+                            transition edge_cursor + 2u64 <= 94u64 {
+                                false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, edge_cursor),
+                                true -> {
+                                    preds[edge_cursor] = primary;
+                                    let next_cur: u64 = edge_cursor + 1u64;
+                                    let has_back_edge: bool = block == 10u64 || block == 20u64 || block == 30u64 || block == 40u64 || block == 50u64
+                                        || block == 60u64;
+                                    transition has_back_edge {
+                                        true -> {
+                                            preds[next_cur] = (block + 3u64) as u32;
+                                            build_72_block_rpo_csr(offsets, preds, block + 1u64, next_cur + 1u64)
+                                        },
+                                        false -> build_72_block_rpo_csr(offsets, preds, block + 1u64, next_cur)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_dominance_forest_rpo_u32_csr_unbounded()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // 72-block CFG in RPO 0..72 with 6 loop back-edges and a diamond at 68 -> {69, 70} -> 71.
+    mutable offsets: [u32; 73];
+    mutable preds: [u32; 96];
+    let edge_count: u64 = build_72_block_rpo_csr(@mutable offsets[..], @mutable preds[..], 0u64, 0u64);
+    mutable immediate_out: [u32; 73];
+    mutable first_child: [u32; 73];
+    mutable next_sibling: [u32; 73];
+    mutable stack_parent: [u32; 73];
+    mutable stack_child: [u32; 73];
+    mutable nodes_out: [|dom|::DominanceInterval; 72];
+
+    let ok: bool = |entry|::dominance_forest_rpo_u32_csr(
+        @offsets[..],
+        @preds[..],
+        72u64,
+        edge_count,
+        @mutable immediate_out[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..],
+        @mutable stack_parent[..],
+        @mutable stack_child[..],
+        @mutable nodes_out[..]
+    );
+    require_true(ok);
+    require_true(!|dom|::has_parent(nodes_out[0u64]) && nodes_out[0u64].depth == 1u32);
+    require_true(|dom|::has_parent(nodes_out[71u64]) && nodes_out[71u64].parent == 68u32);
+    require_true(|dom|::dominates(nodes_out[0u64], nodes_out[71u64]));
+    require_true(|dom|::dominates(nodes_out[68u64], nodes_out[71u64]));
+    require_true(!|dom|::dominates(nodes_out[69u64], nodes_out[71u64]));
+    require_true(!|dom|::dominates(nodes_out[70u64], nodes_out[71u64]));
+    require_true(nodes_out[71u64].depth == 70u32);
+
+    // Fail-closed checks: empty graph succeeds, non-monotone / out-of-range / non-RPO / unreachable fail.
+    let empty_off: [u32; 1] = [0u32];
+    let empty_preds: [u32; 1] = [0u32];
+    require_true(|entry|::dominance_forest_rpo_u32_csr(
+        @empty_off[..],
+        @empty_preds[..],
+        0u64,
+        0u64,
+        @mutable immediate_out[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..],
+        @mutable stack_parent[..],
+        @mutable stack_child[..],
+        @mutable nodes_out[..]
+    ));
+    let bad_mono: [u32; 3] = [0u32, 2u32, 1u32];
+    let bad_preds: [u32; 2] = [0u32, 0u32];
+    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+        @bad_mono[..],
+        @bad_preds[..],
+        2u64,
+        1u64,
+        @mutable immediate_out[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..],
+        @mutable stack_parent[..],
+        @mutable stack_child[..],
+        @mutable nodes_out[..]
+    ));
+    let bad_oob_off: [u32; 3] = [0u32, 0u32, 1u32];
+    let bad_oob_pred: [u32; 1] = [2u32];
+    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+        @bad_oob_off[..],
+        @bad_oob_pred[..],
+        2u64,
+        1u64,
+        @mutable immediate_out[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..],
+        @mutable stack_parent[..],
+        @mutable stack_child[..],
+        @mutable nodes_out[..]
+    ));
+    let unreach_off: [u32; 3] = [0u32, 0u32, 0u32];
+    require_true(!|entry|::dominance_forest_rpo_u32_csr(
+        @unreach_off[..],
+        @empty_preds[..],
+        2u64,
+        0u64,
+        @mutable immediate_out[..],
+        @mutable first_child[..],
+        @mutable next_sibling[..],
+        @mutable stack_parent[..],
+        @mutable stack_child[..],
+        @mutable nodes_out[..]
+    ));
+}
+
+machine init_72_machine_chain(
+    bodies: @mutable [|req|::DirectBodySpan],
+    blocks: @mutable [|req|::DirectBlockSpan],
+    calls: @mutable [u32],
+    idx: u64
+)
+    requires 72u64 <= bodies.length
+    requires 75u64 <=
+    blocks.length
+    requires 72u64 <= calls.length
+    requires idx <= 72u64
+    terminates by 72u64 - idx
+{
+    transition idx < 72u64 {
+        false -> {},
+        true -> {
+            match idx < 71u64 {
+                true -> {
+                    calls[idx] = (idx + 1u64) as u32;
+                    blocks[idx] = |req|::DirectBlockSpan {
+                        call_start: idx as u32,
+                        call_end: (idx + 1u64) as u32,
+                        succ_start: 0u32,
+                        succ_end: 0u32,
+                        returns: true
+                    };
+                    bodies[idx] = |req|::DirectBodySpan {
+                        entry: 0u32,
+                        block_start: idx as u32,
+                        block_end: (idx + 1u64) as u32,
+                        has_body: true
+                    };
+                },
+                false -> {
+                    blocks[idx] = |req|::DirectBlockSpan {
+                        call_start: 0u32,
+                        call_end: 0u32,
+                        succ_start: 0u32,
+                        succ_end: 0u32,
+                        returns: true
+                    };
+                    bodies[idx] = |req|::DirectBodySpan {
+                        entry: 0u32,
+                        block_start: idx as u32,
+                        block_end: (idx + 1u64) as u32,
+                        has_body: true
+                    };
+                }
+            };
+            init_72_machine_chain(bodies, blocks, calls, idx + 1u64)
+        }
+    }
+}
+
+public machine test_required_invocation_u32_unbounded()
+    satisfies ControlGraphTests::run
+    crashes? Trap
+{
+    // 1. 72-machine forwarding chain: 0 -> 1 -> ... -> 71 (past the 64-machine bitmask limit).
+    mutable bodies: [|req|::DirectBodySpan; 72];
+    mutable blocks: [|req|::DirectBlockSpan; 75];
+    mutable calls: [u32; 72];
+    mutable successors: [u32; 4];
+    init_72_machine_chain(@mutable bodies[..], @mutable blocks[..], @mutable calls[..], 0u64);
+
+    mutable caller_head: [u32; 72];
+    mutable caller_nodes_caller: [u32; 72];
+    mutable caller_nodes_next: [u32; 72];
+    mutable summaries: [|cg|::BeforeInvocation; 72];
+    mutable queued: [bool; 72];
+    mutable machine_pending: [u32; 72];
+    mutable visited: [bool; 4];
+    mutable block_pending: [u32; 4];
+
+    let req_status: u32 = |entry|::invocation_on_return_u32(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        72u64,
+        0u64,
+        71u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(req_status == |cg|::INVOC_REQUIRED);
+
+    // 2. Replace machine 35 with a 3-block branch: block 0 -> {1 (calls 36), 2 (returns directly)} -> Bypassed.
+    successors[0u64] = 1u32;
+    successors[1u64] = 2u32;
+    blocks[72u64] = |req|::DirectBlockSpan {
+        call_start: 0u32,
+        call_end: 0u32,
+        succ_start: 0u32,
+        succ_end: 2u32,
+        returns: false
+    };
+    blocks[73u64] = |req|::DirectBlockSpan {
+        call_start: 35u32,
+        call_end: 36u32,
+        succ_start: 0u32,
+        succ_end: 0u32,
+        returns: true
+    };
+    blocks[74u64] = |req|::DirectBlockSpan {
+        call_start: 0u32,
+        call_end: 0u32,
+        succ_start: 0u32,
+        succ_end: 0u32,
+        returns: true
+    };
+    bodies[35u64] = |req|::DirectBodySpan {
+        entry: 0u32,
+        block_start: 72u32,
+        block_end: 75u32,
+        has_body: true
+    };
+    let byp_status: u32 = |entry|::invocation_on_return_u32(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        72u64,
+        0u64,
+        71u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(byp_status == |cg|::INVOC_BYPASSED);
+
+    // 3. Unbounded self-recursion before calling required target -> Unreached.
+    // Machine 0 calls 1; machine 1 calls [1, 2]; machine 2 is required.
+    let rec_calls: [u32; 3] = [1u32, 1u32, 2u32];
+    let rec_blocks: [|req|::DirectBlockSpan; 3] = [
+        |req|::DirectBlockSpan {
+            call_start: 0u32,
+            call_end: 1u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        },
+        |req|::DirectBlockSpan {
+            call_start: 1u32,
+            call_end: 3u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        },
+        |req|::DirectBlockSpan {
+            call_start: 0u32,
+            call_end: 0u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        }
+    ];
+    let rec_bodies: [|req|::DirectBodySpan; 3] = [
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 0u32,
+            block_end: 1u32,
+            has_body: true
+        },
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 1u32,
+            block_end: 2u32,
+            has_body: true
+        },
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 2u32,
+            block_end: 3u32,
+            has_body: true
+        }
+    ];
+    let unr_status: u32 = |entry|::invocation_on_return_u32(
+        @rec_bodies[..],
+        @rec_blocks[..],
+        @rec_calls[..],
+        @successors[..],
+        3u64,
+        0u64,
+        2u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(unr_status == |cg|::INVOC_UNREACHED);
 }

@@ -86,12 +86,18 @@ fn summarize_direct_paths(
     }
 
     // Index the direct call closure, stopping at the required invocation.
-    let mut callers = vec![Vec::new(); machines.len()];
+    // Reverse caller edges live in a flat intrusive `u32` list (`caller_head`,
+    // `caller_nodes`), and all reachable bodies share a single flat CSR arena.
+    const NO_NODE: u32 = u32::MAX;
+    let mut caller_head = vec![NO_NODE; machines.len()];
+    let mut caller_nodes: Vec<(u32, u32)> = Vec::new();
     let mut summaries = vec![BeforeInvocation::default(); machines.len()];
-    let mut bodies: Vec<Option<DirectBody>> = (0..machines.len()).map(|_| None).collect();
+    let mut bodies: Vec<Option<DirectBodySpan>> = vec![None; machines.len()];
+    let mut arena = DirectBodiesArena::default();
     let mut reached = vec![false; machines.len()];
-    let mut pending = vec![root];
-    while let Some(index) = pending.pop() {
+    let mut pending: Vec<u32> = vec![root as u32];
+    while let Some(index_u32) = pending.pop() {
+        let index = index_u32 as usize;
         if std::mem::replace(&mut reached[index], true) {
             continue;
         }
@@ -115,20 +121,21 @@ fn summarize_direct_paths(
         let block_position = |id: BlockId| {
             blocks
                 .binary_search_by_key(&id, |block| block.id)
-                .expect("the control graph was validated")
+                .expect("the control graph was validated") as u32
         };
-        let mut body = DirectBody {
-            entry: block_position(machine.entry),
-            blocks: Vec::with_capacity(blocks.len()),
-        };
+        let block_start = arena.blocks.len() as u32;
+        let entry = block_position(machine.entry);
+        arena.blocks.reserve(blocks.len());
         for block in &blocks {
-            let mut direct = DirectBlock::default();
-            let mut call = |callee| -> Result<(), CompletionGraphError> {
+            let call_start = arena.calls.len() as u32;
+            let mut record_call = |callee| -> Result<(), CompletionGraphError> {
                 let callee = position(callee)?;
-                direct.calls.push(callee);
-                if callers[callee].last() != Some(&index) {
-                    callers[callee].push(index);
-                    pending.push(callee);
+                arena.calls.push(callee as u32);
+                let head = caller_head[callee];
+                if head == NO_NODE || caller_nodes[head as usize].0 != index_u32 {
+                    caller_head[callee] = caller_nodes.len() as u32;
+                    caller_nodes.push((index_u32, head));
+                    pending.push(callee as u32);
                 }
                 Ok(())
             };
@@ -137,84 +144,127 @@ fn summarize_direct_paths(
                 .iter()
                 .filter_map(|op| op.kind.direct_callee())
             {
-                call(callee)?;
+                record_call(callee)?;
             }
+            let succ_start = arena.successors.len() as u32;
+            let mut returns = false;
             match completion_disposition(&block.terminator) {
-                NormalCompletionDisposition::Return => direct.returns = true,
+                NormalCompletionDisposition::Return => returns = true,
                 NormalCompletionDisposition::Stop => {}
-                NormalCompletionDisposition::Invoke(callee) => call(callee)?,
-                NormalCompletionDisposition::Successors(targets) => direct
-                    .successors
-                    .extend(targets.into_iter().map(block_position)),
+                NormalCompletionDisposition::Invoke(callee) => record_call(callee)?,
+                NormalCompletionDisposition::Successors(targets) => {
+                    arena
+                        .successors
+                        .extend(targets.into_iter().map(block_position));
+                }
             }
-            body.blocks.push(direct);
+            let call_end = arena.calls.len() as u32;
+            let succ_end = arena.successors.len() as u32;
+            arena.blocks.push(DirectBlockSpan {
+                call_start,
+                call_end,
+                succ_start,
+                succ_end,
+                returns,
+            });
         }
-        bodies[index] = Some(body);
+        let block_end = arena.blocks.len() as u32;
+        bodies[index] = Some(DirectBodySpan {
+            entry,
+            block_start,
+            block_end,
+        });
     }
 
     // Both facts describe finite paths. Start with no such paths and grow
     // them through recursive calls until no caller learns another outcome.
     let mut queued: Vec<_> = bodies.iter().map(Option::is_some).collect();
-    let mut pending: Vec<_> = (0..machines.len()).filter(|&index| queued[index]).collect();
+    let mut pending: Vec<u32> = (0..machines.len())
+        .filter(|&index| queued[index])
+        .map(|index| index as u32)
+        .collect();
     let mut visited_scratch = Vec::new();
-    let mut block_pending_scratch = Vec::new();
-    while let Some(index) = pending.pop() {
+    let mut block_pending_scratch: Vec<u32> = Vec::new();
+    while let Some(index_u32) = pending.pop() {
+        let index = index_u32 as usize;
         queued[index] = false;
-        let body = bodies[index]
-            .as_ref()
-            .expect("only a checked body has direct calls");
-        let answer =
-            body.before_invocation(&summaries, &mut visited_scratch, &mut block_pending_scratch);
+        let body = bodies[index].expect("only a checked body has direct calls");
+        let answer = arena.before_invocation(
+            body,
+            &summaries,
+            &mut visited_scratch,
+            &mut block_pending_scratch,
+        );
         if summaries[index] != answer {
             summaries[index] = answer;
-            for &caller in &callers[index] {
+            let mut node = caller_head[index];
+            while node != NO_NODE {
+                let (caller_u32, next) = caller_nodes[node as usize];
+                let caller = caller_u32 as usize;
                 if !std::mem::replace(&mut queued[caller], true) {
-                    pending.push(caller);
+                    pending.push(caller_u32);
                 }
+                node = next;
             }
         }
     }
     Ok(summaries[root])
 }
 
-struct DirectBody {
-    entry: usize,
-    blocks: Vec<DirectBlock>,
+#[derive(Clone, Copy)]
+struct DirectBodySpan {
+    entry: u32,
+    block_start: u32,
+    block_end: u32,
+}
+
+#[derive(Clone, Copy)]
+struct DirectBlockSpan {
+    call_start: u32,
+    call_end: u32,
+    succ_start: u32,
+    succ_end: u32,
+    returns: bool,
 }
 
 #[derive(Default)]
-struct DirectBlock {
-    calls: Vec<usize>,
-    returns: bool,
-    successors: Vec<usize>,
+struct DirectBodiesArena {
+    calls: Vec<u32>,
+    successors: Vec<u32>,
+    blocks: Vec<DirectBlockSpan>,
 }
 
-impl DirectBody {
+impl DirectBodiesArena {
     fn before_invocation(
         &self,
+        body: DirectBodySpan,
         summaries: &[BeforeInvocation],
         visited: &mut Vec<bool>,
-        pending: &mut Vec<usize>,
+        pending: &mut Vec<u32>,
     ) -> BeforeInvocation {
+        let blocks = &self.blocks[body.block_start as usize..body.block_end as usize];
         let mut answer = BeforeInvocation::default();
         visited.clear();
-        visited.resize(self.blocks.len(), false);
+        visited.resize(blocks.len(), false);
         pending.clear();
-        pending.push(self.entry);
-        'blocks: while let Some(index) = pending.pop() {
+        pending.push(body.entry);
+        'blocks: while let Some(index_u32) = pending.pop() {
+            let index = index_u32 as usize;
             if std::mem::replace(&mut visited[index], true) {
                 continue;
             }
-            let block = &self.blocks[index];
-            for &callee in &block.calls {
-                let callee = summaries[callee];
+            let block = blocks[index];
+            for &callee in &self.calls[block.call_start as usize..block.call_end as usize] {
+                let callee = summaries[callee as usize];
                 answer.enters |= callee.enters;
                 if !callee.returns {
                     continue 'blocks;
                 }
             }
             answer.returns |= block.returns;
-            pending.extend(&block.successors);
+            pending.extend_from_slice(
+                &self.successors[block.succ_start as usize..block.succ_end as usize],
+            );
         }
         answer
     }
@@ -419,6 +469,39 @@ mod tests {
         assert_eq!(
             invocation_on_return(&module, root, required),
             Ok(InvocationOnReturn::Unreached)
+        );
+    }
+
+    #[test]
+    fn direct_call_chain_past_64_machines_tracks_required_and_bypass() {
+        let count = 72u64;
+        let mut module = TerminalModule::declarations();
+        for index in 1..count {
+            let id = MachineId::new(index).unwrap();
+            let next = MachineId::new(index + 1).unwrap();
+            module
+                .machines
+                .push(machine(id, vec![returning(1, &[next])]));
+        }
+        let target = MachineId::new(count).unwrap();
+        module
+            .machines
+            .push(machine(target, vec![returning(1, &[])]));
+        let root = MachineId::new(1).unwrap();
+        assert_eq!(
+            invocation_on_return(&module, root, target),
+            Ok(InvocationOnReturn::Required)
+        );
+        // Add a returning bypass halfway through the 72-machine chain.
+        let mid = 35usize;
+        let next_mid = MachineId::new((mid + 2) as u64).unwrap();
+        module.machines[mid] = machine(
+            MachineId::new((mid + 1) as u64).unwrap(),
+            vec![split(), returning(2, &[next_mid]), returning(3, &[])],
+        );
+        assert_eq!(
+            invocation_on_return(&module, root, target),
+            Ok(InvocationOnReturn::Bypassed)
         );
     }
 }
