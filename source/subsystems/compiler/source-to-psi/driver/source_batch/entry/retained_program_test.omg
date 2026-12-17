@@ -256,3 +256,94 @@ public machine publishes_bounded_multi_field_record_and_zero_field_marker()
     check(|frontend|::parse_through_check_text(bounded_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
     check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
+
+machine publish_application(
+    storage: @mutable Storage,
+    source: @[u8],
+    verify_scalar: bool
+)
+    crashes? Trap
+{
+    check(|frontend|::parse_through_check_text(source, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        3,
+        @storage.source,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(published.ok && published.entry_machine_id != 0 && published.written > 0 && published.written <= storage.bytes.length);
+    match verify_scalar && published.written <= storage.bytes.length {
+        true -> check(|frontend|::verify_canonical_psiart_v4_bytes(@storage.bytes[..published.written]) == storage.source.lowered.machine_count as u64),
+        false -> {}
+    }
+}
+
+machine refuse_application(
+    storage: @mutable Storage,
+    source: @[u8],
+    checked: bool
+)
+    crashes? Trap
+{
+    check((|frontend|::parse_through_check_text(source, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete) == checked);
+    let refused: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        3,
+        @storage.source,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(!refused.ok && refused.written == 0 && refused.entry_machine_id == 0);
+}
+
+public machine record_domain_is_consumed_by_a_write()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before ensures cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
+        false
+    );
+}
+
+public machine abort_requires_the_matching_trait_ceiling()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool) -> u32 crashes? Abort; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        true
+    );
+    refuse_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool) -> u32; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        true
+    );
+}
+
+public machine static_callback_preserves_termination()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 { value } machine main() { let result: u32 = apply::<step>(41); }",
+        true
+    );
+    refuse_application(
+        @mutable storage,
+        "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 terminates? { transition value < 42 { true -> step(value + 1), false -> value } } machine main() { let result: u32 = apply::<step>(41); }",
+        false
+    );
+}
