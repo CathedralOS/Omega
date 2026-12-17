@@ -27,7 +27,7 @@ pub use expressions::{
     AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
     CollectionContract, DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind,
     MatchOperand, PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference,
-    ResidentEstablishment, Selector, ValueIndexExpectation,
+    ResidentEstablishment, Selector, TemporaryOccurrence, ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,

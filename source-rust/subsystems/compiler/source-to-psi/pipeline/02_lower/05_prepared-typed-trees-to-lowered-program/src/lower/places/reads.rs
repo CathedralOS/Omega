@@ -689,10 +689,10 @@ impl<'a> Lowering<'a> {
     pub(in crate::lower) fn measure_collection(
         &mut self,
         base: &Expression,
-        measure: crate::source_state::expression::CollectionMeasure,
+        measure: crate::declaration_selection::CollectionMeasure,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        if measure != crate::source_state::expression::CollectionMeasure::Length {
+        if measure != crate::declaration_selection::CollectionMeasure::Length {
             return Err(self.internal("a collection measure has no canonical operation"));
         }
         let mut at = continuing!(self.located(base));

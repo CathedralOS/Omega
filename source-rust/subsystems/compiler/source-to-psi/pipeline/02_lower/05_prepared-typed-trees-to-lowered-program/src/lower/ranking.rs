@@ -695,7 +695,7 @@ impl Lowering<'_> {
             }
             ExpressionKind::CollectionMeasure {
                 base,
-                measure: crate::source_state::expression::CollectionMeasure::Length,
+                measure: crate::declaration_selection::CollectionMeasure::Length,
             } => {
                 let (mut argument, record, final_field) = self.resolve_rank_place(base, inputs)?;
                 let root_record = self

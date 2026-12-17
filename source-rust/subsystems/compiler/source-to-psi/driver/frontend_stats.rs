@@ -338,9 +338,9 @@ impl FrontendStageStats {
             }
             return;
         }
-        self.record_resolved_table(&checked.program.symbols);
-        self.record_typed(&checked.program);
         if let Ok(accepted) = checked.terminal_publication.accepted() {
+            self.record_resolved_table(&accepted.source().symbols);
+            self.record_typed(accepted.source());
             self.record_prepared(accepted.prepared());
             self.record_lowered_elaboration(accepted.closure().elaboration());
         }

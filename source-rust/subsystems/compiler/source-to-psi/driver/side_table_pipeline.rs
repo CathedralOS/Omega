@@ -1271,6 +1271,11 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         judge_publication(compilation, optimization, proof_policy)
     })?;
+    let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
+        std::sync::Arc::clone(checked.program()),
+        terminal_codec::TerminalPublication::Portable,
+    );
+    crate::compile_product::admit_side_table_services(&summary, product)?;
 
     stats.record_baseline(started.elapsed());
     Ok(SideTableCheckedProgram {

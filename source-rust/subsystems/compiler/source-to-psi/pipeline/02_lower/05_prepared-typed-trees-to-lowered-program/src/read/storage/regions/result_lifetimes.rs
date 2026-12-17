@@ -310,8 +310,8 @@ fn region_key(region: Region) -> (u8, u64, u32, u32, usize) {
         } => (
             4,
             machine.get(),
-            occurrence.arena_index(),
-            occurrence.generation(),
+            occurrence.arena_index,
+            occurrence.generation,
             0,
         ),
     }

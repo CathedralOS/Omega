@@ -370,6 +370,25 @@ impl SideTableBuildInterval {
             .collect()
     }
 
+    /// Only a unique selected declaration at the issued source coordinate may run.
+    pub fn selected_machine_at(
+        &self,
+        entry: source_text::SourceSpan,
+    ) -> Result<syntax_trees::declarations::ItemHandle, Vec<Diagnostic>> {
+        let mut candidates = self
+            .machine_selection_entries()
+            .into_iter()
+            .filter(|(span, selected, _)| *selected && *span == entry);
+        match (candidates.next(), candidates.next()) {
+            (Some((_, _, item)), None) => Ok(item),
+            _ => Err(vec![
+                Diagnostic::error("Build entry has no unique matching source declaration")
+                    .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid)
+                    .with_source_span(entry),
+            ]),
+        }
+    }
+
     /// Run Stages `04 -> 05 -> 06 -> 07` on this side-table Build interval for
     /// `entry_item`, dropping all frontend AST and side-table memory at the Stage 05
     /// translation cliff and publishing an [`AcceptedTerminalSummary`] +
@@ -1048,17 +1067,7 @@ impl BuildStageSource {
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         let entry_span = self.entry;
         let interval = self.prepare_side_table(timings)?;
-        let entry_item = interval
-            .machine_selection_entries()
-            .into_iter()
-            .find(|(span, selected, _)| *selected && *span == entry_span)
-            .map(|(_, _, item_handle)| item_handle)
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("Build entry has no matching source declaration")
-                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
-                ]
-            })?;
+        let entry_item = interval.selected_machine_at(entry_span)?;
         interval.judge_and_publish_with_timings(
             entry_item,
             terminal_codec::TerminalPublication::Invocation,
@@ -1713,6 +1722,24 @@ mod tests {
             source_text::SourceSpan::new(source_id, entry_span)
         );
         assert_eq!(judged.invocation.rejoinable_constants.len(), 1);
+
+        let (mut missing, _, _) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "const LIMIT: u64 = 42;\nmachine build() -> u64 reaches none { LIMIT }\n",
+        );
+        missing.entry = source_text::SourceSpan::new(source_id, Span::new(0, 1));
+        let refusal = missing
+            .compile_side_table_with_timings(&mut timings)
+            .err()
+            .expect("missing entry");
+        assert!(
+            refusal[0]
+                .message
+                .contains("no unique matching source declaration")
+        );
 
         // Negative twin: unproved postcondition must fail closed in Stage 06.
         let (bad_stage, _, _) = build_stage_from_source(

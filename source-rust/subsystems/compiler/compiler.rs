@@ -99,16 +99,9 @@ pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
 };
 
-/// Check a settled `StageSource` and return advisories, routing eligible
-/// standalone compilations through the zero-`TypedTrees` additive side-table
-/// pipeline with fail-closed fallback for policy/target builds.
-pub fn check_with_declaration_usage(
-    source: StageSource<'_>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
-}
+pub use source_compiler::{
+    check_with_declaration_usage, check_with_retained_typing_and_declaration_usage,
+};
 
 /// Verify locked runtime permission consent for a prepared [`NativeProgram`]
 /// against checked [`source_compiler::RuntimePermissionDeclarations`].
@@ -130,10 +123,6 @@ pub fn verify_runtime_consent(
     )
 }
 
-fn side_table_source_supports_local_providers(source: &StageSource<'_>) -> bool {
-    SideTablePipelineRequest::is_product_stage_source_eligible(source)
-}
-
 fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
     artifact
         .semantic_module()
@@ -152,63 +141,12 @@ fn side_table_provider_work_ready(compiled: &SideTableCompiledProduct, target_na
     })
 }
 
-fn side_table_product_ready_for_source(
-    compiled: &SideTableCompiledProduct,
-    source: &StageSource<'_>,
-    target_name: Option<&str>,
-) -> bool {
-    let cross_package_unsafe_clear = source.product.reach_policy.edges.is_empty()
-        || compiled
-            .unsafe_services
-            .iter()
-            .all(|(_, atom)| atom.is_none());
-    side_table_psi_has_no_external_providers(&compiled.psi)
-        && target_name.is_none_or(|name| side_table_provider_work_ready(compiled, name))
-        && cross_package_unsafe_clear
-}
-
 fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler::CompileTimings {
     if timings.is_enabled() {
         source_compiler::CompileTimings::enabled()
     } else {
         source_compiler::CompileTimings::default()
     }
-}
-
-/// Check a settled `StageSource` with optional retained typing, routing
-/// eligible local-provider compilations (`retained.is_none()`) through the
-/// zero-`TypedTrees` additive side-table pipeline with fail-closed fallback.
-pub fn check_with_retained_typing_and_declaration_usage(
-    source: StageSource<'_>,
-    retained: Option<RetainedProductTyping>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    if retained.is_none() && side_table_source_supports_local_providers(&source) {
-        let mut observed_usage = declaration_usage
-            .as_ref()
-            .map(|_| DeclarationUsageAdvisories::default());
-        let mut side_table_timings = scratch_timings(timings);
-        if let Ok(compiled) = SideTablePipelineRequest::compile_stage_product(
-            &source,
-            None,
-            observed_usage.as_mut(),
-            &mut side_table_timings,
-        ) && side_table_product_ready_for_source(&compiled, &source, None)
-        {
-            timings.extend(&side_table_timings);
-            if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
-                target_usage.extend(&observed);
-            }
-            return Ok(compiled.advisories);
-        }
-    }
-    source_to_psi::check_with_retained_typing_and_declaration_usage(
-        source,
-        retained,
-        declaration_usage,
-        timings,
-    )
 }
 
 /// Compile an eligible standalone `StageSource` through Stages `02 -> 06` into a
@@ -784,34 +722,6 @@ pub fn compile_with_timings(
                 source.product.calling_targets,
                 |_| "this product emits Psi before target operations",
             )?;
-            if side_table_source_supports_local_providers(&source) {
-                let mut observed_usage = options
-                    .declaration_usage
-                    .as_ref()
-                    .map(|_| DeclarationUsageAdvisories::default());
-                let mut side_table_timings = scratch_timings(timings);
-                if let Ok(compiled) = SideTablePipelineRequest::compile_stage_product(
-                    &source,
-                    None,
-                    observed_usage.as_mut(),
-                    &mut side_table_timings,
-                ) && side_table_product_ready_for_source(&compiled, &source, None)
-                {
-                    timings.extend(&side_table_timings);
-                    if let Some(out_advisories) = options.advisories {
-                        out_advisories.extend(compiled.advisories);
-                    }
-                    if let (Some(target_usage), Some(observed)) =
-                        (options.declaration_usage, observed_usage)
-                    {
-                        target_usage.extend(&observed);
-                    }
-                    return Ok(CompileOutput {
-                        artifact: Artifact::Psi(compiled.psi),
-                        validations,
-                    });
-                }
-            }
             let artifact = source_to_psi::compile_with_timings(
                 source,
                 options.advisories,
@@ -1264,6 +1174,31 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    fn linux_targets() -> Vec<source_compiler::compile_product::source_targets::SourceTarget> {
+        vec![
+            source_compiler::compile_product::source_targets::SourceTarget {
+                name: "linux_x86_64",
+                entry: semantic_vocabulary::ProgramEntrySourceContract {
+                    owner: "linux_x86_64",
+                    slot_name: "ProgramEntry",
+                    schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                    semantic_arrival_requirement: "core::ProgramEntry::run",
+                    visible_parameters: &[],
+                },
+                boundary_schema: None,
+                alternate_entries: Vec::new(),
+                entry_contract: None,
+                layout: None,
+                address_model: None,
+                cpu_feature_policies: None,
+                numeric_support: language_core::float_operations::NumericTargetCapabilities {
+                    target: "linux_x86_64",
+                    operations: Vec::new(),
+                },
+            },
+        ]
+    }
+
     fn standalone_stage(source_text: &str) -> StageSource<'static> {
         let package = PackageKeyIdentity::from_digest([0x73; 32]).expect("fixture package key");
         let mut files = SourceMap::default();
@@ -1500,6 +1435,7 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
             )
             .source_id;
 
+        let targets = linux_targets();
         let build_stage = || {
             let parsed = ParsedStageSources::parse(
                 Arc::new(files.clone()),
@@ -1525,7 +1461,7 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
                     build_accounting: None,
                     declaration_scope: None,
                     build_host: ProductTarget::LinuxX86_64,
-                    targets: &[],
+                    targets: &targets,
                     realization_targets: &["linux_x86_64"],
                     calling_targets: &[],
                     subject: None,
@@ -1553,6 +1489,16 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
         assert!(compiled.advisories.is_empty());
         assert!(!compiled.psi.to_bytes().is_empty());
         assert!(compiled.stats.lowered_psi.machine_count >= 3);
+
+        let mut missing_profile = build_stage();
+        missing_profile.product.targets = &[];
+        let refusal = compile_product_via_side_tables(&missing_profile, None, None, &mut timings)
+            .err()
+            .expect("the requested realization needs a target profile");
+        assert_eq!(
+            refusal[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::UnknownTargetProfile.into())
+        );
 
         // Verify parity against CompileRequest::Psi (with empty realization_targets).
         let mut psi_stage = build_stage();
@@ -1662,28 +1608,7 @@ public machine main() -> u64 { 42u64 }
             implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
             source_span: build_span,
         }];
-        let targets = vec![
-            source_compiler::compile_product::source_targets::SourceTarget {
-                name: "linux_x86_64",
-                entry: semantic_vocabulary::ProgramEntrySourceContract {
-                    owner: "linux_x86_64",
-                    slot_name: "ProgramEntry",
-                    schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-                    semantic_arrival_requirement: "core::ProgramEntry::run",
-                    visible_parameters: &[],
-                },
-                boundary_schema: None,
-                alternate_entries: Vec::new(),
-                entry_contract: None,
-                layout: None,
-                address_model: None,
-                cpu_feature_policies: None,
-                numeric_support: language_core::float_operations::NumericTargetCapabilities {
-                    target: "linux_x86_64",
-                    operations: Vec::new(),
-                },
-            },
-        ];
+        let targets = linux_targets();
 
         let parsed = ParsedStageSources::parse(
             Arc::clone(&source_map),
@@ -1965,7 +1890,9 @@ machine main() -> u64 { exported_add(41u64) }
         policy.insert_enabled_unsafe(policy.root, atoms);
         stage.product.reach_policy = Arc::new(policy);
 
-        assert!(side_table_source_supports_local_providers(&stage));
+        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
+            &stage
+        ));
 
         let mut timings = CompileTimings::default();
         let compiled = compile_product_via_side_tables(&stage, None, None, &mut timings)
@@ -1998,7 +1925,9 @@ machine main() -> u64 { exported_add(41u64) }
             ..Default::default()
         };
         multi_pkg_stage.product.reach_policy = Arc::new(multi_policy);
-        assert!(side_table_source_supports_local_providers(&multi_pkg_stage));
+        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
+            &multi_pkg_stage
+        ));
 
         let pkg_inputs = package_compilation::PackageCompilationInputs::new(
             root_pkg,
@@ -2026,11 +1955,11 @@ machine main() -> u64 { exported_add(41u64) }
                 .iter()
                 .all(|(_, atom)| atom.is_none())
         );
-        assert!(side_table_product_ready_for_source(
-            reviewed.compiled(),
-            &multi_pkg_stage,
-            None,
-        ));
+        assert!(
+            reviewed
+                .compiled()
+                .ready_for_portable_source(&multi_pkg_stage)
+        );
 
         let psi_output = compile(
             CompileRequest::Psi(multi_pkg_stage),
@@ -2140,11 +2069,7 @@ machine main() -> u64 { exported_add(41u64) }
         let plain_compiled =
             compile_product_via_side_tables(&plain_stage, None, None, &mut timings)
                 .expect("plain standalone source compiles via side tables");
-        assert!(side_table_product_ready_for_source(
-            &plain_compiled,
-            &plain_stage,
-            None,
-        ));
+        assert!(plain_compiled.ready_for_portable_source(&plain_stage));
 
         let float_cmp_source = "\
 machine main() -> bool {
@@ -2178,7 +2103,7 @@ machine main() -> bool {
             "side-table float equality must populate canonical NumericIntrinsic boundary metadata"
         );
         assert!(
-            side_table_product_ready_for_source(&float_compiled, &float_stage, None),
+            float_compiled.ready_for_portable_source(&float_stage),
             "float equality must route directly via side tables with zero legacy fallback"
         );
         let float_psi = compile(

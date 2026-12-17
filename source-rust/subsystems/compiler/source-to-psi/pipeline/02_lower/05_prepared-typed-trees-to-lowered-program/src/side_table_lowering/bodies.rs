@@ -449,7 +449,7 @@ fn lower_single_machine(
                     call_context: None,
                     kind: ExpressionKind::CollectionMeasure {
                         base: Box::new(subject_expr),
-                        measure: crate::source_state::expression::CollectionMeasure::Length,
+                        measure: crate::declaration_selection::CollectionMeasure::Length,
                     },
                     result: Some(u64_ty),
                     source,
@@ -4441,7 +4441,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             | StorageShape::ByteSequence(_)
                     )
                     && let Some(measure) =
-                        crate::source_state::expression::CollectionMeasure::from_authored_spelling(
+                        crate::declaration_selection::CollectionMeasure::from_authored_spelling(
                             if member_name == "len" {
                                 "length"
                             } else {
@@ -4671,8 +4671,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     place = Expression {
                         call_context: None,
                         kind: ExpressionKind::OwnedTemporary {
-                            occurrence: crate::source_state::expression::ExpressionHandle::default(
-                            ),
+                            occurrence: borrow.target.into(),
                             value: Box::new(place),
                             scalar_home,
                         },

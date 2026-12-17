@@ -1130,7 +1130,7 @@ impl Program<'_> {
                         if matches!(
                             member.selection,
                             crate::source_state::expression::MemberSelection::CollectionMeasure(
-                                crate::source_state::expression::CollectionMeasure::Length
+                                crate::declaration_selection::CollectionMeasure::Length
                             )
                         ) =>
                     {

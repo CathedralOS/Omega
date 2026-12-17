@@ -491,7 +491,7 @@ impl<'t> Program<'t> {
                     source: place.source,
                     result: place.result,
                     kind: ExpressionKind::OwnedTemporary {
-                        occurrence: operand,
+                        occurrence: operand.into(),
                         value: Box::new(place),
                         scalar_home: None,
                     },

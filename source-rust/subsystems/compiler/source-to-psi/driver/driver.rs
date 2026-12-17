@@ -296,7 +296,7 @@ pub(crate) fn published_target(
         providers,
         exclusions: checked.exclusions.iter().map(Into::into).collect(),
         runtime_declarations: RuntimePermissionDeclarations::from_checked(
-            &checked.program,
+            checked.terminal_publication.accepted()?.source(),
             &checked.grants,
         ),
     })
@@ -396,6 +396,11 @@ machine main() -> u64 { helper(41u64) }
             stats.resolved.symbol_count > 0 && stats.typed.expression_count > 0,
             "side-table stats populated"
         );
+        completed
+            .admit_dependency_uses()
+            .expect("standalone admission");
+        assert!(completed.terminal_publication().accepted().is_err());
+        assert!(published_target(psi, &completed, "linux_x86_64", None).is_err());
 
         let inspection_stage = StageSource {
             parsed: Box::new(parsed),
@@ -417,6 +422,28 @@ machine main() -> u64 { helper(41u64) }
                 .is_some()
         );
         assert!(!inspected_psi.to_bytes().is_empty());
+    }
+
+    #[test]
+    fn direct_portable_check_and_publication_require_a_proved_result() {
+        let stage = |text| StageSource {
+            parsed: Box::new(parse_standalone_stage(text)),
+            product: standalone_product_inputs(),
+        };
+        let proved = "machine main() -> u64 ensures result == 42 { 42 }";
+        let unproved = "machine main() -> u64 ensures result == 42 { 43 }";
+        let mut timings = CompileTimings::enabled();
+        crate::check(stage(proved), &mut timings).expect("proved result");
+        assert!(
+            timings
+                .phases()
+                .iter()
+                .any(|row| row.phase == stages::EMIT_PSI.label())
+        );
+        let artifact = crate::compile(stage(proved), None).expect("publish proved result");
+        assert!(!artifact.to_bytes().is_empty());
+        assert!(crate::check(stage(unproved), &mut CompileTimings::default()).is_err());
+        assert!(crate::compile(stage(unproved), None).is_err());
     }
 
     #[test]

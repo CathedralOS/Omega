@@ -256,10 +256,10 @@ fn substitute(
         },
         ExpressionKind::CollectionMeasure {
             base,
-            measure: crate::source_state::expression::CollectionMeasure::Length,
+            measure: crate::declaration_selection::CollectionMeasure::Length,
         } => ExpressionKind::CollectionMeasure {
             base: Box::new(substitute_place(base, owner, caller, actuals)?),
-            measure: crate::source_state::expression::CollectionMeasure::Length,
+            measure: crate::declaration_selection::CollectionMeasure::Length,
         },
         _ => return None,
     };
@@ -490,7 +490,7 @@ mod tests {
             call_context: None,
             kind: ExpressionKind::CollectionMeasure {
                 base: Box::new(base),
-                measure: crate::source_state::expression::CollectionMeasure::Length,
+                measure: crate::declaration_selection::CollectionMeasure::Length,
             },
             result: Some(ValueType::plain(ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(

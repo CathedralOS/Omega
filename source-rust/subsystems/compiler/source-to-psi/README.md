@@ -1,6 +1,6 @@
 # Source to Psi
 
-Start at [source_to_psi.rs](source_to_psi.rs) for the supported requests. A check stops at the lowered-form verdict. Compiling, inspecting a machine and selecting a deployment continue to publication. [driver.rs](driver/driver.rs) runs those steps and assembles the result for a deployment.
+Start at [source_to_psi.rs](source_to_psi.rs) for the supported requests. The lowered-form checker decides acceptance. Eligible portable checks share the publication path with compilation so they can check provider and dependency requirements. A check with retained typing reuses that checkpoint. [driver.rs](driver/driver.rs) runs those steps and assembles the result for a deployment.
 
 | Steps | Driver responsibility | Numbered transformation |
 | --- | --- | --- |
@@ -21,6 +21,19 @@ A source request can require more work while a stage is running.
 - A [compile-time invocation](compile_time_invocations/compile_time_invocations.rs) can supply a value required for preparation. Materialized calls, constant arguments and array extents use one [typed caller](compile_time_invocations/typed_invocation.rs). The caller's result is the request's instantiated result, with its generic data application prepared, so an applied record result such as `Choice<u64>` is read like any other signature. The interpreter receives a checked invocation and returns its value and [evaluation record](representations/evaluation-receipts/accounting.rs).
 
 The [representations](representations/) own source data shared across stages, including [substitution into generic data members](representations/typed-trees/type_records/data_applications.rs). Published Psi goes to the [artifact writer](../psi/artifact/codec/) or stays in memory for native compilation with the [provider choices for its deployment](representations/published-target-providers/publication.rs).
+
+## Removing the cloned trees
+
+[Portable requests](source_to_psi.rs) try the [side-table pipeline](driver/side_table_pipeline/) once and commit timings and declaration usage only after admission. [Product completion](driver/compile_product/compile_product.rs) keeps the original accepted source for legacy requests. A standalone side-table publication carries its statistics and advisories without an empty typed tree.
+
+Before removing the old readers, follow these callers beyond Stage 05.
+
+- [Package handoff](driver/package_handoff.rs) needs native formations and deferred services. A list of exported names and indices alone cannot replace those declarations.
+- [Registered tests](../build/planning/registered_tests/registered_tests.rs) need the declared groups and retained typing. Selecting zero-argument machines by name would change which tests run.
+- [Package review](../build/planning/package_review/package_review.rs) and runtime consent need the accepted policy and permission evidence.
+- [Build intervals](driver/compile_build/) and [compile-time calls](compile_time_invocations/) still read prepared queries and typed arguments on the legacy route.
+
+Keep the side tables, declaration selection, symbol tables and shared schemas in the representation packages. Their package names also appear in imports that never construct a cloned tree.
 
 ## Native borrows
 

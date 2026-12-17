@@ -281,7 +281,7 @@ impl<'t> Program<'t> {
                 result: value.result,
                 source,
                 kind: ExpressionKind::OwnedTemporary {
-                    occurrence: target,
+                    occurrence: target.into(),
                     value: Box::new(value),
                     scalar_home,
                 },
