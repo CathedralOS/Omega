@@ -428,6 +428,7 @@ public machine test_split_call_site_provenance()
         99u64,
         @wide_edges[..],
         0u64,
+        0u64,
         @wide_work[..],
         @mutable out_edges[..],
         @mutable out_entry_work[..],
@@ -444,12 +445,82 @@ public machine test_split_call_site_provenance()
         99u64,
         @wide_edges[..],
         0u64,
+        0u64,
         @wide_work[..],
         @mutable tiny_edges[..],
         @mutable out_entry_work[..],
         @mutable out_tail_work[..]
     );
     require_true(!ovf_split.valid && ovf_split.overflow);
+
+    // Zero-unit work settlements are rejected on both TailCall and non-tail calls.
+    mutable zero_tail_work: |bsp|::CallSiteProvenanceInput = tail_in;
+    zero_tail_work.work[0].work_units = 0u64;
+    require_true(!|bsp|::split_call_site_provenance(@zero_tail_work).valid);
+
+    mutable zero_call_work: |bsp|::CallSiteProvenanceInput = call_in;
+    zero_call_work.work[0].work_units = 0u64;
+    require_true(!|bsp|::split_call_site_provenance(@zero_call_work).valid);
+
+    // Duplicate work settlement sites are rejected; distinct kinds sharing a numeric id are allowed.
+    mutable dup_tail_work: |bsp|::CallSiteProvenanceInput = tail_in;
+    dup_tail_work.work_count = 3u64;
+    dup_tail_work.work[2] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 7u64,
+        work_units: 1u64
+    };
+    require_true(!|bsp|::split_call_site_provenance(@dup_tail_work).valid);
+
+    mutable dup_edge_work: |bsp|::CallSiteProvenanceInput = tail_in;
+    dup_edge_work.work_count = 3u64;
+    dup_edge_work.work[2] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_EDGE,
+        site_id: 99u64,
+        work_units: 2u64
+    };
+    require_true(!|bsp|::split_call_site_provenance(@dup_edge_work).valid);
+
+    mutable same_id_diff_kind: |bsp|::CallSiteProvenanceInput;
+    same_id_diff_kind.call_operation_id = 42u64;
+    same_id_diff_kind.has_tail_return_edge = true;
+    same_id_diff_kind.tail_return_edge_id = 99u64;
+    same_id_diff_kind.edge_count = 2u64;
+    same_id_diff_kind.edges[0] = 42u64;
+    same_id_diff_kind.edges[1] = 99u64;
+    same_id_diff_kind.work_count = 2u64;
+    same_id_diff_kind.work[0] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_OPERATION,
+        site_id: 42u64,
+        work_units: 2u64
+    };
+    same_id_diff_kind.work[1] = |bsp|::WorkSettlementRow {
+        site_kind: |bsp|::WORK_SITE_EDGE,
+        site_id: 42u64,
+        work_units: 3u64
+    };
+    let same_id_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@same_id_diff_kind);
+    require_true(same_id_res.valid && same_id_res.has_entry && same_id_res.entry_work_count == 2u64);
+
+    // Copied calls carrying only inlined obligations retain entry provenance on both TailCall and non-tail calls.
+    mutable inlined_tail: |bsp|::CallSiteProvenanceInput;
+    inlined_tail.call_operation_id = 17u64;
+    inlined_tail.has_tail_return_edge = true;
+    inlined_tail.tail_return_edge_id = 99u64;
+    inlined_tail.edge_count = 1u64;
+    inlined_tail.edges[0] = 99u64;
+    inlined_tail.inlined_obligation_count = 2u64;
+    let inlined_tail_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@inlined_tail);
+    require_true(inlined_tail_res.valid && inlined_tail_res.has_entry && inlined_tail_res.entry_operation_id == 17u64 && inlined_tail_res.entry_edge_count == 0u64
+        && inlined_tail_res.entry_obligation_count == 0u64 && inlined_tail_res.entry_inlined_obligation_count == 2u64);
+
+    mutable inlined_call: |bsp|::CallSiteProvenanceInput;
+    inlined_call.call_operation_id = 23u64;
+    inlined_call.has_tail_return_edge = false;
+    inlined_call.inlined_obligation_count = 1u64;
+    let inlined_call_res: |bsp|::SplitCallProvenanceResult = |bsp|::split_call_site_provenance(@inlined_call);
+    require_true(inlined_call_res.valid && inlined_call_res.has_entry && inlined_call_res.entry_operation_id == 23u64 && inlined_call_res.entry_obligation_count == 0u64
+        && inlined_call_res.entry_inlined_obligation_count == 1u64);
 }
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
