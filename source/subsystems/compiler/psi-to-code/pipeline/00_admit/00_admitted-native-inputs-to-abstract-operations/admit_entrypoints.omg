@@ -19,6 +19,7 @@ use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as s
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as sil;
 use {admit_storage_lowering}/storage_lowering.omg as sl;
 use {admit_target_supply}/target_supply_rules.omg as ts;
+use admit_lowering.omg as al_root;
 use assembly_adjacency.omg as adj;
 use component_suppliers.omg as cs;
 use loop_fusion.omg as lf;
@@ -260,4 +261,11 @@ public machine stage00_flat_map_is_strictly_sorted(
     rows: @[|lf|::FlatMapRow]
 ) -> bool {
     |lf|::flat_map_is_strictly_sorted(rows)
+}
+
+public machine stage00_scope_target_admitted(
+    req: u8,
+    arch: u8
+) -> bool {
+    |al_root|::stage00_scope_target_admitted(req, arch)
 }

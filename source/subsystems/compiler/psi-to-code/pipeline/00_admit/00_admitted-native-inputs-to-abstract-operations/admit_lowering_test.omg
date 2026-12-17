@@ -1285,4 +1285,7 @@ public machine test_wired_stage00_direct_modules()
     ];
     require_ok(|ae|::stage00_flat_map_is_strictly_sorted(@sorted_rows[..]));
     require_ok(!|ae|::stage00_flat_map_is_strictly_sorted(@unsorted_rows[..]));
+    // admit_lowering via facade: scope target admission positive + fail-closed unknown requirement.
+    require_ok(|ae|::stage00_scope_target_admitted(0u8, 0u8));
+    require_ok(!|ae|::stage00_scope_target_admitted(99u8, 0u8));
 }
