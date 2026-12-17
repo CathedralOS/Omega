@@ -3630,7 +3630,7 @@ machine translate_program(
                     false -> {
                         let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + source_offset];
                         let source_first_op: u64 = workspace.input.op_count;
-                        let roots: |cleanup|::BlockRoots = |cleanup|::enter(
+                        mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(
                             @mutable workspace.ownership,
                             source_offset,
                             state.first_storage,
@@ -3656,6 +3656,8 @@ machine translate_program(
                         transition {
                             ops_state.error_code != CANONICAL_PUB_OK -> ops_state,
                             output_block_slot >= |scalar_body|::MAX_BLOCKS -> block_state_error(CANONICAL_PUB_CAPACITY),
+                            inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, workspace.value_places[inst_base], @mutable roots) ->
+                                block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             _ -> {
                                 let first_op: u64 = ops_state.segment_op;
                                 let first_block_param: u64 = ops_state.segment_param;
@@ -3755,6 +3757,7 @@ machine translate_program(
                                                     @workspace.storage_types,
                                                     @mutable workspace.input
                                                 );
+                                                roots.structural_jump = structural;
                                                 let has_jump_arg: bool = supplied && !structural;
                                                 let jump_value: u64 = match has_jump_arg {
                                                     true -> lookup_remapped_value(@workspace.val_remap[..], lowered_block.term_val_a),

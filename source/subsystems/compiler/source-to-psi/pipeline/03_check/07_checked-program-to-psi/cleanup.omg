@@ -30,6 +30,9 @@ public data BlockRoots [copy] {
     inherited: InheritedLocals;
     first_param: u64;
     first_arg: u64;
+    // The last argument belongs to the successor. The join reconciles
+    // these transfers across its incoming paths after all arms arrive.
+    structural_jump: bool;
     consumed: u64;
 }
 
@@ -46,6 +49,7 @@ public machine enter(
     BlockRoots {
         first_param: first_param,
         first_arg: first_arg,
+        structural_jump: false,
         inherited: flow.inherited[index],
         consumed: flow.consumed[index]
     }
@@ -100,7 +104,7 @@ public machine carry(
         transition {
             left == 0 -> true,
             left > roots.inherited.places.length -> false,
-            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count) -> false,
+            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count -| (roots.structural_jump as u64)) -> false,
             _ -> intact(input, roots, left - 1)
         }
     }
@@ -317,6 +321,45 @@ public machine return_discards(
     }
 }
 
+// Roots selected on some path cannot remain live at the join. Each
+// edge discards the other selected roots in reverse establishment order.
+public machine settle_edge(
+    input: @mutable |codec|::CanonicalPublishInput,
+    retired: @InheritedLocals,
+    transferred_place: u64,
+    index: u64
+) -> bool {
+    let start: u64 = input.cleanup_action_count;
+    let roots: BlockRoots = BlockRoots { inherited: $retired, first_arg: input.struct_arg_count, .. };
+    // A jump is settled exactly once, when its destination is known.
+    index < input.block_ext_count && index < input.block_exts.length && input.block_exts[index].cleanup_count == 0 && settle_inherited(
+        input,
+        roots,
+        transferred_place,
+        0
+    ) && attach_discards(input, index, start)
+}
+
+// A structural return or jump already owns a block extension. Record
+// only the actions emitted for this edge, preserving the argument span.
+machine attach_discards(
+    input: @mutable |codec|::CanonicalPublishInput,
+    index: u64,
+    start: u64
+) -> bool {
+    let stop: u64 = input.cleanup_action_count;
+    transition {
+        index >= input.block_ext_count || index >= input.block_exts.length -> false,
+        start > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || stop > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || stop < start -> false,
+        stop == start -> true,
+        _ -> {
+            input.block_exts[index].first_cleanup = start as u32;
+            input.block_exts[index].cleanup_count = (stop as u32) -| (start as u32);
+            true
+        }
+    }
+}
+
 // Settle each arm after publishing its operations. Owned call arguments
 // have already been checked against the precise move positions in the
 // verdict. Only this block's arguments and result can transfer its roots.
@@ -372,11 +415,7 @@ machine write_discards(
             transition {
                 slot == 0 || previous >= input.block_exts.length -> false,
                 (input.block_exts[previous].block_slot as u64) != block_index -> false,
-                _ -> {
-                    input.block_exts[previous].first_cleanup = start as u32;
-                    input.block_exts[previous].cleanup_count = (input.cleanup_action_count -| start) as u32;
-                    true
-                }
+                _ -> attach_discards(input, previous, start)
             }
         },
         slot >= input.block_exts.length -> false,

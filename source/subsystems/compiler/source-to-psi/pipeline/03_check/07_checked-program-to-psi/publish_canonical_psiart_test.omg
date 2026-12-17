@@ -5518,7 +5518,7 @@ public machine test_record_qualification_and_shared_dereference(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
-public machine test_match_joins_copyable_values_on_structural_edges(
+public machine test_match_joins_copyable_and_affine_values_on_structural_edges(
     bufs: @mutable CanonicalPsiartTestBufs
 )
     satisfies PublishCanonicalPsiartTests::run
@@ -5564,7 +5564,14 @@ public machine test_match_joins_copyable_values_on_structural_edges(
     program.blocks[2].term_val_a = condition;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.blocks[2].term_val_a = b;
+    // Transferring an affine value gives the receiving block a fresh
+    // owner. Returning that owner leaves no outstanding cleanup.
     resolved.multiplicity[owner - 1] = |semantics|::MULTIPLICITY_AFFINE;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_params[0].multiplicity == |declaration|::MULTIPLICITY_AFFINE);
+    require_ok(bufs.workspace.input.block_exts[2].term_source_place == bufs.workspace.input.structural_params[0].place_id);
+    require_ok(bufs.workspace.input.cleanup_action_count == 0);
+    resolved.multiplicity[owner - 1] = |semantics|::MULTIPLICITY_LINEAR;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
