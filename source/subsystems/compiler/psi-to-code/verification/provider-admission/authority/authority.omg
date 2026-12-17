@@ -1,0 +1,301 @@
+// End-to-end terminal-authority closure review orchestration composing all 6
+// `provider-admission/authority` sub-packages (`review_context`,
+// `external_mechanisms`, `host_import_policies`, `terminal_authority_policy`,
+// `review`, `isolated_execution`) alongside `mechanisms`, `receipt`, and
+// `permission_policy_and_handle_release`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/authority/terminal_authority_review/terminal_authority_review.rs`.
+
+use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as ext_mech;
+use {provider_admission_host_import_policies}/host_import_policies.omg as host_pol;
+use {provider_admission_isolated_execution}/isolated_execution.omg as iso_exec;
+use {provider_admission_authority_review}/authority_review.omg as auth_rev;
+use {provider_admission_review_context}/review_context.omg as rev_ctx;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
+use mechanisms.omg as mech;
+use permission_policy_and_handle_release.omg as pphr;
+use receipt.omg as rcpt;
+
+public const AUTHORITY_OK: u64 = 0u64;
+public const AUTHORITY_ERR_CONTEXT: u64 = 1u64;
+public const AUTHORITY_ERR_PERMISSION_CUSTODY: u64 = 2u64;
+public const AUTHORITY_ERR_CHECKED_SITES: u64 = 3u64;
+public const AUTHORITY_ERR_POLICY: u64 = 4u64;
+public const AUTHORITY_ERR_UNCLASSIFIED: u64 = 5u64;
+public const AUTHORITY_ERR_EXTERNAL_MECHANISM: u64 = 6u64;
+public const AUTHORITY_ERR_HOST_IMPORT_DENIED: u64 = 7u64;
+public const AUTHORITY_ERR_RECEIPT: u64 = 8u64;
+public const AUTHORITY_ERR_ISOLATED_GRANT: u64 = 9u64;
+public const AUTHORITY_ERR_ISOLATED_INTERRUPTS: u64 = 10u64;
+
+public data ExternalMechanismAdmission [copy] {
+    status: u64;
+    disposition_mask: u64;
+    contract_commitment: u64;
+}
+
+public data CheckedPhysicalAdmission [copy] {
+    status: u64;
+    unique_site_count: u64;
+}
+
+public data AuthorityClosureReviewResult [copy] {
+    status: u64;
+    context_status: u64;
+    receipt_error: u8;
+    receipt_missing_class: u8;
+    isolated_status: u64;
+    unique_checked_sites: u64;
+    receipt_identity: [u8; 32];
+}
+
+machine fail_review(
+    status: u64,
+    context_status: u64,
+    receipt_error: u8,
+    receipt_missing_class: u8,
+    isolated_status: u64
+) -> AuthorityClosureReviewResult {
+    AuthorityClosureReviewResult {
+        status: status,
+        context_status: context_status,
+        receipt_error: receipt_error,
+        receipt_missing_class: receipt_missing_class,
+        isolated_status: isolated_status,
+        unique_checked_sites: 0u64,
+        receipt_identity: |mech|::zero_digest32()
+    }
+}
+
+// Verify a normalized foreign import against both its canonical external-mechanism
+// plan commitment and the committed physical terminal-authority policy.
+public machine admit_normalized_foreign_mechanism(
+    policy: |tap|::TerminalAuthorityPolicy,
+    mech_identity: |tap|::MechanismIdentity,
+    validated_ok: u64,
+    validated_matches_plan: u64,
+    validated_commitment: u64
+) -> ExternalMechanismAdmission {
+    match policy.status != |tap|::POLICY_OK {
+        true -> ExternalMechanismAdmission {
+                status: AUTHORITY_ERR_POLICY,
+                disposition_mask: 0u64,
+                contract_commitment: 0u64
+            },
+        false -> {
+            let ext_res: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(
+                mech_identity.locator_digest,
+                validated_ok,
+                validated_matches_plan,
+                validated_commitment
+            );
+            match ext_res.status != |ext_mech|::EM_OK {
+                true -> ExternalMechanismAdmission {
+                        status: AUTHORITY_ERR_EXTERNAL_MECHANISM,
+                        disposition_mask: 0u64,
+                        contract_commitment: 0u64
+                    },
+                false -> {
+                    let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+                    match cls.status != |tap|::POLICY_OK {
+                        true -> ExternalMechanismAdmission {
+                                status: AUTHORITY_ERR_UNCLASSIFIED,
+                                disposition_mask: 0u64,
+                                contract_commitment: 0u64
+                            },
+                        false ->
+                            ExternalMechanismAdmission {
+                                status: AUTHORITY_OK,
+                                disposition_mask: cls.disposition_mask,
+                                contract_commitment: ext_res.contract_commitment
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify a Linux direct syscall against both `host_import_policies` and
+// `terminal_authority_policy`, failing closed when either table refuses it.
+public machine admit_linux_direct_syscall_mechanism(
+    is_arm64: bool,
+    syscall_number: u32,
+    policy: |tap|::TerminalAuthorityPolicy,
+    mech_identity: |tap|::MechanismIdentity
+) -> ExternalMechanismAdmission {
+    let host_lookup: |host_pol|::AuthorityLookup = |host_pol|::classify_linux_direct_syscall(is_arm64, syscall_number);
+    match !host_lookup.known {
+        true -> ExternalMechanismAdmission {
+                status: AUTHORITY_ERR_HOST_IMPORT_DENIED,
+                disposition_mask: 0u64,
+                contract_commitment: 0u64
+            },
+        false -> {
+            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+            match cls.status != |tap|::POLICY_OK {
+                true -> ExternalMechanismAdmission {
+                        status: AUTHORITY_ERR_UNCLASSIFIED,
+                        disposition_mask: 0u64,
+                        contract_commitment: 0u64
+                    },
+                false ->
+                    ExternalMechanismAdmission {
+                        status: AUTHORITY_OK,
+                        disposition_mask: host_lookup.classes | cls.disposition_mask,
+                        contract_commitment: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// Validate physical target rules for port/register operations and deduplicate
+// checked root sites, refusing conflicting duplicate observations.
+public machine admit_checked_physical_sites(
+    target_profile: u64,
+    arch: u64,
+    has_port_write: bool,
+    has_register_op: bool,
+    register_op_kind: u64,
+    register_has_service: bool,
+    register_requires_service: bool,
+    sites: @mutable [|auth_rev|::CheckedSiteRecord],
+    site_count: u64
+) -> CheckedPhysicalAdmission {
+    let port_ok: bool = !has_port_write || |auth_rev|::validate_port_write_target(arch);
+    let reg_ok: bool = !has_register_op || |auth_rev|::validate_register_operation_target(
+        target_profile,
+        arch,
+        register_op_kind,
+        register_has_service,
+        register_requires_service
+    ) == |auth_rev|::REG_VALID_OK;
+    match !port_ok || !reg_ok {
+        true -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
+        false -> {
+            let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites(sites, site_count);
+            match dedup.ok {
+                false -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
+                true -> CheckedPhysicalAdmission { status: AUTHORITY_OK, unique_site_count: dedup.count }
+            }
+        }
+    }
+}
+
+// End-to-end terminal-authority closure review composing:
+// 1. `review_context::build_review_context` (boundary/mechanism/settlement/component indexing)
+// 2. `permission_policy_and_handle_release::validate_package_permission_custody`
+// 3. `authority_review::dedup_and_verify_checked_sites`
+// 4. `terminal_authority_policy` status & mechanism-inventory check
+// 5. `receipt::review_closure_leaves` (canonical BLAKE3 receipt authentication)
+// 6. Optional `isolated_execution::check_isolated_execution_grant` + interrupt-scope guard
+public machine review_terminal_authority_closure(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    context_input: |rev_ctx|::ReviewContextInput,
+    permission_custody_rows: @[|pphr|::PermissionRow],
+    checked_sites: @mutable [|auth_rev|::CheckedSiteRecord],
+    checked_site_count: u64,
+    physical_policy: |tap|::TerminalAuthorityPolicy,
+    terminal_artifact_identity: [u8; 32],
+    target: |tp|::NativeTarget,
+    selected_closure_digest: [u8; 32],
+    physical_policy_identity: |rcpt|::TerminalAuthorityPolicyIdentity,
+    permission_policy: |rcpt|::OptPermissionPolicy,
+    receipt_leaves: @mutable [|rcpt|::TerminalAuthorityClosureLeaf],
+    identity_spans: @[|rcpt|::IdentitySpan],
+    identity_text: @[u8],
+    enforce_isolated_grant: bool,
+    isolated_grant: |iso_exec|::IsolatedExecutionGrant,
+    installed_interrupt_scopes: u64,
+    isolated_leaves: @[|iso_exec|::ClosureLeaf],
+    isolated_leaf_count: u64,
+    scoped_imports: @[|iso_exec|::ScopedImportEntry],
+    scoped_import_count: u64
+) -> AuthorityClosureReviewResult {
+    let ctx: |rev_ctx|::ReviewContext = |rev_ctx|::build_review_context(context_input);
+    match ctx.status != |rev_ctx|::RC_OK {
+        true -> fail_review(AUTHORITY_ERR_CONTEXT, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
+        false -> {
+            let custody_rc: u8 = |pphr|::validate_package_permission_custody(permission_custody_rows);
+            match custody_rc != |pphr|::PERM_OK {
+                true -> fail_review(AUTHORITY_ERR_PERMISSION_CUSTODY, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
+                false -> {
+                    let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites(checked_sites, checked_site_count);
+                    match !dedup.ok {
+                        true -> fail_review(AUTHORITY_ERR_CHECKED_SITES, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
+                        false ->
+                            match physical_policy.status != |tap|::POLICY_OK {
+                                true -> fail_review(AUTHORITY_ERR_POLICY, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
+                                false -> {
+                                    let rcpt_res: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
+                                        enc,
+                                        terminal_artifact_identity,
+                                        target,
+                                        selected_closure_digest,
+                                        physical_policy_identity,
+                                        permission_policy,
+                                        receipt_leaves,
+                                        identity_spans,
+                                        identity_text
+                                    );
+                                    match rcpt_res.error != |rcpt|::REVIEW_ERR_OK {
+                                        true -> fail_review(AUTHORITY_ERR_RECEIPT, ctx.status, rcpt_res.error, rcpt_res.missing_class, |iso_exec|::IE_OK),
+                                        false ->
+                                            match !enforce_isolated_grant {
+                                                true ->
+                                                    AuthorityClosureReviewResult {
+                                                        status: AUTHORITY_OK,
+                                                        context_status: ctx.status,
+                                                        receipt_error: |rcpt|::REVIEW_ERR_OK,
+                                                        receipt_missing_class: 0u8,
+                                                        isolated_status: |iso_exec|::IE_OK,
+                                                        unique_checked_sites: dedup.count,
+                                                        receipt_identity: rcpt_res.identity
+                                                    },
+                                                false ->
+                                                    match !|auth_rev|::check_isolated_interrupt_scopes(installed_interrupt_scopes) {
+                                                        true ->
+                                                            fail_review(
+                                                                AUTHORITY_ERR_ISOLATED_INTERRUPTS,
+                                                                ctx.status,
+                                                                |rcpt|::REVIEW_ERR_OK,
+                                                                0u8,
+                                                                |iso_exec|::ERR_INTERRUPT_INSTALLATION_UNGRANTED
+                                                            ),
+                                                        false -> {
+                                                            let iso_rc: u64 = |iso_exec|::check_isolated_execution_grant(
+                                                                isolated_grant,
+                                                                installed_interrupt_scopes,
+                                                                isolated_leaves,
+                                                                isolated_leaf_count,
+                                                                scoped_imports,
+                                                                scoped_import_count
+                                                            );
+                                                            match iso_rc != |iso_exec|::IE_OK {
+                                                                true ->
+                                                                    fail_review(AUTHORITY_ERR_ISOLATED_GRANT, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, iso_rc),
+                                                                false ->
+                                                                    AuthorityClosureReviewResult {
+                                                                        status: AUTHORITY_OK,
+                                                                        context_status: ctx.status,
+                                                                        receipt_error: |rcpt|::REVIEW_ERR_OK,
+                                                                        receipt_missing_class: 0u8,
+                                                                        isolated_status: |iso_exec|::IE_OK,
+                                                                        unique_checked_sites: dedup.count,
+                                                                        receipt_identity: rcpt_res.identity
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

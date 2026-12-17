@@ -6,6 +6,13 @@ use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 use {compiler_foundation}/semantic-records/source/identity.omg as id;
 use {backend_target}/target_profile.omg as tp;
 use {native_intrinsics}/intrinsics.omg as intr;
+use {provider_admission_external_mechanisms}/external_mechanisms.omg as ext_mech;
+use {provider_admission_host_import_policies}/host_import_policies.omg as host_pol;
+use {provider_admission_isolated_execution}/isolated_execution.omg as iso_exec;
+use {provider_admission_authority_review}/authority_review.omg as auth_rev;
+use {provider_admission_review_context}/review_context.omg as rev_ctx;
+use {provider_admission_terminal_authority_policy}/terminal_authority_policy.omg as tap;
+use authority.omg as auth_orch;
 use mechanisms.omg as mech;
 use permission_policy_and_handle_release.omg as pphr;
 use receipt.omg as rcpt;
@@ -748,4 +755,271 @@ machine test_bounded_file_handle_release_lattice_and_refinement(
 
     let unused_dig: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
     assert_true(!|mech|::digest32_eq(@unused_dig, @|mech|::zero_digest32()));
+}
+
+machine test_wired_authority_closure_review_end_to_end(
+    bufs: @mutable AuthorityBufs
+)
+    satisfies AuthorityTests::run
+    crashes? Trap
+{
+    // 1. External mechanism + host import policy + terminal authority policy admission.
+    let policy: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
+    assert_true(policy.status == |tap|::POLICY_OK);
+
+    let exit_mech: |tap|::MechanismIdentity = |tap|::MechanismIdentity {
+        kind: |tap|::MECH_COMPILER_INTRINSIC,
+        canonical_key: 1u64,
+        target: |tap|::TARGET_LINUX_X64,
+        intrinsic_family: |tap|::INTRINSIC_HOSTED_EXIT,
+        signature_valid: 1u64,
+        impl_contract_nonzero: 1u64,
+        arg_contract_kind: |tap|::FOREIGN_ARG_ADMITTED_PLAN,
+        arg_contract_nonzero: 1u64,
+        authority_commitment_nonzero: 1u64,
+        physical_op: 0u64,
+        locator_digest: 77u64
+    };
+    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, exit_mech, 1u64, 1u64, 9001u64);
+    assert_true(foreign_ok.status == |auth_orch|::AUTHORITY_OK && foreign_ok.contract_commitment == 9001u64 && (foreign_ok.disposition_mask & |tap|::AUTH_PROCESS_TERMINATION) != 0u64);
+    // Negative twin: non-canonical external plan fails closed.
+    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, exit_mech, 1u64, 0u64, 9001u64);
+    assert_true(foreign_bad.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+
+    // Linux direct syscall exit (60) admitted; unknown syscall (999) refused by host_import_policies.
+    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, exit_mech);
+    assert_true(sys_ok.status == |auth_orch|::AUTHORITY_OK && (sys_ok.disposition_mask & |host_pol|::CLASS_PROCESS_TERMINATION) != 0u64);
+    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 999u32, policy, exit_mech);
+    assert_true(sys_bad.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+
+    // 2. Checked physical site admission & deduplication.
+    mutable phys_sites: [|auth_rev|::CheckedSiteRecord; 3] = [
+        |auth_rev|::CheckedSiteRecord {
+            machine_id: 2u64,
+            site_id: 10u64,
+            service_id: 1u64,
+            mechanism_id: 5u64
+        },
+        |auth_rev|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 3u64,
+            service_id: 1u64,
+            mechanism_id: 4u64
+        },
+        |auth_rev|::CheckedSiteRecord {
+            machine_id: 1u64,
+            site_id: 3u64,
+            service_id: 1u64,
+            mechanism_id: 4u64
+        }
+    ];
+    let phys_ok: |auth_orch|::CheckedPhysicalAdmission = |auth_orch|::admit_checked_physical_sites(
+        |auth_rev|::PROFILE_LINUX_X64,
+        |auth_rev|::ARCH_X86_64,
+        true,
+        true,
+        |auth_rev|::REGOP_PORTABLE_CPU_HINT,
+        false,
+        false,
+        @mutable phys_sites[..],
+        3u64
+    );
+    assert_true(phys_ok.status == |auth_orch|::AUTHORITY_OK && phys_ok.unique_site_count == 2u64);
+    // Negative twin: port write on AArch64 refused.
+    let phys_wrong_arch: |auth_orch|::CheckedPhysicalAdmission = |auth_orch|::admit_checked_physical_sites(
+        |auth_rev|::PROFILE_MACOS_ARM64,
+        |auth_rev|::ARCH_AARCH64,
+        true,
+        false,
+        0u64,
+        false,
+        false,
+        @mutable phys_sites[..],
+        2u64
+    );
+    assert_true(phys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_CHECKED_SITES);
+
+    // 3. Full end-to-end terminal-authority closure review across all 6 sub-packages.
+    mutable ctx_in: |rev_ctx|::ReviewContextInput;
+    ctx_in.target_profile = 1u64;
+    ctx_in.boundary_count = 1u64;
+    ctx_in.boundaries[0u64] = |rev_ctx|::BoundaryRow { boundary_id: 10u64, identity: 100u64, param_arity: 1u64 };
+    ctx_in.mechanism_count = 1u64;
+    ctx_in.mechanisms[0u64] = |rev_ctx|::MechanismInputRow {
+        boundary_id: 10u64,
+        mech_kind: |rev_ctx|::MECH_COMPILER_INTRINSIC,
+        syscall_number: 0u64,
+        syscall_target: 0u64,
+        mechanism_id: 50u64
+    };
+
+    let custody_rows: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 }];
+    let text_pool: [u8; 11] = "Host::write";
+    let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 11u64 }];
+    let out_tags: [u8; 1] = [|auth|::AUTH_PROCESS_OUTPUT];
+    let out_disp: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@out_tags[..]);
+    let some_out: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: out_disp };
+    let custody: |rcpt|::TerminalAuthorityClosureCustody = |rcpt|::custody_selected_requirement(fill_digest32(1u8), 1u32, 1u32, fill_digest32(2u8));
+    let intr_bytes: [u8; 1] = [|intr|::TAG_HOSTED_WRITE_BYTE_I32];
+    let m: |mech|::TerminalMechanismIdentity = |mech|::mechanism_compiler_intrinsic(@intr_bytes[..]);
+    let leaf: |rcpt|::TerminalAuthorityClosureLeaf = |rcpt|::TerminalAuthorityClosureLeaf {
+        custody: custody,
+        mechanism: m,
+        origin: |rcpt|::origin_selected_boundary(),
+        exercised: some_out,
+        permitted: some_out
+    };
+    mutable receipt_leaves: [|rcpt|::TerminalAuthorityClosureLeaf; 1] = [leaf];
+    let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
+    let phys_pol_id: |rcpt|::TerminalAuthorityPolicyIdentity = |rcpt|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: fill_digest32(5u8) };
+    let some_perm: |rcpt|::OptPermissionPolicy = |rcpt|::OptPermissionPolicy {
+        some: true,
+        policy: |rcpt|::TerminalAuthorityPermissionPolicyIdentity { version: 1u32, commitment: fill_digest32(6u8) }
+    };
+    let grant: |iso_exec|::IsolatedExecutionGrant = |iso_exec|::captured_process_grant(|iso_exec|::TARGET_LINUX_X64, 0u64, 0u64);
+    let iso_leaves: [|iso_exec|::ClosureLeaf; 1] = [|iso_exec|::ClosureLeaf { mech_kind: |iso_exec|::MECH_COMPILER_INTRINSIC, target: |iso_exec|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |iso_exec|::CLASS_PROCESS_OUTPUT }];
+    let empty_imports: [|iso_exec|::ScopedImportEntry; 1] = [|iso_exec|::ScopedImportEntry { target: 0u64, locator_digest: 0u64, requires_private_fs: 0u64, disposition_mask: 0u64 }];
+
+    let ok_res: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        ctx_in,
+        @custody_rows[..],
+        @mutable phys_sites[..],
+        2u64,
+        policy,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol_id,
+        some_perm,
+        @mutable receipt_leaves[..],
+        @spans[..],
+        @text_pool[..],
+        true,
+        grant,
+        0u64,
+        @iso_leaves[..],
+        1u64,
+        @empty_imports[..],
+        0u64
+    );
+    assert_true(ok_res.status == |auth_orch|::AUTHORITY_OK && ok_res.unique_checked_sites == 2u64 && !|mech|::digest32_eq(
+        @ok_res.receipt_identity,
+        @|mech|::zero_digest32()
+    ));
+
+    // Negative twin A: installed interrupt scope under isolated execution refused.
+    let intr_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        ctx_in,
+        @custody_rows[..],
+        @mutable phys_sites[..],
+        2u64,
+        policy,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol_id,
+        some_perm,
+        @mutable receipt_leaves[..],
+        @spans[..],
+        @text_pool[..],
+        true,
+        grant,
+        1u64,
+        @iso_leaves[..],
+        1u64,
+        @empty_imports[..],
+        0u64
+    );
+    assert_true(intr_bad.status == |auth_orch|::AUTHORITY_ERR_ISOLATED_INTERRUPTS);
+
+    // Negative twin B: ungranted isolated-execution authority (MachineControl) refused.
+    let ungranted_leaves: [|iso_exec|::ClosureLeaf; 1] = [|iso_exec|::ClosureLeaf { mech_kind: |iso_exec|::MECH_COMPILER_INTRINSIC, target: |iso_exec|::TARGET_LINUX_X64, contract_nonzero: 1u64, syscall_number: 0u64, locator_digest: 0u64, has_exercised: 1u64, exercised_mask: |iso_exec|::CLASS_MACHINE_CONTROL }];
+    let iso_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        ctx_in,
+        @custody_rows[..],
+        @mutable phys_sites[..],
+        2u64,
+        policy,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol_id,
+        some_perm,
+        @mutable receipt_leaves[..],
+        @spans[..],
+        @text_pool[..],
+        true,
+        grant,
+        0u64,
+        @ungranted_leaves[..],
+        1u64,
+        @empty_imports[..],
+        0u64
+    );
+    assert_true(iso_bad.status == |auth_orch|::AUTHORITY_ERR_ISOLATED_GRANT && iso_bad.isolated_status == |iso_exec|::ERR_MISSING_GRANT);
+
+    // Negative twin C: duplicate permission custody coordinate refused before receipt generation.
+    let dup_custody: [|pphr|::PermissionRow; 2] = [
+        |pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 },
+        |pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 2u32 }
+    ];
+    let custody_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        ctx_in,
+        @dup_custody[..],
+        @mutable phys_sites[..],
+        2u64,
+        policy,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol_id,
+        some_perm,
+        @mutable receipt_leaves[..],
+        @spans[..],
+        @text_pool[..],
+        false,
+        grant,
+        0u64,
+        @iso_leaves[..],
+        1u64,
+        @empty_imports[..],
+        0u64
+    );
+    assert_true(custody_bad.status == |auth_orch|::AUTHORITY_ERR_PERMISSION_CUSTODY);
+
+    // Negative twin D: invalid context (absent boundary identity == 0) fails closed.
+    mutable bad_ctx_in: |rev_ctx|::ReviewContextInput = ctx_in;
+    bad_ctx_in.boundaries[0u64].identity = 0u64;
+    let ctx_bad: |auth_orch|::AuthorityClosureReviewResult = |auth_orch|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        bad_ctx_in,
+        @custody_rows[..],
+        @mutable phys_sites[..],
+        2u64,
+        policy,
+        fill_digest32(3u8),
+        |tp|::target_linux_x64(),
+        closure,
+        phys_pol_id,
+        some_perm,
+        @mutable receipt_leaves[..],
+        @spans[..],
+        @text_pool[..],
+        false,
+        grant,
+        0u64,
+        @iso_leaves[..],
+        1u64,
+        @empty_imports[..],
+        0u64
+    );
+    assert_true(ctx_bad.status == |auth_orch|::AUTHORITY_ERR_CONTEXT && ctx_bad.context_status == |rev_ctx|::RC_ERR_BOUNDARY_ID_OR_IDENTITY);
+
+    // Touch ext_mech symbol explicitly via helper check to keep direct import exercised.
+    let _ext_check: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(77u64, 1u64, 1u64, 1u64);
+    assert_true(_ext_check.status == |ext_mech|::EM_OK);
 }
