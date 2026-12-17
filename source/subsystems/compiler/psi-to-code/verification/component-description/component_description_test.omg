@@ -2,6 +2,7 @@ use records.omg as r;
 use verification.omg as ver;
 use wire_format.omg as wf;
 use permission_and_assumption_index.omg as pai;
+use component_description_entrypoints.omg as cde;
 use {component_description_retained_plan}/retained_plan.omg as rp;
 
 public data ComponentDescriptionTestBufs [copy] {
@@ -958,4 +959,70 @@ public machine test_retained_provider_plan_closure_wiring(
         @sealed_ok[..],
         @duplicate_exports[..]
     ) == |ver|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
+}
+
+public machine test_wired_all_component_description_entrypoints(
+    bufs: @mutable ComponentDescriptionTestBufs
+)
+    satisfies ComponentDescriptionTests::run
+    crashes? Trap
+{
+    // 1. permission_and_assumption_index.omg
+    require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
+    require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 2u64) == 0i8);
+    require_true(|cde|::cd_perm_key_cmp(2u64, 0u64, 1u64, 9u64) > 0i8);
+
+    // 2. records.omg
+    require_true(|cde|::cd_frontier_tag_valid(|r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE));
+    require_true(!|cde|::cd_frontier_tag_valid(255u8));
+    require_true(|cde|::cd_entry_kind_tag_valid(1u8));
+    require_true(!|cde|::cd_entry_kind_tag_valid(0u8));
+    require_true(!|cde|::cd_entry_kind_tag_valid(255u8));
+
+    // 3. verification.omg
+    let zero_digest: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let nonzero_digest: [u8; 32] = make_digest(1u8);
+    require_true(|cde|::cd_digest32_is_zero(@zero_digest[..]));
+    require_true(!|cde|::cd_digest32_is_zero(@nonzero_digest[..]));
+
+    // 4. wire_format.omg (encode/decode positive round-trip + fail-closed truncated decode)
+    populate_full_description(@mutable bufs.src);
+    let enc: |wf|::EncodeResult = |cde|::cd_encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    require_true(enc.ok && enc.written > 0u64 && enc.written <= bufs.wire.length);
+    require_true(|cde|::cd_decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst) == 0u8);
+    require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
+    require_true(|cde|::cd_decode_component_description(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
 }

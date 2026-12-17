@@ -1210,45 +1210,37 @@ machine worklist_solve_loop(
                                         true -> iterations + 1u64,
                                         false -> iterations
                                     };
-                                    match next_head < block_count && next_len <= block_count {
-                                        true ->
-                                            worklist_solve_loop(
-                                                block_count,
-                                                word_count,
-                                                edge_offsets,
-                                                edge_targets,
-                                                edge_sub_offsets,
-                                                edge_subs,
-                                                pred_offsets,
-                                                pred_entries,
-                                                use_offsets,
-                                                use_words,
-                                                kill_offsets,
-                                                kill_words,
-                                                use_lo_arr,
-                                                use_hi_arr,
-                                                unit_uses,
-                                                unit_kills,
-                                                entry_bits,
-                                                entry_lo,
-                                                entry_hi,
-                                                unit_entry,
-                                                unit_exit,
-                                                scratch_exit,
-                                                scratch_param,
-                                                pending,
-                                                queue,
-                                                next_head,
-                                                next_len,
-                                                next_iters,
-                                                budget - 1u64
-                                            ),
-                                        false -> FlowSolveResult {
-                                                status: FLOW_ERR_CAPACITY_EXCEEDED,
-                                                iterations: next_iters,
-                                                first_bad_block: b
-                                            }
-                                    }
+                                    worklist_solve_loop(
+                                        block_count,
+                                        word_count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        edge_sub_offsets,
+                                        edge_subs,
+                                        pred_offsets,
+                                        pred_entries,
+                                        use_offsets,
+                                        use_words,
+                                        kill_offsets,
+                                        kill_words,
+                                        use_lo_arr,
+                                        use_hi_arr,
+                                        unit_uses,
+                                        unit_kills,
+                                        entry_bits,
+                                        entry_lo,
+                                        entry_hi,
+                                        unit_entry,
+                                        unit_exit,
+                                        scratch_exit,
+                                        scratch_param,
+                                        pending,
+                                        queue,
+                                        next_head,
+                                        next_len,
+                                        next_iters,
+                                        budget - 1u64
+                                    )
                                 }
                             }
                         }

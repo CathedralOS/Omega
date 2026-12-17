@@ -1,6 +1,7 @@
 use constant_boolean.omg as cb;
 use constant_branch.omg as cbr;
 use dead_compare.omg as dc;
+use constant_condition_entrypoints.omg as ccre;
 
 public data TestBufs {
     units: [u16; 8];
@@ -746,4 +747,28 @@ public machine test_dead_redundant_and_equivalent_compare_rewrites(
     require_true(settlements[0u64].position == 0u32 && settlements[1u64].position == 2u32 && settlements[2u64].position == 1u32);
     // Settlement directly at removed compare index fails closed.
     require_true(|dc|::shift_boundary_settlements_for_removed_compare(@mutable settlements[..], 3u64, 100u32, 2u32) == |dc|::DC_ERR_SOURCE_MISMATCH);
+}
+
+public machine test_wired_all_constant_condition_entrypoints(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+{
+    // 1. constant_boolean.omg (positive bool consumer vs fail-closed unknown kind)
+    require_true(|ccre|::ccr_declared_bool_consumer(|cb|::SEM_MAT_BOOL_EQ));
+    require_true(!|ccre|::ccr_declared_bool_consumer(255u8));
+
+    // 2. constant_branch.omg (positive branch consumer vs fail-closed unknown kind)
+    require_true(|ccre|::ccr_declared_branch_consumer(|cbr|::SEM_BRANCH_ZERO));
+    require_true(!|ccre|::ccr_declared_branch_consumer(255u8));
+
+    // 3. dead_compare.omg (positive compare arity vs fail-closed unknown kind)
+    require_true(|ccre|::ccr_compare_operand_arity(|cb|::SEM_COMPARE_I64) == 2u8);
+    require_true(|ccre|::ccr_compare_operand_arity(|cb|::SEM_COMPARE_I64_IMM) == 1u8);
+    require_true(|ccre|::ccr_compare_operand_arity(255u8) == 0u8);
+
+    // Touch bufs to keep signature used cleanly.
+    bufs.units[0u64] = 2u16;
+    require_true(bufs.units[0u64] == 2u16);
 }

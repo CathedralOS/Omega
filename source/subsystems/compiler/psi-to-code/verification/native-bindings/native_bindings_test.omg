@@ -6,6 +6,7 @@ use bindings.omg as bd;
 use function_field.omg as ff;
 use function_field_provenance.omg as ffp;
 use provenance.omg as prov;
+use native_bindings_entrypoints.omg as nbe;
 
 public trait NativeBindingsTests {
     machine run()
@@ -1041,4 +1042,34 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
     require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 4u64, 40u64, @mutable visited[..]));
     require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 5u64, 50u64, @mutable visited[..]));
     require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 6u64, 60u64, @mutable visited[..]));
+}
+
+public machine test_wired_all_native_bindings_entrypoints()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. bindings.omg (positive unique vs fail-closed duplicate boundary)
+    let unique_ids: [u64; 2] = [10u64, 20u64];
+    let dup_ids: [u64; 2] = [10u64, 10u64];
+    require_true(|nbe|::nb_check_unique_boundaries(@unique_ids[..]));
+    require_true(!|nbe|::nb_check_unique_boundaries(@dup_ids[..]));
+
+    // 2. function_field.omg (positive match vs fail-closed owner mismatch)
+    let cands: [|ff|::FunctionFieldCandidate; 1] = [|ff|::FunctionFieldCandidate { member_hash: 42u64, is_address: true, is_erased: false, is_repeated: false, readable: true, byte_offset: 8u64, byte_length: 8u64 }];
+    let ok_ff: |ff|::FunctionFieldResult = |nbe|::nb_resolve_function_field_candidate(true, 42u64, 8u64, true, @cands[..]);
+    let bad_ff: |ff|::FunctionFieldResult = |nbe|::nb_resolve_function_field_candidate(false, 42u64, 8u64, true, @cands[..]);
+    require_true(ok_ff.status == |ff|::FF_OK && ok_ff.byte_offset == 8u32);
+    require_true(bad_ff.status == |ff|::FF_OWNER_MISMATCH);
+
+    // 3. function_field_provenance.omg (positive set membership vs absent)
+    let words: [u64; 1] = [4u64];
+    let overflow: [u64; 1] = [999u64];
+    require_true(|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 2u64));
+    require_true(|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 999u64));
+    require_true(!|nbe|::nb_dense_machine_set_contains(@words[..], @overflow[..], 1u64, 3u64));
+
+    // 4. provenance.omg (positive reachability vs absent target)
+    let edges: [|prov|::StructuralTypeEdge; 1] = [|prov|::StructuralTypeEdge { parent_type_id: 0u32, child_type_id: 1u32 }];
+    require_true(|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 0u32, 1u32));
+    require_true(!|nbe|::nb_structural_type_contains_in_graph(2u64, @edges[..], 1u32, 0u32));
 }

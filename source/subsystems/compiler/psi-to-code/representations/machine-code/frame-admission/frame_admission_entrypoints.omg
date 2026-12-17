@@ -1,0 +1,42 @@
+// Unified entrypoints for all 5 `frame_admission` modules:
+// `frame_admission`, `frame_layout`, `frame_protocol`,
+// `local_lifetimes`, and `local_lifetimes_address_uses`.
+
+use frame_admission.omg as fa;
+use frame_layout.omg as fl;
+use frame_protocol.omg as fp;
+use local_lifetimes.omg as ll;
+use local_lifetimes_address_uses.omg as llau;
+
+// 1. frame_admission.omg
+public machine fa_unit_bit(
+    unit: u16
+) -> u64 {
+    |fa|::unit_bit(unit)
+}
+
+// 2. frame_layout.omg
+public machine fa_is_power_of_two(
+    n: u64
+) -> bool {
+    |fl|::is_power_of_two(n)
+}
+
+// 3. frame_protocol.omg
+public machine fa_target_linux_x64(
+) -> |fp|::NativeTargetSpec {
+    |fp|::target_linux_x64()
+}
+
+// 4. local_lifetimes.omg
+public machine fa_local_lifetime_init(
+    lifetime: @mutable |ll|::LocalLifetime
+) {
+    |ll|::local_lifetime_init(lifetime);
+}
+
+// 5. local_lifetimes_address_uses.omg
+public machine fa_empty_address_operand(
+) -> |llau|::AddressOperandFootprint {
+    |llau|::empty_address_operand()
+}
