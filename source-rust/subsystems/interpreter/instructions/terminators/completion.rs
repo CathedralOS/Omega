@@ -41,11 +41,9 @@ impl TerminalExecution<'_> {
         mut remaining: std::vec::IntoIter<TerminalAffineCleanupAction>,
         continuation: CleanupContinuation,
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
-        if remaining.len() > 0 {
-            self.collect_retired_descriptor_storage(Some(&continuation));
-        }
         while let Some(action) = remaining.next() {
             if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = &action {
+                self.collect_retired_descriptor_storage(Some(&continuation));
                 self.begin_owned_cleanup_call(cleanup, remaining, continuation)?;
                 return Ok(TerminatorFlow::Continue);
             }
@@ -85,7 +83,6 @@ impl TerminalExecution<'_> {
                 }
                 self.retire_home_companions(*place);
             }
-            self.collect_retired_descriptor_storage(Some(&continuation));
         }
         if matches!(&continuation, CleanupContinuation::Return(_)) {
             if !self.live_affine_frontier.is_empty() || !self.live_claims.is_empty() {

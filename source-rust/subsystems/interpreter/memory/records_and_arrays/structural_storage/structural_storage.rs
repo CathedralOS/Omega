@@ -71,6 +71,30 @@ pub(crate) fn cells<'a, K: StorageKey + 'a, V: 'a>(
         .range((lower, upper))
         .take_while(move |(key, _)| key.parent().path.starts_with(&root.path))
 }
+
+pub(crate) fn identity_cells<'a, K: StorageKey + 'a, V: 'a>(
+    map: &'a impl std::borrow::Borrow<BTreeMap<K, V>>,
+    identity: u64,
+) -> impl Iterator<Item = (&'a K, &'a V)> {
+    let lower = Included(K::identity_start(identity));
+    let upper = identity
+        .checked_add(1)
+        .map_or(Unbounded, |next| Excluded(K::identity_start(next)));
+    map.borrow().range((lower, upper))
+}
+
+#[inline]
+pub(crate) fn identity_span<K: StorageKey, V>(
+    map: &impl std::borrow::Borrow<BTreeMap<K, V>>,
+) -> Option<(u64, u64)> {
+    let map = map.borrow();
+    let (first, _) = map.first_key_value()?;
+    let (last, _) = map.last_key_value()?;
+    Some((
+        first.parent().opaque_identity,
+        last.parent().opaque_identity,
+    ))
+}
 #[cfg(test)]
 fn prune<K: StorageKey, V>(map: &mut BTreeMap<K, V>, root: &StructuralRuntimePlace) {
     let keys: Vec<_> = cells(map, root).map(|(key, _)| key.clone()).collect();

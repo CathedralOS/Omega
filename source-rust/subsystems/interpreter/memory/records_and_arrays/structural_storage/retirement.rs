@@ -17,6 +17,7 @@ const BUCKET_SET_THRESHOLD: usize = 8;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Region {
+    Whole(u64),
     Subtree(StructuralRuntimePlace),
     Projection {
         root: StructuralRuntimePlace,
@@ -33,6 +34,9 @@ impl Hash for Region {
     fn hash<H: Hasher>(&self, state: &mut H) {
         std::mem::discriminant(self).hash(state);
         match self {
+            Self::Whole(identity) => {
+                identity.hash(state);
+            }
             Self::Subtree(root) => {
                 root.opaque_identity.hash(state);
                 root.path.hash(state);
@@ -57,14 +61,27 @@ impl Hash for Region {
 }
 
 impl Region {
+    #[inline]
+    fn opaque_identity(&self) -> u64 {
+        match self {
+            Self::Whole(identity) => *identity,
+            Self::Subtree(root) | Self::Projection { root, .. } => root.opaque_identity,
+            Self::Elements { collection, .. } => collection.opaque_identity,
+        }
+    }
+
     fn root(&self) -> &StructuralRuntimePlace {
         match self {
+            Self::Whole(_) => unreachable!("whole identity region uses fast identity path"),
             Self::Subtree(root) | Self::Projection { root, .. } => root,
             Self::Elements { collection, .. } => collection,
         }
     }
 
     fn may_retain_field_parent(&self, parent: &StructuralRuntimePlace) -> bool {
+        if let Self::Whole(identity) = self {
+            return *identity == parent.opaque_identity;
+        }
         let root = self.root();
         root.opaque_identity == parent.opaque_identity
             && (root.path.starts_with(&parent.path) || self.selected_suffix(parent).is_some())
@@ -74,13 +91,16 @@ impl Region {
         &'region self,
         place: &StructuralRuntimePlace,
     ) -> Option<&'region [ReferenceOriginProjection]> {
+        if let Self::Whole(identity) = self {
+            return (*identity == place.opaque_identity).then_some(&[][..]);
+        }
         let root = self.root();
         if place.opaque_identity != root.opaque_identity {
             return None;
         }
         let mut storage = place.path.strip_prefix(root.path.as_slice())?;
         let path = match self {
-            Self::Subtree(_) => return Some(&[]),
+            Self::Whole(_) | Self::Subtree(_) => return Some(&[]),
             Self::Projection { path, .. } => path,
             Self::Elements { window, path, .. } => {
                 let (StructuralPathSegment::FixedIndex(index), suffix) = storage.split_first()?
@@ -116,13 +136,111 @@ impl Region {
         }
     }
     fn is_whole_identity(&self) -> bool {
-        matches!(self, Self::Subtree(root) if root.path.is_empty())
+        matches!(self, Self::Whole(_))
+            || matches!(self, Self::Subtree(root) if root.path.is_empty())
+    }
+}
+
+/// Compact 8-byte open-addressed set for whole-identity retention checks.
+/// Most retained values in a trace carry an empty path; keeping them in a flat
+/// `u64` table avoids 72-byte `IdentityRegions` buckets and path `Vec` clones.
+#[derive(Default)]
+struct WholeIdentityTable {
+    slots: Vec<u64>,
+    len: usize,
+    has_zero: bool,
+}
+
+impl WholeIdentityTable {
+    #[inline]
+    fn hash_identity(identity: u64) -> usize {
+        let mixed = identity.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    fn contains(&self, identity: u64) -> bool {
+        if identity == 0 {
+            return self.has_zero;
+        }
+        if self.slots.is_empty() {
+            return false;
+        }
+        let mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_identity(identity) & mask;
+        loop {
+            let slot = self.slots[bucket];
+            if slot == 0 {
+                return false;
+            }
+            if slot == identity {
+                return true;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_capacity = if self.slots.is_empty() {
+            32
+        } else {
+            self.slots.len() * 2
+        };
+        let mut new_slots = vec![0u64; new_capacity];
+        let mask = new_capacity - 1;
+        for &identity in &self.slots {
+            if identity == 0 {
+                continue;
+            }
+            let mut bucket = Self::hash_identity(identity) & mask;
+            while new_slots[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            new_slots[bucket] = identity;
+        }
+        self.slots = new_slots;
+    }
+
+    #[inline]
+    fn insert(&mut self, identity: u64) -> bool {
+        if identity == 0 {
+            let inserted = !self.has_zero;
+            self.has_zero = true;
+            return inserted;
+        }
+        if self.slots.is_empty() || (self.len + 1) * 2 > self.slots.len() {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut bucket = Self::hash_identity(identity) & mask;
+        loop {
+            let slot = self.slots[bucket];
+            if slot == 0 {
+                self.slots[bucket] = identity;
+                self.len += 1;
+                return true;
+            }
+            if slot == identity {
+                return false;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    fn extend_into(&self, target: &mut Vec<u64>) {
+        if self.has_zero {
+            target.push(0);
+        }
+        for &identity in &self.slots {
+            if identity != 0 {
+                target.push(identity);
+            }
+        }
     }
 }
 
 #[derive(Default)]
 struct IdentityRegions {
-    whole_identity: bool,
     indices: Vec<usize>,
     seen: Option<IdentityHashSet<Region>>,
 }
@@ -130,15 +248,25 @@ struct IdentityRegions {
 #[derive(Default)]
 pub(crate) struct RetainedStorage {
     regions: Vec<Region>,
+    whole_identities: WholeIdentityTable,
     by_identity: IdentityHashMap<u64, IdentityRegions>,
     frame_arrays: IdentityHashSet<(usize, semantic_vocabulary::PlaceId)>,
 }
 
 impl RetainedStorage {
+    #[inline]
     fn is_whole_identity_retained(&self, opaque_identity: u64) -> bool {
-        self.by_identity
-            .get(&opaque_identity)
-            .is_some_and(|bucket| bucket.whole_identity)
+        self.whole_identities.contains(opaque_identity)
+    }
+
+    #[inline]
+    fn insert_whole(&mut self, identity: u64) {
+        if self.whole_identities.insert(identity) {
+            if !self.by_identity.is_empty() {
+                self.by_identity.remove(&identity);
+            }
+            self.regions.push(Region::Whole(identity));
+        }
     }
 
     pub(crate) fn frame_array(&mut self, depth: usize, place: semantic_vocabulary::PlaceId) {
@@ -193,19 +321,15 @@ impl RetainedStorage {
     }
 
     fn insert(&mut self, region: Region) {
-        let identity = region.root().opaque_identity;
-        let is_whole_identity = region.is_whole_identity();
+        let identity = region.opaque_identity();
+        if self.whole_identities.contains(identity) {
+            return;
+        }
+        if region.is_whole_identity() {
+            self.insert_whole(identity);
+            return;
+        }
         let bucket = self.by_identity.entry(identity).or_default();
-        if bucket.whole_identity {
-            return;
-        }
-        if is_whole_identity {
-            bucket.whole_identity = true;
-            bucket.indices.clear();
-            bucket.seen = None;
-            self.regions.push(region);
-            return;
-        }
         if let Some(seen) = &mut bucket.seen {
             if !seen.insert(region.clone()) {
                 return;
@@ -235,22 +359,40 @@ impl RetainedStorage {
         bucket.indices.push(index);
     }
 
+    #[inline]
     pub(crate) fn value(&mut self, value: &TerminalStructuralValue) {
-        if self.is_whole_identity_retained(value.opaque_identity) {
+        let identity = value.opaque_identity;
+        if self.whole_identities.contains(identity) {
             return;
         }
-        self.place(StructuralRuntimePlace::from(value));
+        if value.path.is_empty() {
+            self.insert_whole(identity);
+        } else {
+            self.insert(Region::Subtree(StructuralRuntimePlace::from(value)));
+        }
     }
 
+    #[inline]
     fn place_ref(&mut self, place: &StructuralRuntimePlace) {
-        if self.is_whole_identity_retained(place.opaque_identity) {
+        let identity = place.opaque_identity;
+        if self.whole_identities.contains(identity) {
             return;
         }
-        self.place(place.clone());
+        if place.path.is_empty() {
+            self.insert_whole(identity);
+        } else {
+            self.insert(Region::Subtree(place.clone()));
+        }
     }
 
+    #[cfg(test)]
+    #[inline]
     fn place(&mut self, place: StructuralRuntimePlace) {
-        self.insert(Region::Subtree(place));
+        if place.path.is_empty() {
+            self.insert_whole(place.opaque_identity);
+        } else {
+            self.insert(Region::Subtree(place));
+        }
     }
 
     pub(crate) fn projection(
@@ -337,20 +479,32 @@ impl RetainedStorage {
     }
 
     pub(crate) fn retained_identities(&self) -> crate::SortedIdSet<u64> {
-        self.by_identity.keys().copied().collect()
+        let mut ids = Vec::with_capacity(
+            self.whole_identities.len
+                + usize::from(self.whole_identities.has_zero)
+                + self.by_identity.len(),
+        );
+        self.whole_identities.extend_into(&mut ids);
+        ids.extend(self.by_identity.keys().copied());
+        ids.into_iter().collect()
     }
 
+    #[inline]
     fn retains_identity(&self, opaque_identity: u64) -> bool {
-        self.by_identity.contains_key(&opaque_identity)
+        self.whole_identities.contains(opaque_identity)
+            || (!self.by_identity.is_empty() && self.by_identity.contains_key(&opaque_identity))
     }
 
     fn reference_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
+        if self.whole_identities.contains(place.opaque_identity) {
+            return true;
+        }
+        if self.by_identity.is_empty() {
+            return false;
+        }
         let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
             return false;
         };
-        if bucket.whole_identity {
-            return true;
-        }
         bucket.indices.iter().any(|&index| {
             self.regions[index]
                 .selected_suffix(place)
@@ -359,12 +513,15 @@ impl RetainedStorage {
     }
 
     fn view_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
+        if self.whole_identities.contains(place.opaque_identity) {
+            return true;
+        }
+        if self.by_identity.is_empty() {
+            return false;
+        }
         let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
             return false;
         };
-        if bucket.whole_identity {
-            return true;
-        }
         bucket.indices.iter().any(|&index| {
             self.regions[index]
                 .selected_suffix(place)
@@ -522,34 +679,99 @@ impl TerminalExecution<'_> {
             }
         }
 
+        let ref_span = super::identity_span(&self.reference_referents);
+        let byte_field_span = super::identity_span(&self.structural_byte_sequence_fields);
+        let byte_desc_span = super::identity_span(&self.structural_byte_descriptors);
+        let elem_view_span = super::identity_span(&self.structural_element_view_fields);
+        let prov_span = super::identity_span(&self.provider_storage.descriptors);
+        if ref_span.is_none()
+            && byte_field_span.is_none()
+            && byte_desc_span.is_none()
+            && elem_view_span.is_none()
+            && prov_span.is_none()
+        {
+            return retained;
+        }
+
+        let in_span = |span: Option<(u64, u64)>, identity: u64| -> bool {
+            span.is_some_and(|(lo, hi)| identity >= lo && identity <= hi)
+        };
+
         let mut cursor = 0;
-        while let Some(region) = retained.regions.get(cursor).cloned() {
-            cursor += 1;
-            if !region.is_whole_identity()
-                && retained.is_whole_identity_retained(region.root().opaque_identity)
-            {
+        while cursor < retained.regions.len() {
+            if let Region::Whole(identity) = retained.regions[cursor] {
+                cursor += 1;
+                if in_span(ref_span, identity) {
+                    for (_, reference) in super::identity_cells(&self.reference_referents, identity)
+                    {
+                        retained.reference(reference);
+                    }
+                }
+                if in_span(byte_field_span, identity) {
+                    for (_, binding) in
+                        super::identity_cells(&self.structural_byte_sequence_fields, identity)
+                    {
+                        retained.byte_binding(binding);
+                    }
+                }
+                if in_span(byte_desc_span, identity) {
+                    for (_, binding) in
+                        super::identity_cells(&self.structural_byte_descriptors, identity)
+                    {
+                        retained.byte_binding(binding);
+                    }
+                }
+                if in_span(elem_view_span, identity) {
+                    for (_, view) in
+                        super::identity_cells(&self.structural_element_view_fields, identity)
+                    {
+                        view.retain_projection_storage(&mut retained, &[]);
+                    }
+                }
+                if in_span(prov_span, identity) {
+                    for (_, binding) in
+                        super::identity_cells(&self.provider_storage.descriptors, identity)
+                    {
+                        if binding.resident != arena::Handle::default()
+                            && let crate::storage_providers::ResidentStorageSlot::PlainElements {
+                                elements,
+                                ..
+                            } = self.provider_storage.residents.get(binding.resident)
+                        {
+                            for position in 0..elements.len() {
+                                if let Some(element) = elements.element(position) {
+                                    retained.value(element);
+                                }
+                            }
+                        }
+                    }
+                }
                 continue;
             }
-            if !self.reference_referents.is_empty() {
+            let identity = retained.regions[cursor].opaque_identity();
+            if retained.is_whole_identity_retained(identity) {
+                cursor += 1;
+                continue;
+            }
+            let region = retained.regions[cursor].clone();
+            cursor += 1;
+            if in_span(ref_span, identity) {
                 for (carrier, reference) in super::cells(&self.reference_referents, region.root()) {
                     if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
                         retained.reference(reference);
                     }
                 }
             }
-            if !self.structural_byte_sequence_fields.is_empty() {
-                let field_namespace = <StructuralRuntimePlace as super::StorageKey>::identity_start(
-                    region.root().opaque_identity,
-                );
+            if in_span(byte_field_span, identity) {
                 for (field, binding) in
-                    super::cells(&self.structural_byte_sequence_fields, &field_namespace)
+                    super::identity_cells(&self.structural_byte_sequence_fields, identity)
                 {
                     if region.may_retain_field_parent(&field.parent) {
                         retained.byte_binding(binding);
                     }
                 }
             }
-            if !self.structural_byte_descriptors.is_empty() {
+            if in_span(byte_desc_span, identity) {
                 for (carrier, binding) in
                     super::cells(&self.structural_byte_descriptors, region.root())
                 {
@@ -558,7 +780,7 @@ impl TerminalExecution<'_> {
                     }
                 }
             }
-            if !self.structural_element_view_fields.is_empty() {
+            if in_span(elem_view_span, identity) {
                 for (carrier, view) in
                     super::cells(&self.structural_element_view_fields, region.root())
                 {
@@ -567,7 +789,7 @@ impl TerminalExecution<'_> {
                     }
                 }
             }
-            if !self.provider_storage.descriptors.is_empty() {
+            if in_span(prov_span, identity) {
                 for (_, binding) in super::cells(&self.provider_storage.descriptors, region.root())
                 {
                     if binding.resident != arena::Handle::default()
@@ -612,10 +834,14 @@ impl TerminalExecution<'_> {
             self.retired_storage_dirty = false;
             return;
         }
-        self.retired_descriptor_homes = std::mem::take(&mut self.retired_descriptor_homes)
-            .into_iter()
-            .filter(|root| self.descriptor_cells_exist(root))
-            .collect();
+        let mut idx = 0;
+        while idx < self.retired_descriptor_homes.len() {
+            if self.descriptor_cells_exist(&self.retired_descriptor_homes[idx]) {
+                idx += 1;
+            } else {
+                self.retired_descriptor_homes.swap_remove(idx);
+            }
+        }
         if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {
             self.retired_storage_dirty = false;
             return;
@@ -763,5 +989,32 @@ mod tests {
         }
         assert!(!retained.reference_is_retained(&place(42, &[16])));
         assert!(!retained.reference_is_retained(&place(43, &[0])));
+    }
+
+    #[test]
+    fn whole_identity_table_handles_zero_and_growth_and_subsumption() {
+        let mut retained = RetainedStorage::default();
+        retained.place(place(0, &[1]));
+        assert!(retained.reference_is_retained(&place(0, &[1])));
+        assert!(!retained.reference_is_retained(&place(0, &[2])));
+        retained.place(place(0, &[]));
+        assert!(retained.reference_is_retained(&place(0, &[2])));
+        assert!(retained.retains_identity(0));
+        assert!(!retained.by_identity.contains_key(&0));
+
+        for id in 1..64u64 {
+            retained.place(place(id, &[]));
+            retained.place(place(id, &[0]));
+        }
+        assert_eq!(retained.regions.len(), 65);
+        assert!(retained.by_identity.is_empty());
+        for id in 0..64u64 {
+            assert!(retained.retains_identity(id));
+            assert!(retained.reference_is_retained(&place(id, &[9])));
+            assert!(retained.view_is_retained(&place(id, &[9])));
+        }
+        assert!(!retained.retains_identity(64));
+        assert!(!retained.reference_is_retained(&place(64, &[0])));
+        assert_eq!(retained.retained_identities().len(), 64);
     }
 }
