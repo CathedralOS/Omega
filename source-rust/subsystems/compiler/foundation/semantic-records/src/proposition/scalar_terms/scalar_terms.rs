@@ -1064,10 +1064,50 @@ impl ScalarTerm {
         operands
     }
 
+    pub fn append_operands_mut<'a>(&'a mut self, operands: &mut Vec<&'a mut Self>) {
+        append_scalar_operands!(self, operands, iter_mut, as_mut);
+    }
+
     pub fn operands_mut(&mut self) -> Vec<&mut ScalarTerm> {
         let mut operands = Vec::new();
-        append_scalar_operands!(self, operands, iter_mut, as_mut);
+        self.append_operands_mut(&mut operands);
         operands
+    }
+
+    pub fn try_visit_operands_mut<E>(
+        &mut self,
+        mut visit: impl FnMut(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            ScalarTerm::DeclarationApplication { arguments, .. } => {
+                for argument in arguments {
+                    visit(argument)?;
+                }
+            }
+            ScalarTerm::StructuralRead { path, .. } => {
+                for segment in path {
+                    if let ScalarReadProjection::Index(index) = segment {
+                        visit(index)?;
+                    }
+                }
+            }
+            scalar_term_unary_operand!(operand) => {
+                visit(operand)?;
+            }
+            scalar_term_binary_operands!(left, right) => {
+                visit(left)?;
+                visit(right)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn visit_operands_mut(&mut self, mut visit: impl FnMut(&mut Self)) {
+        let _ = self.try_visit_operands_mut::<std::convert::Infallible>(|operand| {
+            visit(operand);
+            Ok(())
+        });
     }
 
     #[inline]

@@ -974,7 +974,7 @@ fn rebind_requirements_paths(
         if let IntegerMathTerm::Embed(scalar) = term {
             terms.push(scalar.as_mut());
         } else {
-            math.extend(term.operands_mut());
+            term.append_operands_mut(&mut math);
         }
     }
     while let Some(term) = terms.pop() {
@@ -989,7 +989,7 @@ fn rebind_requirements_paths(
                 *current = rebound;
             }
             ScalarTerm::StructuralRead { .. } => return false,
-            _ => terms.extend(term.operands_mut()),
+            _ => term.append_operands_mut(&mut terms),
         }
     }
     true

@@ -1308,6 +1308,24 @@ impl Default for ScalarConstants {
     }
 }
 
+fn validate_known_scalar_literal(
+    ty: semantic_vocabulary::ScalarType,
+    literal: semantic_vocabulary::IntegerValue,
+) -> Option<KnownScalar> {
+    use semantic_vocabulary::{IntegerValue, ScalarType};
+    match (ty, literal) {
+        (ScalarType::Boolean, IntegerValue::Unsigned(value @ 0..=1)) => {
+            Some((ScalarType::Boolean, IntegerValue::Unsigned(value)))
+        }
+        (ScalarType::Integer(integer), value)
+            if integer.bits().is_some() && integer.admits(value) =>
+        {
+            Some((ScalarType::Integer(integer), value))
+        }
+        _ => None,
+    }
+}
+
 impl ScalarConstants {
     pub fn for_values(values: impl IntoIterator<Item = semantic_vocabulary::ValueId>) -> Self {
         let mut values = values
@@ -1376,13 +1394,22 @@ impl ScalarConstants {
         value: semantic_vocabulary::ValueId,
         mut origin: impl FnMut(semantic_vocabulary::ValueId) -> Option<ScalarConstantOrigin>,
     ) -> Option<KnownScalar> {
-        use semantic_vocabulary::{ScalarTerm, ValueId};
+        use semantic_vocabulary::ValueId;
         if !self.valid {
             return None;
         }
         let root_index = self.index(value)?;
-        if let ScalarConstantState::Complete(cached) = self.values[root_index].1 {
-            return cached;
+        if let ScalarConstantState::Complete(existing) = self.values[root_index].1 {
+            return existing;
+        }
+        let Some(root_definition) = origin(value) else {
+            self.values[root_index].1 = ScalarConstantState::Complete(None);
+            return None;
+        };
+        if let ScalarConstantOrigin::Literal(ty, literal) = root_definition {
+            let result = validate_known_scalar_literal(ty, literal);
+            self.values[root_index].1 = ScalarConstantState::Complete(result);
+            return result;
         }
         enum Step {
             Visit(ValueId),
@@ -1390,9 +1417,36 @@ impl ScalarConstants {
         }
         // Keep queued visits ID-sized. Each completion owns one active
         // definition, in the same stack order as its marker in pending.
-        let mut pending = vec![Step::Visit(value)];
+        let mut pending = Vec::new();
         let mut active = Vec::<(usize, ScalarConstantOrigin)>::new();
-        let mut remaining = 8192usize;
+        let mut remaining = 8191usize;
+        pending.push(Step::Complete);
+        let root_fits = match &root_definition {
+            ScalarConstantOrigin::Literal(..) => unreachable!(),
+            ScalarConstantOrigin::Incoming(values) if values.len() <= remaining => {
+                pending.extend(values.iter().rev().copied().map(Step::Visit));
+                true
+            }
+            ScalarConstantOrigin::Incoming(_) => false,
+            ScalarConstantOrigin::Computed(term) => {
+                let start = pending.len();
+                let fits = term.visit_value_ids(|dependency| {
+                    if pending.len() - start == remaining {
+                        return false;
+                    }
+                    pending.push(Step::Visit(dependency));
+                    true
+                });
+                pending[start..].reverse();
+                fits
+            }
+        };
+        if !root_fits {
+            self.values[root_index].1 = ScalarConstantState::Complete(None);
+            return None;
+        }
+        self.values[root_index].1 = ScalarConstantState::Active;
+        active.push((root_index, root_definition));
         while let Some(step) = pending.pop() {
             let Some(next) = remaining.checked_sub(1) else {
                 for (index, _) in active {
@@ -1420,10 +1474,30 @@ impl ScalarConstants {
                         self.values[index].1 = ScalarConstantState::Complete(None);
                         continue;
                     };
+                    if let ScalarConstantOrigin::Literal(ty, literal) = definition {
+                        // Match the step budget of visiting and completing a literal node.
+                        let Some(next) = remaining.checked_sub(1) else {
+                            self.values[index].1 = ScalarConstantState::Complete(None);
+                            for (active_index, _) in active {
+                                if matches!(
+                                    self.values[active_index].1,
+                                    ScalarConstantState::Active
+                                ) {
+                                    self.values[active_index].1 =
+                                        ScalarConstantState::Complete(None);
+                                }
+                            }
+                            return None;
+                        };
+                        remaining = next;
+                        let result = validate_known_scalar_literal(ty, literal);
+                        self.values[index].1 = ScalarConstantState::Complete(result);
+                        continue;
+                    }
                     let marker = pending.len();
                     pending.push(Step::Complete);
                     let fits = match &definition {
-                        ScalarConstantOrigin::Literal(..) => true,
+                        ScalarConstantOrigin::Literal(..) => unreachable!(),
                         ScalarConstantOrigin::Incoming(values) if values.len() <= remaining => {
                             pending.extend(values.iter().rev().copied().map(Step::Visit));
                             true
@@ -1452,17 +1526,13 @@ impl ScalarConstants {
                 }
                 Step::Complete => {
                     let (index, definition) = active.pop()?;
-                    let id = self.values[index].0;
                     if matches!(self.values[index].1, ScalarConstantState::Complete(_)) {
                         continue;
                     }
                     let known = |value| self.known(value);
                     let result = match definition {
                         ScalarConstantOrigin::Literal(ty, literal) => {
-                            crate::inhabitation::known_scalar_value_with(
-                                &ScalarTerm::value(id, ty),
-                                |value| (value == id).then_some((ty, literal)),
-                            )
+                            validate_known_scalar_literal(ty, literal)
                         }
                         ScalarConstantOrigin::Incoming(values) => {
                             let mut values = values.into_iter();
@@ -1472,7 +1542,11 @@ impl ScalarConstants {
                                 .filter(|first| values.all(|value| known(value) == Some(*first)))
                         }
                         ScalarConstantOrigin::Computed(term) => {
-                            crate::inhabitation::known_scalar_value_with(&term, known)
+                            if term.visit_value_ids(|dependency| known(dependency).is_some()) {
+                                crate::inhabitation::known_scalar_value_with(&term, known)
+                            } else {
+                                None
+                            }
                         }
                     };
                     self.values[index].1 = ScalarConstantState::Complete(result);
@@ -1497,18 +1571,21 @@ pub fn scalar_operation_origin(
     if let Some((ty, literal)) = scalar_operation_literal(operation, value) {
         return Some(ScalarConstantOrigin::Literal(ty, literal));
     }
-    let mut equation = if let Some(meaning) =
-        crate::proof_bearing_scalar_leaf_semantics(operation, types).ok()?
+    if let Some(denotation) =
+        crate::scalars::proof_bearing_scalar::proof_bearing_scalar_leaf_denotation(operation, types)
+            .ok()?
     {
-        meaning.result_equation().clone()
-    } else if let Some(meaning) = crate::goal_free_scalar_leaf_semantics(operation, types).ok()? {
-        meaning.result_equation().clone()
-    } else {
-        crate::trapping_integer_semantics(operation, types)
-            .ok()??
-            .result_equation()
-            .clone()
-    };
+        return Some(ScalarConstantOrigin::Computed(denotation));
+    }
+    if let Some(denotation) =
+        crate::scalars::scalar_leaf_semantics::goal_free_scalar_leaf_denotation(operation, types)
+            .ok()?
+    {
+        return Some(ScalarConstantOrigin::Computed(denotation));
+    }
+    let mut equation = crate::trapping_integer_semantics(operation, types)
+        .ok()??
+        .into_result_equation();
     let semantic_vocabulary::Proposition::Equal(left, right) = &mut equation else {
         return None;
     };
@@ -1576,35 +1653,18 @@ pub struct MachineScalarIndex<'machine> {
 
 impl<'machine> MachineScalarIndex<'machine> {
     pub fn new(machine: &'machine terminal_psi::TerminalMachine) -> Self {
-        let mut definitions: Vec<_> = machine
-            .blocks
-            .iter()
-            .flat_map(|block| {
-                block
-                    .operations
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(position, operation)| {
-                        Some((operation.result.scalar_ref()?.id, block, position))
-                    })
-            })
-            .collect();
-        if definitions.len() > 1 && !definitions.is_sorted_by_key(|(value, ..)| *value) {
-            definitions.sort_by_key(|(value, ..)| *value);
+        let mut definitions = Vec::new();
+        let mut parameters = Vec::new();
+        for block in &machine.blocks {
+            for (ordinal, parameter) in block.parameters.iter().enumerate() {
+                parameters.push((parameter.id, block.id, ordinal, parameter.scalar_type));
+            }
+            for (position, operation) in block.operations.iter().enumerate() {
+                if let Some(result) = operation.result.scalar_ref() {
+                    definitions.push((result.id, block, position));
+                }
+            }
         }
-        let mut parameters: Vec<_> = machine
-            .blocks
-            .iter()
-            .flat_map(|block| {
-                block
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(ordinal, parameter)| {
-                        (parameter.id, block.id, ordinal, parameter.scalar_type)
-                    })
-            })
-            .collect();
         parameters.extend(
             machine
                 .parameters
@@ -1614,6 +1674,9 @@ impl<'machine> MachineScalarIndex<'machine> {
                     (parameter.id, machine.entry, ordinal, parameter.scalar_type)
                 }),
         );
+        if definitions.len() > 1 && !definitions.is_sorted_by_key(|(value, ..)| *value) {
+            definitions.sort_by_key(|(value, ..)| *value);
+        }
         if parameters.len() > 1 && !parameters.is_sorted_by_key(|(value, _, _, _)| *value) {
             parameters.sort_by_key(|(value, _, _, _)| *value);
         }
@@ -1625,6 +1688,81 @@ impl<'machine> MachineScalarIndex<'machine> {
             incoming: std::cell::OnceCell::new(),
             constants: std::cell::OnceCell::new(),
         }
+    }
+
+    pub(crate) fn new_with_types(
+        machine: &'machine terminal_psi::TerminalMachine,
+    ) -> (
+        Self,
+        crate::descriptor_results::FlatIdMap<
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::ScalarType,
+        >,
+    ) {
+        let mut block_param_count = 0usize;
+        for block in &machine.blocks {
+            block_param_count += block.parameters.len();
+        }
+        let mut parameters = Vec::with_capacity(machine.parameters.len() + block_param_count);
+        let mut definitions = Vec::new();
+        for block in &machine.blocks {
+            for (ordinal, parameter) in block.parameters.iter().enumerate() {
+                parameters.push((parameter.id, block.id, ordinal, parameter.scalar_type));
+            }
+            for (position, operation) in block.operations.iter().enumerate() {
+                if let Some(result) = operation.result.scalar_ref() {
+                    definitions.push((result.id, block, position));
+                }
+            }
+        }
+        let mut raw_types =
+            Vec::with_capacity(machine.parameters.len() + block_param_count + definitions.len());
+        raw_types.extend(
+            machine
+                .parameters
+                .iter()
+                .map(|value| (value.id, value.scalar_type)),
+        );
+        raw_types.extend(
+            parameters
+                .iter()
+                .map(|&(id, _, _, scalar_type)| (id, scalar_type)),
+        );
+        raw_types.extend(definitions.iter().map(|&(id, block, position)| {
+            let scalar_type = block.operations[position]
+                .result
+                .scalar_ref()
+                .expect("definition recorded from scalar operation result")
+                .scalar_type;
+            (id, scalar_type)
+        }));
+        parameters.extend(
+            machine
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(ordinal, parameter)| {
+                    (parameter.id, machine.entry, ordinal, parameter.scalar_type)
+                }),
+        );
+        if definitions.len() > 1 && !definitions.is_sorted_by_key(|(value, ..)| *value) {
+            definitions.sort_by_key(|(value, ..)| *value);
+        }
+        if parameters.len() > 1 && !parameters.is_sorted_by_key(|(value, _, _, _)| *value) {
+            parameters.sort_by_key(|(value, _, _, _)| *value);
+        }
+        let types = raw_types.into_iter().collect();
+        (
+            Self {
+                machine,
+                dominators: std::cell::OnceCell::new(),
+                definitions,
+                parameters,
+                incoming: std::cell::OnceCell::new(),
+                constants: std::cell::OnceCell::new(),
+            },
+            types,
+        )
     }
 
     pub fn machine(&self) -> &'machine terminal_psi::TerminalMachine {
@@ -1655,9 +1793,12 @@ impl<'machine> MachineScalarIndex<'machine> {
         {
             return Some(ScalarConstantOrigin::Literal(scalar_type, literal));
         }
-        self.incoming_values(value).map(|arrivals| {
-            ScalarConstantOrigin::Incoming(arrivals.into_iter().map(|(_, value)| value).collect())
-        })
+        self.incoming_value_ids(value)
+            .map(ScalarConstantOrigin::Incoming)
+    }
+
+    pub(crate) fn has_no_definition(&self, value: semantic_vocabulary::ValueId) -> bool {
+        equal_range_by_key(&self.definitions, value, |(id, ..)| *id).is_empty()
     }
 
     pub(crate) fn block_parameter(
@@ -1669,14 +1810,14 @@ impl<'machine> MachineScalarIndex<'machine> {
         (owner != self.machine.entry).then_some((owner, ordinal))
     }
 
-    /// Every predecessor must bind this block parameter. Machine entry inputs
-    /// and case payloads have no list of forwarded scalar values.
-    pub fn incoming_values(
+    fn incoming_table(
         &self,
-        value: semantic_vocabulary::ValueId,
-    ) -> Option<Vec<(&'machine terminal_psi::Block, semantic_vocabulary::ValueId)>> {
-        let (owner, ordinal) = self.block_parameter(value)?;
-        let incoming = self.incoming.get_or_init(|| {
+    ) -> &[(
+        semantic_vocabulary::BlockId,
+        &'machine terminal_psi::Block,
+        Option<&'machine [semantic_vocabulary::ValueId]>,
+    )] {
+        self.incoming.get_or_init(|| {
             let mut incoming: Vec<_> = self
                 .machine
                 .blocks
@@ -1690,7 +1831,29 @@ impl<'machine> MachineScalarIndex<'machine> {
                 incoming.sort_by_key(|(target, ..)| *target);
             }
             incoming
-        });
+        })
+    }
+
+    fn incoming_value_ids(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<Vec<semantic_vocabulary::ValueId>> {
+        let (owner, ordinal) = self.block_parameter(value)?;
+        let incoming = self.incoming_table();
+        equal_range_by_key(incoming, owner, |(target, ..)| *target)
+            .iter()
+            .map(|(_, _, arguments)| arguments.as_ref()?.get(ordinal).copied())
+            .collect()
+    }
+
+    /// Every predecessor must bind this block parameter. Machine entry inputs
+    /// and case payloads have no list of forwarded scalar values.
+    pub fn incoming_values(
+        &self,
+        value: semantic_vocabulary::ValueId,
+    ) -> Option<Vec<(&'machine terminal_psi::Block, semantic_vocabulary::ValueId)>> {
+        let (owner, ordinal) = self.block_parameter(value)?;
+        let incoming = self.incoming_table();
         equal_range_by_key(incoming, owner, |(target, ..)| *target)
             .iter()
             .map(|(_, block, arguments)| Some((*block, *arguments.as_ref()?.get(ordinal)?)))

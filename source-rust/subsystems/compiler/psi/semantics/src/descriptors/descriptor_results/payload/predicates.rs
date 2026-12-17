@@ -371,10 +371,10 @@ pub fn scalar_payload_expression(
             }
             return Some(());
         }
-        for operand in term.operands_mut() {
-            expand(operand, origin, remaining, depth + 1)?;
-        }
-        Some(())
+        term.try_visit_operands_mut(|operand| {
+            expand(operand, origin, remaining, depth + 1).ok_or(())
+        })
+        .ok()
     }
     let (scalar_type, denotation) = origin(value)?;
     let mut remaining = crate::substitution::SCALAR_EXPRESSION_NODES;
@@ -389,29 +389,109 @@ pub fn scalar_payload_expression(
     Some(term)
 }
 
+const STEP_UNCOMPUTED: u32 = u32::MAX;
+const STEP_OPAQUE: u32 = u32::MAX - 1;
+const STEP_INLINE_LIMIT: usize = 8;
+
+/// Compact per-machine storage for single-step scalar denotations. Keeps up to
+/// 8 queried slots inline with zero allocation, and promotes to a 4-byte-per-ID
+/// dense index table referencing a packed `Vec<ScalarTerm>` for larger machines.
+struct StepDenotations {
+    slots: Vec<u32>,
+    small: [(u32, u32); STEP_INLINE_LIMIT],
+    small_len: u8,
+    terms: Vec<ScalarTerm>,
+}
+
+impl StepDenotations {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            small: [(0, STEP_UNCOMPUTED); STEP_INLINE_LIMIT],
+            small_len: 0,
+            terms: Vec::new(),
+        }
+    }
+
+    fn tag_at(&self, slot: usize) -> u32 {
+        if !self.slots.is_empty() {
+            return self.slots.get(slot).copied().unwrap_or(STEP_UNCOMPUTED);
+        }
+        let Ok(slot) = u32::try_from(slot) else {
+            return STEP_UNCOMPUTED;
+        };
+        for &(entry_slot, tag) in &self.small[..self.small_len as usize] {
+            if entry_slot == slot {
+                return tag;
+            }
+        }
+        STEP_UNCOMPUTED
+    }
+
+    fn get(&self, slot: usize) -> Option<Option<&ScalarTerm>> {
+        match self.tag_at(slot) {
+            STEP_UNCOMPUTED => None,
+            STEP_OPAQUE => Some(None),
+            term_index => Some(self.terms.get(term_index as usize)),
+        }
+    }
+
+    fn is_opaque(&self, slot: usize) -> bool {
+        self.tag_at(slot) == STEP_OPAQUE
+    }
+
+    fn insert(&mut self, slot: usize, total_slots: usize, denotation: Option<ScalarTerm>) {
+        let tag = match denotation {
+            Some(term) => {
+                let term_index = u32::try_from(self.terms.len()).unwrap_or(STEP_OPAQUE);
+                if term_index >= STEP_OPAQUE {
+                    return;
+                }
+                self.terms.push(term);
+                term_index
+            }
+            None => STEP_OPAQUE,
+        };
+        if !self.slots.is_empty() {
+            self.slots[slot] = tag;
+            return;
+        }
+        if let Ok(slot_u32) = u32::try_from(slot) {
+            let len = self.small_len as usize;
+            for entry in &mut self.small[..len] {
+                if entry.0 == slot_u32 {
+                    entry.1 = tag;
+                    return;
+                }
+            }
+            if len < STEP_INLINE_LIMIT {
+                self.small[len] = (slot_u32, tag);
+                self.small_len += 1;
+                return;
+            }
+        }
+        self.slots.resize(total_slots, STEP_UNCOMPUTED);
+        for &(entry_slot, entry_tag) in &self.small[..self.small_len as usize] {
+            self.slots[entry_slot as usize] = entry_tag;
+        }
+        self.small_len = 0;
+        self.slots[slot] = tag;
+    }
+}
+
 pub struct TerminalScalarExpressions<'machine> {
     index: crate::MachineScalarIndex<'machine>,
     types: super::FlatIdMap<ValueId, ScalarType>,
-    step_denotations: std::cell::RefCell<super::FlatIdMap<ValueId, Option<ScalarTerm>>>,
+    step_denotations: std::cell::RefCell<StepDenotations>,
 }
 
 impl<'machine> TerminalScalarExpressions<'machine> {
     pub fn new(machine: &'machine terminal_psi::TerminalMachine) -> Self {
-        let types: super::FlatIdMap<_, _> = machine
-            .parameters
-            .iter()
-            .chain(machine.blocks.iter().flat_map(|block| &block.parameters))
-            .chain(
-                machine
-                    .operations()
-                    .filter_map(|operation| operation.result.scalar_ref()),
-            )
-            .map(|value| (value.id, value.scalar_type))
-            .collect();
+        let (index, types) = crate::MachineScalarIndex::new_with_types(machine);
         Self {
-            index: crate::MachineScalarIndex::new(machine),
+            index,
             types,
-            step_denotations: std::cell::RefCell::new(super::FlatIdMap::new()),
+            step_denotations: std::cell::RefCell::new(StepDenotations::new()),
         }
     }
 
@@ -421,50 +501,166 @@ impl<'machine> TerminalScalarExpressions<'machine> {
             .map(|(&value, &scalar_type)| (value, scalar_type))
     }
 
-    pub fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
-        self.types.get(&value).copied()
+    fn type_slot(&self, value: ValueId) -> Option<usize> {
+        let rows = self.types.as_slice();
+        let first = rows.first()?;
+        if value < first.0 {
+            return None;
+        }
+        let last_index = rows.len() - 1;
+        if value > rows[last_index].0 {
+            return None;
+        }
+        if let Some(offset) = value.get().checked_sub(first.0.get())
+            && let Ok(offset) = usize::try_from(offset)
+            && let Some(&(candidate, _)) = rows.get(offset)
+            && candidate == value
+        {
+            return Some(offset);
+        }
+        rows.binary_search_by_key(&value, |(id, _)| *id).ok()
     }
 
-    fn step_denotation(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
-        if let Some(existing) = self.step_denotations.borrow().get(&value) {
-            return existing.clone();
+    pub fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
+        let slot = self.type_slot(value)?;
+        Some(self.types.as_slice()[slot].1)
+    }
+
+    fn known_non_constant(&self, value: ValueId) -> bool {
+        if let Some(slot) = self.type_slot(value)
+            && matches!(self.types.as_slice()[slot].1, ScalarType::Integer(_))
+            && self.step_denotations.borrow().is_opaque(slot)
+        {
+            return true;
         }
-        let denotation = if let Some(literal) = terminal_scalar_literal(&self.index, value) {
-            Some(literal)
-        } else {
-            self.index
-                .definitions(value)
-                .next()
-                .and_then(|operation| {
-                    crate::goal_free_scalar_leaf_semantics(operation, &self.types)
+        self.index.has_no_definition(value) && self.index.block_parameter(value).is_none()
+    }
+
+    fn step_denotation_at(
+        &self,
+        slot: usize,
+        value: semantic_vocabulary::ValueId,
+        scalar_type: ScalarType,
+    ) -> Option<ScalarTerm> {
+        if let Some(existing) = self.step_denotations.borrow().get(slot) {
+            return existing.cloned();
+        }
+        let mut defs = self.index.definitions(value);
+        let denotation = match defs.next() {
+            None => {
+                if matches!(scalar_type, ScalarType::Integer(_))
+                    && self.index.block_parameter(value).is_some()
+                    && let Some((ScalarType::Integer(integer), literal)) =
+                        self.index.constant_value(value)
+                {
+                    Some(ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value: literal,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(operation) if defs.next().is_none() => match operation.kind {
+                terminal_psi::OperationKind::BooleanConstant { value: literal } => {
+                    Some(ScalarTerm::Boolean(literal))
+                }
+                terminal_psi::OperationKind::IntegerConstant { value: literal } => {
+                    if let Some(result) = operation.result.scalar_ref()
+                        && result.id == value
+                        && let ScalarType::Integer(integer) = result.scalar_type
+                        && integer.admits(literal)
+                    {
+                        Some(ScalarTerm::Integer {
+                            scalar_type: integer,
+                            value: literal,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                terminal_psi::OperationKind::TrappingInteger { .. } => {
+                    if matches!(scalar_type, ScalarType::Integer(_))
+                        && let Some((ScalarType::Integer(integer), literal)) =
+                            self.index.constant_value(value)
+                    {
+                        Some(ScalarTerm::Integer {
+                            scalar_type: integer,
+                            value: literal,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => {
+                    let leaf = crate::scalars::scalar_leaf_semantics::goal_free_scalar_leaf_denotation(
+                        operation,
+                        &self.types,
+                    )
+                    .ok()
+                    .flatten()
+                    .or_else(|| {
+                        crate::scalars::proof_bearing_scalar::proof_bearing_scalar_leaf_denotation(
+                            operation,
+                            &self.types,
+                        )
                         .ok()
                         .flatten()
-                        .map(|semantics| semantics.result_equation().clone())
-                        .or_else(|| {
-                            crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
-                                .ok()
-                                .flatten()
-                                .map(|semantics| semantics.result_equation().clone())
-                        })
-                })
-                .and_then(|mut equation| match &mut equation {
-                    Proposition::Equal(_, right) => {
-                        Some(std::mem::replace(right, ScalarTerm::Boolean(false)))
+                    });
+                    if let Some(denotation) = leaf {
+                        if matches!(scalar_type, ScalarType::Integer(_))
+                            && denotation.visit_value_ids(|dep| !self.known_non_constant(dep))
+                            && let Some((ScalarType::Integer(integer), literal)) =
+                                self.index.constant_value(value)
+                        {
+                            Some(ScalarTerm::Integer {
+                                scalar_type: integer,
+                                value: literal,
+                            })
+                        } else {
+                            Some(denotation)
+                        }
+                    } else {
+                        None
                     }
-                    _ => None,
-                })
+                }
+            },
+            Some(first_op) => {
+                if let Some(literal) = terminal_scalar_literal(&self.index, value) {
+                    Some(literal)
+                } else {
+                    crate::scalars::scalar_leaf_semantics::goal_free_scalar_leaf_denotation(
+                        first_op,
+                        &self.types,
+                    )
+                    .ok()
+                    .flatten()
+                    .or_else(|| {
+                        crate::scalars::proof_bearing_scalar::proof_bearing_scalar_leaf_denotation(
+                            first_op,
+                            &self.types,
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                }
+            }
         };
         self.step_denotations
             .borrow_mut()
-            .insert(value, denotation.clone());
+            .insert(slot, self.types.len(), denotation.clone());
         denotation
     }
 
     /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
     pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
         scalar_payload_expression(value, &|value| {
-            let scalar_type = *self.types.get(&value)?;
-            Some((scalar_type, self.step_denotation(value)))
+            let slot = self.type_slot(value)?;
+            let scalar_type = self.types.as_slice()[slot].1;
+            Some((
+                scalar_type,
+                self.step_denotation_at(slot, value, scalar_type),
+            ))
         })
     }
 }

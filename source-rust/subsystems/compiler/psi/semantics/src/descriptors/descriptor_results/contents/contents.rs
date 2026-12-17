@@ -2182,9 +2182,9 @@ fn rewrite_subject_as_refinement_value(
             *term = replacement;
             return;
         }
-        for operand in term.operands_mut() {
+        term.visit_operands_mut(|operand| {
             rewrite_term(operand, subject, carrier);
-        }
+        });
     }
     fn rewrite_math(
         term: &mut semantic_vocabulary::IntegerMathTerm,
@@ -2194,9 +2194,9 @@ fn rewrite_subject_as_refinement_value(
         if let semantic_vocabulary::IntegerMathTerm::Embed(inner) = term {
             rewrite_term(inner, subject, carrier);
         }
-        for operand in term.operands_mut() {
+        term.visit_operands_mut(|operand| {
             rewrite_math(operand, subject, carrier);
-        }
+        });
     }
     fn rewrite_proposition(
         proposition: &mut semantic_vocabulary::Proposition,
