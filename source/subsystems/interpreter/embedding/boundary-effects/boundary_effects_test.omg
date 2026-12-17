@@ -1305,3 +1305,203 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
         @scalar_eq_nodes[..]
     ) == |bp|::PRED_ERR_INPUT_REQUIREMENT_UNKNOWN);
 }
+
+public machine test_boundary_byte_writeback_and_component_views()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+{
+    // 1. TerminalBoundaryByteBuffer::replace rules.
+    require_true(|bb|::validate_boundary_byte_replace(|bb|::BYTE_WRITE_SCOPE_OWNER, 32u64, 16u64) == |bb|::WRITEBACK_REPLACE_OK);
+    require_true(|bb|::validate_boundary_byte_replace(|bb|::BYTE_WRITE_SCOPE_VIEW, 32u64, 16u64) == |bb|::WRITEBACK_REPLACE_ERR_VIEW_SCOPE);
+    require_true(|bb|::validate_boundary_byte_replace(|bb|::BYTE_WRITE_SCOPE_OWNER, 32u64, 33u64) == |bb|::WRITEBACK_REPLACE_ERR_EXCEEDS_CAPACITY);
+
+    // 2. BoundaryByteBufferBinding::capture rules.
+    let cap_array_ok: |bb|::WritebackCaptureResult = |bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_ARRAY,
+        scope: |bb|::BYTE_WRITE_SCOPE_VIEW,
+        presented_referent_valid: true,
+        array_offset: 8u64,
+        array_length: 16u64,
+        owner_byte_length: 0u64,
+        owner_capacity: 0u64,
+        representation_view_length: 0u64
+    });
+    require_true(cap_array_ok.status == |bb|::WRITEBACK_CAPTURE_OK && cap_array_ok.captured_capacity == 16u64);
+
+    // Negative twin: MutableArray rejects Owner scope.
+    let cap_array_owner: |bb|::WritebackCaptureResult = |bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_ARRAY,
+        scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        presented_referent_valid: true,
+        array_offset: 8u64,
+        array_length: 16u64,
+        owner_byte_length: 0u64,
+        owner_capacity: 0u64,
+        representation_view_length: 0u64
+    });
+    require_true(cap_array_owner.status == |bb|::WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH);
+
+    // MutableOwner selects live length under View scope vs full capacity under Owner scope.
+    let cap_owner_view: |bb|::WritebackCaptureResult = |bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        scope: |bb|::BYTE_WRITE_SCOPE_VIEW,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 10u64,
+        owner_capacity: 64u64,
+        representation_view_length: 0u64
+    });
+    require_true(cap_owner_view.status == |bb|::WRITEBACK_CAPTURE_OK && cap_owner_view.captured_capacity == 10u64);
+
+    let cap_owner_full: |bb|::WritebackCaptureResult = |bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 10u64,
+        owner_capacity: 64u64,
+        representation_view_length: 0u64
+    });
+    require_true(cap_owner_full.status == |bb|::WRITEBACK_CAPTURE_OK && cap_owner_full.captured_capacity == 64u64);
+
+    // Negative twin: Immutable binding rejected.
+    let cap_immutable: |bb|::WritebackCaptureResult = |bb|::classify_writeback_capture(|bb|::WritebackCaptureSpec {
+        binding_kind: |bb|::BYTE_BINDING_IMMUTABLE,
+        scope: |bb|::BYTE_WRITE_SCOPE_VIEW,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 0u64,
+        owner_capacity: 0u64,
+        representation_view_length: 0u64
+    });
+    require_true(cap_immutable.status == |bb|::WRITEBACK_CAPTURE_ERR_INVALID_BINDING);
+
+    // 3. BoundaryByteBufferBinding::validate rules (exact length for View, <= capacity for Owner, drift detection).
+    let val_owner_ok: u8 = |bb|::validate_writeback_buffer(|bb|::WritebackValidateSpec {
+        binding_argument_index: 2u64,
+        buffer_argument_index: 2u64,
+        binding_capacity: 64u64,
+        buffer_capacity: 64u64,
+        binding_scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        buffer_scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        buffer_byte_length: 12u64,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_FIELD,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 10u64,
+        owner_capacity: 64u64,
+        representation_window_valid: false,
+        representation_view_length: 0u64
+    });
+    require_true(val_owner_ok == |bb|::WRITEBACK_VALIDATE_OK);
+
+    let val_view_short: u8 = |bb|::validate_writeback_buffer(|bb|::WritebackValidateSpec {
+        binding_argument_index: 2u64,
+        buffer_argument_index: 2u64,
+        binding_capacity: 16u64,
+        buffer_capacity: 16u64,
+        binding_scope: |bb|::BYTE_WRITE_SCOPE_VIEW,
+        buffer_scope: |bb|::BYTE_WRITE_SCOPE_VIEW,
+        buffer_byte_length: 15u64,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_ARRAY,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 16u64,
+        owner_byte_length: 0u64,
+        owner_capacity: 0u64,
+        representation_window_valid: false,
+        representation_view_length: 0u64
+    });
+    require_true(val_view_short == |bb|::WRITEBACK_VALIDATE_ERR_LENGTH_MISMATCH);
+
+    let val_cap_drift: u8 = |bb|::validate_writeback_buffer(|bb|::WritebackValidateSpec {
+        binding_argument_index: 2u64,
+        buffer_argument_index: 2u64,
+        binding_capacity: 64u64,
+        buffer_capacity: 64u64,
+        binding_scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        buffer_scope: |bb|::BYTE_WRITE_SCOPE_OWNER,
+        buffer_byte_length: 12u64,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_OWNER,
+        presented_referent_valid: true,
+        array_offset: 0u64,
+        array_length: 0u64,
+        owner_byte_length: 10u64,
+        owner_capacity: 32u64,
+        representation_window_valid: false,
+        representation_view_length: 0u64
+    });
+    require_true(val_cap_drift == |bb|::WRITEBACK_VALIDATE_ERR_CAPACITY_DRIFT);
+
+    // 4. BoundaryByteBufferBinding::commit rules.
+    require_true(|bb|::classify_writeback_commit(|bb|::WritebackCommitSpec {
+        binding_kind: |bb|::BYTE_BINDING_REPRESENTATION_MUTABLE,
+        buffer_byte_length: 8u64,
+        array_offset: 0u64,
+        has_provider_window: true,
+        provider_window_offset: 4u64,
+        provider_window_length: 8u64,
+        provider_allocation_live: true,
+        provider_allocation_length: 16u64
+    }) == |bb|::WRITEBACK_COMMIT_REPRESENTATION_WINDOW);
+    require_true(|bb|::classify_writeback_commit(|bb|::WritebackCommitSpec {
+        binding_kind: |bb|::BYTE_BINDING_REPRESENTATION_MUTABLE,
+        buffer_byte_length: 8u64,
+        array_offset: 0u64,
+        has_provider_window: true,
+        provider_window_offset: 12u64,
+        provider_window_length: 8u64,
+        provider_allocation_live: true,
+        provider_allocation_length: 16u64
+    }) == |bb|::WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW);
+    require_true(|bb|::classify_writeback_commit(|bb|::WritebackCommitSpec {
+        binding_kind: |bb|::BYTE_BINDING_REPRESENTATION_MUTABLE,
+        buffer_byte_length: 0u64,
+        array_offset: 0u64,
+        has_provider_window: false,
+        provider_window_offset: 0u64,
+        provider_window_length: 0u64,
+        provider_allocation_live: false,
+        provider_allocation_length: 0u64
+    }) == |bb|::WRITEBACK_COMMIT_REPRESENTATION_EMPTY);
+
+    // 5. BoundaryArguments::take_component_byte_views rules.
+    let clean_spec: |bb|::ComponentByteViewsSpec = |bb|::ComponentByteViewsSpec {
+        identity_cursor_unchanged: true,
+        has_aggregate_backings: false,
+        has_bytes: false,
+        has_buffers: false,
+        has_bindings: false,
+        has_storage_inputs: false,
+        has_primitive_loans: false,
+        has_element_views: false
+    };
+    let ok_kinds: [u8; 3] = [
+        |bb|::BYTE_BINDING_IMMUTABLE,
+        |bb|::BYTE_BINDING_MUTABLE_FIELD,
+        |bb|::BYTE_BINDING_MUTABLE_ARRAY
+    ];
+    let ok_present: [bool; 3] = [true, false, true];
+    require_true(|bb|::validate_take_component_byte_views(clean_spec, @ok_kinds[..], @ok_present[..]) == |bb|::COMPONENT_VIEWS_OK);
+
+    // Negative twin: present MutableField binding is refused for component transport.
+    let bad_present: [bool; 3] = [true, true, true];
+    require_true(|bb|::validate_take_component_byte_views(clean_spec, @ok_kinds[..], @bad_present[..]) == |bb|::COMPONENT_VIEWS_ERR_UNSUPPORTED_BINDING);
+
+    // Negative twin: any element_view companion present is refused.
+    let dirty_spec: |bb|::ComponentByteViewsSpec = |bb|::ComponentByteViewsSpec {
+        identity_cursor_unchanged: true,
+        has_aggregate_backings: false,
+        has_bytes: false,
+        has_buffers: false,
+        has_bindings: false,
+        has_storage_inputs: false,
+        has_primitive_loans: false,
+        has_element_views: true
+    };
+    require_true(|bb|::validate_take_component_byte_views(dirty_spec, @ok_kinds[..], @ok_present[..]) == |bb|::COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT);
+}

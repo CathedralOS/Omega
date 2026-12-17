@@ -186,3 +186,344 @@ public machine storage_arguments_are_unique_in_bounds(
 {
     storage_arguments_unique_mask_loop(storage_arguments, argument_count, 0u64, parameter_count, 0u64)
 }
+
+// Boundary byte writeback scope (`writeback.rs::BoundaryByteWriteScope`).
+public const BYTE_WRITE_SCOPE_VIEW: u8 = 0u8;
+public const BYTE_WRITE_SCOPE_OWNER: u8 = 1u8;
+
+// `TerminalBoundaryByteBuffer::replace` outcomes.
+public const WRITEBACK_REPLACE_OK: u8 = 0u8;
+public const WRITEBACK_REPLACE_ERR_VIEW_SCOPE: u8 = 1u8;
+public const WRITEBACK_REPLACE_ERR_EXCEEDS_CAPACITY: u8 = 2u8;
+
+// `BoundaryByteBufferBinding::capture` outcomes.
+public const WRITEBACK_CAPTURE_OK: u8 = 0u8;
+public const WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH: u8 = 1u8;
+public const WRITEBACK_CAPTURE_ERR_INVALID_BINDING: u8 = 2u8;
+public const WRITEBACK_CAPTURE_ERR_REFERENT_INVALID: u8 = 3u8;
+public const WRITEBACK_CAPTURE_ERR_RANGE_OVERFLOW: u8 = 4u8;
+
+// `BoundaryByteBufferBinding::validate` outcomes.
+public const WRITEBACK_VALIDATE_OK: u8 = 0u8;
+public const WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH: u8 = 1u8;
+public const WRITEBACK_VALIDATE_ERR_LENGTH_MISMATCH: u8 = 2u8;
+public const WRITEBACK_VALIDATE_ERR_BACKING_INVALID: u8 = 3u8;
+public const WRITEBACK_VALIDATE_ERR_CAPACITY_DRIFT: u8 = 4u8;
+
+// `BoundaryByteBufferBinding::commit` outcomes.
+public const WRITEBACK_COMMIT_MUTABLE_ARRAY: u8 = 10u8;
+public const WRITEBACK_COMMIT_MUTABLE_FIELD: u8 = 11u8;
+public const WRITEBACK_COMMIT_MUTABLE_OWNER: u8 = 12u8;
+public const WRITEBACK_COMMIT_REPRESENTATION_WINDOW: u8 = 13u8;
+public const WRITEBACK_COMMIT_REPRESENTATION_EMPTY: u8 = 14u8;
+public const WRITEBACK_COMMIT_ERR_INVALID: u8 = 1u8;
+public const WRITEBACK_COMMIT_ERR_LENGTH_MISMATCH: u8 = 2u8;
+public const WRITEBACK_COMMIT_ERR_ALLOCATION_NOT_LIVE: u8 = 3u8;
+public const WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW: u8 = 4u8;
+
+// `BoundaryArguments::take_component_byte_views` outcomes.
+public const COMPONENT_VIEWS_OK: u8 = 0u8;
+public const COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT: u8 = 1u8;
+public const COMPONENT_VIEWS_ERR_UNSUPPORTED_BINDING: u8 = 2u8;
+
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data WritebackCaptureSpec [copy] {
+    binding_kind: u8;
+    scope: u8;
+    presented_referent_valid: bool;
+    // MutableArray inputs.
+    array_offset: u64;
+    array_length: u64;
+    // MutableField / MutableOwner inputs.
+    owner_byte_length: u64;
+    owner_capacity: u64;
+    // Representation inputs.
+    representation_view_length: u64;
+}
+
+public data WritebackCaptureResult [copy] {
+    status: u8;
+    captured_capacity: u64;
+}
+
+public data WritebackValidateSpec [copy] {
+    binding_argument_index: u64;
+    buffer_argument_index: u64;
+    binding_capacity: u64;
+    buffer_capacity: u64;
+    binding_scope: u8;
+    buffer_scope: u8;
+    buffer_byte_length: u64;
+    // Live backing re-check.
+    binding_kind: u8;
+    presented_referent_valid: bool;
+    array_offset: u64;
+    array_length: u64;
+    owner_byte_length: u64;
+    owner_capacity: u64;
+    representation_window_valid: bool;
+    representation_view_length: u64;
+}
+
+public data WritebackCommitSpec [copy] {
+    binding_kind: u8;
+    buffer_byte_length: u64;
+    // MutableArray offset check.
+    array_offset: u64;
+    // Representation MutableBorrow window check.
+    has_provider_window: bool;
+    provider_window_offset: u64;
+    provider_window_length: u64;
+    provider_allocation_live: bool;
+    provider_allocation_length: u64;
+}
+
+public data ComponentByteViewsSpec [copy] {
+    identity_cursor_unchanged: bool;
+    has_aggregate_backings: bool;
+    has_bytes: bool;
+    has_buffers: bool;
+    has_bindings: bool;
+    has_storage_inputs: bool;
+    has_primitive_loans: bool;
+    has_element_views: bool;
+}
+
+// Mirrors `writeback.rs::TerminalBoundaryByteBuffer::replace`:
+// rejects view-scoped replacement and any replacement exceeding inline capacity.
+public machine validate_boundary_byte_replace(
+    scope: u8,
+    capacity: u64,
+    replacement_length: u64
+) -> u8
+    reaches none
+{
+    match scope != BYTE_WRITE_SCOPE_OWNER {
+        true -> WRITEBACK_REPLACE_ERR_VIEW_SCOPE,
+        false ->
+            match replacement_length > capacity {
+                true -> WRITEBACK_REPLACE_ERR_EXCEEDS_CAPACITY,
+                false -> WRITEBACK_REPLACE_OK
+            }
+    }
+}
+
+// Mirrors `writeback.rs::BoundaryByteBufferBinding::capture`:
+// validates write scope and presented referent per binding kind, checks
+// `offset + length` overflow on MutableArray, and resolves captured capacity
+// (live length for View scope vs owner capacity for Owner scope).
+public machine classify_writeback_capture(
+    spec: WritebackCaptureSpec
+) -> WritebackCaptureResult
+    reaches none
+{
+    match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+        true ->
+            match spec.scope != BYTE_WRITE_SCOPE_VIEW {
+                true -> WritebackCaptureResult {
+                        status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
+                        captured_capacity: 0u64
+                    },
+                false ->
+                    match !spec.presented_referent_valid {
+                        true -> WritebackCaptureResult {
+                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
+                                captured_capacity: 0u64
+                            },
+                        false ->
+                            match spec.array_length > U64_MAX_VALUE - spec.array_offset {
+                                true -> WritebackCaptureResult {
+                                        status: WRITEBACK_CAPTURE_ERR_RANGE_OVERFLOW,
+                                        captured_capacity: 0u64
+                                    },
+                                false -> WritebackCaptureResult {
+                                        status: WRITEBACK_CAPTURE_OK,
+                                        captured_capacity: spec.array_length
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match spec.binding_kind == BYTE_BINDING_MUTABLE_FIELD || spec.binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                true ->
+                    match !spec.presented_referent_valid {
+                        true -> WritebackCaptureResult {
+                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
+                                captured_capacity: 0u64
+                            },
+                        false -> {
+                            let cap: u64 = match spec.scope == BYTE_WRITE_SCOPE_VIEW {
+                                true -> spec.owner_byte_length,
+                                false -> spec.owner_capacity
+                            };
+                            WritebackCaptureResult { status: WRITEBACK_CAPTURE_OK, captured_capacity: cap }
+                        }
+                    },
+                false ->
+                    match spec.binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
+                        true ->
+                            match spec.scope != BYTE_WRITE_SCOPE_VIEW {
+                                true -> WritebackCaptureResult {
+                                        status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH,
+                                        captured_capacity: 0u64
+                                    },
+                                false ->
+                                    match !spec.presented_referent_valid {
+                                        true -> WritebackCaptureResult {
+                                                status: WRITEBACK_CAPTURE_ERR_REFERENT_INVALID,
+                                                captured_capacity: 0u64
+                                            },
+                                        false -> WritebackCaptureResult {
+                                                status: WRITEBACK_CAPTURE_OK,
+                                                captured_capacity: spec.representation_view_length
+                                            }
+                                    }
+                            },
+                        false -> WritebackCaptureResult {
+                                status: WRITEBACK_CAPTURE_ERR_INVALID_BINDING,
+                                captured_capacity: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `writeback.rs::BoundaryByteBufferBinding::validate`:
+// enforces exact buffer header match, exact length for View scope (<= capacity
+// for Owner scope), live backing validity, and zero capacity drift.
+public machine validate_writeback_buffer(
+    spec: WritebackValidateSpec
+) -> u8
+    reaches none
+{
+    let header_ok: bool = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope;
+    match !header_ok {
+        true -> WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH,
+        false -> {
+            let length_ok: bool = spec.buffer_byte_length <= spec.binding_capacity && (spec.binding_scope != BYTE_WRITE_SCOPE_VIEW || spec.buffer_byte_length == spec.binding_capacity);
+            match !length_ok {
+                true -> WRITEBACK_VALIDATE_ERR_LENGTH_MISMATCH,
+                false -> {
+                    let cap_check: WritebackCaptureResult = classify_writeback_capture(WritebackCaptureSpec {
+                        binding_kind: spec.binding_kind,
+                        scope: spec.binding_scope,
+                        presented_referent_valid: spec.presented_referent_valid,
+                        array_offset: spec.array_offset,
+                        array_length: spec.array_length,
+                        owner_byte_length: spec.owner_byte_length,
+                        owner_capacity: spec.owner_capacity,
+                        representation_view_length: spec.representation_view_length
+                    });
+                    let rep_window_ok: bool = spec.binding_kind != BYTE_BINDING_REPRESENTATION_MUTABLE || spec.representation_window_valid;
+                    match cap_check.status != WRITEBACK_CAPTURE_OK || !rep_window_ok {
+                        true -> WRITEBACK_VALIDATE_ERR_BACKING_INVALID,
+                        false ->
+                            match cap_check.captured_capacity != spec.binding_capacity {
+                                true -> WRITEBACK_VALIDATE_ERR_CAPACITY_DRIFT,
+                                false -> WRITEBACK_VALIDATE_OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `writeback.rs::BoundaryByteBufferBinding::commit`:
+// dispatches writeback commit mode per binding kind and validates MutableArray
+// offset bounds and live provider-storage slice bounds for Representation views.
+public machine classify_writeback_commit(
+    spec: WritebackCommitSpec
+) -> u8
+    reaches none
+{
+    match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+        true ->
+            match spec.buffer_byte_length > U64_MAX_VALUE - spec.array_offset {
+                true -> WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW,
+                false -> WRITEBACK_COMMIT_MUTABLE_ARRAY
+            },
+        false ->
+            match spec.binding_kind == BYTE_BINDING_MUTABLE_FIELD {
+                true -> WRITEBACK_COMMIT_MUTABLE_FIELD,
+                false ->
+                    match spec.binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                        true -> WRITEBACK_COMMIT_MUTABLE_OWNER,
+                        false ->
+                            match spec.binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
+                                true ->
+                                    match spec.has_provider_window {
+                                        false ->
+                                            match spec.buffer_byte_length == 0u64 {
+                                                true -> WRITEBACK_COMMIT_REPRESENTATION_EMPTY,
+                                                false -> WRITEBACK_COMMIT_ERR_LENGTH_MISMATCH
+                                            },
+                                        true ->
+                                            match spec.provider_window_length != spec.buffer_byte_length {
+                                                true -> WRITEBACK_COMMIT_ERR_LENGTH_MISMATCH,
+                                                false ->
+                                                    match !spec.provider_allocation_live {
+                                                        true -> WRITEBACK_COMMIT_ERR_ALLOCATION_NOT_LIVE,
+                                                        false ->
+                                                            match spec.provider_window_length > U64_MAX_VALUE - spec.provider_window_offset {
+                                                                true -> WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW,
+                                                                false ->
+                                                                    match spec.provider_window_offset + spec.provider_window_length > spec.provider_allocation_length {
+                                                                        true -> WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW,
+                                                                        false -> WRITEBACK_COMMIT_REPRESENTATION_WINDOW
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    },
+                                false -> WRITEBACK_COMMIT_ERR_INVALID
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `byte_buffers.rs::BoundaryArguments::take_component_byte_views`:
+// refuses cross-instance transport if any non-byte-view companion or cursor
+// drift is present, or if any byte-sequence binding is not Immutable/MutableArray.
+public machine validate_take_component_byte_views(
+    spec: ComponentByteViewsSpec,
+    binding_kinds: @[u8],
+    binding_present: @[bool]
+) -> u8
+    requires binding_kinds.length == binding_present.length
+    reaches none
+{
+    let companions_clean: bool = spec.identity_cursor_unchanged && !spec.has_aggregate_backings && !spec.has_bytes && !spec.has_buffers && !spec.has_bindings
+        && !spec.has_storage_inputs && !spec.has_primitive_loans && !spec.has_element_views;
+    match !companions_clean {
+        true -> COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT,
+        false -> scan_bindings(binding_kinds, binding_present, 0u64)
+    }
+
+    machine scan_bindings(
+        kinds: @[u8],
+        present: @[bool],
+        index: u64
+    ) -> u8
+        requires kinds.length == present.length
+        requires index <= kinds.length
+        terminates by kinds.length - index
+    {
+        transition index < kinds.length {
+            false -> COMPONENT_VIEWS_OK,
+            true ->
+                match !present[index] {
+                    true -> scan_bindings(kinds, present, index + 1u64),
+                    false -> {
+                        let k: u8 = kinds[index];
+                        match k == BYTE_BINDING_IMMUTABLE || k == BYTE_BINDING_MUTABLE_ARRAY {
+                            true -> scan_bindings(kinds, present, index + 1u64),
+                            false -> COMPONENT_VIEWS_ERR_UNSUPPORTED_BINDING
+                        }
+                    }
+                }
+        }
+    }
+}
