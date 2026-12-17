@@ -1407,6 +1407,7 @@ fn lower_from_side_tables_internal(
     );
     context.defaults = &defaults;
     context.target = target;
+    context.bind_contract_sources(sources);
 
     let mut signatures = lower_declarations_and_signatures(
         &mut context,

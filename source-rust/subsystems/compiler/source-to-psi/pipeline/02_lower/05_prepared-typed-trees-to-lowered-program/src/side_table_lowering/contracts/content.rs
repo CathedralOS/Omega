@@ -11,7 +11,7 @@ pub(crate) type Definition = (ContentAlgebra, Projection);
 
 const CONTENT: &[&str] = &["language", "core", "memory", "content"];
 
-fn intrinsic(
+pub(super) fn intrinsic(
     context: &SideTableContext<'_>,
     call: &syntax_trees::expression::TableCallExpression,
     name: &str,
@@ -249,27 +249,34 @@ pub(crate) fn is_projection(context: &SideTableContext<'_>, machine: &Machine) -
         })
 }
 
+fn projector<'a>(
+    context: &SideTableContext<'a>,
+    domain: &DomainDefinition,
+    machine: &'a Machine,
+) -> Option<&'a str> {
+    let syntax = context.syntax;
+    let (owner, member) = machine.name.as_str(syntax).rsplit_once("::")?;
+    let name = domain.name.as_str(syntax);
+    (machine.name.source_span().source_id == domain.name.source_span().source_id
+        && (owner == name || Some(owner) == name.rsplit("::").next()))
+    .then_some(member)
+}
+
+pub(crate) fn has_projection(context: &SideTableContext<'_>, domain: &DomainDefinition) -> bool {
+    context
+        .content_projectors
+        .iter()
+        .any(|machine| projector(context, domain, machine).is_some())
+}
+
 pub(crate) fn projection(
     context: &SideTableContext<'_>,
     domain: &DomainDefinition,
     machine_id: MachineId,
 ) -> Checked<Option<Definition>> {
-    let syntax = context.syntax;
-    let name = domain.name.as_str(syntax);
     let mut result = None;
-    for item in syntax.root_items() {
-        let Item::Machine(machine) = item else {
-            continue;
-        };
-        let Some((owner, "content")) = machine.name.as_str(syntax).rsplit_once("::") else {
-            continue;
-        };
-        if machine.name.source_span().source_id != domain.name.source_span().source_id
-            || (owner != name && Some(owner) != name.rsplit("::").next())
-        {
-            continue;
-        }
-        if !is_projection(context, machine) {
+    for machine in &context.content_projectors {
+        if projector(context, domain, machine).is_none() {
             continue;
         }
         if result.is_some() {
@@ -302,13 +309,17 @@ fn term(
     };
     let arguments = expressions.expression_handles(call.arguments);
     if intrinsic(context, call, "separate") {
-        let [left, right] = arguments else {
+        let [first, rest @ ..] = arguments else {
             return None;
         };
-        let (algebra, left) = term(context, scope, *left, depth + 1)?;
-        let (other, right) = term(context, scope, *right, depth + 1)?;
-        return (algebra == other)
-            .then_some((algebra, ProjectedContent::Separate(vec![left, right])));
+        let (algebra, first) = term(context, scope, *first, depth + 1)?;
+        let mut parts = vec![first];
+        for &argument in rest {
+            let (other, part) = term(context, scope, argument, depth + 1)?;
+            (algebra == other).then_some(())?;
+            parts.push(part);
+        }
+        return (parts.len() >= 2).then_some((algebra, ProjectedContent::Separate(parts)));
     }
     if !call.callee.is_valid() {
         return None;
@@ -321,7 +332,11 @@ fn term(
     };
     let definition = context.domain_definition_by_name(owner.as_str(syntax))?;
     let (algebra, expression) = projection(context, definition, scope.machine_id).ok()??;
-    if member.as_str(syntax) != "content" {
+    if !context
+        .content_projectors
+        .iter()
+        .any(|machine| projector(context, definition, machine) == Some(member.as_str(syntax)))
+    {
         return None;
     }
     let [subject] = arguments else { return None };
@@ -386,12 +401,42 @@ pub(super) fn equation(
     else {
         return None;
     };
-    let (algebra, left) = term(context, scope, *left, 0)?;
-    let (other, right) = term(context, scope, *right, 0)?;
+    // residual(whole, kept) = rest iff whole = separate(kept, rest).
+    // The existing conservation obligation proves containment and disjointness.
+    let mut left = *left;
+    let mut right = *right;
+    let mut kept = None;
+    for (candidate, opposite) in [(left, right), (right, left)] {
+        if let ExpressionNode::Call(residual) = context.syntax.expressions.expression(candidate)
+            && intrinsic(context, residual, "residual")
+        {
+            let [whole, part] = context
+                .syntax
+                .expressions
+                .expression_handles(residual.arguments)
+            else {
+                return None;
+            };
+            left = *whole;
+            right = opposite;
+            kept = Some(*part);
+            break;
+        }
+    }
+    let (algebra, left) = term(context, scope, left, 0)?;
+    let (other, mut right) = term(context, scope, right, 0)?;
+    if let Some(part) = kept {
+        let (unit, part) = term(context, scope, part, 0)?;
+        (unit == algebra).then_some(())?;
+        right = ProjectedContent::Separate(vec![part, right]);
+    }
     (algebra == other).then_some(ContentEquation {
         algebra,
         left,
         right,
-        text: crate::ClauseText::default(),
+        text: crate::ClauseText {
+            source: crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)).span(),
+            ..Default::default()
+        },
     })
 }

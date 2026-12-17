@@ -437,11 +437,21 @@ fn begin<'a>(
     lowering.enter(entry);
     // Allocate one `PublishedGuarantee` ID per `ensures` clause for normal exits.
     for clause in 0..signature.ensures.len() + signature.content_ensures.len() {
+        // Content laws follow ordinary guarantees in the published contract,
+        // regardless of the order in which the author wrote them.
+        let source = clause
+            .checked_sub(signature.ensures.len())
+            .and_then(|index| signature.content_ensures.get(index))
+            .and_then(|equation| equation.text.source)
+            .map_or(
+                SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
+                SourceOrigin::Authored,
+            );
         let clause = lowering.position(clause)?;
         let published = lowering.obligation(
             ObligationKind::PublishedGuarantee { clause },
             ProgramPoint::BlockEntry(entry),
-            SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
+            source,
         );
         lowering.published.push(published);
     }

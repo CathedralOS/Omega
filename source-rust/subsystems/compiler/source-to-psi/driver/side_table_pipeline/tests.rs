@@ -685,6 +685,59 @@ public machine main() -> u64 {
 }
 
 #[test]
+fn named_issuer_and_raw_identity_contract_twins() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    let domains = "source-rust/application/tests/fixtures/domains";
+    let floats = "source-rust/subsystems/compiler/tests/fixtures/fact_transport/tier2";
+    for path in [
+        format!("{domains}/run/access_plan_issuer/main.omg"),
+        format!("{floats}/float_identity_ok.omg"),
+        "source-rust/application/tests/fixtures/contracts/pass/counted_quantity_partition/main.omg"
+            .to_owned(),
+    ] {
+        let artifact =
+            publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main")
+                .unwrap_or_else(|errors| panic!("{path}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        let outcome = execute_sealed_psi_artifact(&artifact);
+        assert!(
+            matches!(
+                outcome,
+                SealedPsiExecutionOutcome::Executed(
+                    terminal_interpreter::TerminalExecutionStatus::Complete(_)
+                )
+            ),
+            "{path}: {outcome:?}"
+        );
+    }
+    for (path, obligation) in [
+        (
+            format!("{domains}/fail/access_plan_other_issuer/main.omg"),
+            "not one of the domain's establishment routes",
+        ),
+        (
+            format!("{floats}/float_signed_zeros_bad.omg"),
+            "cannot prove ensures clause",
+        ),
+        (
+            format!("{floats}/float_eq_to_identity_bad.omg"),
+            "cannot prove ensures clause",
+        ),
+    ] {
+        let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
+            panic!("{path} published without proof")
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(obligation)),
+            "{path}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn access_policy_contract_publication() {
     let root = repo_root();
     let library = root.join("source/library");

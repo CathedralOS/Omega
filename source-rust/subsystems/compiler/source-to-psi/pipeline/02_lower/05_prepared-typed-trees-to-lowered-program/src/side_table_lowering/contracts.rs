@@ -1140,6 +1140,31 @@ pub(crate) fn lower_domain_entry_clauses(
     }
 }
 
+/// Publish the complete carrier predicate independently of the issuer list.
+/// The declaration uses the same canonical self slot as a cast or entry check.
+pub(super) fn domain_predicate(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    carrier: ValueType,
+) -> Checked<Proposition> {
+    let clauses = match carrier {
+        ValueType::Scalar(scalar, _) => {
+            lower_domain_entry_clauses(context, machine, &[], definition, scalar, Vec::new())?
+        }
+        ValueType::Record(record, ..) => {
+            let scope = ClauseScope::for_data_record(machine, &[], record);
+            let mut clauses = Vec::new();
+            for fact in context.syntax.items.proof_facts(definition.facts) {
+                lower_proof_fact(context, &scope, fact.clone(), &mut clauses)?;
+            }
+            clauses
+        }
+        _ => return Err(super::access::unsupported(machine)),
+    };
+    crate::canonical::conjunction(clauses, machine)
+}
+
 /// Lowers `data Name requires ...` standing invariants into `RecordType.requires`.
 /// In a kernel family law the first values are exactly the integer indices.
 /// Payload references in an induction step project the matched case of self.
@@ -1517,7 +1542,13 @@ fn lower_signature_fact(
         && let ProofFact::Expression(handle) = fact
         && let Some(equation) = content::equation(context, scope, handle)
     {
-        if !signature.content_ensures.contains(&equation) {
+        // The implementation may restate an inherited law at another span.
+        // Its source location is diagnostic metadata, not part of the proof.
+        if !signature.content_ensures.iter().any(|prior| {
+            prior.algebra == equation.algebra
+                && prior.left == equation.left
+                && prior.right == equation.right
+        }) {
             signature.content_ensures.push(equation);
         }
         return Ok(());
@@ -1550,7 +1581,7 @@ fn lower_signature_fact(
         .join("::");
     let Some(definition) = context
         .domain_definition_by_name(&path)
-        .filter(|definition| definition.access_policy.is_some())
+        .filter(|definition| super::access::needs_membership(context, definition))
     else {
         return lower_proof_fact(context, scope, fact, out);
     };
@@ -1695,12 +1726,17 @@ fn expand_domain_facts(
     domain_def: &DomainDefinition,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
-    if domain_def.access_policy.is_some() {
-        return Err(refuse(
-            scope.machine_id,
-            Construct::Machine,
-            Unserved::Contract("runtime contract membership governed by an access policy"),
-        ));
+    // Conditional propositions cannot unconditionally grant membership.
+    // Only a proved unrestricted plan without content reduces to its predicates.
+    if content::has_projection(context, domain_def)
+        || domain_def.access_policy.as_deref().is_some_and(|policy| {
+            !matches!(
+                super::views::issuer_plan(context, policy),
+                Some(super::access::Issuance::Unrestricted)
+            )
+        })
+    {
+        return Err(super::access::unsupported(scope.machine_id));
     }
     expand_carrier_predicates(context, scope, value_expr, domain_def, out)
 }
@@ -7366,7 +7402,12 @@ fn try_lower_identity_call(
         } else {
             ""
         };
-        if matches!(base_leaf, "IntervalSet" | "Multiset" | "Set") {
+        // A content equation must have entered the signature through
+        // content::equation. Never turn an unresolved conservation law into true.
+        if matches!(base_leaf, "IntervalSet" | "CountedQuantity") {
+            return Ok(None);
+        }
+        if matches!(base_leaf, "Multiset" | "Set") {
             if scope.is_state_signature {
                 return Ok(Some(Proposition::Truth));
             }
@@ -7399,32 +7440,36 @@ fn try_lower_identity_call(
             )
             .map(Some);
         }
-        if first_type_arg.type_reference.is_valid()
-            && let Some(raw_ty) = context.type_reference_type(first_type_arg.type_reference)
-        {
-            let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
-            if let Some(scalar_ty) = scalar_type_from_type_id(context, concrete) {
-                let (left_term, _) = lower_scalar_term(context, scope, args[0], Some(scalar_ty))?;
-                let (right_term, _) = lower_scalar_term(context, scope, args[1], Some(scalar_ty))?;
-                if let ScalarType::IeeeFloat(format) = scalar_ty {
-                    let (left, right) = if left_term > right_term {
-                        (right_term, left_term)
-                    } else {
-                        (left_term, right_term)
-                    };
-                    return crate::canonical::canonical_clause(
-                        Proposition::ScalarIeeeFloatComparison {
-                            kind: IeeeFloatComparisonKind::Equal,
-                            format,
-                            left,
-                            right,
-                        },
-                        scope.machine_id,
-                    )
-                    .map(Some);
-                }
-                return crate::canonical::equal(left_term, right_term, scope.machine_id).map(Some);
+        // A primitive float argument may have no static type slot. Generic
+        // substitutions and direct arguments must use the same bit identity.
+        let scalar = match base_leaf {
+            "f32" => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
+            "f64" => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            _ if first_type_arg.type_reference.is_valid() => context
+                .type_reference_type(first_type_arg.type_reference)
+                .and_then(|raw_type| {
+                    let concrete =
+                        substitute_generic_param_type(context, raw_type, scope.spec_type_args);
+                    scalar_type_from_type_id(context, concrete)
+                }),
+            _ => None,
+        };
+        if let Some(expected) = scalar {
+            if matches!(expected, ScalarType::IeeeFloat(_))
+                && (static_args.len() != 1 || !content::intrinsic(context, call, "Identity"))
+            {
+                return Ok(None);
             }
+            let (left, left_type) = lower_scalar_term(context, scope, args[0], Some(expected))?;
+            let (right, right_type) = lower_scalar_term(context, scope, args[1], Some(expected))?;
+            if left_type != expected || right_type != expected {
+                return Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract("scalar identity requires matching carriers"),
+                ));
+            }
+            return crate::canonical::equal(left, right, scope.machine_id).map(Some);
         }
     }
     if is_integer_math_expr(context, scope, args[0])
