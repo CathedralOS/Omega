@@ -58,14 +58,15 @@ shifts and conversions, bitwise AND/OR/XOR/NOT, scalar bit operations
 CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
 IEEE 754 `f32`/`f64` scalar carriers (constants, locals, fields, views,
 references, `IeeeFloatCompare`, `IeeeFloatClassify`, `FloatResultPolicy`
-`Trapping`/`Saturating`, and `NearestIeeeFloatArithmetic` `Add`, `Subtract`,
-`Multiply`, `Divide`, `SquareRoot`, `MultiplyThenAdd`, `DirectedBinary`,
-`DirectedSquareRoot`,
+`Trapping`/`Saturating`, and complete `NearestIeeeFloatArithmetic` (`Add`,
+`Subtract`, `Multiply`, `Divide`, `SquareRoot`, `MultiplyThenAdd`,
+`FusedMultiplyAdd`, `DirectedBinary`, `DirectedSquareRoot`,
+`DirectedFusedMultiplyAdd`,
 predicates `IsNan`/`IsInfinite`/`IsFinite`/`IsNormal`/`IsSubnormal`, `Negate`,
 `Minimum`, `Maximum`, `Compare`, scalar `Classify`, `ConvertFormat`
 `f32 <-> f64`, `FromInteger`, and `TruncateToInteger`
 `Exact`/`Saturating`/`Trapping` across all 8/16/32/64-bit signed and unsigned
-integer carriers),
+integer carriers)),
 primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
 `STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), local
 structural arrays (`EstablishStructuralArray`), local and borrowed scalar and

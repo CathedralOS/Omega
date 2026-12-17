@@ -6109,12 +6109,12 @@ fn nearest_ieee_float_arithmetic_predicates_negate_minmax_compare_classify_on_al
         )
         .is_err()
     );
-    // Unsupported arithmetic op fails closed.
+    // Wrong arity fails closed.
     assert!(
         bad.nearest_ieee_float_arithmetic(
             v(2),
             real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
-            &[v(2), v(2), v(2)]
+            &[v(2), v(2)]
         )
         .is_err()
     );
@@ -7956,6 +7956,471 @@ fn ieee_float_directed_binary_and_sqrt_execute_on_alpha_vm() {
                 }
             ),
             &[v(2), v(3)]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ieee_float_fma_and_directed_fma_execute_on_alpha_vm() {
+    use semantic_vocabulary::IeeeFloatFormat;
+    use target_vocabulary::{
+        IeeeFloatArithmeticOperation as Op, IeeeFloatRoundingDirection as Dir,
+        NearestIeeeFloatArithmeticRealization,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let f32_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let f64_closed = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+    let real = |format, operation| NearestIeeeFloatArithmeticRealization {
+        operation,
+        format,
+        x86_scalar_fma: None,
+    };
+
+    // 1. Dense 12x12x12 = 1,728 triple oracle matrix for f32::mul_add (with dirty upper bits).
+    let f32_vals: &[(u64, u32)] = &[
+        (u64::from(0.0f32.to_bits()), 0.0f32.to_bits()),
+        (
+            (0xDEAD_BEEFu64 << 32) | u64::from((-0.0f32).to_bits()),
+            (-0.0f32).to_bits(),
+        ),
+        (u64::from(1u32), 1u32),                     // min subnormal
+        (u64::from(0x007f_ffffu32), 0x007f_ffffu32), // max subnormal
+        (u64::from(0x3f80_0001u32), 0x3f80_0001u32), // 1 + 2^-23
+        (u64::from(0x3f7f_fffeu32), 0x3f7f_fffeu32), // 1 - 2^-23
+        (u64::from((-1.0f32).to_bits()), (-1.0f32).to_bits()),
+        (u64::from(2.0f32.to_bits()), 2.0f32.to_bits()),
+        (u64::from(f32::MAX.to_bits()), f32::MAX.to_bits()),
+        (u64::from((-f32::MAX).to_bits()), (-f32::MAX).to_bits()),
+        (u64::from(f32::INFINITY.to_bits()), f32::INFINITY.to_bits()),
+        (u64::from(0x7fc0_0001u32), 0x7fc0_0001u32),
+    ];
+    {
+        let mut s = selector();
+        s.value_types = vec![
+            (v(1), f32_closed),
+            (v(2), f32_closed),
+            (v(3), f32_closed),
+            (v(4), f32_closed),
+        ];
+        s.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary32, Op::FusedMultiplyAdd),
+            &[v(1), v(2), v(3)],
+        )
+        .unwrap();
+        for &(ar, ab) in f32_vals {
+            for &(br, bb) in f32_vals {
+                for &(cr, cb) in f32_vals {
+                    let actual = eval_selected_with_locals(
+                        &s.code,
+                        &[(v(1), ar), (v(2), br), (v(3), cr), (v(4), 0)],
+                        v(4),
+                        1,
+                    )
+                    .unwrap();
+                    let expected =
+                        f32::from_bits(ab).mul_add(f32::from_bits(bb), f32::from_bits(cb));
+                    if expected.is_nan() {
+                        assert!(
+                            actual < (1u64 << 32) && f32::from_bits(actual as u32).is_nan(),
+                            "f32 FMA expected NaN for ({ab:#x}, {bb:#x}, {cb:#x}), got {actual:#x}"
+                        );
+                    } else {
+                        assert_eq!(
+                            actual,
+                            u64::from(expected.to_bits()),
+                            "f32 FMA mismatch for ({ab:#x}, {bb:#x}, {cb:#x})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Dense 12x12x12 = 1,728 triple oracle matrix + deep-cancellation / medium-shift cases for f64::mul_add.
+    let f64_vals: &[u64] = &[
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1u64,                     // min subnormal
+        0x000f_ffff_ffff_ffffu64, // max subnormal
+        0x3ff0_0000_0000_0001u64, // 1 + 2^-52
+        0x3fef_ffff_ffff_fffeu64, // 1 - 2^-52
+        (-1.0f64).to_bits(),
+        2.0f64.to_bits(),
+        f64::MAX.to_bits(),
+        (-f64::MAX).to_bits(),
+        f64::INFINITY.to_bits(),
+        0x7ff8_0000_0000_0001u64,
+    ];
+    let f64_extra: &[(u64, u64, u64)] = &[
+        // Full 55+ bit top-word cancellation: (1 + 2^-52)^2 - (1 + 2^-51) = +2^-104!
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0xbff0_0000_0000_0002,
+        ),
+        // Medium shift (diff = 55, 60, 104, 108) and sticky-only (diff = 120)
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0x3c80_0000_0000_0000,
+        ), // +2^-55
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0xbc80_0000_0000_0000,
+        ), // -2^-55
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0x3c30_0000_0000_0000,
+        ), // +2^-60
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0x3970_0000_0000_0000,
+        ), // +2^-104
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0xb970_0000_0000_0000,
+        ), // -2^-104
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0x3930_0000_0000_0000,
+        ), // +2^-108
+        (
+            0x3ff0_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            0x3870_0000_0000_0000,
+        ), // +2^-120
+        // Reverse order: small product added to larger c across small, medium, sticky shifts
+        (
+            0x3c80_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            1.0f64.to_bits(),
+        ),
+        (
+            0x3970_0000_0000_0001,
+            0x3ff0_0000_0000_0001,
+            (-1.0f64).to_bits(),
+        ),
+        // 26-bit split boundary with carry into high limb and subtraction
+        (
+            0x3ff0_0000_03ff_ffff,
+            0x3ff0_0000_03ff_ffff,
+            (-1.0f64).to_bits(),
+        ),
+        // Inf * 0 + Inf = qNaN, Inf * (-1) + Inf = qNaN, (-min_sub) * min_sub + (+0.0) = -0.0
+        (
+            f64::INFINITY.to_bits(),
+            0.0f64.to_bits(),
+            f64::INFINITY.to_bits(),
+        ),
+        (
+            f64::INFINITY.to_bits(),
+            (-1.0f64).to_bits(),
+            f64::INFINITY.to_bits(),
+        ),
+        (0x8000_0000_0000_0001, 1, 0.0f64.to_bits()),
+    ];
+    {
+        let mut s = selector();
+        s.value_types = vec![
+            (v(1), f64_closed),
+            (v(2), f64_closed),
+            (v(3), f64_closed),
+            (v(4), f64_closed),
+        ];
+        s.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
+            &[v(1), v(2), v(3)],
+        )
+        .unwrap();
+        for &ab in f64_vals {
+            for &bb in f64_vals {
+                for &cb in f64_vals {
+                    let actual = eval_selected_with_locals(
+                        &s.code,
+                        &[(v(1), ab), (v(2), bb), (v(3), cb), (v(4), 0)],
+                        v(4),
+                        1,
+                    )
+                    .unwrap();
+                    let expected =
+                        f64::from_bits(ab).mul_add(f64::from_bits(bb), f64::from_bits(cb));
+                    if expected.is_nan() {
+                        assert!(
+                            f64::from_bits(actual).is_nan(),
+                            "f64 FMA expected NaN for ({ab:#x}, {bb:#x}, {cb:#x}), got {actual:#x}"
+                        );
+                    } else {
+                        assert_eq!(
+                            actual,
+                            expected.to_bits(),
+                            "f64 FMA mismatch for ({ab:#x}, {bb:#x}, {cb:#x})"
+                        );
+                    }
+                }
+            }
+        }
+        for &(ab, bb, cb) in f64_extra {
+            let actual = eval_selected_with_locals(
+                &s.code,
+                &[(v(1), ab), (v(2), bb), (v(3), cb), (v(4), 0)],
+                v(4),
+                1,
+            )
+            .unwrap();
+            let expected = f64::from_bits(ab).mul_add(f64::from_bits(bb), f64::from_bits(cb));
+            if expected.is_nan() {
+                assert!(f64::from_bits(actual).is_nan());
+            } else {
+                assert_eq!(
+                    actual,
+                    expected.to_bits(),
+                    "f64 extra FMA mismatch for ({ab:#x}, {bb:#x}, {cb:#x})"
+                );
+            }
+        }
+    }
+
+    // 3. DirectedFusedMultiplyAdd across TowardZero, TowardPositive, TowardNegative (f32 and f64).
+    let run_dfma = |format, dir, a: u64, b: u64, c: u64| -> u64 {
+        let ty = ClosedScalarType::IeeeFloat(format);
+        let mut s = selector();
+        s.value_types = vec![(v(1), ty), (v(2), ty), (v(3), ty), (v(4), ty)];
+        s.nearest_ieee_float_arithmetic(
+            v(4),
+            real(format, Op::DirectedFusedMultiplyAdd { rounding: dir }),
+            &[v(1), v(2), v(3)],
+        )
+        .unwrap();
+        eval_selected_with_locals(
+            &s.code,
+            &[(v(1), a), (v(2), b), (v(3), c), (v(4), 0)],
+            v(4),
+            1,
+        )
+        .unwrap()
+    };
+
+    // f32 directed FMA:
+    let f32_p0 = 0u64;
+    let f32_n0 = u64::from((-0.0f32).to_bits());
+    let f32_one = u64::from(1.0f32.to_bits());
+    let f32_neg_one = u64::from((-1.0f32).to_bits());
+    let f32_max = u64::from(f32::MAX.to_bits());
+    let f32_two = u64::from(2.0f32.to_bits());
+    let f32_pinf = u64::from(f32::INFINITY.to_bits());
+    // `min_sub * min_sub + min_sub` -> exact = 2^-149 + 2^-298
+    assert_eq!(
+        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardPositive, 1, 1, 1),
+        2
+    );
+    assert_eq!(
+        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardZero, 1, 1, 1),
+        1
+    );
+    assert_eq!(
+        run_dfma(IeeeFloatFormat::Binary32, Dir::TowardNegative, 1, 1, 1),
+        1
+    );
+    // `(-min_sub) * min_sub + (+0.0)` -> exact = -2^-298
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardNegative,
+            0x8000_0001,
+            1,
+            f32_p0
+        ),
+        0x8000_0001
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardZero,
+            0x8000_0001,
+            1,
+            f32_p0
+        ),
+        f32_n0
+    );
+    // Exact cancellation `1.0 * (-1.0) + 1.0` -> -0.0 under TowardNegative, +0.0 otherwise
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardNegative,
+            f32_one,
+            f32_neg_one,
+            f32_one
+        ),
+        f32_n0
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardPositive,
+            f32_one,
+            f32_neg_one,
+            f32_one
+        ),
+        f32_p0
+    );
+    // `0.0 * 1.0 + (-0.0)` -> -0.0 under TowardNegative, +0.0 otherwise
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardNegative,
+            f32_p0,
+            f32_one,
+            f32_n0
+        ),
+        f32_n0
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardPositive,
+            f32_p0,
+            f32_one,
+            f32_n0
+        ),
+        f32_p0
+    );
+    // Overflow `f32::MAX * 2.0 + 1.0` -> MAX under TowardZero/Negative, +Inf under TowardPositive
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardZero,
+            f32_max,
+            f32_two,
+            f32_one
+        ),
+        f32_max
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary32,
+            Dir::TowardPositive,
+            f32_max,
+            f32_two,
+            f32_one
+        ),
+        f32_pinf
+    );
+
+    // f64 directed FMA:
+    let f64_p0 = 0u64;
+    let f64_n0 = (-0.0f64).to_bits();
+    let f64_one = 1.0f64.to_bits();
+    let f64_neg_one = (-1.0f64).to_bits();
+    let f64_max = f64::MAX.to_bits();
+    let f64_two = 2.0f64.to_bits();
+    let f64_pinf = f64::INFINITY.to_bits();
+    assert_eq!(
+        run_dfma(IeeeFloatFormat::Binary64, Dir::TowardPositive, 1, 1, 1),
+        2
+    );
+    assert_eq!(
+        run_dfma(IeeeFloatFormat::Binary64, Dir::TowardZero, 1, 1, 1),
+        1
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary64,
+            Dir::TowardNegative,
+            0x8000_0000_0000_0001,
+            1,
+            f64_p0
+        ),
+        0x8000_0000_0000_0001
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary64,
+            Dir::TowardNegative,
+            f64_one,
+            f64_neg_one,
+            f64_one
+        ),
+        f64_n0
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary64,
+            Dir::TowardPositive,
+            f64_one,
+            f64_neg_one,
+            f64_one
+        ),
+        f64_p0
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary64,
+            Dir::TowardZero,
+            f64_max,
+            f64_two,
+            f64_one
+        ),
+        f64_max
+    );
+    assert_eq!(
+        run_dfma(
+            IeeeFloatFormat::Binary64,
+            Dir::TowardPositive,
+            f64_max,
+            f64_two,
+            f64_one
+        ),
+        f64_pinf
+    );
+    // Rescued overflow `f64::MAX * 2.0 + (-f64::MAX)` = f64::MAX in all directed modes!
+    for dir in Dir::ALL {
+        assert_eq!(
+            run_dfma(
+                IeeeFloatFormat::Binary64,
+                dir,
+                f64_max,
+                f64_two,
+                (-f64::MAX).to_bits()
+            ),
+            f64_max
+        );
+    }
+
+    // 4. Fail-closed arity & type checks for FMA / DirectedFusedMultiplyAdd.
+    let mut bad = selector();
+    bad.value_types = vec![
+        (v(1), f32_closed),
+        (v(2), f64_closed),
+        (v(3), f64_closed),
+        (v(4), f64_closed),
+    ];
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(IeeeFloatFormat::Binary64, Op::FusedMultiplyAdd),
+            &[v(2), v(3)]
+        )
+        .is_err()
+    );
+    assert!(
+        bad.nearest_ieee_float_arithmetic(
+            v(4),
+            real(
+                IeeeFloatFormat::Binary64,
+                Op::DirectedFusedMultiplyAdd {
+                    rounding: Dir::TowardNegative
+                }
+            ),
+            &[v(2), v(3), v(1)]
         )
         .is_err()
     );
