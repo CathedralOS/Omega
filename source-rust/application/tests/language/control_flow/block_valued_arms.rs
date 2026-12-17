@@ -211,3 +211,92 @@ fn block_arm_crash_and_transition_run_natively_and_in_psi() {
         "asm inside block arm must still be refused: {report}"
     );
 }
+
+#[test]
+fn outer_mutable_scalar_and_record_block_writes_survive_join_and_refuse_immutable() {
+    let source = r#"
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+data Summary [copy] {
+    count: u64;
+    pair: Pair;
+    bounded_next: u64;
+}
+
+machine update_outer(first: bool, second: bool) -> Summary {
+    mutable count: u64 = 0;
+    mutable pair: Pair = Pair { left: 1, right: 2 };
+    match first {
+        true -> {
+            count = count + 1;
+            pair = Pair { left: 7, right: 8 };
+        },
+        false -> {}
+    };
+    let bounded_next: u64 = count + 1;
+    match second {
+        true -> {
+            let step: u64 = 2;
+            match first {
+                true -> {
+                    count = bounded_next + step;
+                },
+                false -> {
+                    count = bounded_next + 4;
+                }
+            };
+        },
+        false -> {}
+    };
+    Summary { count: count, pair: pair, bounded_next: bounded_next }
+}
+
+machine write_through_ref(slot: @mutable u64, backup: @mutable u64) {
+    $slot = 9;
+    let _ignore: u64 = $backup;
+}
+
+machine main() crashes? Trap {
+    mutable cell: u64 = 0;
+    mutable other: u64 = 1;
+    write_through_ref(@mutable cell, @mutable other);
+    let tt: Summary = update_outer(true, true);
+    let tf: Summary = update_outer(true, false);
+    let ft: Summary = update_outer(false, true);
+    let ff: Summary = update_outer(false, false);
+    let ok: bool = tt.count == 4 && tt.bounded_next == 2 && tt.pair.left == 7 && tt.pair.right == 8
+        && tf.count == 1 && tf.bounded_next == 2 && tf.pair.left == 7 && tf.pair.right == 8
+        && ft.count == 5 && ft.bounded_next == 1 && ft.pair.left == 1 && ft.pair.right == 2
+        && ff.count == 0 && ff.bounded_next == 1 && ff.pair.left == 1 && ff.pair.right == 2
+        && cell == 9;
+    transition ok {
+        true -> done(),
+        false -> failed(),
+    }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+
+    // Negative twin 1: assigning to an immutable `let` binding inside a match block fails closed.
+    let immutable_scalar = source.replacen("mutable count: u64 = 0;", "let count: u64 = 0;", 1);
+    let (output, report) = invoke(&immutable_scalar, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("writing to an immutable owned binding requires `mutable`"),
+        "immutable scalar write in match block must be refused: {report}"
+    );
+
+    // Negative twin 2: assigning to a borrowed reference binding without `$` fails closed.
+    let bare_ref_write = source.replacen("$slot = 9;", "slot = backup;", 1);
+    let (output, report) = invoke(&bare_ref_write, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("this reference binding is immutable"),
+        "bare reference binding assignment without `$` must be refused: {report}"
+    );
+}

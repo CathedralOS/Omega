@@ -148,6 +148,7 @@ pub(crate) fn lower_const_initializer_body(
         active_dispatch_case: None,
         assembly_target_requirement: Default::default(),
         skip_top_level_const_fold: true,
+        block_floor: None,
     };
     let expr = lowerer.lower_expression(initializer)?;
     let source = expr.source;
@@ -249,6 +250,7 @@ pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
+    mutable_slots: Vec<bool>,
     slot_domains: Vec<Option<String>>,
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
@@ -270,6 +272,8 @@ impl SlotScope {
         }
         self.homed_slots.clear();
         self.homed_slots.resize(signature.parameters.len(), false);
+        self.mutable_slots.clear();
+        self.mutable_slots.resize(signature.parameters.len(), false);
         self.slot_domains.clear();
         self.markers.clear();
         self.openings.clear();
@@ -298,6 +302,7 @@ impl SlotScope {
         self.slots.push(value_type);
         self.borrowed_slots.push(None);
         self.homed_slots.push(false);
+        self.mutable_slots.push(false);
         self.slot_domains.push(None);
         self.bind_formal(slot, symbol_id, name);
         slot
@@ -333,6 +338,12 @@ impl SlotScope {
         }
     }
 
+    fn mark_mutable(&mut self, slot: usize) {
+        if let Some(flag) = self.mutable_slots.get_mut(slot) {
+            *flag = true;
+        }
+    }
+
     fn mark_borrowed(&mut self, slot: usize, access: language_core::ReferenceAccess) {
         if let Some(entry) = self.borrowed_slots.get_mut(slot) {
             *entry = Some(access);
@@ -349,6 +360,10 @@ impl SlotScope {
 
     pub(super) fn is_homed(&self, slot: usize) -> bool {
         self.homed_slots.get(slot).copied().unwrap_or(false)
+    }
+
+    pub(super) fn is_mutable(&self, slot: usize) -> bool {
+        self.mutable_slots.get(slot).copied().unwrap_or(false)
     }
 
     fn lookup_symbol(&self, symbol_id: u32) -> Option<usize> {
@@ -397,6 +412,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     active_dispatch_case: Option<usize>,
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     skip_top_level_const_fold: bool,
+    block_floor: Option<usize>,
 }
 
 fn lower_single_machine(
@@ -454,6 +470,9 @@ fn lower_single_machine(
         let param = context.syntax.items.state_parameter(param_handle);
         let param_name = param.name.as_str(context.syntax).to_owned();
         scratch.scope.bind_formal(position, None, param_name);
+        if param.is_mutable {
+            scratch.scope.mark_mutable(position);
+        }
         let dom = context.semantic_domain_for_type_reference(param.type_reference);
         scratch.scope.set_domain(position, dom);
         let regions = context.implementation_regions(param.type_reference);
@@ -552,6 +571,7 @@ fn lower_single_machine(
         active_dispatch_case: None,
         assembly_target_requirement,
         skip_top_level_const_fold: false,
+        block_floor: None,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -1975,6 +1995,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .iter()
                     .any(|name| name == &local_name);
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
+                if local.is_mutable {
+                    self.scope.mark_mutable(slot);
+                }
                 let local_dom = self
                     .context
                     .semantic_domain_for_type_reference(local.type_reference);
@@ -2275,6 +2298,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
+                    if matches!(
+                        self.context
+                            .syntax
+                            .expressions
+                            .expression(assignment.target),
+                        ExpressionNode::Name { .. }
+                    ) {
+                        if self.scope.is_borrowed(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                self.origin_for_expression(assignment.target),
+                                "this reference binding is immutable. A store through a writable reference uses `$`",
+                            ));
+                        }
+                        if !self.scope.is_mutable(slot) {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                self.origin_for_expression(assignment.target),
+                                "writing to an immutable owned binding requires `mutable`",
+                            ));
+                        }
+                    }
                     if let Some((_, expected)) = self
                         .scope
                         .implementation_regions
@@ -2308,8 +2353,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             },
                         };
                     }
-                    if self.scope.is_borrowed(slot) || self.scope.is_homed(slot) {
-                        let slot_home = if self.scope.is_homed(slot)
+                    let is_outer_scalar = self.block_floor.is_some_and(|floor| slot < floor)
+                        && matches!(target_expr.result, Some(ValueType::Scalar(..)));
+                    let is_record = matches!(target_expr.result, Some(ValueType::Record(..)));
+                    if self.scope.is_borrowed(slot)
+                        || self.scope.is_homed(slot)
+                        || is_record
+                        || is_outer_scalar
+                    {
+                        let slot_home = if (self.scope.is_homed(slot) || is_outer_scalar)
                             && let Some(ValueType::Scalar(scalar, _)) = target_expr.result
                         {
                             Some(format!("{scalar:?}"))
@@ -6217,62 +6269,68 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Block(block) => {
-                let block_stmt_handles: Vec<StatementHandle> = self
-                    .context
-                    .syntax
-                    .statements
-                    .block_statements(block.statements)
-                    .to_vec();
-                let mut block_statements = Vec::with_capacity(block_stmt_handles.len());
-                let mut diverged = false;
-                for stmt_handle in block_stmt_handles {
-                    if diverged {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Statement(
-                                "unreachable trailing statement after diverging crash or transition in block",
-                            ),
-                        ));
+                let prev_block_floor = self.block_floor.replace(self.scope.slot_count());
+                let block_result = (|| -> Checked<Expression> {
+                    let block_stmt_handles: Vec<StatementHandle> = self
+                        .context
+                        .syntax
+                        .statements
+                        .block_statements(block.statements)
+                        .to_vec();
+                    let mut block_statements = Vec::with_capacity(block_stmt_handles.len());
+                    let mut diverged = false;
+                    for stmt_handle in block_stmt_handles {
+                        if diverged {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Statement(
+                                    "unreachable trailing statement after diverging crash or transition in block",
+                                ),
+                            ));
+                        }
+                        let before_len = block_statements.len();
+                        self.lower_statement(stmt_handle, false, &mut block_statements)?;
+                        if block_statements[before_len..].iter().any(|stmt| {
+                            matches!(
+                                stmt,
+                                Statement::Arm {
+                                    guard: ArmGuard::Always,
+                                    ..
+                                }
+                            )
+                        }) {
+                            diverged = true;
+                        }
                     }
-                    let before_len = block_statements.len();
-                    self.lower_statement(stmt_handle, false, &mut block_statements)?;
-                    if block_statements[before_len..].iter().any(|stmt| {
-                        matches!(
-                            stmt,
-                            Statement::Arm {
-                                guard: ArmGuard::Always,
-                                ..
-                            }
-                        )
-                    }) {
-                        diverged = true;
-                    }
-                }
-                let value = if block.tail.is_valid() {
-                    if diverged {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Statement(
-                                "unreachable trailing value after diverging crash or transition in block",
-                            ),
-                        ));
-                    }
-                    Some(Box::new(self.lower_expression(block.tail)?))
-                } else {
-                    None
-                };
-                let effective_result = value.as_deref().and_then(|val| val.result).or(result_type);
-                Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Block {
-                        statements: block_statements,
-                        value,
-                    },
-                    result: effective_result,
-                    source,
-                })
+                    let value = if block.tail.is_valid() {
+                        if diverged {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Statement(
+                                    "unreachable trailing value after diverging crash or transition in block",
+                                ),
+                            ));
+                        }
+                        Some(Box::new(self.lower_expression(block.tail)?))
+                    } else {
+                        None
+                    };
+                    let effective_result =
+                        value.as_deref().and_then(|val| val.result).or(result_type);
+                    Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Block {
+                            statements: block_statements,
+                            value,
+                        },
+                        result: effective_result,
+                        source,
+                    })
+                })();
+                self.block_floor = prev_block_floor;
+                block_result
             }
             ExpressionNode::Membership(membership) => {
                 let subject = self.lower_expression(membership.value)?;
