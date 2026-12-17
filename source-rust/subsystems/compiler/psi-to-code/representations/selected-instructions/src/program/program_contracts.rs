@@ -7,9 +7,18 @@
 
 use std::sync::{Arc, OnceLock};
 
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{MachineId, OperationId};
 use target::TargetProfile;
 use target_vocabulary::function_abi::LegalizedFunctionAbi;
+
+/// Evidence that an internal callee machine was inlined into a caller machine
+/// at a specific legalized call operation during selected-instruction rewrites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InlinedCalleeRecord {
+    pub callee: MachineId,
+    pub caller: MachineId,
+    pub call_operation: OperationId,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramContracts {
@@ -21,6 +30,7 @@ pub struct SelectedProgramContracts {
     allow_opportunistic_vector_registers: bool,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>,
+    inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
     // Reuse selection's closed-world entry census in later rewrites.
     // Absent execution facts require normalization on every entry.
     external_entries: Option<ExternalEntries>,
@@ -119,6 +129,7 @@ impl SelectedProgramContracts {
             allow_opportunistic_vector_registers: true,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
+            inlined_callees: None,
             external_entries: None,
             metadata_identity: digest.finish(),
         })
@@ -164,6 +175,25 @@ impl SelectedProgramContracts {
             .collect();
         updated.selected_value_ranges = (!retained.is_empty()).then(|| retained.into());
         updated
+    }
+
+    pub fn with_inlined_callees(&self, mut records: Vec<InlinedCalleeRecord>) -> Self {
+        let mut updated = self.clone();
+        if let Some(existing) = &self.inlined_callees {
+            records.extend_from_slice(existing);
+        }
+        if records.is_empty() {
+            updated.inlined_callees = None;
+        } else {
+            records.sort_unstable();
+            records.dedup();
+            updated.inlined_callees = Some(records.into());
+        }
+        updated
+    }
+
+    pub fn inlined_callees(&self) -> &[InlinedCalleeRecord] {
+        self.inlined_callees.as_deref().unwrap_or(&[])
     }
 
     /// Add selection-specific exclusions to the mandatory external roots.

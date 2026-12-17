@@ -1,7 +1,7 @@
 use super::{
-    CallSitePosition, EdgeCopyRows, InlineEnv, call_target_at, cancel_float_bit_roundtrips,
-    fold_branchless_float_minmax_diamonds, fold_edge_transfer_chains,
-    merge_single_predecessor_blocks, try_inline_call_site, validate_copy_row,
+    CallSitePosition, EdgeCopyRows, InlineEnv, InlineOutcome, call_target_at,
+    cancel_float_bit_roundtrips, fold_branchless_float_minmax_diamonds, fold_edge_transfer_chains,
+    merge_single_predecessor_blocks, try_inline_call_site_with_record, validate_copy_row,
     validate_frame_address_row, validate_from_bits_row, validate_jump_row, validate_load64_row,
     validate_store_row, validate_to_bits_row,
 };
@@ -260,9 +260,12 @@ pub(super) fn inline_with_policy(
     has_assembly_return: impl Fn(MachineId) -> bool,
     explicit_inlining: bool,
     callee_eligible: impl Fn(&SelectedFunction, &SelectedFunction) -> bool,
-) -> Result<Vec<bool>, StructuralRewriteError> {
+) -> Result<InlineOutcome, StructuralRewriteError> {
     if functions.is_empty() {
-        return Ok(Vec::new());
+        return Ok(InlineOutcome {
+            pruned_candidates: Vec::new(),
+            inlined_callees: Vec::new(),
+        });
     }
     let env = build_inline_env(environment)?;
     let edge_copy_rows = EdgeCopyRows {
@@ -280,6 +283,7 @@ pub(super) fn inline_with_policy(
     } else {
         Vec::new()
     };
+    let mut inlined_callees = Vec::new();
 
     for caller_idx in order {
         // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
@@ -333,7 +337,7 @@ pub(super) fn inline_with_policy(
                 if !callee_eligible(caller, callee) {
                     continue;
                 }
-                if try_inline_call_site(
+                if let Some(record) = try_inline_call_site_with_record(
                     caller,
                     callee,
                     block_idx,
@@ -344,6 +348,7 @@ pub(super) fn inline_with_policy(
                 )? {
                     inlined_any = true;
                     caller_inlined_any = true;
+                    inlined_callees.push(record);
                     if explicit_inlining {
                         inlined[callee_idx] = true;
                     }
@@ -363,7 +368,7 @@ pub(super) fn inline_with_policy(
             {
                 let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
                 if callee_eligible(caller, callee)
-                    && try_inline_call_site(
+                    && let Some(record) = try_inline_call_site_with_record(
                         caller,
                         callee,
                         block_idx,
@@ -375,6 +380,7 @@ pub(super) fn inline_with_policy(
                 {
                     inlined_any = true;
                     caller_inlined_any = true;
+                    inlined_callees.push(record);
                     if explicit_inlining {
                         inlined[callee_idx] = true;
                     }
@@ -420,7 +426,10 @@ pub(super) fn inline_with_policy(
             }
         }
     }
-    Ok(inlined)
+    Ok(InlineOutcome {
+        pruned_candidates: inlined,
+        inlined_callees,
+    })
 }
 
 fn function_has_packed_or_asm(function: &SelectedFunction) -> bool {
@@ -488,8 +497,9 @@ pub(crate) fn normalize_baseline_simd(
     }
     let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
     let contracts = Arc::clone(&program.plan.contracts);
+    let mut inlined_callees = Vec::new();
     if run_inline {
-        inline_with_policy(
+        let outcome = inline_with_policy(
             &mut functions,
             environment,
             |machine| {
@@ -500,6 +510,7 @@ pub(crate) fn normalize_baseline_simd(
             false,
             is_baseline_simd_candidate,
         )?;
+        inlined_callees = outcome.inlined_callees;
     }
     if run_promote {
         promote_packed_functions(&mut functions, Some(contracts.publication()), environment)?;
@@ -507,6 +518,10 @@ pub(crate) fn normalize_baseline_simd(
     if functions.len() > 1 && !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
-    program.plan = Arc::new(crate::rewritten_plan(&program.plan, functions));
+    program.plan = Arc::new(crate::rewritten_plan_with_inlined_callees(
+        &program.plan,
+        functions,
+        inlined_callees,
+    ));
     Ok(())
 }

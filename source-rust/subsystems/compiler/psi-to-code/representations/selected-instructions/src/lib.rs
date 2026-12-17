@@ -125,7 +125,7 @@ pub use liveness::{
 pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use program::functions::SelectedFunctions;
-pub use program::program_contracts::SelectedProgramContracts;
+pub use program::program_contracts::{InlinedCalleeRecord, SelectedProgramContracts};
 pub use program::value_ranges::SelectedValueRanges;
 pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{

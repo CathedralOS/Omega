@@ -982,11 +982,18 @@ pub(super) fn merge_provenance_data(
     dst: &mut SelectedInstructionProvenance,
     src: SelectedInstructionProvenance,
 ) {
+    let inlined_obligations: Vec<_> = src.inlined_obligations().to_vec();
     let src = src.into_data();
+    if src.is_empty() && inlined_obligations.is_empty() {
+        return;
+    }
+    if !inlined_obligations.is_empty() {
+        dst.extend_inlined_obligations(inlined_obligations);
+    }
     if src.is_empty() {
         return;
     }
-    let mut dst_data = std::mem::take(dst).into_data();
+    let dst_data = &mut **dst;
     for op in src.operations {
         if !dst_data.operations.contains(&op) {
             dst_data.operations.push(op);
@@ -1018,7 +1025,6 @@ pub(super) fn merge_provenance_data(
         }
         dst_data.edges.dedup();
     }
-    *dst = SelectedInstructionProvenance::from_data(dst_data);
 }
 
 fn extract_conditional_branch(
@@ -1852,10 +1858,10 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
             let mut ret_inst = ret_t_ref.clone();
             let ret_edge = *ret_t_edge;
-            let mut ret_e_data = ret_e_ref.provenance.clone().into_data();
+            let mut ret_e_prov = ret_e_ref.provenance.clone();
             // Keep only the `then` path's work settlements (verified equal to `else`)
             // so total settled work is never doubled.
-            ret_e_data.work.clear();
+            ret_e_prov.clear_work();
             let mut merged_prov = branch_inst.provenance.clone();
             for &idx in &full_then[..full_then.len() - 1] {
                 if let SelectedTerminator::Jump {
@@ -1865,7 +1871,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
                 {
                     merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
                     if !successor.work.is_empty() {
-                        let mut data = std::mem::take(&mut merged_prov).into_data();
+                        let data = &mut *merged_prov;
                         if let Some(edge) = successor.psi_edge
                             && !data.edges.contains(&edge)
                         {
@@ -1882,12 +1888,11 @@ pub(super) fn if_convert_diamonds_with_ranges(
                             }
                             data.edges.dedup();
                         }
-                        merged_prov = SelectedInstructionProvenance::from_data(data);
                     }
                 }
             }
             if !taken.work.is_empty() {
-                let mut data = std::mem::take(&mut merged_prov).into_data();
+                let data = &mut *merged_prov;
                 if let Some(edge) = taken.psi_edge
                     && !data.edges.contains(&edge)
                 {
@@ -1904,24 +1909,17 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     }
                     data.edges.dedup();
                 }
-                merged_prov = SelectedInstructionProvenance::from_data(data);
             }
             for &idx in &full_else[..full_else.len() - 1] {
                 if let SelectedTerminator::Jump { instruction, .. } =
                     &function.blocks[idx].terminator
                 {
-                    let mut else_data = instruction.provenance.clone().into_data();
-                    else_data.work.clear();
-                    merge_provenance_data(
-                        &mut merged_prov,
-                        SelectedInstructionProvenance::from_data(else_data),
-                    );
+                    let mut else_prov = instruction.provenance.clone();
+                    else_prov.clear_work();
+                    merge_provenance_data(&mut merged_prov, else_prov);
                 }
             }
-            merge_provenance_data(
-                &mut merged_prov,
-                SelectedInstructionProvenance::from_data(ret_e_data),
-            );
+            merge_provenance_data(&mut merged_prov, ret_e_prov);
             merge_provenance_data(&mut ret_inst.provenance, merged_prov);
 
             let true_path = taken.block;

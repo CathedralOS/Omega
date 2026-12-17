@@ -85,7 +85,7 @@ impl StructuralRewrite {
         input: &SelectedInstructionPlan,
         budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
-    ) -> Result<(), StructuralRewriteError> {
+    ) -> Result<Vec<selected_instructions::InlinedCalleeRecord>, StructuralRewriteError> {
         let contracts = &input.contracts;
         match self {
             Self::GraphSearch(policy) => {
@@ -118,7 +118,7 @@ impl StructuralRewrite {
                         selected_instructions::compaction::renumber_function(function);
                     }
                 }
-                Ok(())
+                Ok(Vec::new())
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
                 #[cfg(feature = "schedule-research")]
@@ -127,7 +127,7 @@ impl StructuralRewrite {
                     && let Some(trial) = crate::pressure_order::latency::trial()
                 {
                     crate::pressure_order::latency::apply(functions, budget, trial);
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
                 crate::pressure_order::apply(
                     functions,
@@ -137,10 +137,10 @@ impl StructuralRewrite {
                     },
                     budget,
                 );
-                Ok(())
+                Ok(Vec::new())
             }
             Self::AcyclicCallInlining => {
-                let candidates = crate::selected_rewrites::call_inlining::inline_and_simplify(
+                let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify(
                     functions,
                     environment,
                     |machine| {
@@ -149,22 +149,23 @@ impl StructuralRewrite {
                         })
                     },
                 )?;
-                let mut candidates = candidates.into_iter();
+                let mut candidates = outcome.pruned_candidates.into_iter();
                 functions.retain(|function| {
                     !candidates.next().expect("one decision per selected body")
                         || !internal_body(input, function.machine)
                 });
-                Ok(())
+                Ok(outcome.inlined_callees)
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
                 crate::selected_rewrites::vector_promotion::promote_and_simplify_with_contracts(
                     functions,
                     environment,
                     Some(contracts),
-                )
+                )?;
+                Ok(Vec::new())
             }
         }
     }
@@ -263,11 +264,15 @@ fn execute(
         ));
     }
     let mut functions: Vec<SelectedFunction> = input.functions.iter().cloned().collect();
-    rewrite.apply(&mut functions, input, budget, environment)?;
+    let inlined_callees = rewrite.apply(&mut functions, input, budget, environment)?;
     if !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
-    Ok(crate::rewritten_plan(input, functions))
+    Ok(crate::rewritten_plan_with_inlined_callees(
+        input,
+        functions,
+        inlined_callees,
+    ))
 }
 
 /// Build one instruction from a target constraint row, which must describe

@@ -5753,7 +5753,9 @@ fn a_surviving_suspension_call_keeps_a_partially_inlined_helper() {
     parked.calls[0].call.suspension_crossing =
         Some(semantic_vocabulary::SuspensionCrossingId::new(4).unwrap());
     let mut functions = [caller, callee, parked];
-    let candidates = inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    let candidates = inline_and_simplify(&mut functions, &environment, |_| false)
+        .unwrap()
+        .pruned_candidates;
     assert!(functions[0].calls.is_empty());
     assert_eq!(functions[2].calls.len(), 1);
     assert_eq!(candidates, [false; 3]);
@@ -5834,4 +5836,53 @@ fn packed_literal_setup_credit_requires_copies_and_stays_bounded() {
     let extra = callee.blocks[0].instructions[0].clone();
     callee.blocks[0].instructions.push(extra);
     assert!(!fits(&callee, 32));
+}
+
+#[test]
+fn inline_and_simplify_records_inlined_callee_and_preserves_callee_provenance() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+    let caller_machine = caller.machine;
+    let callee_machine = callee.machine;
+    let CallSiteOwner::Operation(call_operation) = caller.calls[0].owner else {
+        panic!("expected operation call owner");
+    };
+    let callee_obligation = semantic_vocabulary::ObligationId::new(19).unwrap();
+    callee.blocks[0].instructions[0]
+        .provenance
+        .obligations
+        .push(callee_obligation);
+
+    let mut functions = [caller, callee];
+    let outcome = inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(outcome.pruned_candidates, [false, true]);
+    assert_eq!(
+        outcome.inlined_callees,
+        vec![selected_instructions::InlinedCalleeRecord {
+            callee: callee_machine,
+            caller: caller_machine,
+            call_operation,
+        }]
+    );
+    assert!(
+        functions[0]
+            .instructions_and_terminators()
+            .any(|instruction| instruction.provenance.inlined_machine() == Some(callee_machine)),
+        "expected cloned callee instructions to retain inlined_machine provenance"
+    );
+    assert!(
+        functions[0]
+            .instructions_and_terminators()
+            .any(|instruction| {
+                instruction
+                    .provenance
+                    .inlined_obligations()
+                    .contains(&(callee_machine, callee_obligation))
+            }),
+        "expected cloned callee obligations to survive in inlined_obligations"
+    );
 }

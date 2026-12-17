@@ -10,7 +10,7 @@
 
 use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
-use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ValueId};
+use semantic_vocabulary::{EdgeId, MachineId, ObligationId, OperationId, ValueId};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -33,19 +33,38 @@ impl SelectedInstructionProvenanceData {
     }
 }
 
-static EMPTY_PROVENANCE: SelectedInstructionProvenanceData = SelectedInstructionProvenanceData {
-    operations: Vec::new(),
-    values: Vec::new(),
-    edges: Vec::new(),
-    obligations: Vec::new(),
-    work: Vec::new(),
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ProvenanceStorage {
+    data: SelectedInstructionProvenanceData,
+    inlined_machine: Option<MachineId>,
+    inlined_obligations: Vec<(MachineId, ObligationId)>,
+}
+
+impl ProvenanceStorage {
+    fn is_empty(&self) -> bool {
+        self.data.is_empty()
+            && self.inlined_machine.is_none()
+            && self.inlined_obligations.is_empty()
+    }
+}
+
+static EMPTY_PROVENANCE: ProvenanceStorage = ProvenanceStorage {
+    data: SelectedInstructionProvenanceData {
+        operations: Vec::new(),
+        values: Vec::new(),
+        edges: Vec::new(),
+        obligations: Vec::new(),
+        work: Vec::new(),
+    },
+    inlined_machine: None,
+    inlined_obligations: Vec::new(),
 };
 
 /// Shared copy-on-write provenance payload (8 bytes inline, zero allocation when
 /// empty, refcount-only clone across instruction copies and machine-effect rows).
 #[derive(Clone, Default)]
 pub struct SelectedInstructionProvenance {
-    inner: Option<Arc<SelectedInstructionProvenanceData>>,
+    inner: Option<Arc<ProvenanceStorage>>,
 }
 
 const _: () = assert!(std::mem::size_of::<SelectedInstructionProvenance>() == 8);
@@ -56,33 +75,96 @@ impl SelectedInstructionProvenance {
             Self { inner: None }
         } else {
             Self {
-                inner: Some(Arc::new(data)),
+                inner: Some(Arc::new(ProvenanceStorage {
+                    data,
+                    inlined_machine: None,
+                    inlined_obligations: Vec::new(),
+                })),
             }
         }
     }
 
     #[inline]
-    pub fn as_data(&self) -> &SelectedInstructionProvenanceData {
+    fn as_storage(&self) -> &ProvenanceStorage {
         self.inner.as_deref().unwrap_or(&EMPTY_PROVENANCE)
     }
 
+    #[inline]
+    fn storage_mut(&mut self) -> &mut ProvenanceStorage {
+        Arc::make_mut(
+            self.inner
+                .get_or_insert_with(|| Arc::new(ProvenanceStorage::default())),
+        )
+    }
+
+    #[inline]
+    pub fn as_data(&self) -> &SelectedInstructionProvenanceData {
+        &self.as_storage().data
+    }
+
     pub fn into_data(self) -> SelectedInstructionProvenanceData {
-        self.inner.map(Arc::unwrap_or_clone).unwrap_or_default()
+        self.inner
+            .map(|storage| Arc::unwrap_or_clone(storage).data)
+            .unwrap_or_default()
     }
 
     pub fn is_empty(&self) -> bool {
         self.inner
             .as_deref()
-            .is_none_or(SelectedInstructionProvenanceData::is_empty)
+            .is_none_or(ProvenanceStorage::is_empty)
+    }
+
+    #[inline]
+    pub fn inlined_machine(&self) -> Option<MachineId> {
+        self.as_storage().inlined_machine
+    }
+
+    pub fn set_inlined_machine(&mut self, machine: MachineId) {
+        self.storage_mut().inlined_machine = Some(machine);
+    }
+
+    #[inline]
+    pub fn inlined_obligations(&self) -> &[(MachineId, ObligationId)] {
+        &self.as_storage().inlined_obligations
+    }
+
+    pub fn push_inlined_obligation(&mut self, machine: MachineId, obligation: ObligationId) {
+        let storage = self.storage_mut();
+        let entry = (machine, obligation);
+        if !storage.inlined_obligations.contains(&entry) {
+            storage.inlined_obligations.push(entry);
+        }
+    }
+
+    pub fn extend_inlined_obligations(
+        &mut self,
+        obligations: impl IntoIterator<Item = (MachineId, ObligationId)>,
+    ) {
+        let mut iter = obligations.into_iter().peekable();
+        if iter.peek().is_none() {
+            return;
+        }
+        let storage = self.storage_mut();
+        for entry in iter {
+            if !storage.inlined_obligations.contains(&entry) {
+                storage.inlined_obligations.push(entry);
+            }
+        }
+    }
+
+    #[inline]
+    pub fn has_any_obligations(&self) -> bool {
+        let storage = self.as_storage();
+        !storage.data.obligations.is_empty() || !storage.inlined_obligations.is_empty()
     }
 
     pub fn clear_work(&mut self) {
         if let Some(inner) = self.inner.as_mut()
-            && !inner.work.is_empty()
+            && !inner.data.work.is_empty()
         {
-            let data = Arc::make_mut(inner);
-            data.work.clear();
-            if data.is_empty() {
+            let storage = Arc::make_mut(inner);
+            storage.data.work.clear();
+            if storage.is_empty() {
                 self.inner = None;
             }
         }
@@ -141,10 +223,7 @@ impl Deref for SelectedInstructionProvenance {
 impl DerefMut for SelectedInstructionProvenance {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(
-            self.inner
-                .get_or_insert_with(|| Arc::new(SelectedInstructionProvenanceData::default())),
-        )
+        &mut self.storage_mut().data
     }
 }
 
@@ -154,7 +233,7 @@ impl PartialEq for SelectedInstructionProvenance {
         match (&self.inner, &other.inner) {
             (None, None) => true,
             (Some(left), Some(right)) if Arc::ptr_eq(left, right) => true,
-            _ => self.as_data() == other.as_data(),
+            _ => self.as_storage() == other.as_storage(),
         }
     }
 }
@@ -163,7 +242,12 @@ impl Eq for SelectedInstructionProvenance {}
 
 impl std::fmt::Debug for SelectedInstructionProvenance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self.as_data(), f)
+        let storage = self.as_storage();
+        if storage.inlined_machine.is_none() && storage.inlined_obligations.is_empty() {
+            std::fmt::Debug::fmt(&storage.data, f)
+        } else {
+            std::fmt::Debug::fmt(storage, f)
+        }
     }
 }
 

@@ -24,16 +24,16 @@ use register_model::{
 };
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
-    FrameStorageSlotId, IeeeFloatFormat, LocalStorageSlotId, OutgoingArgumentSlotId,
-    OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
-    SelectedCallTarget, SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedImageAddressReference, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedInstructionProvenance, SelectedLocalStorageSlot,
-    SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedOperand,
-    SelectedOutgoingArgumentSlot, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
-    SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_instruction_mut, terminator_successors,
-    terminator_successors_mut,
+    FrameStorageSlotId, IeeeFloatFormat, InlinedCalleeRecord, LocalStorageSlotId,
+    OutgoingArgumentSlotId, OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId,
+    SelectedBlockOrigin, SelectedBlocks, SelectedCallTarget, SelectedCaseDispatchSource,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedImageAddressReference,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedMemoryAccessOrigin,
+    SelectedMemoryAccessRole, SelectedOperand, SelectedOutgoingArgumentSlot, SelectedSuccessor,
+    SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
+    terminator_successors, terminator_successors_mut,
 };
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
@@ -439,11 +439,16 @@ pub(super) struct InlineEnv<'a> {
     pub(super) bits_to_float64_row: Option<&'a RegisterInstructionConstraint>,
 }
 
+pub(crate) struct InlineOutcome {
+    pub(crate) pruned_candidates: Vec<bool>,
+    pub(crate) inlined_callees: Vec<InlinedCalleeRecord>,
+}
+
 pub(crate) fn inline_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
-) -> Result<Vec<bool>, StructuralRewriteError> {
+) -> Result<InlineOutcome, StructuralRewriteError> {
     baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |_, _| {
         true
     })
@@ -738,6 +743,7 @@ struct DemotedTailCallSpec {
 
 struct InlinedPlan {
     call_op: OperationId,
+    legalized_record: InlinedCalleeRecord,
     caller_src_block: BlockId,
     /// Present when inlining a `SelectedTerminator::TailCall` site: cloned callee
     /// `Return` and `TailCall` terminators stay as exits carrying this return edge
@@ -762,6 +768,7 @@ struct InlinedPlan {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn try_inline_call_site(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
@@ -771,6 +778,28 @@ pub(super) fn try_inline_call_site(
     next_call_site: &mut u32,
     env: &InlineEnv<'_>,
 ) -> Result<bool, StructuralRewriteError> {
+    Ok(try_inline_call_site_with_record(
+        caller,
+        callee,
+        caller_block_idx,
+        site,
+        callee_call_count,
+        next_call_site,
+        env,
+    )?
+    .is_some())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn try_inline_call_site_with_record(
+    caller: &mut SelectedFunction,
+    callee: &SelectedFunction,
+    caller_block_idx: usize,
+    site: CallSitePosition,
+    callee_call_count: usize,
+    next_call_site: &mut u32,
+    env: &InlineEnv<'_>,
+) -> Result<Option<InlinedCalleeRecord>, StructuralRewriteError> {
     let Some(plan) = check_inline_eligibility(
         caller,
         callee,
@@ -780,8 +809,9 @@ pub(super) fn try_inline_call_site(
         *next_call_site,
         env,
     ) else {
-        return Ok(false);
+        return Ok(None);
     };
+    let record = plan.legalized_record;
 
     #[cfg(any(test, feature = "dag-bytes"))]
     let witness = if cfg!(test) || std::env::var_os("OMEGA_DAG_CALLS").is_some() {
@@ -801,7 +831,7 @@ pub(super) fn try_inline_call_site(
             .check(caller, callee, env.environment)
             .map_err(StructuralRewriteError::custody_because)?;
     }
-    Ok(true)
+    Ok(Some(record))
 }
 
 // Straight-line SIMD wrappers can carry many copies between nested
@@ -1110,6 +1140,16 @@ fn check_inline_eligibility(
     }
     let CallSiteOwner::Operation(call_op) = contract.owner else {
         return None;
+    };
+    let (legalized_caller, legalized_call_operation) = contract
+        .inline_path
+        .iter()
+        .last()
+        .unwrap_or((caller.machine, call_op));
+    let legalized_record = InlinedCalleeRecord {
+        callee: callee.machine,
+        caller: legalized_caller,
+        call_operation: legalized_call_operation,
     };
     // Keep calls un-inlined when a foreign call reads their scalar result via a durable home;
     // Stage 09 (`scalar_call_result_producer`) checks that `call_op` stays in `caller.calls`.
@@ -1746,6 +1786,7 @@ fn check_inline_eligibility(
 
     Some(InlinedPlan {
         call_op,
+        legalized_record,
         caller_src_block: caller_block.source_block(),
         tail_return_edge,
         slot_map,
@@ -2264,7 +2305,8 @@ fn apply_inline(
                     def_op.operand = operands.len() as u16;
                     operands.push(def_op);
                 }
-                let call_prov = work_provenance.take().unwrap_or_else(op_provenance);
+                let mut call_prov = work_provenance.take().unwrap_or_else(op_provenance);
+                attach_inlined_provenance(&mut call_prov, &instruction.provenance, callee.machine);
                 instructions.push(SelectedInstruction {
                     id: new_call_id,
                     kind: spec.kind,
@@ -2307,7 +2349,7 @@ fn apply_inline(
                     },
                 }
             }
-            SelectedTerminator::Return { .. } => {
+            SelectedTerminator::Return { instruction, .. } => {
                 if let Some(copies) = ret_copies[callee_block_idx].take() {
                     for (callee_ret_src, caller_def_dst) in copies {
                         let mapped_src = plan.reg_map[&callee_ret_src];
@@ -2337,11 +2379,17 @@ fn apply_inline(
                 }
                 let ret_jump_id = alloc_inst_id();
                 inst_map.insert(old_term_id, ret_jump_id);
+                let mut ret_jump_prov = op_provenance();
+                attach_inlined_provenance(
+                    &mut ret_jump_prov,
+                    &instruction.provenance,
+                    callee.machine,
+                );
                 let ret_jump_inst = instruction_from_row(
                     ret_jump_id,
                     SelectedInstructionKind::Jump,
                     &[],
-                    op_provenance(),
+                    ret_jump_prov,
                     env.jump_row,
                 )?;
                 SelectedTerminator::Jump {
@@ -2803,6 +2851,21 @@ fn remap_origin_instruction(origin: &mut VirtualRegisterOrigin, new_inst: Select
     }
 }
 
+fn attach_inlined_provenance(
+    target: &mut SelectedInstructionProvenance,
+    callee_provenance: &SelectedInstructionProvenance,
+    callee_machine: MachineId,
+) {
+    let origin_machine = callee_provenance
+        .inlined_machine()
+        .unwrap_or(callee_machine);
+    target.set_inlined_machine(origin_machine);
+    for &obligation in &callee_provenance.obligations {
+        target.push_inlined_obligation(callee_machine, obligation);
+    }
+    target.extend_inlined_obligations(callee_provenance.inlined_obligations().iter().copied());
+}
+
 #[allow(clippy::too_many_arguments)]
 fn remap_callee_instruction(
     inst: &SelectedInstruction,
@@ -2818,6 +2881,7 @@ fn remap_callee_instruction(
     let mut cloned = inst.clone();
     cloned.id = new_id;
     cloned.provenance = provenance;
+    attach_inlined_provenance(&mut cloned.provenance, &inst.provenance, callee_machine);
     for op in &mut cloned.operands {
         op.virtual_register = reg_map[&op.virtual_register];
     }
@@ -2880,11 +2944,16 @@ fn frame_slot_and_offset_mut(
 
 fn merge_provenance_and_work(
     dst: &mut SelectedInstructionProvenance,
-    src: selected_instructions::SelectedInstructionProvenanceData,
+    src_provenance: SelectedInstructionProvenance,
     edge_work: Vec<operation_evidence::provenance::WorkSettlement>,
 ) {
-    if src.is_empty() && edge_work.is_empty() {
+    let inlined_obligations: Vec<_> = src_provenance.inlined_obligations().to_vec();
+    let src = src_provenance.into_data();
+    if src.is_empty() && inlined_obligations.is_empty() && edge_work.is_empty() {
         return;
+    }
+    if !inlined_obligations.is_empty() {
+        dst.extend_inlined_obligations(inlined_obligations);
     }
     // Prepend absorbed predecessor operations ahead of `dst`'s own operations so
     // `dst.operations.last()` stays the instruction's owning operation (required

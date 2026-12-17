@@ -112,7 +112,7 @@ pub(crate) fn fold_edge_transfer_chains(
             if b_idx != e_idx
                 && e.instructions.is_empty()
                 && e_succ.work.is_empty()
-                && e_jump.provenance.obligations.is_empty()
+                && !e_jump.provenance.has_any_obligations()
                 && matches!(b.origin, SelectedBlockOrigin::Source(_))
                 && e_succ.bindings.iter().all(|binding| {
                     matches!(
@@ -133,7 +133,7 @@ pub(crate) fn fold_edge_transfer_chains(
             });
             // Edge work attaches to the first parameter copy, so work needs at least one binding.
             if !e_jump.provenance.work.is_empty()
-                || !e_jump.provenance.obligations.is_empty()
+                || e_jump.provenance.has_any_obligations()
                 || (!e_jump.provenance.edges.is_empty()
                     && !has_register_binding
                     && !matches!(b.terminator, SelectedTerminator::Jump { .. }))
@@ -259,7 +259,7 @@ pub(crate) fn fold_edge_transfer_chains(
         let e_instructions = std::mem::take(&mut function.blocks[e_idx].instructions);
         let mut copies = Vec::with_capacity(bindings.len());
         let mut pending_work = Some(a_work);
-        let mut pending_e_edges = Some(e_provenance.edges);
+        let mut pending_e_edges = Some(e_provenance.into_data().edges);
         let mut next_copy_id = first_id;
         for binding in &bindings {
             let selected_instructions::SelectedValueTransport::Registers {
@@ -376,10 +376,7 @@ fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
 /// Extracts `(provenance, successor)` from a `Jump` terminator already verified above.
 fn let_else_jump(
     terminator: &SelectedTerminator,
-) -> (
-    selected_instructions::SelectedInstructionProvenanceData,
-    SelectedSuccessor,
-) {
+) -> (SelectedInstructionProvenance, SelectedSuccessor) {
     let SelectedTerminator::Jump {
         instruction,
         successor,
@@ -387,10 +384,7 @@ fn let_else_jump(
     else {
         unreachable!("checked above");
     };
-    (
-        instruction.provenance.clone().into_data(),
-        successor.clone(),
-    )
+    (instruction.provenance.clone(), successor.clone())
 }
 
 fn conditional_fallthrough(terminator: &SelectedTerminator) -> Option<SelectedBlockId> {
@@ -495,7 +489,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                 || !j_succ.work.is_empty()
                 || !j_inst.provenance.work.is_empty()
                 || !j_inst.provenance.edges.is_empty()
-                || !j_inst.provenance.obligations.is_empty()
+                || j_inst.provenance.has_any_obligations()
             {
                 continue;
             }
@@ -829,7 +823,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         });
                     let has_work_or_edge_payload = !jump_inst.provenance.work.is_empty()
                         || !jump_inst.provenance.edges.is_empty()
-                        || !jump_inst.provenance.obligations.is_empty()
+                        || jump_inst.provenance.has_any_obligations()
                         || !successor.work.is_empty();
                     let has_payload_to_transfer =
                         !jump_inst.provenance.is_empty() || !successor.work.is_empty();
@@ -879,7 +873,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                         b1.id,
                         b2.id,
                         b2_fallthrough,
-                        jump_inst.provenance.clone().into_data(),
+                        jump_inst.provenance.clone(),
                         successor.work.clone(),
                     )
                 };

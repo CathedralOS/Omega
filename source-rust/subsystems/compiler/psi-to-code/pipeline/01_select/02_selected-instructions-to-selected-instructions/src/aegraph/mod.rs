@@ -4247,29 +4247,36 @@ fn merge_provenance_into(
     target: &mut SelectedInstructionProvenance,
     source: &SelectedInstructionProvenance,
 ) {
-    let mut dst = target.clone().into_data();
-    let src = source.clone().into_data();
-    for op in src.operations {
+    if source.is_empty() {
+        return;
+    }
+    target.extend_inlined_obligations(source.inlined_obligations().iter().copied());
+    let src = source.as_data();
+    if src.is_empty() {
+        return;
+    }
+    let dst = &mut **target;
+    for &op in &src.operations {
         if !dst.operations.contains(&op) {
             dst.operations.push(op);
         }
     }
-    for val in src.values {
+    for &val in &src.values {
         if !dst.values.contains(&val) {
             dst.values.push(val);
         }
     }
-    for edge in src.edges {
+    for &edge in &src.edges {
         if !dst.edges.contains(&edge) {
             dst.edges.push(edge);
         }
     }
-    for obl in src.obligations {
+    for &obl in &src.obligations {
         if !dst.obligations.contains(&obl) {
             dst.obligations.push(obl);
         }
     }
-    for work in src.work {
+    for &work in &src.work {
         if let Some(existing) = dst
             .work
             .iter_mut()
@@ -4280,7 +4287,6 @@ fn merge_provenance_into(
             dst.work.push(work);
         }
     }
-    *target = SelectedInstructionProvenance::from_data(dst);
 }
 
 #[cfg(test)]
