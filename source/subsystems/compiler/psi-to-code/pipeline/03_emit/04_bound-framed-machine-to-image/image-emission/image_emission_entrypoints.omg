@@ -1,0 +1,134 @@
+// Canonical package entrypoints wiring all seven sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission`.
+
+use attribution_and_receipts.omg as ar;
+use callback_stack.omg as cs;
+use final_image_targets.omg as fit;
+use final_image_validation.omg as fiv;
+use image_emission.omg as ie;
+use terminal_image_validation.omg as tiv;
+use unwind_check.omg as uw;
+
+public machine validate_attributions_canonical(
+    rows: @[|ar|::SemanticAttributionRow],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    |ar|::validate_attributions_canonical(rows, len)
+}
+
+public machine dedup_callbacks(
+    input: @[u64],
+    out: @mutable [u64]
+) -> u64
+    requires out.length >= input.length
+    ensures result <= input.length
+{
+    |cs|::dedup_callbacks(input, out)
+}
+
+public machine macho_referenced_import_data_len(
+    object_format: u8,
+    base_data_len: u64,
+    symbol_kinds: @[u8],
+    relocations: @[|fit|::ObjectRelocationRow],
+    seen_scratch: @mutable [u8]
+) -> |fit|::MachoImportPaddedResult {
+    |fit|::macho_referenced_import_data_len(object_format, base_data_len, symbol_kinds, relocations, seen_scratch)
+}
+
+public machine decode_x86_relative_target(
+    text_address: u64,
+    final_text: @[u8],
+    relocation_offset: u64
+) -> |fiv|::TargetAddrResult
+    reaches none
+{
+    |fiv|::decode_x86_relative_target(text_address, final_text, relocation_offset)
+}
+
+public machine macho_import_padded_data_len(
+    base_data_len: u64,
+    referenced_import_count: u64
+) -> |fiv|::TargetAddrResult
+    reaches none
+{
+    |fiv|::macho_import_padded_data_len(base_data_len, referenced_import_count)
+}
+
+public machine ie_compute_pe_text_rva(
+    text_address: u64,
+    image_base: u64
+) -> |uw|::PeTextRvaResult {
+    |ie|::ie_compute_pe_text_rva(text_address, image_base)
+}
+
+public machine validate_terminal_image(
+    input: @|tiv|::TerminalImageValidationInput,
+    symbol_kinds: @[u8],
+    relocations: @[|fit|::ObjectRelocationRow],
+    placed_regions: @[|tiv|::PlacedExecutableRegionRow],
+    root_functions: @[|fit|::ObjectFunctionRow],
+    private_functions: @[|tiv|::PrivateFunctionValidationRow],
+    private_helpers: @[|tiv|::PrivateHelperRow],
+    namespaces: @[|tiv|::NamespaceTargetsSlice],
+    cd_addrs: @[|fit|::CodeDescriptorAddressRow],
+    cd_descs: @[|fit|::CodeDescriptorRow],
+    cd_cells: @[|fit|::CodeDescriptorCellRow],
+    nl_layouts: @[|fit|::NativeCodeLayoutRow],
+    nl_reg_offsets: @[u64],
+    nl_reg_lengths: @[u64],
+    nl_addrs: @[|fit|::NativeCodeLayoutAddressRow],
+    bl_addrs: @[|fit|::ByteLiteralAddressRow],
+    cb_calls: @[|fit|::CallbackForeignCallRow],
+    cb_addrs: @[|fit|::CallbackAddressRow],
+    all_fns: @[|fit|::ObjectFunctionRow],
+    object_text: @[u8],
+    final_text: @[u8],
+    final_data: @[u8],
+    import_seen_scratch: @mutable [u8]
+) -> |tiv|::TerminalImageValidationResult {
+    |tiv|::validate_terminal_image(
+        input,
+        symbol_kinds,
+        relocations,
+        placed_regions,
+        root_functions,
+        private_functions,
+        private_helpers,
+        namespaces,
+        cd_addrs,
+        cd_descs,
+        cd_cells,
+        nl_layouts,
+        nl_reg_offsets,
+        nl_reg_lengths,
+        nl_addrs,
+        bl_addrs,
+        cb_calls,
+        cb_addrs,
+        all_fns,
+        object_text,
+        final_text,
+        final_data,
+        import_seen_scratch
+    )
+}
+
+public machine compute_pe_text_rva(
+    text_address: u64,
+    image_base: u64
+) -> |uw|::PeTextRvaResult
+    reaches none
+{
+    |uw|::compute_pe_text_rva(text_address, image_base)
+}
+
+public machine parse_unwind_register(
+    name: @[u8]
+) -> |uw|::UnwindRegResult
+    reaches none
+{
+    |uw|::parse_unwind_register(name)
+}

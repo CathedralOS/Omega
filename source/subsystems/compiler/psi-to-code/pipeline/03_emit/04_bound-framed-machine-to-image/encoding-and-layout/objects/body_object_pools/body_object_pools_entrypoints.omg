@@ -1,0 +1,46 @@
+// Canonical package entrypoints wiring all three sibling modules of
+// `source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/body_object_pools`.
+
+use body_object_pools.omg as bop;
+use descriptors_and_imports.omg as di;
+use private_and_fixed_activations.omg as pfa;
+
+public machine validate_image_residence_profile(
+    has_residence_observation: bool,
+    profile: u64,
+    object_target: u64
+) -> bool {
+    |bop|::validate_image_residence_profile(has_residence_observation, profile, object_target)
+}
+
+public machine encode_native_code_layout_metadata(
+    region_lengths: @[u64],
+    out: @mutable [u8],
+    data_offset: u64
+) -> u64 {
+    |bop|::encode_native_code_layout_metadata(region_lengths, out, data_offset)
+}
+
+public machine find_object_function(
+    functions: @[|di|::FunctionLocationRow],
+    machine_id: u64
+) -> |di|::FunctionLookup {
+    |di|::find_object_function(functions, machine_id)
+}
+
+public machine sort_and_dedup_descriptor_ids(
+    ids: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= ids.length
+{
+    |di|::sort_and_dedup_descriptor_ids(ids, len)
+}
+
+public machine validate_fixed_activation_field_layout(
+    arch: u64,
+    field: |pfa|::FixedActivationField,
+    original_len: u64
+) -> bool {
+    |pfa|::validate_fixed_activation_field_layout(arch, field, original_len)
+}

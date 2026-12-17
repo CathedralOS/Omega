@@ -1,0 +1,69 @@
+// Canonical package entrypoints wiring all five sibling modules of
+// `source/subsystems/compiler/psi-to-code/targets/target_abi_driver`.
+
+use abi_and_layout.omg as layout;
+use arch_lowering_and_isa.omg as arch;
+use refusals.omg as ref_mod;
+use register_and_call_abi.omg as reg_abi;
+use target_abi_driver.omg as driver;
+
+public machine is_hosted_native_profile(
+    profile: u8
+) -> bool {
+    |layout|::is_hosted_native_profile(profile)
+}
+
+public machine arch_x86_interrupt_return_bytes(
+) -> [u8; 2] {
+    |arch|::arch_x86_interrupt_return_bytes()
+}
+
+public machine arch_x86_validate_return_home(
+    is_aggregate: bool,
+    fragment_count: u8,
+    register_codes: @[u8]
+) -> bool {
+    |arch|::arch_x86_validate_return_home(is_aggregate, fragment_count, register_codes)
+}
+
+public machine arch_aarch64_pairable_registers(
+    first_kind: u8,
+    first_num: u8,
+    second_kind: u8,
+    second_num: u8
+) -> bool {
+    |arch|::arch_aarch64_pairable_registers(first_kind, first_num, second_kind, second_num)
+}
+
+public machine zero_digest32(
+) -> [u8; 32] {
+    |ref_mod|::zero_digest32()
+}
+
+public machine digest32_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |ref_mod|::digest32_is_nonzero(digest)
+}
+
+public machine check_register_request(
+    row: @|reg_abi|::RegisterEnvironmentRow,
+    check_allocatable_unit: bool,
+    requested_unit_id: u16
+) -> |reg_abi|::RegisterEnvironmentPlan {
+    |reg_abi|::check_register_request(row, check_allocatable_unit, requested_unit_id)
+}
+
+public machine default_driver_request_for_profile(
+    profile: u8
+) -> |driver|::TargetAbiDriverRequest {
+    |driver|::default_driver_request_for_profile(profile)
+}
+
+public machine driver_x86_validate_return_home(
+    is_aggregate: bool,
+    fragment_count: u8,
+    register_codes: @[u8]
+) -> bool {
+    |driver|::driver_x86_validate_return_home(is_aggregate, fragment_count, register_codes)
+}
