@@ -478,8 +478,8 @@ public machine test_returned_loan_excludes_only_a_proven_disjoint_home(
         |typed_table|::REF_ACCESS_MUTABLE,
         0
     );
-    let left: u32 = |lowered_ir|::append_local(@mutable program, 100, reference, true, false);
-    let right: u32 = |lowered_ir|::append_local(@mutable program, 101, reference, true, false);
+    let left: u32 = |lowered_ir|::append_local(@mutable program, 100, reference, true, true);
+    let right: u32 = |lowered_ir|::append_local(@mutable program, 101, reference, true, true);
     let condition: u32 = |lowered_ir|::append_local(@mutable program, 102, |typed_table|::TYPE_BOOL, true, false);
     let selector: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0, 0, 1);
     require_ok(|lowered_ir|::append_arg(@mutable program, 1) && |lowered_ir|::append_arg(@mutable program, 2) && |lowered_ir|::append_arg(

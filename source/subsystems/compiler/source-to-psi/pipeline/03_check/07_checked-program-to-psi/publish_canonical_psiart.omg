@@ -1236,6 +1236,7 @@ machine projects_place(
 // a path. A value use needs its own home at the original read, before
 // later operands can change the parent. Index the uses once per program.
 machine mark_value_uses(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     needed: @mutable [bool],
     index: u64,
@@ -1256,7 +1257,7 @@ machine mark_value_uses(
                 true -> {
                     let instruction: |lowered_ir|::LoweredInst = program.insts[index];
                     match {
-                        instruction.op == |lowered_ir|::OP_CAST -> mark(needed, instruction.arg_a),
+                        instruction.op == |lowered_ir|::OP_CAST && |projection|::nominal(@typed.pool, instruction.type_id) -> mark(needed, instruction.arg_a),
                         instruction.op == |lowered_ir|::OP_STORE_LOCAL || instruction.op == |lowered_ir|::OP_FIELD_WRITE -> mark(needed, instruction.arg_b),
                         instruction.op == |lowered_ir|::OP_INDEX_WRITE && instruction.imm_u64 <= 4294967295 -> mark(needed, instruction.imm_u64 as u32),
                         _ -> {}
@@ -1270,7 +1271,7 @@ machine mark_value_uses(
                 false -> {}
             };
             let selected: bool = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
-            mark_value_uses(program, needed, index + 1, has_callback || selected)
+            mark_value_uses(typed, program, needed, index + 1, has_callback || selected)
         }
     }
 
@@ -2888,7 +2889,7 @@ machine translate_program(
             reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
             workspace.changed_homes = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
-            let selected: bool = mark_value_uses(program, @mutable workspace.needs_value[..], 0, false);
+            let selected: bool = mark_value_uses(typed, program, @mutable workspace.needs_value[..], 0, false);
             mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> CANONICAL_PUB_INVALID_OPERAND,

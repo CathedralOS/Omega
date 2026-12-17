@@ -33,3 +33,13 @@ An ignored settings reference has an immediate release. Publication leaves no us
 A lowered atomic call supplies a receiver and argument values. The typed field declaration currently collapses an atomic cell to its ordinary integer carrier. [AtomicAccess](../../../../../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md) needs the actual atomic field, its owning place and path, ordering and event. A read-modify-write returns the prior resident. Inferring an atomic declaration from a use would also admit an ordinary field. Publication refuses this input until the declaration retains that distinction.
 
 An authored assembly instruction names a graph and supplies register inputs. The graph is absent from the checked publication inputs. Stage 07 cannot reconstruct its instructions from the register values.
+
+## Returned loans and invalid controls
+
+The application gate and canonical publication both use the checked verdict. A direct gate refusal alone does not protect consumers of the canonical artifact.
+
+* In `crashes_abort_runtime_callable/invalid`, the selected machine can abort. Its closed callback type omits that route. The caller's own Abort permission cannot expand the callback's contract. [Callback binding](production/callbacks.omg) checks both the stored binding and the formal before erasing the private call.
+* The `invalid_local` cases under `may_write_choice`, `may_write_named_state` and `may_write_nested_helper` select the second of two mutable arguments. A write of 9 through the result invalidates the old index 1 into a four-element array. The verdict's range does not identify the post-write storage version. [Returned borrow handling](production/returned_borrow.omg) tracks possible homes through parameter forwarding and literal branches. [Integer evidence](production/integer_evidence.omg) withholds stale bounds on a fresh read. When the selector is unknown, every mutable argument remains a possible source.
+* In `data_where_standing/write_only/controls`, `forbidden_read` reads through write-only access and `recast_owner_violation` changes the owning type of a mutable projection. Both are negative controls even though neither path contains `invalid`.
+
+For a returned write-only scalar destination, publication retains the returned place through the binding and the store, then releases that reference before reading the original cell. A read, another destination or an intervening call cannot stand in for the consuming store.

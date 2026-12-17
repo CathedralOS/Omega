@@ -201,7 +201,10 @@ machine parameter_read(
     transition {
         read.op != |ir|::OP_PARAM && read.op != |ir|::OP_LOAD_LOCAL -> 0,
         local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
-        !program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> 0,
+        !program.locals[local - 1].is_param || program.locals[local - 1].type_id != read.type_id -> 0,
+        // Lowering marks a mutable reference parameter writable because
+        // of its referent. A scalar selector must itself be immutable.
+        program.locals[local - 1].is_mutable && read.type_id != owner.return_type -> 0,
         _ -> ordinal
     }
 }
