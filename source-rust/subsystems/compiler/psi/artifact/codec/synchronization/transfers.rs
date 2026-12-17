@@ -47,7 +47,20 @@ pub(crate) fn review_build_waits(
 /// stays on the caller. A local Build may additionally carry host requests.
 /// Check every call, site and plan even when the table is empty.
 pub(super) fn direct(module: &TerminalModule, waits: &[BuildCallSite]) -> bool {
+    review_crossings(module, waits, false)
+}
+
+/// Publication can retain an open provider requirement. Execution still
+/// needs its own installation and transfer review. Recompute every plan
+/// here, including the caller's live loans, before sealing the module.
+pub(super) fn portable_provider_calls(module: &TerminalModule) -> bool {
+    review_crossings(module, &[], true)
+}
+
+fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: bool) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget as Target;
+    use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend, call_site};
+    let mut has_provider_crossing = false;
     let execution = &module.execution;
     let plans = &execution.suspension_call_plans;
     let sites = &execution.suspension_call_sites;
@@ -76,8 +89,28 @@ pub(super) fn direct(module: &TerminalModule, waits: &[BuildCallSite]) -> bool {
         {
             return false;
         }
+        let frontiers = std::cell::LazyCell::new(|| MachineFrontiers::new(module, machine));
         for instruction in machine.operations() {
             let target = match operation(&instruction.kind) {
+                SynchronizationRow::BoundaryCall(boundary) if portable => {
+                    let Some(declaration) = module
+                        .boundary_machine(boundary)
+                        .and_then(|requirement| requirement.declaration.as_ref())
+                    else {
+                        return false;
+                    };
+                    if !matches!(declaration.execution, CheckedBoundaryExecution::Provider) {
+                        return false;
+                    }
+                    match call_may_suspend(module, instruction) {
+                        Some(true) => {
+                            has_provider_crossing = true;
+                            Some(Target::Boundary(boundary))
+                        }
+                        Some(false) => None,
+                        None => return false,
+                    }
+                }
                 SynchronizationRow::BoundaryCall(boundary) if !waits.is_empty() => {
                     let site = BuildCallSite {
                         machine: machine.id,
@@ -137,8 +170,18 @@ pub(super) fn direct(module: &TerminalModule, waits: &[BuildCallSite]) -> bool {
             {
                 return false;
             }
+            if portable {
+                let Ok(expected) = frontiers.call_plan(instruction.id, crossing) else {
+                    return false;
+                };
+                if plans[index] != expected || *site != call_site(module, &expected) {
+                    return false;
+                }
+            }
             covered[index] = true;
         }
     }
-    pending.next().is_none() && covered.into_iter().all(|present| present)
+    (!portable || has_provider_crossing)
+        && pending.next().is_none()
+        && covered.into_iter().all(|present| present)
 }

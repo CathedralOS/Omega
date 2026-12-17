@@ -184,6 +184,8 @@ pub fn type_resolved_syntax(
         active_alias_stack: Vec::new(),
         active_const_param_values: Vec::new(),
         type_argument_depth: 0,
+        type_argument_owner: None,
+        conformance_owners: Vec::new(),
         attached_methods: Vec::new(),
         active_machine_states: Vec::new(),
         local_bindings: Vec::new(),
@@ -372,7 +374,9 @@ struct SideTableTyper<'input> {
     type_aliases: Vec<TypeAliasEntry>,
     active_alias_stack: Vec<u32>,
     active_const_param_values: Vec<(String, u64)>,
-    type_argument_depth: u32,
+    type_argument_depth: usize,
+    type_argument_owner: Option<u32>,
+    conformance_owners: Vec<u32>,
     attached_methods: Vec<AttachedMethodEntry>,
     active_machine_states: Vec<(String, TypeId)>,
     local_bindings: Vec<LocalBindingEntry>,
@@ -1648,6 +1652,11 @@ impl<'input> SideTableTyper<'input> {
                         }
                         self.owner_lifetime_counts
                             .push((symbol.raw(), trait_def.lifetime_parameters.len() as u32));
+                    }
+                }
+                Item::Conformance(_) => {
+                    if let Some(symbol) = symbol {
+                        self.conformance_owners.push(symbol.raw());
                     }
                 }
                 Item::Capability(_) | Item::Domain(_) => {
@@ -3652,12 +3661,29 @@ impl<'input> SideTableTyper<'input> {
                             )
                         };
                         self.bind_symbol_type(symbol, active_gp.const_type.unwrap_or(gp_type));
-                        Some(gp_type)
+                        // A const parameter reads as its carrier in expressions, but
+                        // an implementation selection needs its binder until Stage 05
+                        // substitutes the selected index. Other applications retain
+                        // their ordinary carrier type for type checking.
+                        if active_gp.is_const
+                            && self
+                                .type_argument_owner
+                                .is_some_and(|owner| self.conformance_owners.contains(&owner))
+                        {
+                            Some(self.typed.type_pool.intern(
+                                TypeKind::GenericParam,
+                                canonical_sym.raw(),
+                                active_gp.param_index,
+                                0,
+                            ))
+                        } else {
+                            Some(gp_type)
+                        }
                     } else {
                         let is_data_or_alias = self.find_alias(symbol.raw()).is_some()
                             || self.data_names.iter().any(|(sym, _)| *sym == symbol.raw());
                         if is_data_or_alias
-                            && self.type_argument_depth > 0
+                            && self.type_argument_owner.is_some()
                             && self.generic_params.iter().any(|param| {
                                 param.owner_symbol == symbol.raw() && !param.is_existential
                             })
@@ -3670,7 +3696,7 @@ impl<'input> SideTableTyper<'input> {
                             );
                             None
                         } else if is_data_or_alias
-                            && self.type_argument_depth > 0
+                            && self.type_argument_owner.is_some()
                             && self
                                 .owner_lifetime_counts
                                 .iter()
@@ -3683,7 +3709,7 @@ impl<'input> SideTableTyper<'input> {
                                 None,
                             );
                             None
-                        } else if self.type_argument_depth > 0
+                        } else if self.type_argument_owner.is_some()
                             && let Some(entry) = self
                                 .const_values
                                 .iter()
@@ -4072,7 +4098,7 @@ impl<'input> SideTableTyper<'input> {
                     .owner_lifetime_counts
                     .iter()
                     .find(|&&(sym, _)| sym == owner_symbol_id)
-                    && (self.type_argument_depth > 0 || !lifetime_arguments.is_empty())
+                    && (self.type_argument_owner.is_some() || !lifetime_arguments.is_empty())
                     && lifetime_arguments.len() as u32 != expected_lt_count
                 {
                     self.record_refusal(
@@ -4131,6 +4157,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 let mut lowered_arguments = Vec::new();
                 self.type_argument_depth += 1;
+                let enclosing = self.type_argument_owner.replace(owner_symbol_id);
                 for (arg_index, argument_ref) in arg_handles.into_iter().enumerate() {
                     let expected_const_ty = self
                         .generic_params
@@ -4152,6 +4179,7 @@ impl<'input> SideTableTyper<'input> {
                             self.lower_type_reference(argument_ref, base_name.source_span())
                         else {
                             self.type_argument_depth -= 1;
+                            self.type_argument_owner = enclosing;
                             return None;
                         };
                         ty
@@ -4182,6 +4210,7 @@ impl<'input> SideTableTyper<'input> {
                     lowered_arguments.push(argument_type.raw());
                 }
                 self.type_argument_depth -= 1;
+                self.type_argument_owner = enclosing;
                 if self.find_alias(owner_symbol_id).is_some() {
                     self.resolve_applied_alias_type(
                         owner_symbol_id,

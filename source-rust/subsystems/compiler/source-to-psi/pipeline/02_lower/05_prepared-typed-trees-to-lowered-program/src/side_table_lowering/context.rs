@@ -174,6 +174,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
     nominal_indices: Vec<Vec<CanonicalGenericArg>>,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
+    pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
     /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
@@ -282,6 +283,7 @@ impl<'a> SideTableContext<'a> {
             nominal: Vec::new(),
             nominal_indices: Vec::new(),
             boundary_method: None,
+            scalar_applications: Vec::new(),
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
             method_machines: Vec::new(),
@@ -988,7 +990,15 @@ impl<'a> SideTableContext<'a> {
             blocks,
             termination: terminal_psi::TerminalCallableTermination::NotGuaranteed,
         };
-        let declaration = BoundaryDeclarationSource::for_side_table_boundary(&name, &signature);
+        // Result-dispatched overloads have the same lookup name and carrier.
+        // Keep the arithmetic policy in the callable identity on the wire.
+        let mut declaration = BoundaryDeclarationSource::for_side_table_boundary(&name, &signature);
+        if let Some(policy) = signature
+            .result
+            .and_then(|result| result.qualification().policy)
+        {
+            declaration.callable = format!("{name} in {policy:?}");
+        }
         let boundary_id = self.boundaries.rows.push(BoundarySource {
             source: symbols::SymbolHandle::invalid(),
             kind: BoundaryRequirementKind::Machine,
@@ -2178,7 +2188,7 @@ impl<'a> SideTableContext<'a> {
             CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
                 (*owner_symbol, Some(args))
             }
-            CanonicalGenericArg::ConstU64(_) => return None,
+            CanonicalGenericArg::ConstU64(_) | CanonicalGenericArg::ValueIndex => return None,
         };
         let Item::Data(data) = self.syntax.items.item(self.item_for_symbol(symbol)?) else {
             return None;
@@ -2473,6 +2483,18 @@ impl<'a> SideTableContext<'a> {
         case_id
     }
 
+    fn scalar_identity(&self, scalar: ScalarType, qualification: Qualification) -> String {
+        let mut identity = format!("{scalar:?}");
+        if let Some(policy) = qualification.policy {
+            identity.push_str(&format!(" in {policy:?}"));
+        }
+        for domain in qualification.domains.members() {
+            identity.push_str(" in ");
+            identity.push_str(&self.scalar_applications[domain.identity.0 as usize - 1].label());
+        }
+        identity
+    }
+
     /// Interns a `StorageShape::PrimitiveScalar` element record for arrays or slices of scalars.
     pub(crate) fn intern_scalar_element_record(
         &mut self,
@@ -2502,7 +2524,7 @@ impl<'a> SideTableContext<'a> {
         let record_id = self.records.push(RecordType {
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
-            identity: format!("{scalar_type:?}"),
+            identity: self.scalar_identity(scalar_type, qualification),
             shape: StorageShape::PrimitiveScalar {
                 scalar_type,
                 qualification,
@@ -2964,6 +2986,197 @@ impl<'a> SideTableContext<'a> {
             .unwrap_or(decl.type_parameters)
     }
 
+    fn atomic_record(
+        &mut self,
+        machine_id: MachineId,
+        scalar: ScalarType,
+        qualification: Qualification,
+    ) -> Checked<StructuralTypeId> {
+        let Some(cell) = semantic_vocabulary::AtomicCellType::from_scalar(scalar) else {
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("Atomic<T> scalar carrier is not atomic-supported"),
+            ));
+        };
+        let shape = StorageShape::AtomicCell(cell, qualification);
+        let record_id = if let Some((existing_id, _)) =
+            self.records.iter().find(|(_, row)| row.shape == shape)
+        {
+            existing_id
+        } else {
+            let id = self.records.push(RecordType {
+                multiplicity: StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: format!("Atomic<{}>", self.scalar_identity(scalar, qualification)),
+                shape,
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            });
+            self.record_metadata.push(LoweredRecordMetadata {
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Vec::new(),
+            });
+            id
+        };
+        Ok(record_id)
+    }
+
+    pub(super) fn literal_arguments(
+        &self,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Option<Vec<u64>> {
+        self.syntax
+            .type_references
+            .type_reference_handles(arguments)
+            .iter()
+            .map(|&argument| {
+                if let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) =
+                    self.syntax.type_references.type_reference(argument)
+                {
+                    return self.evaluate_const_u64_expression(*expression, true, 0);
+                }
+                self.resolve_const_type_arg_u64(self.type_reference_type(argument)?)
+            })
+            .collect()
+    }
+
+    pub(super) fn resident_qualification(
+        &mut self,
+        machine: MachineId,
+        scalar: ScalarType,
+        resident: TypeReferenceHandle,
+        spec_type_args: &[u32],
+    ) -> Checked<Qualification> {
+        let mut qualification = Qualification::NONE;
+        if !resident.is_valid() {
+            return Ok(qualification);
+        }
+        let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+            *self.syntax.type_references.type_reference(resident)
+        else {
+            return Ok(qualification);
+        };
+        let unsupported = || {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Type("unresolved atomic resident domain application"),
+            )
+        };
+        for constraint in self.syntax.type_references.constraints(constraints) {
+            let name = constraint.name.as_str(self.syntax);
+            if let Some(policy) = policy_for_domain_name(name) {
+                if qualification.policy.replace(policy).is_some() {
+                    return Err(unsupported());
+                }
+                continue;
+            }
+            let mut candidates = self.domain_items.iter().filter(|(_, declared, _)| {
+                declared == name || declared.rsplit("::").next() == Some(name)
+            });
+            let &(symbol, _, handle) = candidates.next().ok_or_else(unsupported)?;
+            if symbol == 0 || candidates.next().is_some() {
+                return Err(unsupported());
+            }
+            let Item::Domain(definition) = self.syntax.items.item(handle) else {
+                return Err(unsupported());
+            };
+            if definition.access_policy.is_some()
+                || definition.alias.is_some()
+                || definition.cleanup_selection.is_some()
+                || self
+                    .type_reference_type(definition.target_type)
+                    .and_then(|ty| {
+                        if ty == TypeId::BOOL {
+                            Some(ScalarType::Boolean)
+                        } else {
+                            self.integer_type(ty).map(ScalarType::Integer)
+                        }
+                    })
+                    != Some(scalar)
+            {
+                return Err(unsupported());
+            }
+            let arguments = self
+                .literal_arguments(constraint.arguments)
+                .ok_or_else(unsupported)?;
+            let declaration = symbols::SymbolHandle::from_arena_index(symbol - 1);
+            let instance = if let Some(application) =
+                self.scalar_applications.iter().find(|application| {
+                    application.instance.declaration == declaration
+                        && application.arguments == arguments
+                        && application.carrier == scalar
+                }) {
+                application.instance
+            } else {
+                let parameters = self
+                    .syntax
+                    .items
+                    .type_parameters(definition.type_parameters);
+                if parameters.len() != arguments.len() {
+                    return Err(unsupported());
+                }
+                let mut bindings = Vec::new();
+                for (parameter, &value) in parameters.iter().zip(&arguments) {
+                    let syntax_trees::item::TypeParameterKind::Const { type_reference } =
+                        parameter.kind
+                    else {
+                        return Err(unsupported());
+                    };
+                    let integer = self
+                        .type_reference_type(type_reference)
+                        .and_then(|ty| self.integer_type(ty))
+                        .ok_or_else(unsupported)?;
+                    let term = semantic_vocabulary::ScalarTerm::integer_literal(
+                        integer,
+                        bignum::BigInt::from(value),
+                    )
+                    .map_err(|_| unsupported())?;
+                    bindings.push((
+                        parameter.name.as_str(self.syntax).to_owned(),
+                        term,
+                        ScalarType::Integer(integer),
+                    ));
+                }
+                let clauses = super::contracts::lower_domain_entry_clauses(
+                    self,
+                    machine,
+                    spec_type_args,
+                    definition,
+                    scalar,
+                    bindings,
+                )?;
+                if clauses.is_empty() {
+                    return Err(unsupported());
+                }
+                let ordinal =
+                    u32::try_from(self.scalar_applications.len() + 1).map_err(|_| unsupported())?;
+                let instance = crate::body::DomainInstance {
+                    declaration,
+                    identity: semantic_vocabulary::SemanticDomainId(ordinal),
+                };
+                self.scalar_applications
+                    .push(crate::qualifications::ScalarApplication {
+                        instance,
+                        name: name.to_owned(),
+                        arguments,
+                        carrier: scalar,
+                        clauses,
+                    });
+                instance
+            };
+            qualification.domains = qualification
+                .domains
+                .with(instance)
+                .ok_or_else(unsupported)?;
+        }
+        Ok(qualification)
+    }
+
     pub(crate) fn lower_type_for_reference(
         &mut self,
         machine_id: MachineId,
@@ -2989,6 +3202,70 @@ impl<'a> SideTableContext<'a> {
                 inner_type_id,
                 spec_type_args,
             );
+        }
+        if type_reference.is_valid()
+            && !self.scalar_applications.is_empty()
+            && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && self
+                .syntax
+                .type_references
+                .constraints(constraints)
+                .iter()
+                .any(|constraint| {
+                    self.scalar_applications
+                        .iter()
+                        .any(|application| application.name == constraint.name.as_str(self.syntax))
+                })
+            && let Some(ValueType::Scalar(scalar, _)) =
+                self.lower_type(machine_id, type_id, spec_type_args)?
+        {
+            let qualification =
+                self.resident_qualification(machine_id, scalar, type_reference, spec_type_args)?;
+            return Ok(Some(ValueType::Scalar(scalar, qualification)));
+        }
+        // The type pool interns constrained arguments by carrier. Recover the exact
+        // resident from this reference before consulting the carrier-only cache.
+        if type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+            && self
+                .builtin_atomic_generic_symbols
+                .contains(&row.data_first)
+            && let &[resident] = self
+                .syntax
+                .type_references
+                .type_reference_handles(arguments)
+            && matches!(
+                self.syntax.type_references.type_reference(resident),
+                syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            )
+        {
+            let Some(inner) = self.type_reference_type(resident) else {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("atomic resident has no type"),
+                ));
+            };
+            let Some(ValueType::Scalar(scalar, _)) =
+                self.lower_type(machine_id, inner, spec_type_args)?
+            else {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("atomic resident is not scalar"),
+                ));
+            };
+            let qualification =
+                self.resident_qualification(machine_id, scalar, resident, spec_type_args)?;
+            return Ok(Some(ValueType::record(self.atomic_record(
+                machine_id,
+                scalar,
+                qualification,
+            )?)));
         }
         if type_reference.is_valid()
             && !spec_type_args.is_empty()
@@ -3688,37 +3965,7 @@ impl<'a> SideTableContext<'a> {
                             Unserved::Type("Atomic<T> requires a supported scalar carrier"),
                         ));
                     };
-                    let Some(cell) = semantic_vocabulary::AtomicCellType::from_scalar(scalar)
-                    else {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Type("Atomic<T> scalar carrier is not atomic-supported"),
-                        ));
-                    };
-                    let shape = StorageShape::AtomicCell(cell, qualification);
-                    let record_id = if let Some((existing_id, _)) =
-                        self.records.iter().find(|(_, row)| row.shape == shape)
-                    {
-                        existing_id
-                    } else {
-                        let id = self.records.push(RecordType {
-                            multiplicity: StructuralMultiplicity::Affine,
-                            cleanup: None,
-                            identity: format!("Atomic<{scalar:?}>"),
-                            shape,
-                            requires: Vec::new(),
-                            authored_layout: None,
-                            has_erased_lifetimes: false,
-                            erased: Vec::new(),
-                        });
-                        self.record_metadata.push(LoweredRecordMetadata {
-                            field_names: Vec::new(),
-                            case_names: Vec::new(),
-                            case_field_names: Vec::new(),
-                        });
-                        id
-                    };
+                    let record_id = self.atomic_record(machine_id, scalar, qualification)?;
                     if !substituted_any {
                         self.bind_type_record(type_id, record_id);
                     }
@@ -4408,6 +4655,20 @@ impl<'a> SideTableContext<'a> {
         Ok(record_id)
     }
 
+    pub(super) fn conflicting_applications(
+        &self,
+        actual: StructuralTypeId,
+        expected: StructuralTypeId,
+    ) -> bool {
+        let instance = |id| {
+            self.data_instances
+                .iter()
+                .find(|(_, _, record)| *record == id)
+        };
+        matches!((instance(actual), instance(expected)),
+            (Some((left, arguments, _)), Some((right, parameters, _))) if left == right && arguments != parameters)
+    }
+
     pub(super) fn materialize_data_record(
         &mut self,
         machine_id: MachineId,
@@ -4613,6 +4874,30 @@ impl<'a> SideTableContext<'a> {
             self.bind_type_record(type_id, record_id);
         }
         Ok(record_id)
+    }
+
+    /// Regions of nested implementation arguments are independent of the
+    /// enclosing record's storage and of its caller's other lifetime binders.
+    pub(super) fn implementation_regions(&self, reference: TypeReferenceHandle) -> Vec<String> {
+        let mut regions = Vec::new();
+        if reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                self.syntax.type_references.type_reference(reference)
+        {
+            for &argument in self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+            {
+                if let Some(symbol) = self.resolved.type_symbol(self.dense_index, argument)
+                    && let Some(handle) = self.item_for_symbol(symbol.raw())
+                    && matches!(self.syntax.items.item(handle), Item::Conformance(_))
+                {
+                    Self::collect_type_reference_lifetimes(self.syntax, argument, &mut regions);
+                }
+            }
+        }
+        regions
     }
 
     fn collect_type_reference_lifetimes(
