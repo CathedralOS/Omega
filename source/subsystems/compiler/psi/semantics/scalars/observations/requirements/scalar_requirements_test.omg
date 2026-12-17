@@ -1,6 +1,7 @@
 use scalar_field_requirements.omg as sfr;
 use scalar_conditions.omg as sc;
 use arrival_storage.omg as arr;
+use scalar_requirements_entrypoints.omg as entry;
 
 public trait PsiSemanticsScalarRequirementsTests {
     machine run()
@@ -328,4 +329,30 @@ public machine arrival_storage_view_and_descriptor_access_test()
     expect(behind[0u64].block_id == 2u64 && behind[0u64].root_id == 10u64);
     expect(behind[1u64].block_id == 5u64 && behind[1u64].root_id == 7u64);
     expect(behind[2u64].block_id == 5u64 && behind[2u64].root_id == 20u64);
+}
+
+public machine test_wired_all_scalar_requirements_entrypoints()
+    satisfies PsiSemanticsScalarRequirementsTests::run
+    crashes? Trap
+{
+    let seen: |arr|::SeenBlockRootsTable = |entry|::scalar_requirements_seen_block_roots_new();
+    expect(seen.occupied == 0u64);
+
+    let no_ranges: [|sc|::RangeCondRow; 0] = [];
+    let no_obs: [|sc|::ConditionObsRow; 0] = [];
+    let no_comps: [|sc|::CompletionCondRow; 0] = [];
+    mutable out_apps: [u32; 1];
+    let cc: |sc|::CollectCountResult = |entry|::scalar_requirements_collect_condition_applications(
+        @no_ranges[..],
+        0u64,
+        @no_obs[..],
+        @no_comps[..],
+        0u64,
+        @mutable out_apps[..]
+    );
+    expect(cc.status == |sc|::SC_OK && cc.count == 0u64);
+
+    mutable fs: |sfr|::ScalarFieldSpec;
+    fs.kind = |sfr|::SF_BOUNDED_INTEGER;
+    expect(|entry|::scalar_requirements_field_requires_evidence(fs));
 }

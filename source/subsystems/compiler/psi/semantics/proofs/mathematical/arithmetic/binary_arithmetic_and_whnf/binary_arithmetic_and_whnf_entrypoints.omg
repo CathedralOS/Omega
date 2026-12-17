@@ -1,0 +1,25 @@
+// Canonical facade entrypoints for the psi_mathematical_binary_arithmetic_and_whnf package.
+// Wires all 3 sibling modules (binary_and_div_laws, binary_numerals, whnf_budget_and_focus).
+
+use binary_and_div_laws.omg as badl;
+use binary_numerals.omg as bn;
+use whnf_budget_and_focus.omg as whnf;
+
+public machine binary_arithmetic_checked_add_signed(
+    left_value: i64,
+    right_value: i64
+) -> |badl|::OptionalSignedInt {
+    |badl|::checked_add_signed(left_value, right_value)
+}
+
+public machine binary_arithmetic_cmp3_flip(
+    c: u8
+) -> u8 {
+    |bn|::cmp3_flip(c)
+}
+
+public machine binary_arithmetic_weak_head_focus(
+    node: |whnf|::TermNode
+) -> |whnf|::FocusResult {
+    |whnf|::weak_head_focus(node)
+}

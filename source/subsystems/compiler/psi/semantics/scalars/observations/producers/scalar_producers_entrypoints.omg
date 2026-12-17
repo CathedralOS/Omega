@@ -1,0 +1,30 @@
+// Canonical facade entrypoints for the psi_semantics_scalar_producers package.
+// Wires all 3 sibling modules (atomic_update, float_meaning_sources, unchanged_scalar).
+
+use atomic_update.omg as au;
+use float_meaning_sources.omg as fms;
+use unchanged_scalar.omg as us;
+
+public machine scalar_producers_atomic_read_modify_write(
+    op: u8,
+    prior: |au|::AtomicScalarValue,
+    operand: |au|::AtomicScalarValue
+) -> |au|::AtomicUpdateResult {
+    |au|::atomic_read_modify_write(op, prior, operand)
+}
+
+public machine scalar_producers_empty_float_source(
+) -> |fms|::FloatMeaningSourceRow {
+    |fms|::empty_float_source()
+}
+
+public machine scalar_producers_unchanged_scalar_identity(
+    root_value_id: u32,
+    rows: @[|us|::ScalarOriginRow],
+    rows_len: u64,
+    incoming_pool: @[u32]
+) -> |us|::UnchangedIdentityResult
+    requires rows_len <= rows.length
+{
+    |us|::unchanged_scalar_identity(root_value_id, rows, rows_len, incoming_pool)
+}

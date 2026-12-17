@@ -1,6 +1,7 @@
 use egraph_hashcons.omg as egh;
 use ieee_order_chains.omg as ioc;
 use meaning_union_and_admission.omg as mua;
+use float_rules_and_admission_entrypoints.omg as entry;
 
 public trait FloatRulesAndAdmissionTests {
     machine run()
@@ -14,8 +15,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -210,8 +210,7 @@ machine intern_filler_leaves(
     terminates by limit - idx
 {
     match idx == limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
                 kind: |egh|::KEY_KIND_LEAF,
@@ -237,8 +236,7 @@ machine verify_filler_leaves(
     terminates by limit - idx
 {
     match idx == limit {
-        true -> {
-        },
+        true -> {},
         false -> {
             let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
                 kind: |egh|::KEY_KIND_LEAF,
@@ -370,4 +368,35 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
             crash Trap;
         }
     }
+}
+
+public machine test_wired_all_float_rules_and_admission_entrypoints()
+    satisfies FloatRulesAndAdmissionTests::run
+    crashes? Trap
+{
+    mutable k: |egh|::EGraphKey;
+    require_true(|entry|::float_rules_egraph_key_eq(k, k));
+
+    mutable goal: |ioc|::IeeeOrderEdge;
+    let no_prems: [|ioc|::IeeeOrderEdge; 0] = [];
+    let cv: |ioc|::ChainVerdict = |entry|::float_rules_check_ieee_order_chain(goal, @no_prems[..], 0u64);
+    let is_empty_chain: bool = match cv {
+        |ioc|::ChainVerdict::EmptyChain -> true,
+        _ -> false
+    };
+    require_true(is_empty_chain);
+
+    mutable site: |mua|::AdmissionSite;
+    let rv: |mua|::RouteVerdict = |entry|::float_rules_decide_admission_route(
+        |mua|::ObligationClass::Derivable,
+        site,
+        true,
+        |mua|::EvidenceRouteKind::KernelDerived,
+        site
+    );
+    let is_kernel: bool = match rv {
+        |mua|::RouteVerdict::AcceptedKernel -> true,
+        _ -> false
+    };
+    require_true(is_kernel);
 }

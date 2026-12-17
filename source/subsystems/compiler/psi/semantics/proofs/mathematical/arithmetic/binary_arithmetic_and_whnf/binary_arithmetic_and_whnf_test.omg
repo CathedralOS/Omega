@@ -1,5 +1,7 @@
 use binary_numerals.omg as bn;
 use whnf_budget_and_focus.omg as whnf;
+use binary_and_div_laws.omg as badl;
+use binary_arithmetic_and_whnf_entrypoints.omg as entry;
 
 public trait BinaryArithmeticAndWhnfTests {
     machine run()
@@ -13,8 +15,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -147,4 +148,17 @@ public machine test_whnf_focus_reduction_and_step_budget()
     // Tight step ceiling (budget=2 for a 3-step reduction) must refuse with status 1
     let r_ceil: |whnf|::WhnfResult = |whnf|::whnf_reduce_closed(@nodes[..], 8u32, 2u32, @mutable frames[..]);
     require_true(r_ceil.status == 1u8 && r_ceil.remaining_steps == 0u32);
+}
+
+public machine test_wired_all_binary_arithmetic_and_whnf_entrypoints()
+    satisfies BinaryArithmeticAndWhnfTests::run
+    crashes? Trap
+{
+    let sum: |badl|::OptionalSignedInt = |entry|::binary_arithmetic_checked_add_signed(3i64, 4i64);
+    require_true(sum.present && sum.value == 7i64);
+    require_true(|entry|::binary_arithmetic_cmp3_flip(0u8) == 2u8);
+
+    mutable leaf: |whnf|::TermNode;
+    let focus: |whnf|::FocusResult = |entry|::binary_arithmetic_weak_head_focus(leaf);
+    require_true(!focus.has_focus);
 }
