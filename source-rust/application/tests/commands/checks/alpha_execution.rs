@@ -461,15 +461,15 @@ machine sum_u16_view(v: @[u16], idx: u64, acc: u32) -> u32
     }
 }
 
-machine add_u16_array(a: @mutable [u16; 4], idx: u64, delta: u16)
-    requires idx <= 4
-    terminates by 4 - idx
+machine add_u16_view(v: @mutable [u16], idx: u64, delta: u16)
+    requires idx <= v.length
+    terminates by v.length - idx
 {
-    transition idx == 4 {
+    transition idx == v.length {
         true -> {},
         false -> {
-            a[idx] = a[idx] +% delta;
-            add_u16_array(a, idx + 1, delta)
+            v[idx] = v[idx] +% delta;
+            add_u16_view(v, idx + 1, delta)
         }
     }
 }
@@ -484,15 +484,15 @@ machine sum_points(pts: @[Point], idx: u64, acc: u32) -> u32
     }
 }
 
-machine bump_points_array(pts: @mutable [Point; 2], idx: u64, dy: u16)
-    requires idx <= 2
-    terminates by 2 - idx
+machine bump_points(pts: @mutable [Point], idx: u64, dy: u16)
+    requires idx <= pts.length
+    terminates by pts.length - idx
 {
-    transition idx == 2 {
+    transition idx == pts.length {
         true -> {},
         false -> {
             pts[idx].y = pts[idx].y +% dy;
-            bump_points_array(pts, idx + 1, dy)
+            bump_points(pts, idx + 1, dy)
         }
     }
 }
@@ -525,6 +525,22 @@ machine shape_score(s: @Shape) -> u32 {
     area +% bonus
 }
 
+machine choose_point_score(flag: bool, a: @Point, b: @Point) -> u32 {
+    let chosen: @Point = match flag {
+        true -> a,
+        false -> b
+    };
+    score_point(chosen, 1u32)
+}
+
+machine choose_shape_score(is_circle: bool, a: u16, b: u16) -> u32 {
+    let s: Shape = match is_circle {
+        true -> Shape::Circle { radius: a as u32 },
+        false -> Shape::Rect { w: a, h: b }
+    };
+    shape_score(@s)
+}
+
 machine main() crashes? Trap {
     // Borrowed record read, mutable record update, local reference forward, and tail-position local borrow.
     mutable p: Point = Point { x: 10u32, y: 20u16, tag: 5u8 };
@@ -535,27 +551,34 @@ machine main() crashes? Trap {
     expect(score_point(r, 1u32) == 45u32);
     expect(forward_local_point(7u32, 3u16) == 36u32);
 
-    // Projected nested field borrow forwarding.
+    // Projected nested field borrow forwarding and conditional borrowed/owned structural joins.
     let seg: Segment = Segment {
         start: p,
         finish: Point { x: 100u32, y: 20u16, tag: 3u8 }
     };
     expect(score_segment_finish(@seg, 2u32) == 246u32);
+    expect(choose_point_score(true, @seg.start, @seg.finish) == 45u32);
+    expect(choose_point_score(false, @seg.start, @seg.finish) == 123u32);
+    let owned_pick: Point = match seg.start.x < seg.finish.x {
+        true -> seg.finish,
+        false -> seg.start
+    };
+    expect(owned_pick.x == 100u32 && owned_pick.y == 20u16);
 
-    // Scalar element views (@[u16]) and mutable borrowed fixed scalar array (@mutable [u16; 4]).
+    // Scalar element views: shared subslices and mutable subslice view updates.
     mutable arr: [u16; 4] = [10u16, 20u16, 30u16, 40u16];
     expect(sum_u16_view(@arr[..], 0, 0u32) == 100u32);
     expect(sum_u16_view(@arr[1..3], 0, 0u32) == 50u32);
-    add_u16_array(@mutable arr, 1, 5u16);
+    add_u16_view(@mutable arr[1..4], 0, 5u16);
     expect(arr[0] == 10u16 && arr[1] == 25u16 && arr[2] == 35u16 && arr[3] == 45u16);
 
-    // Structural element view (@[Point]) with projected field reads and mutable borrowed [Point; 2].
+    // Structural element views (@[Point] and @mutable [Point]) with projected field reads/writes.
     mutable pts: [Point; 2] = [
         Point { x: 10u32, y: 2u16, tag: 0u8 },
         Point { x: 30u32, y: 4u16, tag: 0u8 }
     ];
     expect(sum_points(@pts[..], 0, 0u32) == 46u32);
-    bump_points_array(@mutable pts, 0, 10u16);
+    bump_points(@mutable pts[..], 0, 10u16);
     expect(pts[0].y == 12u16 && pts[1].y == 14u16);
     expect(sum_points(@pts[..], 0, 0u32) == 66u32);
 
@@ -565,10 +588,8 @@ machine main() crashes? Trap {
     let sub: @[u8] = @buf[1..6];
     expect(count_byte(sub, 97u8, 0, 0u32) == 3u32);
 
-    // Borrowed sum parameter with case membership and match dispatch.
-    let c: Shape = Shape::Circle { radius: 4u32 };
-    let rect: Shape = Shape::Rect { w: 3u16, h: 5u16 };
-    expect(shape_score(@c) == 17u32);
-    expect(shape_score(@rect) == 25u32);
+    // Owned conditional sum joins and borrowed sum parameter with case membership and match dispatch.
+    expect(choose_shape_score(true, 4u16, 0u16) == 17u32);
+    expect(choose_shape_score(false, 3u16, 5u16) == 25u32);
 }
 "#;
