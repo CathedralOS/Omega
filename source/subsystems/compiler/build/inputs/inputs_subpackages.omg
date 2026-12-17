@@ -1,0 +1,230 @@
+// Parent-package facade wiring all 24 cycle-free nested subpackages of
+// `compiler/build/inputs` (`build_inputs`) across `build_execution/`,
+// `declarations/`, `package/`, and `source/`.
+// (`build_execution/build-execution-inputs` depends on `build_inputs`.)
+
+use {compiler_build_inputs_build_observations}/restricted_requests.omg as bi_obs;
+use {compiler_build_inputs_build_value}/cpu_features.omg as bi_val;
+use {build_inputs_completed_outputs}/completed_manifest.omg as bi_comp;
+use {build_inputs_filesystem_runtime}/descriptors_mapped_and_staging.omg as bi_fsrt;
+use {build_inputs_filesystem_scope}/delegated_and_successor.omg as bi_fssc;
+use {output_custody_and_obligations}/obligations_runtime.omg as bi_cust;
+use {build_inputs_product_queries}/product_queries.omg as bi_pq;
+use {build_inputs_program_launch}/program_launch.omg as bi_launch;
+use {build_inputs_declarations_and_library}/build_declarations.omg as bi_decl;
+use {build_inputs_package_bundled_record}/package_input_errors.omg as bi_brec;
+use {build_inputs_package_compilation_inputs}/package_inputs_core.omg as bi_cin;
+use {build_package_entries_and_bindings}/package_bindings.omg as bi_ebind;
+use {provider_and_native_bindings}/provider_selections.omg as bi_pnb;
+use {build_provider_identity_and_defaults}/provider_identity_and_defaults.omg as bi_pid;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as bi_selg;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as bi_anon;
+use {compiler_build_inputs_core_artifact_store}/declaration_queries.omg as bi_cas;
+use {build_inputs_import_resolution}/import_bindings.omg as bi_imp;
+use {build_inputs_logical_inventory_and_assembly}/logical_inventory.omg as bi_inv;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as bi_cons;
+use {build_inputs_source_entry_and_canonical_fs}/canonical_fs.omg as bi_entfs;
+use {build_inputs_source_frontier_and_file_read}/source_frontier.omg as bi_front;
+use {build_inputs_source_imports}/import_queue_and_admitted.omg as bi_simp;
+use {build_inputs_source_snapshot}/source_snapshot_core.omg as bi_snap;
+
+public machine inputs_snapshot_capture_mode(
+    dependency_activation: bool
+) -> u8 {
+    |bi_obs|::snapshot_capture_for_activation(dependency_activation)
+}
+
+public machine inputs_cpu_feature_profile_count(
+) -> u64 {
+    |bi_val|::initial_cpu_feature_profile_count()
+}
+
+public machine inputs_completed_content_identity(
+    bytes: @[u8]
+) -> [u8; 32] {
+    |bi_comp|::content_identity(bytes)
+}
+
+public machine inputs_map_errno_to_io_kind(
+    errno: i32
+) -> u8 {
+    |bi_fsrt|::map_last_errno_to_io_kind(errno)
+}
+
+public machine inputs_directory_provider_kind(
+    backing_kind: u8
+) -> u8 {
+    |bi_fssc|::build_directory_provider(backing_kind)
+}
+
+public machine inputs_paths_collide(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    |bi_cust|::paths_collide(a, b)
+}
+
+public machine inputs_validate_frontier_entry(
+    is_under_default_root: bool,
+    is_in_query_graph: bool,
+    is_under_core_root: bool,
+    is_installed_source: bool,
+    is_foreign_dep_build_file: bool
+) -> u8 {
+    |bi_pq|::validate_query_frontier_entry(|bi_pq|::FrontierEntryCheck {
+        is_under_default_root: is_under_default_root,
+        is_in_query_graph: is_in_query_graph,
+        is_under_core_root: is_under_core_root,
+        is_installed_source: is_installed_source,
+        is_foreign_dep_build_file: is_foreign_dep_build_file
+    })
+}
+
+public machine inputs_validate_logical_dir(
+    path: @[u8]
+) -> bool {
+    |bi_launch|::validate_logical_directory_path(path)
+}
+
+public machine inputs_declaration_canonical_tag(
+    kind: u8
+) -> u8 {
+    |bi_decl|::build_declaration_canonical_tag(kind)
+}
+
+public machine inputs_package_error_category(
+    code: u8
+) -> u8 {
+    |bi_brec|::error_category(code)
+}
+
+public machine inputs_package_name_spans_equal(
+    pool: @[u8],
+    a_off: u64,
+    a_len: u64,
+    b_off: u64,
+    b_len: u64
+) -> bool {
+    |bi_cin|::name_spans_equal(pool, |bi_cin|::NameSpan { offset: a_off, len: a_len }, |bi_cin|::NameSpan { offset: b_off, len: b_len })
+}
+
+public machine inputs_resolve_binding_metadata_source(
+    has_canonical: bool,
+    has_captured: bool
+) -> u8 {
+    let row: |bi_ebind|::PackageSourceBindingRow = |bi_ebind|::PackageSourceBindingRow {
+        package_identity_hash: 1u64,
+        canonical_name_hash: 2u64,
+        resolution_hash: 0u64,
+        source_root_hash: 3u64,
+        local_lineage_hash: 0u64,
+        preparing_source_hash: 0u64,
+        build_entries_hash: 0u64,
+        captured_source_hash: 0u64,
+        has_resolution: false,
+        has_local_lineage: false,
+        has_preparing_source: false,
+        has_captured_source: has_captured,
+        has_canonical_source_metadata: has_canonical,
+        has_captured_build_source: has_captured
+    };
+    |bi_ebind|::resolve_canonical_source_metadata_source(row)
+}
+
+public machine inputs_collect_single_provider_seed(
+    subject_path_id: u32,
+    provider_path_id: u32,
+    subject_is_base: bool,
+    provider_is_base: bool
+) -> u64 {
+    let entries: [|bi_pnb|::ProviderSeedEntry; 1] = [|bi_pnb|::ProviderSeedEntry { subject_path_id: subject_path_id, provider_path_id: provider_path_id, subject_is_base: subject_is_base, provider_is_base: provider_is_base, has_dep_alias: false }];
+    let selected: [u32; 1] = [subject_path_id];
+    mutable out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    |bi_pnb|::collect_reached_source_seeds(@entries[..], false, @selected[..], @mutable out[..])
+}
+
+public machine inputs_encode_decl_kind_tag(
+    kind_code: u8
+) -> u8 {
+    |bi_pid|::encode_declaration_kind_tag(kind_code)
+}
+
+public machine inputs_contract_closure_len(
+    contract: u8
+) -> u64 {
+    |bi_selg|::contract_closure_len(contract)
+}
+
+public machine inputs_anon_metadata_row_ceiling_ok(
+    rows: u64,
+    depth: u64
+) -> bool {
+    |bi_anon|::check_metadata_row_ceiling(rows, depth)
+}
+
+public machine inputs_dedup_target_profiles_count(
+    profiles: @[u8]
+) -> u64 {
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |bi_cas|::dedup_source_target_profiles(profiles, @mutable out[..])
+}
+
+public machine inputs_import_scope_order(
+    scope: u8
+) -> u8 {
+    |bi_imp|::scope_order(scope)
+}
+
+public machine inputs_has_omg_extension(
+    pool: @[u8],
+    offset: u64,
+    len: u64
+) -> bool {
+    |bi_inv|::has_omg_extension(pool, |bi_inv|::TextSpan { offset: offset, len: len })
+}
+
+public machine inputs_is_valid_source_unit_kind(
+    kind: u8
+) -> bool {
+    |bi_cons|::is_valid_unit_kind(kind)
+}
+
+public machine inputs_entry_metadata_row_ceiling(
+    rows: u64,
+    stack: u64
+) -> u8 {
+    |bi_entfs|::check_metadata_row_ceiling(rows, stack)
+}
+
+public machine inputs_registered_root_has_build_file(
+    build_files_sorted: @[u64],
+    file_id: u64
+) -> bool {
+    |bi_front|::registered_root_contains_build_file(build_files_sorted, build_files_sorted.length, file_id)
+}
+
+public machine inputs_contains_sorted_build_file(
+    pool: @[u8],
+    entry_start: u64,
+    entry_len: u64,
+    target_start: u64,
+    target_len: u64
+) -> bool {
+    match target_start <= pool.length && target_len <= pool.length - target_start {
+        false -> false,
+        true -> {
+            let entries: [|bi_simp|::PathSlice; 1] = [|bi_simp|::PathSlice { start: entry_start, len: entry_len }];
+            |bi_simp|::contains_sorted_build_file(pool, @entries[..], 1u64, |bi_simp|::PathSlice { start: target_start, len: target_len })
+        }
+    }
+}
+
+public machine inputs_snapshot_compare_spans(
+    pool: @[u8],
+    a_off: u64,
+    a_len: u64,
+    b_off: u64,
+    b_len: u64
+) -> i8 {
+    |bi_snap|::compare_spans(pool, |bi_snap|::NameSpan { offset: a_off, len: a_len }, |bi_snap|::NameSpan { offset: b_off, len: b_len })
+}
