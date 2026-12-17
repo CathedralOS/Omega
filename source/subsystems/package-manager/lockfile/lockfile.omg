@@ -8,6 +8,7 @@
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
 use {pm_lockfile_compilation_text}/lockfile_reader.omg as lfr;
 use {pm_lockfile_decisions}/historical_decisions.omg as hd;
+use {pm_lockfile_decisions}/text_codec.omg as dtc;
 use {pm_publication_transaction}/publication_transaction.omg as pubtx;
 use {pm_lockfile_target_and_acceptance}/lockfile_target_validation.omg as ltv;
 use {pm_lockfile_target_and_acceptance}/occurrence_and_acceptance.omg as oa;
@@ -306,4 +307,32 @@ public machine admit_lockfile_publication_step(
             }
         }
     }
+}
+
+public machine lockfile_encode_policy_decisions(
+    source_subject: @[u8; 32],
+    expected_source_subject: @[u8; 32],
+    has_baseline: bool,
+    baseline: @[u8; 32],
+    comparison: @[u8; 32],
+    decisions: @[|dtc|::CanonicalDecisionRecord],
+    decision_count: u64,
+    limits: |hd|::PolicyLimits,
+    output: @mutable [u8]
+) -> |dtc|::DecisionsEncodeResult
+    ensures result.written <= output.length
+{
+    |dtc|::encode_decisions_text(source_subject, expected_source_subject, has_baseline, baseline, comparison, decisions, decision_count, limits, output)
+}
+
+public machine lockfile_recover_policy_decisions(
+    text: @[u8],
+    expected_source_subject: @[u8; 32],
+    limits: |hd|::PolicyLimits,
+    maximum_owned_bytes: u64,
+    decisions_out: @mutable [|dtc|::CanonicalDecisionRecord]
+) -> |dtc|::DecisionsTextRecoveryResult
+    ensures result.decision_count <= decisions_out.length
+{
+    |dtc|::recover_decisions_text(text, expected_source_subject, limits, maximum_owned_bytes, decisions_out)
 }

@@ -1,0 +1,1008 @@
+// Canonical byte-exact encoder and streaming recovery parser for
+// `omega-policy-decisions 2` records.
+// Mirrors `source-rust/subsystems/package-manager/lockfile/decisions/{mod.rs,text.rs}`:
+//   - Pre-validates source subject match, decision count ceiling, strict
+//     canonical subject order, and exact byte length before emitting.
+//   - Encodes directly into caller-owned bytes with zero intermediate buffers.
+//   - Recovers and validates exact framing, lowercase 64-hex 32-byte digests,
+//     canonical decimal counts, pre-allocation framing bounds, owned-byte
+//     budgets, strict subject order, and exact `end\n` termination.
+
+use historical_decisions.omg as hd;
+
+const DIGEST_BYTES: u64 = 32u64;
+const HEX_DIGEST_BYTES: u64 = 64u64;
+const ASCII_LF: u8 = 10u8;
+const ASCII_SPACE: u8 = 32u8;
+const ASCII_ZERO: u8 = 48u8;
+const ASCII_NINE: u8 = 57u8;
+const ASCII_LOWER_A: u8 = 97u8;
+const ASCII_LOWER_F: u8 = 102u8;
+const U64_MAX_DIV_10: u64 = 1844674407370955161u64;
+const U64_MAX_MOD_10: u64 = 5u64;
+
+public data CanonicalDecisionRecord [copy] {
+    subject_kind: u64;
+    digest: [u8; 32];
+    disposition: u64;
+}
+
+public data DecisionsEncodeResult [copy] {
+    status: u64;
+    written: u64;
+}
+
+public data DecisionsTextRecoveryResult [copy] {
+    status: u64;
+    has_baseline: bool;
+    baseline: [u8; 32];
+    comparison: [u8; 32];
+    decision_count: u64;
+    owned_bytes: u64;
+}
+
+data WriteCursor [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+data LineSplit [copy] {
+    found: bool;
+    line_end: u64;
+    next_offset: u64;
+}
+
+data SpaceSplit [copy] {
+    found: bool;
+    space_pos: u64;
+}
+
+data HexDigestParseResult [copy] {
+    ok: bool;
+    digest: [u8; 32];
+}
+
+data DecisionLineParseResult [copy] {
+    ok: bool;
+    record: CanonicalDecisionRecord;
+}
+
+data DecisionLoopResult [copy] {
+    status: u64;
+    next_offset: u64;
+}
+
+public machine error_message(
+    status: u64
+) -> @[u8] {
+    match {
+        status == |hd|::ERR_BYTE_LIMIT_EXCEEDED -> "historical policy exceeds the record-byte limit",
+        status == |hd|::ERR_DECISION_LIMIT_EXCEEDED -> "historical policy exceeds the decision limit",
+        status == |hd|::ERR_ALLOCATION_LIMIT_EXCEEDED -> "historical policy exceeds the owned-storage limit",
+        status == |hd|::ERR_INVALID_FRAMING -> "historical policy has invalid canonical framing",
+        status == |hd|::ERR_UNSUPPORTED_VERSION -> "unsupported historical policy version; archive omega.lock and run omega packages update for a fresh review",
+        status == |hd|::ERR_SOURCE_SUBJECT_MISMATCH -> "historical policy belongs to a different source graph, root, or target",
+        status == |hd|::ERR_NON_CANONICAL_DECISIONS -> "historical policy repeats or misorders decisions",
+        status == |hd|::ERR_RESOLUTION_MISMATCH -> "historical policy capture requires the exact complete current resolution",
+        _ -> "historical policy record is valid"
+    }
+}
+
+machine slice_span(
+    pool: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= pool.length
+    requires length <= pool.length - offset
+    ensures result.length == length
+{
+    let tail: @[u8] = @pool[offset..pool.length];
+    @tail[0u64..length]
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length
+    requires byte_index <= left.length
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> bytes_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_equal_loop(left, right, 0u64)
+    }
+}
+
+machine digests_equal_loop(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> digests_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    digests_equal_loop(left, right, 0u64)
+}
+
+machine digests_lt_loop(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> false,
+        true ->
+            match {
+                left[byte_index] < right[byte_index] -> true,
+                left[byte_index] > right[byte_index] -> false,
+                _ -> digests_lt_loop(left, right, byte_index + 1u64)
+            }
+    }
+}
+
+public machine canonical_decision_subject_lt(
+    left: @CanonicalDecisionRecord,
+    right: @CanonicalDecisionRecord
+) -> bool {
+    match {
+        left.subject_kind < right.subject_kind -> true,
+        left.subject_kind > right.subject_kind -> false,
+        left.subject_kind == |hd|::SUBJ_ROOT_ROLE -> false,
+        _ -> digests_lt_loop(@left.digest, @right.digest, 0u64)
+    }
+}
+
+machine record_valid(
+    record: @CanonicalDecisionRecord
+) -> bool {
+    record.subject_kind <= |hd|::SUBJ_ROW && record.disposition <= |hd|::DISP_REJECT
+}
+
+machine record_line_bytes(
+    record: @CanonicalDecisionRecord
+) -> u64 {
+    // "decision " (9) + subject + " " (1) + "accept"/"reject" (6) + "\n" (1) = 17 + subject_len
+    transition record_valid(record) {
+        false -> 0u64,
+        true ->
+            match {
+                record.subject_kind == |hd|::SUBJ_ROOT_ROLE -> 17u64 + 9u64,
+                record.subject_kind == |hd|::SUBJ_SOURCE_REPLACEMENT -> 17u64 + 19u64 + 64u64,
+                record.subject_kind == |hd|::SUBJ_ROW -> 17u64 + 4u64 + 64u64,
+                _ -> 0u64
+            }
+    }
+}
+
+machine measure_records_loop(
+    decisions: @[CanonicalDecisionRecord],
+    row_index: u64,
+    decision_count: u64,
+    acc_bytes: u64,
+    max_bytes: u64
+) -> |hd|::LengthCheckOutcome
+    requires decision_count <= decisions.length
+    requires row_index <= decision_count
+    terminates by decision_count - row_index
+{
+    transition row_index < decision_count {
+        false -> {
+            transition acc_bytes > max_bytes {
+                true -> |hd|::LengthCheckOutcome {
+                        status: |hd|::ERR_BYTE_LIMIT_EXCEEDED,
+                        canonical_bytes: acc_bytes
+                    },
+                false -> |hd|::LengthCheckOutcome { status: |hd|::DEC_OK, canonical_bytes: acc_bytes }
+            }
+        },
+        true -> {
+            let current_valid: bool = record_valid(@decisions[row_index]);
+            let order_ok: bool = match row_index == 0u64 {
+                true -> current_valid,
+                false -> current_valid && canonical_decision_subject_lt(@decisions[row_index - 1u64], @decisions[row_index])
+            };
+            transition !order_ok {
+                true -> |hd|::LengthCheckOutcome {
+                        status: |hd|::ERR_NON_CANONICAL_DECISIONS,
+                        canonical_bytes: acc_bytes
+                    },
+                false -> {
+                    let line_len: u64 = record_line_bytes(@decisions[row_index]);
+                    transition line_len > 0u64 && acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes {
+                        false -> |hd|::LengthCheckOutcome {
+                                status: |hd|::ERR_BYTE_LIMIT_EXCEEDED,
+                                canonical_bytes: acc_bytes
+                            },
+                        true -> measure_records_loop(decisions, row_index + 1u64, decision_count, acc_bytes + line_len, max_bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine measure_canonical_decisions_bytes(
+    source_subject: @[u8; 32],
+    expected_source_subject: @[u8; 32],
+    has_baseline: bool,
+    decisions: @[CanonicalDecisionRecord],
+    decision_count: u64,
+    limits: |hd|::PolicyLimits
+) -> |hd|::LengthCheckOutcome {
+    let bounded: |hd|::PolicyLimits = |hd|::bounded_policy_limits(limits);
+    transition !digests_equal(source_subject, expected_source_subject) {
+        true -> |hd|::LengthCheckOutcome {
+                status: |hd|::ERR_SOURCE_SUBJECT_MISMATCH,
+                canonical_bytes: 0u64
+            },
+        false -> {
+            transition decision_count > bounded.maximum_decisions || decision_count > decisions.length {
+                true -> |hd|::LengthCheckOutcome {
+                        status: |hd|::ERR_DECISION_LIMIT_EXCEEDED,
+                        canonical_bytes: 0u64
+                    },
+                false -> {
+                    let digits: u64 = |hd|::decimal_digit_count(decision_count);
+                    transition digits <= 20u64 {
+                        false -> |hd|::LengthCheckOutcome { status: |hd|::ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: 0u64 },
+                        true -> {
+                            // Header (25) + "source " (7) + 64 + "\n" (1) = 97
+                            // + "baseline " (9) + (64 | 4) + "\n" (1) = 74 | 14
+                            // + "comparison " (11) + 64 + "\n" (1) = 76
+                            // + "decisions " (10) + digits + "\n" (1) + "end\n" (4) = 15 + digits
+                            let baseline_row_len: u64 = match has_baseline {
+                                true -> 74u64,
+                                false -> 14u64
+                            };
+                            let fixed_len: u64 = |hd|::POLICY_HEADER_BYTES + 72u64 + baseline_row_len + 76u64 + 11u64 + digits + 4u64;
+                            measure_records_loop(decisions, 0u64, decision_count, fixed_len, bounded.maximum_bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_at(
+    output: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    source_index: u64
+)
+    requires offset <= output.length
+    requires source.length <= output.length - offset
+    requires source_index <= source.length
+    terminates by source.length - source_index
+{
+    transition source_index < source.length {
+        false -> {},
+        true -> {
+            output[offset + source_index] = source[source_index];
+            copy_bytes_at(output, offset, source, source_index + 1u64)
+        }
+    }
+}
+
+machine append_slice(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    bytes: @[u8]
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    transition !cursor.ok || bytes.length > output.length - cursor.pos {
+        true -> WriteCursor { ok: false, pos: cursor.pos },
+        false -> {
+            copy_bytes_at(output, cursor.pos, bytes, 0u64);
+            WriteCursor { ok: true, pos: cursor.pos + bytes.length }
+        }
+    }
+}
+
+machine append_hex_digest(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    digest: @[u8; 32]
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    mutable hex_buf: [u8; 64] = zero_value::<[u8; 64]>();
+    let hex_len: u64 = |hd|::format_hex_digest(digest, @mutable hex_buf);
+    transition hex_len == HEX_DIGEST_BYTES {
+        false -> WriteCursor { ok: false, pos: cursor.pos },
+        true -> append_slice(output, cursor, @hex_buf[0u64..HEX_DIGEST_BYTES])
+    }
+}
+
+machine append_u64_decimal(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    value: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    mutable dec_buf: [u8; 20] = zero_value::<[u8; 20]>();
+    let dec_len: u64 = |hd|::format_u64_decimal(value, @mutable dec_buf);
+    transition dec_len > 0u64 && dec_len <= 20u64 {
+        false -> WriteCursor { ok: false, pos: cursor.pos },
+        true -> append_slice(output, cursor, @dec_buf[0u64..dec_len])
+    }
+}
+
+machine append_disposition_line_end(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    disposition: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    match {
+        disposition == |hd|::DISP_ACCEPT -> append_slice(output, cursor, " accept\n"),
+        disposition == |hd|::DISP_REJECT -> append_slice(output, cursor, " reject\n"),
+        _ -> WriteCursor { ok: false, pos: cursor.pos }
+    }
+}
+
+machine append_decision_row(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    record: @CanonicalDecisionRecord
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    ensures result.pos <= output.length
+{
+    let after_prefix: WriteCursor = append_slice(output, cursor, "decision ");
+    let after_subject: WriteCursor = match {
+        record.subject_kind == |hd|::SUBJ_ROOT_ROLE -> append_slice(output, after_prefix, "root-role"),
+        record.subject_kind == |hd|::SUBJ_SOURCE_REPLACEMENT -> {
+            let after_kind: WriteCursor = append_slice(output, after_prefix, "source-replacement ");
+            append_hex_digest(output, after_kind, @record.digest)
+        },
+        record.subject_kind == |hd|::SUBJ_ROW -> {
+            let after_kind: WriteCursor = append_slice(output, after_prefix, "row ");
+            append_hex_digest(output, after_kind, @record.digest)
+        },
+        _ -> WriteCursor { ok: false, pos: after_prefix.pos }
+    };
+    append_disposition_line_end(output, after_subject, record.disposition)
+}
+
+machine encode_decisions_loop(
+    output: @mutable [u8],
+    cursor: WriteCursor,
+    decisions: @[CanonicalDecisionRecord],
+    row_index: u64,
+    decision_count: u64
+) -> WriteCursor
+    requires cursor.pos <= output.length
+    requires decision_count <= decisions.length
+    requires row_index <= decision_count
+    ensures result.pos <= output.length
+    terminates by decision_count - row_index
+{
+    transition row_index < decision_count && cursor.ok {
+        false -> cursor,
+        true -> {
+            let next_cursor: WriteCursor = append_decision_row(output, cursor, @decisions[row_index]);
+            encode_decisions_loop(output, next_cursor, decisions, row_index + 1u64, decision_count)
+        }
+    }
+}
+
+// Encodes canonical `omega-policy-decisions 2` bytes directly into `output`
+// matching `HistoricalPackagePolicyDecisions::canonical_text` byte-for-byte.
+public machine encode_decisions_text(
+    source_subject: @[u8; 32],
+    expected_source_subject: @[u8; 32],
+    has_baseline: bool,
+    baseline: @[u8; 32],
+    comparison: @[u8; 32],
+    decisions: @[CanonicalDecisionRecord],
+    decision_count: u64,
+    limits: |hd|::PolicyLimits,
+    output: @mutable [u8]
+) -> DecisionsEncodeResult
+    ensures result.written <= output.length
+{
+    let measured: |hd|::LengthCheckOutcome = measure_canonical_decisions_bytes(
+        source_subject,
+        expected_source_subject,
+        has_baseline,
+        decisions,
+        decision_count,
+        limits
+    );
+    transition measured.status != |hd|::DEC_OK {
+        true -> DecisionsEncodeResult { status: measured.status, written: 0u64 },
+        false -> {
+            transition measured.canonical_bytes > output.length || decision_count > decisions.length {
+                true -> DecisionsEncodeResult { status: |hd|::ERR_BYTE_LIMIT_EXCEEDED, written: 0u64 },
+                false -> {
+                    let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
+                    let c1: WriteCursor = append_slice(output, c0, "omega-policy-decisions 2\nsource ");
+                    let c2: WriteCursor = append_hex_digest(output, c1, source_subject);
+                    let c3: WriteCursor = append_slice(output, c2, "\nbaseline ");
+                    let c4: WriteCursor = match has_baseline {
+                        true -> append_hex_digest(output, c3, baseline),
+                        false -> append_slice(output, c3, "none")
+                    };
+                    let c5: WriteCursor = append_slice(output, c4, "\ncomparison ");
+                    let c6: WriteCursor = append_hex_digest(output, c5, comparison);
+                    let c7: WriteCursor = append_slice(output, c6, "\ndecisions ");
+                    let c8: WriteCursor = append_u64_decimal(output, c7, decision_count);
+                    let c9: WriteCursor = append_slice(output, c8, "\n");
+                    let c10: WriteCursor = encode_decisions_loop(output, c9, decisions, 0u64, decision_count);
+                    let c11: WriteCursor = append_slice(output, c10, "end\n");
+                    transition c11.ok && c11.pos == measured.canonical_bytes {
+                        true -> DecisionsEncodeResult { status: |hd|::DEC_OK, written: c11.pos },
+                        false -> DecisionsEncodeResult { status: |hd|::ERR_BYTE_LIMIT_EXCEEDED, written: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Canonical `omega-policy-decisions 2` streaming recovery parser
+// =========================================================================
+
+machine find_lf_loop(
+    text: @[u8],
+    offset: u64
+) -> LineSplit
+    requires offset <= text.length
+    ensures result.line_end >= offset
+    ensures result.line_end <= text.length
+    ensures result.next_offset >= result.line_end
+    ensures result.next_offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+        true -> {
+            transition text[offset] == ASCII_LF {
+                true -> LineSplit { found: true, line_end: offset, next_offset: offset + 1u64 },
+                false -> find_lf_loop(text, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine find_space_loop(
+    line: @[u8],
+    offset: u64
+) -> SpaceSplit
+    requires offset <= line.length
+    ensures result.space_pos >= offset
+    ensures result.space_pos <= line.length
+    terminates by line.length - offset
+{
+    transition offset < line.length {
+        false -> SpaceSplit { found: false, space_pos: offset },
+        true -> {
+            transition line[offset] == ASCII_SPACE {
+                true -> SpaceSplit { found: true, space_pos: offset },
+                false -> find_space_loop(line, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine decode_lower_hex_nibble(
+    byte_value: u8
+) -> u8 {
+    match {
+        byte_value >= ASCII_ZERO && byte_value <= ASCII_NINE -> byte_value - ASCII_ZERO,
+        byte_value >= ASCII_LOWER_A && byte_value <= ASCII_LOWER_F -> (byte_value - ASCII_LOWER_A) + 10u8,
+        _ -> 255u8
+    }
+}
+
+machine decode_hex_digest_loop(
+    hex: @[u8],
+    byte_index: u64,
+    out: @mutable [u8; 32]
+) -> bool
+    requires hex.length == HEX_DIGEST_BYTES
+    requires byte_index <= DIGEST_BYTES
+    terminates by DIGEST_BYTES - byte_index
+{
+    transition byte_index < DIGEST_BYTES {
+        false -> true,
+        true -> {
+            let hi_pos: u64 = byte_index * 2u64;
+            let hi: u8 = decode_lower_hex_nibble(hex[hi_pos]);
+            let lo: u8 = decode_lower_hex_nibble(hex[hi_pos + 1u64]);
+            transition hi < 16u8 && lo < 16u8 {
+                false -> false,
+                true -> {
+                    out[byte_index] = (hi << 4u8) | lo;
+                    decode_hex_digest_loop(hex, byte_index + 1u64, out)
+                }
+            }
+        }
+    }
+}
+
+machine parse_hex_digest(
+    hex: @[u8]
+) -> HexDigestParseResult {
+    mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
+    transition hex.length == HEX_DIGEST_BYTES {
+        false -> HexDigestParseResult { ok: false, digest: digest },
+        true -> {
+            let ok: bool = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            HexDigestParseResult { ok: ok, digest: digest }
+        }
+    }
+}
+
+machine parse_canonical_u64_loop(
+    digits: @[u8],
+    digit_index: u64,
+    acc: u64
+) -> |hd|::DecimalParseOutcome
+    requires digit_index <= digits.length
+    terminates by digits.length - digit_index
+{
+    transition digit_index < digits.length {
+        false -> |hd|::DecimalParseOutcome { status: |hd|::DEC_OK, value: acc },
+        true -> {
+            let b: u8 = digits[digit_index];
+            transition b >= ASCII_ZERO && b <= ASCII_NINE {
+                false -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
+                true -> {
+                    let digit: u64 = (b - ASCII_ZERO) as u64;
+                    transition acc < U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
+                        false -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
+                        true -> parse_canonical_u64_loop(digits, digit_index + 1u64, (acc * 10u64) + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_canonical_u64_slice(
+    digits: @[u8]
+) -> |hd|::DecimalParseOutcome {
+    transition digits.length == 0u64 || digits.length > 20u64 {
+        true -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
+        false -> {
+            transition digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
+                true -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
+                false -> parse_canonical_u64_loop(digits, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine parse_disposition_token(
+    token: @[u8]
+) -> u64 {
+    match {
+        bytes_equal(token, "accept") -> |hd|::DISP_ACCEPT,
+        bytes_equal(token, "reject") -> |hd|::DISP_REJECT,
+        _ -> 255u64
+    }
+}
+
+machine invalid_decision_line(
+) -> DecisionLineParseResult {
+    DecisionLineParseResult {
+        ok: false,
+        record: CanonicalDecisionRecord {
+            subject_kind: 0u64,
+            digest: zero_value::<[u8; 32]>(),
+            disposition: 0u64
+        }
+    }
+}
+
+machine parse_digest_and_disposition(
+    subject_kind: u64,
+    rest: @[u8]
+) -> DecisionLineParseResult
+    requires subject_kind <= |hd|::SUBJ_ROW
+{
+    let digest_split: SpaceSplit = find_space_loop(rest, 0u64);
+    transition digest_split.found && digest_split.space_pos < rest.length {
+        false -> invalid_decision_line(),
+        true -> {
+            let digest_tok: @[u8] = @rest[0u64..digest_split.space_pos];
+            let disp_start: u64 = digest_split.space_pos + 1u64;
+            let disp_tok: @[u8] = @rest[disp_start..rest.length];
+            let parsed_digest: HexDigestParseResult = parse_hex_digest(digest_tok);
+            let disp: u64 = parse_disposition_token(disp_tok);
+            transition parsed_digest.ok && disp <= |hd|::DISP_REJECT {
+                false -> invalid_decision_line(),
+                true ->
+                    DecisionLineParseResult {
+                        ok: true,
+                        record: CanonicalDecisionRecord {
+                            subject_kind: subject_kind,
+                            digest: parsed_digest.digest,
+                            disposition: disp
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_decision_body(
+    body: @[u8]
+) -> DecisionLineParseResult {
+    let kind_split: SpaceSplit = find_space_loop(body, 0u64);
+    transition kind_split.found && kind_split.space_pos < body.length {
+        false -> invalid_decision_line(),
+        true -> {
+            let kind_tok: @[u8] = @body[0u64..kind_split.space_pos];
+            let after_kind_start: u64 = kind_split.space_pos + 1u64;
+            let after_kind: @[u8] = @body[after_kind_start..body.length];
+            transition bytes_equal(kind_tok, "root-role") {
+                true -> {
+                    let disp: u64 = parse_disposition_token(after_kind);
+                    transition disp <= |hd|::DISP_REJECT {
+                        false -> invalid_decision_line(),
+                        true ->
+                            DecisionLineParseResult {
+                                ok: true,
+                                record: CanonicalDecisionRecord {
+                                    subject_kind: |hd|::SUBJ_ROOT_ROLE,
+                                    digest: zero_value::<[u8; 32]>(),
+                                    disposition: disp
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let subject_kind: u64 = match {
+                        bytes_equal(kind_tok, "source-replacement") -> |hd|::SUBJ_SOURCE_REPLACEMENT,
+                        bytes_equal(kind_tok, "row") -> |hd|::SUBJ_ROW,
+                        _ -> 255u64
+                    };
+                    transition subject_kind <= |hd|::SUBJ_ROW {
+                        false -> invalid_decision_line(),
+                        true -> parse_digest_and_disposition(subject_kind, after_kind)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_decision_line(
+    line: @[u8]
+) -> DecisionLineParseResult {
+    let label_split: SpaceSplit = find_space_loop(line, 0u64);
+    transition label_split.found && label_split.space_pos < line.length {
+        false -> invalid_decision_line(),
+        true -> {
+            let label: @[u8] = @line[0u64..label_split.space_pos];
+            transition bytes_equal(label, "decision") {
+                false -> invalid_decision_line(),
+                true -> {
+                    let body_start: u64 = label_split.space_pos + 1u64;
+                    parse_decision_body(@line[body_start..line.length])
+                }
+            }
+        }
+    }
+}
+
+machine recover_decisions_loop(
+    text: @[u8],
+    offset: u64,
+    row_index: u64,
+    decision_count: u64,
+    decisions_out: @mutable [CanonicalDecisionRecord]
+) -> DecisionLoopResult
+    requires offset <= text.length
+    requires decision_count <= decisions_out.length
+    requires row_index <= decision_count
+    ensures result.next_offset <= text.length
+    terminates by decision_count - row_index
+{
+    transition row_index < decision_count {
+        false -> DecisionLoopResult { status: |hd|::DEC_OK, next_offset: offset },
+        true -> {
+            let split: LineSplit = find_lf_loop(text, offset);
+            transition !split.found {
+                true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
+                false -> {
+                    let line: @[u8] = slice_span(text, offset, split.line_end - offset);
+                    let parsed: DecisionLineParseResult = parse_decision_line(line);
+                    transition !parsed.ok {
+                        true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
+                        false -> {
+                            let order_ok: bool = match row_index == 0u64 {
+                                true -> true,
+                                false -> canonical_decision_subject_lt(@decisions_out[row_index - 1u64], @parsed.record)
+                            };
+                            transition !order_ok {
+                                true -> DecisionLoopResult {
+                                        status: |hd|::ERR_NON_CANONICAL_DECISIONS,
+                                        next_offset: offset
+                                    },
+                                false -> {
+                                    decisions_out[row_index] = parsed.record;
+                                    recover_decisions_loop(text, split.next_offset, row_index + 1u64, decision_count, decisions_out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recovery_error(
+    status: u64
+) -> DecisionsTextRecoveryResult
+    ensures result.decision_count == 0u64
+{
+    DecisionsTextRecoveryResult {
+        status: status,
+        has_baseline: false,
+        baseline: zero_value::<[u8; 32]>(),
+        comparison: zero_value::<[u8; 32]>(),
+        decision_count: 0u64,
+        owned_bytes: 0u64
+    }
+}
+
+machine parse_labeled_field(
+    text: @[u8],
+    offset: u64,
+    expected_label: @[u8]
+) -> LineSplit
+    requires offset <= text.length
+    ensures result.line_end >= offset
+    ensures result.line_end <= text.length
+    ensures result.next_offset <= text.length
+{
+    let split: LineSplit = find_lf_loop(text, offset);
+    transition !split.found {
+        true -> LineSplit { found: false, line_end: offset, next_offset: offset },
+        false -> {
+            let line: @[u8] = slice_span(text, offset, split.line_end - offset);
+            let sp: SpaceSplit = find_space_loop(line, 0u64);
+            transition !sp.found {
+                true -> LineSplit { found: false, line_end: offset, next_offset: offset },
+                false -> {
+                    let label: @[u8] = @line[0u64..sp.space_pos];
+                    transition bytes_equal(label, expected_label) {
+                        false -> LineSplit { found: false, line_end: offset, next_offset: offset },
+                        true -> LineSplit {
+                                found: true,
+                                line_end: split.line_end,
+                                next_offset: split.next_offset
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slice_after_label(
+    line_slice: @[u8],
+    label_len: u64
+) -> @[u8]
+    requires label_len < line_slice.length
+{
+    let value_start: u64 = label_len + 1u64;
+    @line_slice[value_start..line_slice.length]
+}
+
+machine field_value_slice(
+    text: @[u8],
+    line_start: u64,
+    line_end: u64,
+    label_len: u64
+) -> @[u8]
+    requires line_start <= line_end
+    requires line_end <= text.length
+    requires label_len < line_end - line_start
+{
+    let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
+    slice_after_label(line_slice, label_len)
+}
+
+// Parses and validates canonical `omega-policy-decisions 2` text bytes
+// matching `HistoricalPackagePolicyDecisions::recover_text_with_usage`.
+public machine recover_decisions_text(
+    text: @[u8],
+    expected_source_subject: @[u8; 32],
+    limits: |hd|::PolicyLimits,
+    maximum_owned_bytes: u64,
+    decisions_out: @mutable [CanonicalDecisionRecord]
+) -> DecisionsTextRecoveryResult
+    ensures result.decision_count <= decisions_out.length
+{
+    let bounded: |hd|::PolicyLimits = |hd|::bounded_policy_limits(limits);
+    transition text.length > bounded.maximum_bytes {
+        true -> recovery_error(|hd|::ERR_BYTE_LIMIT_EXCEEDED),
+        false -> {
+            let header_len: u64 = |hd|::POLICY_HEADER_BYTES;
+            transition text.length < header_len || !bytes_equal(@text[0u64..header_len], "omega-policy-decisions 2\n") {
+                true -> recovery_error(|hd|::ERR_UNSUPPORTED_VERSION),
+                false -> {
+                    // Row 1: source <64hex>
+                    let source_line: LineSplit = parse_labeled_field(text, header_len, "source");
+                    transition !source_line.found || 6u64 >= source_line.line_end - header_len {
+                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                        false -> {
+                            let source_val: @[u8] = field_value_slice(text, header_len, source_line.line_end, 6u64);
+                            let parsed_source: HexDigestParseResult = parse_hex_digest(source_val);
+                            transition !parsed_source.ok {
+                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                false -> {
+                                    transition !digests_equal(@parsed_source.digest, expected_source_subject) {
+                                        true -> recovery_error(|hd|::ERR_SOURCE_SUBJECT_MISMATCH),
+                                        false -> {
+                                            // Row 2: baseline (none | <64hex>)
+                                            let base_start: u64 = source_line.next_offset;
+                                            let base_line: LineSplit = parse_labeled_field(text, base_start, "baseline");
+                                            transition !base_line.found || 8u64 >= base_line.line_end - base_start {
+                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                false -> {
+                                                    let base_val: @[u8] = field_value_slice(text, base_start, base_line.line_end, 8u64);
+                                                    let base_is_none: bool = bytes_equal(base_val, "none");
+                                                    let parsed_base: HexDigestParseResult = match base_is_none {
+                                                        true -> HexDigestParseResult { ok: true, digest: zero_value::<[u8; 32]>() },
+                                                        false -> parse_hex_digest(base_val)
+                                                    };
+                                                    transition !parsed_base.ok {
+                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                        false -> {
+                                                            // Row 3: comparison <64hex>
+                                                            let cmp_start: u64 = base_line.next_offset;
+                                                            let cmp_line: LineSplit = parse_labeled_field(text, cmp_start, "comparison");
+                                                            transition !cmp_line.found || 10u64 >= cmp_line.line_end - cmp_start {
+                                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                false -> {
+                                                                    let cmp_val: @[u8] = field_value_slice(text, cmp_start, cmp_line.line_end, 10u64);
+                                                                    let parsed_cmp: HexDigestParseResult = parse_hex_digest(cmp_val);
+                                                                    transition !parsed_cmp.ok {
+                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                        false -> {
+                                                                            // Row 4: decisions <count>
+                                                                            let count_start: u64 = cmp_line.next_offset;
+                                                                            let count_line: LineSplit = parse_labeled_field(text, count_start, "decisions");
+                                                                            transition !count_line.found || 9u64 >= count_line.line_end - count_start {
+                                                                                true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                                false -> {
+                                                                                    let count_val: @[u8] = field_value_slice(
+                                                                                        text,
+                                                                                        count_start,
+                                                                                        count_line.line_end,
+                                                                                        9u64
+                                                                                    );
+                                                                                    let parsed_count: |hd|::DecimalParseOutcome = parse_canonical_u64_slice(count_val);
+                                                                                    transition parsed_count.status != |hd|::DEC_OK {
+                                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                                        false -> {
+                                                                                            let count: u64 = parsed_count.value;
+                                                                                            transition count > bounded.maximum_decisions {
+                                                                                                true -> recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
+                                                                                                false -> {
+                                                                                                    let body_offset: u64 = count_line.next_offset;
+                                                                                                    let remaining_bytes: u64 = text.length - body_offset;
+                                                                                                    transition count > remaining_bytes / |hd|::MIN_DECISION_LINE_BYTES {
+                                                                                                        true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                                                        false -> {
+                                                                                                            let usage: |hd|::RecoveryOutcome = |hd|::recovery_usage_for_decisions(
+                                                                                                                count,
+                                                                                                                maximum_owned_bytes
+                                                                                                            );
+                                                                                                            transition usage.status != |hd|::DEC_OK {
+                                                                                                                true -> recovery_error(usage.status),
+                                                                                                                false -> {
+                                                                                                                    transition count > decisions_out.length {
+                                                                                                                        true ->
+                                                                                                                            recovery_error(|hd|::ERR_DECISION_LIMIT_EXCEEDED),
+                                                                                                                        false -> {
+                                                                                                                            let loop_res: DecisionLoopResult = recover_decisions_loop(
+                                                                                                                                text,
+                                                                                                                                body_offset,
+                                                                                                                                0u64,
+                                                                                                                                count,
+                                                                                                                                decisions_out
+                                                                                                                            );
+                                                                                                                            transition loop_res.status != |hd|::DEC_OK {
+                                                                                                                                true ->
+                                                                                                                                    recovery_error(loop_res.status),
+                                                                                                                                false -> {
+                                                                                                                                    let trailer: @[u8] = @text[loop_res.next_offset..text.length];
+                                                                                                                                    transition !bytes_equal(
+                                                                                                                                            trailer,
+                                                                                                                                            "end\n"
+                                                                                                                                        ) {
+                                                                                                                                        true ->
+                                                                                                                                            recovery_error(|hd|::ERR_INVALID_FRAMING),
+                                                                                                                                        false ->
+                                                                                                                                            DecisionsTextRecoveryResult {
+                                                                                                                                                status: |hd|::DEC_OK,
+                                                                                                                                                has_baseline: !base_is_none,
+                                                                                                                                                baseline: parsed_base.digest,
+                                                                                                                                                comparison: parsed_cmp.digest,
+                                                                                                                                                decision_count: count,
+                                                                                                                                                owned_bytes: usage.owned_bytes
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
