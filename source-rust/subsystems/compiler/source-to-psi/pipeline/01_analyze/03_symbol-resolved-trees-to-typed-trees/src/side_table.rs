@@ -8770,11 +8770,13 @@ impl<'input> SideTableTyper<'input> {
                     Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::Predicate) => {
                         Some(TypeId::BOOL)
                     }
-                    Some(IntrinsicDeclaration::Snapshot) => argument_handles
-                        .first()
-                        .and_then(|&arg| self.dense_index.expression_slot(arg))
-                        .and_then(|slot| self.typed.expression_type(slot))
-                        .or(Some(TypeId::UNIT)),
+                    Some(IntrinsicDeclaration::Snapshot | IntrinsicDeclaration::Old) => {
+                        argument_handles
+                            .first()
+                            .and_then(|&arg| self.dense_index.expression_slot(arg))
+                            .and_then(|slot| self.typed.expression_type(slot))
+                            .or(Some(TypeId::UNIT))
+                    }
                     Some(IntrinsicDeclaration::Embed) => Some(TypeId::UNTYPED_INT),
                     Some(IntrinsicDeclaration::Extent) => Some(TypeId::U64),
                     Some(IntrinsicDeclaration::Address) => Some(TypeId::ADDRESS),

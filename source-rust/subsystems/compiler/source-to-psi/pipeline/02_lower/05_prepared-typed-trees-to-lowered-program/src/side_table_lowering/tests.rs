@@ -1481,6 +1481,11 @@ fn lowers_multi_state_loop_with_ranking() {
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    let step_symbol = SymbolId::new(3).unwrap();
+    resolved.state_symbols.push((step_state, step_symbol));
+    for expression in [step_call, step_callee, loop_call, loop_callee] {
+        resolved.bind_expression_symbol(&dense_index, expression, step_symbol);
+    }
 
     for ty_ref in [u64_entry_param, u64_entry_ret, u64_loop_param, u64_loop_ret] {
         typed.bind_type_reference_type(
@@ -2691,6 +2696,7 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let target_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, target_item, target_sym);
+    resolved.bind_expression_symbol(&dense_index, fn_value_expr, target_sym);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
 
     let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
@@ -3060,6 +3066,7 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
     let helper_sym = SymbolId::new(2).unwrap();
     let caller_sym = SymbolId::new(3).unwrap();
     resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+    resolved.bind_expression_symbol(&dense_index, req_machine, helper_sym);
     resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
 
     let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
@@ -3233,6 +3240,8 @@ fn lowers_self_transition_entry_loop_with_ranking_view() {
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, self_call, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, self_callee, machine_sym);
 
     for ty_ref in [u64_param, u64_ret] {
         typed.bind_type_reference_type(

@@ -36,7 +36,7 @@ struct ClauseScope<'a> {
     spec_type_args: &'a [u32],
     formal_names: Vec<String>,
     formal_types: Vec<ValueType>,
-    formal_domains: Vec<Option<String>>,
+    formal_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     formal_values: Vec<Option<ValueId>>,
     formal_places: Vec<Option<PlaceId>>,
     formal_is_borrowed: Vec<bool>,
@@ -55,6 +55,7 @@ struct ClauseScope<'a> {
     type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>,
     active_case: Option<StructuralCaseId>,
     place_version: ContentPlaceVersion,
+    conformance: Option<syntax_trees::item::ItemHandle>,
     is_state_signature: bool,
     is_boundary_ensures: bool,
     arg_substitutions: Vec<(String, ExpressionHandle, usize)>,
@@ -173,6 +174,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            conformance: None,
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
@@ -256,6 +258,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            conformance: None,
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
@@ -293,6 +296,7 @@ impl<'a> ClauseScope<'a> {
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
+            conformance: None,
             is_state_signature: false,
             is_boundary_ensures: false,
             arg_substitutions: Vec::new(),
@@ -460,29 +464,16 @@ fn pure_boolean_literal_body(
     }
     match context.syntax.expressions.expression(expr) {
         ExpressionNode::Boolean(literal_value) => Some(*literal_value),
-        ExpressionNode::Call(call) => {
-            let target_name = call_leaf_name(context, call);
-            if target_name.is_empty() {
+        ExpressionNode::Call(_) => {
+            let symbol = context.effective_expression_symbol(None, expr)?;
+            let callee = context.machine_decl(context.machine_source_for_symbol(symbol.raw())?)?;
+            if callee.is_public || callee.boundary {
                 return None;
             }
-            for item in context.syntax.root_items() {
-                let Item::Machine(callee) = item else {
-                    continue;
-                };
-                if callee.is_public
-                    || callee.boundary
-                    || callee.name.as_str(context.syntax) != target_name
-                {
-                    continue;
-                }
-                let states = context.syntax.items.state_handles(callee.states);
-                if states.len() != 1 {
-                    continue;
-                }
-                let callee_state = context.syntax.items.state(states[0]);
-                return pure_boolean_literal_body(context, callee_state, depth + 1);
-            }
-            None
+            let [state] = context.syntax.items.state_handles(callee.states) else {
+                return None;
+            };
+            pure_boolean_literal_body(context, context.syntax.items.state(*state), depth + 1)
         }
         _ => None,
     }
@@ -678,6 +669,8 @@ pub(crate) fn lower_machine_contracts(
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, false);
     let mut ensures_scope =
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    requires_scope.conformance = conformance;
+    ensures_scope.conformance = conformance;
     if state.is_some() {
         for type_param in context
             .syntax
@@ -1282,6 +1275,7 @@ pub(crate) fn lower_generic_width_requires(
         type_param_bindings: Vec::new(),
         active_case: None,
         place_version: ContentPlaceVersion::Entry,
+        conformance: None,
         is_state_signature: false,
         is_boundary_ensures: false,
         arg_substitutions: Vec::new(),
@@ -1791,13 +1785,6 @@ fn unwrap_constrained_type_reference(
     None
 }
 
-fn is_arithmetic_policy_name(short_name: &str) -> bool {
-    matches!(
-        super::context::module_path(short_name),
-        "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
-    )
-}
-
 fn type_reference_has_non_policy_domain(
     context: &SideTableContext<'_>,
     type_ref: syntax_trees::types::TypeReferenceHandle,
@@ -1812,11 +1799,8 @@ fn type_reference_has_non_policy_domain(
         .iter()
         .enumerate()
         .any(|(ordinal, _)| {
-            context
-                .constraint_definition(type_ref, ordinal)
-                .is_some_and(|domain| {
-                    !is_arithmetic_policy_name(domain.name.as_str(context.syntax))
-                })
+            context.constraint_definition(type_ref, ordinal).is_some()
+                && context.policy_for_constraint(type_ref, ordinal).is_none()
         })
 }
 
@@ -1842,7 +1826,7 @@ fn expand_domain_constraints_on_scope(
             continue;
         };
         let raw = domain_def.name.as_str(context.syntax);
-        if is_arithmetic_policy_name(raw) {
+        if context.policy_for_constraint(type_ref, ordinal).is_some() {
             continue;
         }
         let domain_symbol = super::access::domain_symbol(context, domain_def);
@@ -2439,6 +2423,8 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     if let Some(plan) = plan_info
                         && let Some(member_decl) = context.machine_decl(plan.source)
                     {
+                        sat_req_scope.conformance = plan.source.conformance();
+                        sat_ens_scope.conformance = plan.source.conformance();
                         let conf_params = match plan.source {
                             super::context::MachineSource::ConformanceMember {
                                 conformance_item,
@@ -2545,8 +2531,14 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     .find(|(n, _, _)| n == arg_name)
                                     .cloned()
                                     .or_else(|| {
-                                        lookup_const_item_scalar(context, &sat_req_scope, arg_name)
-                                            .map(|(t, ty)| (String::new(), t, ty))
+                                        lookup_const_item_scalar(
+                                            context,
+                                            &sat_req_scope,
+                                            context
+                                                .resolved
+                                                .type_symbol(context.dense_index, arg_handle)?,
+                                        )
+                                        .map(|(t, ty)| (String::new(), t, ty))
                                     })
                                 {
                                     sat_req_scope.const_bindings.push((
@@ -2580,22 +2572,14 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     lower_scalar_term(context, &sat_req_scope, *expr_handle, None)
                                         .ok()
                                         .or_else(|| {
-                                            if let ExpressionNode::Name { members, .. } =
-                                                context.syntax.expressions.expression(*expr_handle)
-                                                && let Some(last_ident) = context
-                                                    .syntax
-                                                    .expressions
-                                                    .identifier_path_members(*members)
-                                                    .last()
-                                            {
-                                                lookup_const_item_scalar(
-                                                    context,
-                                                    &sat_req_scope,
-                                                    last_ident.as_str(context.syntax),
-                                                )
-                                            } else {
-                                                None
-                                            }
+                                            lookup_const_item_scalar(
+                                                context,
+                                                &sat_req_scope,
+                                                context.effective_expression_symbol(
+                                                    None,
+                                                    *expr_handle,
+                                                )?,
+                                            )
                                         });
                                 if let Some((term, ty)) = resolved_pair {
                                     sat_req_scope.const_bindings.push((
@@ -2750,9 +2734,12 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
 fn lookup_const_item_scalar(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    name: &str,
+    symbol: symbol_resolved_trees::side_table::SymbolId,
 ) -> Option<(ScalarTerm, ScalarType)> {
-    let Item::Const(const_def) = context.syntax.items.item(context.const_item_by_name(name)?)
+    let Item::Const(const_def) = context
+        .syntax
+        .items
+        .item(context.item_for_symbol(symbol.raw())?)
     else {
         return None;
     };
@@ -3368,10 +3355,10 @@ fn lower_proposition(
                     None => Proposition::CpuSupports(feature),
                 });
             }
-            if let Some(prop) = try_eval_compile_time_contract_call(context, scope, &call) {
+            if let Some(prop) = try_eval_compile_time_contract_call(context, scope, expr_handle) {
                 return Ok(prop);
             }
-            if let Some(prop) = try_lower_identity_call(context, scope, &call)? {
+            if let Some(prop) = try_lower_identity_call(context, scope, expr_handle, &call)? {
                 return Ok(prop);
             }
             if let Some(symbol_resolved_trees::side_table::CoreObservation::Bytes(predicate)) =
@@ -3488,12 +3475,8 @@ fn infer_operand_scalar_hint(
             None
         }
         ExpressionNode::Float(spelling) => {
-            let text = spelling.as_str(context.syntax);
-            let format = if text.ends_with("f32") {
-                IeeeFloatFormat::Binary32
-            } else {
-                IeeeFloatFormat::Binary64
-            };
+            let literal = spelling.literal(context.syntax)?;
+            let (format, _) = super::context::float_constant(&literal, None);
             Some(ScalarType::IeeeFloat(format))
         }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
@@ -3538,31 +3521,14 @@ fn lower_scalar_term(
     match node {
         ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
         ExpressionNode::Float(spelling) => {
-            let raw_text = spelling.as_str(context.syntax);
-            let format = if raw_text.ends_with("f32") {
-                IeeeFloatFormat::Binary32
-            } else if raw_text.ends_with("f64") {
-                IeeeFloatFormat::Binary64
-            } else if let Some(ScalarType::IeeeFloat(fmt)) = expected_scalar {
-                fmt
-            } else {
-                IeeeFloatFormat::Binary64
-            };
-            let cleaned = raw_text
-                .trim_end_matches("f32")
-                .trim_end_matches("f64")
-                .replace('_', "");
-            let parsed = cleaned.parse::<f64>().map_err(|_| {
+            let literal = spelling.literal(context.syntax).ok_or_else(|| {
                 refuse(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("invalid float literal in contract clause"),
                 )
             })?;
-            let ieee = match format {
-                IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32((parsed as f32).to_bits()),
-                IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
-            };
+            let (format, ieee) = super::context::float_constant(&literal, expected_scalar);
             Ok((
                 ScalarTerm::IeeeFloatLiteral(ieee),
                 ScalarType::IeeeFloat(format),
@@ -3689,11 +3655,6 @@ fn lower_scalar_term(
                     scalar_field_term(scope.place_version, self_place, full_path, scalar_type),
                     scalar_type,
                 ));
-            }
-            if let Some((term, scalar_type)) =
-                try_lookup_const_item_by_name(context, scope, name, expected_scalar)?
-            {
-                return Ok((term, scalar_type));
             }
             Err(refuse(
                 scope.machine_id,
@@ -3987,8 +3948,7 @@ fn lower_scalar_term(
             }
         }
         ExpressionNode::Call(call) => {
-            let callee_leaf = call_leaf_name(context, &call);
-            if callee_leaf == "old" {
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old) {
                 let args = context
                     .syntax
                     .expressions
@@ -4187,7 +4147,9 @@ fn resolve_structural_place(
                 None
             }
         }
-        ExpressionNode::Call(call) if call_leaf_name(context, call) == "old" => {
+        ExpressionNode::Call(call)
+            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old) =>
+        {
             let args = context
                 .syntax
                 .expressions
@@ -4468,25 +4430,9 @@ fn push_crash_route(
 fn try_eval_compile_time_contract_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    call: &syntax_trees::expression::TableCallExpression,
+    expression: ExpressionHandle,
 ) -> Option<Proposition> {
-    let target_name = call.target.as_str(context.syntax);
-    let callee_name = if !target_name.is_empty() {
-        super::context::module_path(target_name)
-    } else if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } =
-            context.syntax.expressions.expression(call.callee)
-    {
-        context
-            .syntax
-            .expressions
-            .identifier_path_members(*members)
-            .last()?
-            .as_str(context.syntax)
-    } else {
-        return None;
-    };
-    if callee_name == "is_fixed_width_integer" {
+    if intrinsic_expression(context, expression) == Some(IntrinsicDeclaration::FixedWidthInteger) {
         let is_fixed_int = scope
             .self_scalar
             .as_ref()
@@ -4724,26 +4670,13 @@ fn type_param_bindings_from_type_params(
     bindings
 }
 
-pub(super) fn call_leaf_name<'a>(
-    context: &'a SideTableContext<'a>,
-    call: &'a syntax_trees::expression::TableCallExpression,
-) -> &'a str {
-    let target_name = call.target.as_str(context.syntax);
-    if !target_name.is_empty() {
-        return super::context::module_path(target_name);
-    }
-    if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } =
-            context.syntax.expressions.expression(call.callee)
-        && let Some(last) = context
-            .syntax
-            .expressions
-            .identifier_path_members(*members)
-            .last()
-    {
-        return last.as_str(context.syntax);
-    }
-    ""
+pub(super) fn is_identity(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> bool {
+    intrinsic_expression(context, expression) == Some(IntrinsicDeclaration::Identity)
+        || content::foundation_identity(context, call)
 }
 
 fn is_address_bound_expr(context: &SideTableContext<'_>, expr_handle: ExpressionHandle) -> bool {
@@ -4874,9 +4807,14 @@ fn is_integer_math_expr(
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Call(call) => {
-            let leaf = call_leaf_name(context, call);
-            matches!(leaf, "embed" | "quotient" | "remainder")
-                || core_nat_binary_op(context, call).is_some()
+            matches!(
+                intrinsic_expression(context, expr_handle),
+                Some(
+                    IntrinsicDeclaration::Embed
+                        | IntrinsicDeclaration::IntegerQuotient
+                        | IntrinsicDeclaration::IntegerRemainder
+                )
+            ) || core_nat_binary_op(context, call).is_some()
         }
         ExpressionNode::Cast(cast) => {
             cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
@@ -4954,12 +4892,12 @@ fn lower_integer_math_term(
     let node = context.syntax.expressions.expression(expr_handle).clone();
     match node {
         ExpressionNode::Call(call) => {
-            let leaf = call_leaf_name(context, &call);
+            let selected = intrinsic_expression(context, expr_handle);
             let args = context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments);
-            if leaf == "embed" {
+            if selected == Some(IntrinsicDeclaration::Embed) {
                 if args.len() != 1 {
                     return Err(refuse(
                         scope.machine_id,
@@ -4983,10 +4921,16 @@ fn lower_integer_math_term(
                     )
                 });
             }
-            if matches!(leaf, "quotient" | "remainder") && args.len() == 2 {
+            if matches!(
+                selected,
+                Some(
+                    IntrinsicDeclaration::IntegerQuotient | IntrinsicDeclaration::IntegerRemainder
+                )
+            ) && args.len() == 2
+            {
                 let dividend = lower_integer_math_term(context, scope, args[0])?;
                 let divisor = lower_integer_math_term(context, scope, args[1])?;
-                return Ok(if leaf == "quotient" {
+                return Ok(if selected == Some(IntrinsicDeclaration::IntegerQuotient) {
                     IntegerMathTerm::Quotient(Box::new(dividend), Box::new(divisor))
                 } else {
                     IntegerMathTerm::Remainder(Box::new(dividend), Box::new(divisor))
@@ -5289,7 +5233,7 @@ fn lower_dereferenced_scalar_term(
         }
     }
     if let ExpressionNode::Call(call) = context.syntax.expressions.expression(operand)
-        && call_leaf_name(context, call) == "old"
+        && intrinsic_expression(context, operand) == Some(IntrinsicDeclaration::Old)
     {
         let args = context
             .syntax
@@ -5405,8 +5349,11 @@ fn try_eval_carrier_or_bounds_member(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(receiver_expr) else {
         return None;
     };
-    let leaf = call_leaf_name(context, call);
-    if !matches!(leaf, "carrier" | "bounds") {
+    let query = intrinsic_expression(context, receiver_expr)?;
+    if !matches!(
+        query,
+        IntrinsicDeclaration::IntegerCarrier | IntrinsicDeclaration::IntegerBounds
+    ) {
         return None;
     }
     let concrete_ty = resolve_static_type_arg_for_call(context, scope, call)?;
@@ -5420,7 +5367,7 @@ fn try_eval_carrier_or_bounds_member(
         Some(ScalarType::Integer(int_ty)) => Some(int_ty),
         _ => None,
     };
-    if leaf == "carrier" {
+    if query == IntrinsicDeclaration::IntegerCarrier {
         let is_integer = int_info.is_some_and(|int_ty| !int_ty.is_address());
         let is_signed = int_info.is_some_and(|int_ty| int_ty.sign() == IntegerSign::Signed);
         let is_fixed_width =
@@ -5443,7 +5390,7 @@ fn try_eval_carrier_or_bounds_member(
             _ => None,
         };
     }
-    if leaf == "bounds" {
+    if query == IntrinsicDeclaration::IntegerBounds {
         let int_ty = int_info?;
         let target_int = match expected_scalar {
             Some(ScalarType::Integer(ty)) => ty,
@@ -5494,6 +5441,14 @@ fn static_conformance_method<'syntax>(
         trait_symbol: owner.raw(),
         signature_index: u32::try_from(signature_index).ok()?,
     };
+    return conformance_method(context, item, expected);
+}
+
+fn conformance_method<'syntax>(
+    context: &SideTableContext<'syntax>,
+    item: syntax_trees::item::ItemHandle,
+    expected: typed_trees::side_table::TraitMethodId,
+) -> Option<&'syntax Machine> {
     let implementation = context.resolved.item_symbol(context.dense_index, item)?;
     let Item::Conformance(declaration) = context.syntax.items.item(item) else {
         return None;
@@ -6270,8 +6225,9 @@ fn try_lower_inline_call_struct_member(
     lower_scalar_term(context, &inlined_scope, field_expr, expected_scalar).map(Some)
 }
 
-pub(super) fn find_inline_machine_by_name<'a>(
+pub(super) fn resolved_inline_machine<'a>(
     context: &'a SideTableContext<'a>,
+    conformance: Option<syntax_trees::item::ItemHandle>,
     spec_type_args: &[u32],
     call_expr: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
@@ -6357,56 +6313,22 @@ pub(super) fn find_inline_machine_by_name<'a>(
     {
         return Some(machine);
     }
-    let leaf = call_leaf_name(context, call);
-    if leaf.is_empty() {
-        return None;
-    }
-    fn search_nested<'a>(
-        context: &'a SideTableContext<'a>,
-        machine: &'a Machine,
-        leaf: &str,
-        found: &mut Option<&'a Machine>,
-        ambiguous: &mut bool,
-    ) {
-        if machine.name.as_str(context.syntax) == leaf {
-            if found.is_some() {
-                *ambiguous = true;
-            } else {
-                *found = Some(machine);
-            }
+    let symbol = context.effective_expression_symbol(None, call_expr)?;
+    if let Some((owner, signature_index)) = context.resolved.trait_method(symbol) {
+        let item = conformance?;
+        if context.conformance_owner(item) != Some(owner) {
+            return None;
         }
-        for nested_handle in machine.nested_machines.handles() {
-            if let Item::Machine(nested) = context.syntax.items.item(nested_handle) {
-                search_nested(context, nested, leaf, found, ambiguous);
-            }
-        }
+        return conformance_method(
+            context,
+            item,
+            typed_trees::side_table::TraitMethodId {
+                trait_symbol: owner.raw(),
+                signature_index,
+            },
+        );
     }
-    let mut found: Option<&'a Machine> = None;
-    let mut ambiguous = false;
-    for &item_handle in context.syntax.root_item_handles() {
-        match context.syntax.items.item(item_handle) {
-            Item::Machine(machine) => {
-                search_nested(context, machine, leaf, &mut found, &mut ambiguous);
-            }
-            Item::Conformance(conf) => {
-                for member in context.syntax.items.conformance_members(conf.members) {
-                    let member_machine = match member {
-                        syntax_trees::item::ConformanceMember::Machine(m)
-                        | syntax_trees::item::ConformanceMember::TraitDefault {
-                            machine: m, ..
-                        }
-                        | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
-                        syntax_trees::item::ConformanceMember::Selection { .. } => None,
-                    };
-                    if let Some(machine) = member_machine {
-                        search_nested(context, machine, leaf, &mut found, &mut ambiguous);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if ambiguous { None } else { found }
+    context.machine_decl(context.machine_source_for_symbol(symbol.raw())?)
 }
 
 fn try_eval_const_int_expr(
@@ -6700,7 +6622,13 @@ fn resolve_inline_callable_body(
         return Some((parameters, body));
     }
     // Check pure single-expression helpers (root, conformance member, or nested).
-    let machine = find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)?;
+    let machine = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    )?;
     let state_handles = context.syntax.items.state_handles(machine.states);
     if state_handles.len() != 1 {
         return None;
@@ -6782,7 +6710,7 @@ fn carrier_name_for_type_reference(
             }
             syntax_trees::types::TypeReferenceNode::Named(ident) => {
                 let raw = ident.as_str(context.syntax);
-                return Some(super::context::module_path(raw).to_owned());
+                return Some(raw.to_owned());
             }
             _ => return None,
         }
@@ -6794,7 +6722,7 @@ fn inlined_argument_semantic_domain(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     expr_handle: ExpressionHandle,
-) -> Option<String> {
+) -> Option<symbol_resolved_trees::side_table::SymbolId> {
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Cast(cast) => {
             if !cast.semantic_domain.is_empty()
@@ -6804,17 +6732,7 @@ fn inlined_argument_semantic_domain(
                         if entry.kind == language_core::cast_form::CastEntryKind::Add
                 )
             {
-                let raw = context
-                    .syntax
-                    .expressions
-                    .identifier_path_members(cast.semantic_domain)
-                    .last()
-                    .map(|ident| ident.as_str(context.syntax))
-                    .unwrap_or("");
-                let leaf = super::context::module_path(raw);
-                if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
-                    return Some(leaf.to_owned());
-                }
+                return context.semantic_domain_for_expression(expr_handle);
             }
             None
         }
@@ -6867,12 +6785,18 @@ fn check_inlined_machine_argument_domains(
             continue;
         };
         let actual_domain = inlined_argument_semantic_domain(context, scope, arg_expr);
-        if actual_domain.as_deref() == Some(expected_domain.as_str()) {
+        if actual_domain == Some(expected_domain) {
             continue;
         }
         let carrier = carrier_name_for_type_reference(context, param.type_reference)
             .unwrap_or_else(|| "value".to_owned());
-        let detail = match actual_domain {
+        let display = |domain: symbol_resolved_trees::side_table::SymbolId| {
+            context
+                .domain_name_for_symbol(domain.raw())
+                .unwrap_or("<unknown>")
+        };
+        let expected_domain = display(expected_domain);
+        let detail = match actual_domain.map(display) {
             None => format!(
                 "this value's type carries no domain and the parameter it is passed for declares `{carrier}::{expected_domain}`"
             ),
@@ -6902,9 +6826,13 @@ fn try_inline_proposition_call(
             .expressions
             .expression_handles(call.arguments);
         if params.len() == args.len() {
-            if let Some(machine) =
-                find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
-            {
+            if let Some(machine) = resolved_inline_machine(
+                context,
+                scope.conformance,
+                scope.spec_type_args,
+                call_expr,
+                call,
+            ) {
                 check_inlined_machine_argument_domains(context, scope, machine, args)?;
             }
             let bindings: Vec<(String, ExpressionHandle)> =
@@ -6914,9 +6842,13 @@ fn try_inline_proposition_call(
             }
         }
     }
-    if let Some(machine) =
-        find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
-    {
+    if let Some(machine) = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    ) {
         let args = context
             .syntax
             .expressions
@@ -6945,9 +6877,13 @@ fn try_inline_scalar_call(
     if params.len() != args.len() {
         return Ok(None);
     }
-    if let Some(machine) =
-        find_inline_machine_by_name(context, scope.spec_type_args, call_expr, call)
-    {
+    if let Some(machine) = resolved_inline_machine(
+        context,
+        scope.conformance,
+        scope.spec_type_args,
+        call_expr,
+        call,
+    ) {
         check_inlined_machine_argument_domains(context, scope, machine, args)?;
     }
     let bindings: Vec<(String, ExpressionHandle)> =
@@ -6956,29 +6892,6 @@ fn try_inline_scalar_call(
         return Ok(None);
     };
     lower_scalar_term(context, &inlined_scope, body_expr, expected_scalar).map(Some)
-}
-
-fn try_lookup_const_item_by_name(
-    context: &SideTableContext<'_>,
-    scope: &ClauseScope<'_>,
-    name: &str,
-    expected_scalar: Option<ScalarType>,
-) -> Checked<Option<(ScalarTerm, ScalarType)>> {
-    let mut found = None;
-    for &item_handle in context.syntax.root_item_handles() {
-        if let Item::Const(const_def) = context.syntax.items.item(item_handle)
-            && const_def.name.as_str(context.syntax) == name
-        {
-            if found.is_some() {
-                return Ok(None);
-            }
-            found = Some(const_def.value());
-        }
-    }
-    let Some(val_expr) = found else {
-        return Ok(None);
-    };
-    lower_scalar_term(context, scope, val_expr, expected_scalar).map(Some)
 }
 
 fn scalar_term_from_prepared_const(
@@ -7138,7 +7051,7 @@ fn float_meaning_row(
             .expressions
             .expression_handles(call.arguments);
         let Some(operation) = FloatSemanticOperation::for_float_operands(
-            call_leaf_name(context, call),
+            call.target.as_str(context.syntax),
             arguments.len(),
             FloatSemanticValueKind::Meaning,
         ) else {
@@ -7210,9 +7123,10 @@ fn float_identity(
 fn try_lower_identity_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
+    expression: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Checked<Option<Proposition>> {
-    if call_leaf_name(context, call) != "Identity" {
+    if !is_identity(context, expression, call) {
         return Ok(None);
     }
     let args = context
@@ -7235,41 +7149,16 @@ fn try_lower_identity_call(
             &[]
         };
     if let Some(first_type_arg) = static_args.first() {
-        let base_leaf = if first_type_arg.type_reference.is_valid() {
-            let type_ref = context
-                .syntax
-                .type_references
-                .type_reference(first_type_arg.type_reference);
-            match type_ref {
-                syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                    base_name.as_str(context.syntax)
-                }
-                syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                    ident.as_str(context.syntax)
-                }
-                _ => "",
-            }
-        } else if let Some(last_ident) = first_type_arg.path.last() {
-            last_ident.as_str(context.syntax)
-        } else {
-            ""
-        };
-        let base_leaf = super::context::module_path(base_leaf);
-        // A content equation must have entered the signature through
-        // content::equation. Never turn an unresolved conservation law into true.
-        if matches!(base_leaf, "IntervalSet" | "CountedQuantity") {
-            return Ok(None);
-        }
-        if matches!(base_leaf, "Multiset" | "Set") {
-            if scope.is_state_signature {
-                return Ok(Some(Proposition::Truth));
-            }
-            return Ok(None);
-        }
         let intrinsic = context
             .resolved
             .static_argument_symbol(context.dense_index, first_type_arg)
             .and_then(|symbol| context.resolved.intrinsic(symbol.raw()));
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::IntervalSet | IntrinsicDeclaration::CountedQuantity)
+        ) {
+            return Ok(None);
+        }
         if matches!(
             intrinsic,
             Some(IntrinsicDeclaration::FloatMeaning | IntrinsicDeclaration::FloatClass)
@@ -7289,7 +7178,10 @@ fn try_lower_identity_call(
             }
             return Ok(None);
         }
-        if matches!(base_leaf, "Int" | "Nat") {
+        if matches!(
+            intrinsic,
+            Some(IntrinsicDeclaration::MathematicalInteger | IntrinsicDeclaration::Natural)
+        ) {
             let left_math = lower_integer_math_term(context, scope, args[0])?;
             let right_math = lower_integer_math_term(context, scope, args[1])?;
             return lower_integer_math_comparison(
@@ -7302,9 +7194,13 @@ fn try_lower_identity_call(
         }
         // A primitive float argument may have no static type slot. Generic
         // substitutions and direct arguments must use the same bit identity.
-        let scalar = match base_leaf {
-            "f32" => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
-            "f64" => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+        let scalar = match intrinsic {
+            Some(IntrinsicDeclaration::Binary32) => {
+                Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
+            }
+            Some(IntrinsicDeclaration::Binary64) => {
+                Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
+            }
             _ if first_type_arg.type_reference.is_valid() => context
                 .type_reference_type(first_type_arg.type_reference)
                 .and_then(|raw_type| {
@@ -7316,7 +7212,7 @@ fn try_lower_identity_call(
         };
         if let Some(expected) = scalar {
             if matches!(expected, ScalarType::IeeeFloat(_))
-                && (static_args.len() != 1 || !content::intrinsic(context, call, "Identity"))
+                && (static_args.len() != 1 || !content::foundation_identity(context, call))
             {
                 return Ok(None);
             }
@@ -7872,6 +7768,15 @@ mod contract_tests {
             let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
             let sym = SymbolId::new(2).unwrap();
             resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            let embed = SymbolId::new(3).unwrap();
+            resolved.intrinsics.push((
+                embed,
+                symbol_resolved_trees::side_table::IntrinsicDeclaration::Embed,
+            ));
+            resolved.bind_expression_symbol(&dense_index, embed_offset, embed);
+            if wrap_rhs_in_embed {
+                resolved.bind_expression_symbol(&dense_index, rhs_term, embed);
+            }
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(u64_ty).unwrap(),
                 TypeId::U64,
@@ -7998,6 +7903,7 @@ mod contract_tests {
             let helper_sym = SymbolId::new(2).unwrap();
             let entry_sym = SymbolId::new(3).unwrap();
             resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+            resolved.bind_expression_symbol(&dense_index, call_premise, helper_sym);
             resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(bool_ty).unwrap(),
@@ -8776,6 +8682,7 @@ mod contract_tests {
         let helper_sym = SymbolId::new(2).unwrap();
         let entry_sym = SymbolId::new(3).unwrap();
         resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+        resolved.bind_expression_symbol(&dense_index, call_project, helper_sym);
         resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
         typed.bind_type_reference_type(
             dense_index.type_reference_slot(bool_ty).unwrap(),
@@ -8927,6 +8834,7 @@ mod contract_tests {
         let helper_sym = SymbolId::new(2).unwrap();
         let entry_sym = SymbolId::new(3).unwrap();
         resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+        resolved.bind_expression_symbol(&dense_index, call_pred, helper_sym);
         resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
         typed.bind_type_reference_type(
             dense_index.type_reference_slot(u64_ty).unwrap(),
@@ -9086,9 +8994,12 @@ mod contract_tests {
             use symbol_resolved_trees::side_table::{IntrinsicDeclaration, StaticDescriptor};
             let projection = SymbolId::new(3).unwrap();
             let meaning = SymbolId::new(4).unwrap();
+            let identity = SymbolId::new(5).unwrap();
+            resolved.bind_expression_symbol(&dense_index, id_call, identity);
             resolved.intrinsics.extend([
                 (projection, IntrinsicDeclaration::FloatProjection64),
                 (meaning, IntrinsicDeclaration::FloatMeaning),
+                (identity, IntrinsicDeclaration::Identity),
             ]);
             for expression in [lhs_call, rhs_call] {
                 resolved.bind_expression_symbol(&dense_index, expression, projection);
@@ -9207,9 +9118,24 @@ mod contract_tests {
                 states,
                 ..Default::default()
             }));
+            let policy_item =
+                syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
+                    name: ident("Wrapping", 2),
+                    target_type: base_i32,
+                    ..Default::default()
+                }));
 
             let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
             let sym = SymbolId::new(2).unwrap();
+            if wrapping_policy {
+                let wrapping = SymbolId::new(3).unwrap();
+                resolved.bind_item_symbol(&dense_index, policy_item, wrapping);
+                resolved.intrinsics.push((
+                    wrapping,
+                    symbol_resolved_trees::side_table::IntrinsicDeclaration::Wrapping,
+                ));
+                assert!(resolved.bind_constraint_domain(&dense_index, param_ty, 0, wrapping));
+            }
             resolved.bind_item_symbol(&dense_index, machine_item, sym);
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(param_ty).unwrap(),
@@ -10138,6 +10064,7 @@ mod contract_tests {
             let helper_sym = SymbolId::new(2).unwrap();
             let wrapper_sym = SymbolId::new(3).unwrap();
             resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+            resolved.bind_expression_symbol(&dense_index, call_expr, helper_sym);
             resolved.bind_item_symbol(&dense_index, wrapper_item, wrapper_sym);
             typed.bind_type_reference_type(
                 dense_index.type_reference_slot(bool_ty).unwrap(),
@@ -10436,9 +10363,22 @@ mod contract_tests {
             application: None,
         });
 
+        let domain_item =
+            syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
+                name: ident("Nonnegative", 2),
+                target_type: i32_ref,
+                ..Default::default()
+            }));
         let (dense_index, resolved, typed, prepared) = build_tables(&syntax);
+        let mut resolved = resolved;
+        let domain = SymbolId::new(4).unwrap();
+        resolved.bind_item_symbol(&dense_index, domain_item, domain);
+        assert!(resolved.bind_constraint_domain(&dense_index, i32_nonneg_ref, 0, domain));
         let context =
             super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+        let mut context = context;
+        context.bind_symbol_item(domain.raw(), domain_item);
+        context.bind_domain(domain.raw(), "Nonnegative".to_owned(), domain_item);
 
         // Positive twin: qualified field `i32 in Nonnegative` matches `bounded(value: i32 in Nonnegative)`.
         let mut positive_scope = super::ClauseScope::for_data_record(

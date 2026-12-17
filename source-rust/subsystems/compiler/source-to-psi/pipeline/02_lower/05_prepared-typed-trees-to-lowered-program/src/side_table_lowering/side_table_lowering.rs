@@ -1609,7 +1609,43 @@ fn lower_from_side_tables_internal(
                 )
             })
             .transpose()?;
+        let scalar = nominal.as_ref().and_then(|source| {
+            let context::MachineSource::Item(item) = plan.source else {
+                return None;
+            };
+            if !machine.type_parameters.is_empty()
+                || machine.attached_data.is_some()
+                || !machine.lifetime_parameters.is_empty()
+                || machine.states.len() != 1
+                || !machine.service_reaches.is_empty()
+                || !machine.invokes.is_empty()
+                || !context.syntax.root_item_handles().contains(&item)
+            {
+                return None;
+            }
+            let state_node = context.machine_state(plan.source, plan.state_index)?;
+            let modes = context
+                .syntax
+                .items
+                .state_parameters(state_node.parameters)
+                .iter()
+                .map(|&handle| {
+                    let formal = context.syntax.items.state_parameter(handle);
+                    (formal.is_mutable, formal.is_const, formal.relevance)
+                })
+                .collect();
+            crate::declare::BoundaryDeclarationSource::scalar_body(
+                source.package?,
+                &source.path,
+                source.identity(None),
+                source.identity(Some(state)),
+                modes,
+                signatures.get(plan.machine_id)?,
+            )
+        });
+
         declarations.push(PlannedDeclaration {
+            scalar,
             machine: plan.machine_id,
             name,
             state,
@@ -1621,12 +1657,13 @@ fn lower_from_side_tables_internal(
             machine: entry,
             name,
             state: "initializer",
+            scalar: None,
             nominal: None,
         });
     }
     let mut elaboration = crate::elaboration::lower_side_table_program(
         program_entry.map(|_| entry),
-        &declarations,
+        &mut declarations,
         &context.scalar_applications,
         &bodies,
         &signatures,
@@ -1665,6 +1702,20 @@ fn lower_from_side_tables_internal(
         *storage = terminal_psi::StructuralRecordStorage::FiniteFamily;
     }
     if publication == terminal_codec::TerminalPublication::Invocation {
+        for (record, _) in context.records.iter() {
+            if let Some(owner) = context
+                .record_metadata_for(record)
+                .and_then(|metadata| metadata.owner)
+                && context.record_for_symbol(owner.raw()) == Some(record)
+                && let Some(handle) = context.item_for_symbol(owner.raw())
+                && let syntax_trees::item::Item::Data(definition) =
+                    context.syntax.items.item(handle)
+            {
+                elaboration
+                    .build_record_names
+                    .push((record, definition.name.as_str(context.syntax).to_owned()));
+            }
+        }
         elaboration.build_protocol_boundaries = std::mem::take(&mut context.build_protocols);
         elaboration.build_request_boundaries = context
             .build_requests
@@ -1804,11 +1855,10 @@ fn lower_from_side_tables_internal(
         let mut invocations = Vec::new();
         let mut pending_service_invocations: Vec<symbol_resolved_trees::side_table::SymbolId> =
             Vec::new();
-        if let Some((plan_index, plan)) = context
+        if let Some(plan) = context
             .machine_plans
             .iter()
-            .enumerate()
-            .find(|(_, plan)| plan.machine_id == machine_id)
+            .find(|plan| plan.machine_id == machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
             if !machine_decl.service_reach_keyword_source_spans.is_empty() {
@@ -1962,79 +2012,6 @@ fn lower_from_side_tables_internal(
                     &context.records,
                     &mut invocations,
                 )?;
-            }
-            let declaration = declarations
-                .get(plan_index)
-                .filter(|owner| owner.machine == machine_id)
-                .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Machine("missing planned machine owner"),
-                    )
-                })?;
-            let source = declaration.nominal.as_ref();
-            let state_name = declaration.state;
-            // Only a free, closed state can use its own path directly.
-            // An applied member also needs the identity of its application.
-            let scalar = source.and_then(|source| {
-                let context::MachineSource::Item(item) = plan.source else {
-                    return None;
-                };
-                if !machine_decl.type_parameters.is_empty()
-                    || machine_decl.attached_data.is_some()
-                    || !machine_decl.lifetime_parameters.is_empty()
-                    || machine_decl.states.len() != 1
-                    || !machine_decl.service_reaches.is_empty()
-                    || !machine_decl.invokes.is_empty()
-                    || !context.syntax.root_item_handles().contains(&item)
-                {
-                    return None;
-                }
-                let state = context.machine_state(plan.source, plan.state_index)?;
-                let modes = context
-                    .syntax
-                    .items
-                    .state_parameters(state.parameters)
-                    .iter()
-                    .map(|&handle| {
-                        let formal = context.syntax.items.state_parameter(handle);
-                        (formal.is_mutable, formal.is_const, formal.relevance)
-                    })
-                    .collect();
-                crate::declare::BoundaryDeclarationSource::scalar_body(
-                    source.package?,
-                    &source.path,
-                    source.identity(None),
-                    source.identity(Some(state_name)),
-                    modes,
-                    signature,
-                )
-            });
-            if let Some(source) = &scalar
-                && let Some(machine) = elaboration
-                    .module
-                    .machines
-                    .iter_mut()
-                    .find(|machine| machine.id == machine_id)
-                && machine.published_service_ceiling.is_empty()
-                && machine.published_synchronous_entries.is_empty()
-                && pending_service_invocations.is_empty()
-                && invocations.is_empty()
-            {
-                machine.declaration = Some(
-                    crate::declare::boundary_sources::checked_declaration(
-                        source,
-                        signature,
-                        &machine.contract,
-                        &elaboration.module.types.structural_types,
-                        &mut identities,
-                        true,
-                    )
-                    .map_err(|detail| {
-                        refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
-                    })?,
-                );
             }
         }
         for owner in pending_service_invocations {
@@ -2839,6 +2816,37 @@ pub(crate) struct PlannedDeclaration<'source> {
     name: &'source str,
     state: &'source str,
     nominal: Option<declarations::NominalSource>,
+    scalar: Option<crate::declare::BoundaryDeclarationSource>,
+}
+
+impl PlannedDeclaration<'_> {
+    pub(crate) fn require_service_envelope(&mut self) {
+        self.scalar = None;
+    }
+
+    pub(crate) fn machine_id(&self) -> MachineId {
+        self.machine
+    }
+    /// Grant routes and the published machine must name the same declaration.
+    pub(crate) fn identities(
+        &self,
+        identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    ) -> (
+        terminal_psi::TerminalIdentityIndex,
+        terminal_psi::TerminalIdentityIndex,
+    ) {
+        if let Some(source) = &self.scalar {
+            return (
+                identities.intern(source.semantic_identity()),
+                identities.intern(&source.callable),
+            );
+        }
+        let path = format!("side_table::{}#{}", self.name, self.machine.get());
+        (
+            identities.intern(&path),
+            identities.intern(&format!("machine {path}")),
+        )
+    }
 }
 
 pub(crate) fn publish_machine_declarations(
@@ -2876,9 +2884,7 @@ pub(crate) fn publish_machine_declarations(
         };
         // The proof roster names a concrete callable. Distinct methods,
         // states and specializations can all share the written name.
-        let path = format!("side_table::{machine_name}#{}", machine_id.get());
-        let semantic_identity = identities.intern(&path);
-        let callable_identity = identities.intern(&format!("machine {path}"));
+        let (semantic_identity, callable_identity) = declaration.identities(&mut identities);
         // Saved scalar bodies are checked against the declaration's wire
         // types. Use the same atom encoding as the terminal consumer.
         let result_identity = match signature.result {
@@ -2892,6 +2898,31 @@ pub(crate) fn publish_machine_declarations(
             .get_mut(machine_id.get() as usize - 1)
             .filter(|machine| machine.id == machine_id)
             .ok_or_else(missing)?;
+        if let Some(source) = &declaration.scalar {
+            if !terminal_machine.published_service_ceiling.is_empty()
+                || !terminal_machine.published_synchronous_entries.is_empty()
+            {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Contract("scalar declaration has unplanned service reach"),
+                ));
+            }
+            terminal_machine.declaration = Some(
+                crate::declare::boundary_sources::checked_declaration(
+                    source,
+                    signature,
+                    &terminal_machine.contract,
+                    &module.types.structural_types,
+                    &mut identities,
+                    true,
+                )
+                .map_err(|detail| {
+                    refuse(machine_id, Construct::Machine, Unserved::Contract(detail))
+                })?,
+            );
+            continue;
+        }
         let parameter_types = signature
             .parameters
             .iter()
@@ -3440,7 +3471,7 @@ pub fn lower_side_table_declaration_forms(
             let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let mut elaboration = crate::elaboration::lower_side_table_program(
                 Some(entry_id),
-                &[],
+                &mut [],
                 &[],
                 &bodies,
                 &signatures,
@@ -3597,7 +3628,7 @@ pub fn lower_side_table_declaration_forms(
                 let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
                 let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
                     Some(entry_id),
-                    &[],
+                    &mut [],
                     &[],
                     &check_bodies,
                     &signatures,
@@ -3962,7 +3993,6 @@ fn attach_side_table_closed_reach_applications(
         let mut supported = true;
 
         for (index, param) in type_params.iter().enumerate() {
-            let param_name = param.name.as_str(context.syntax);
             match param.kind {
                 syntax_trees::item::TypeParameterKind::Type => {
                     parameter_kinds.push(0);
@@ -3971,11 +4001,11 @@ fn attach_side_table_closed_reach_applications(
                     });
                 }
                 syntax_trees::item::TypeParameterKind::Const { .. } => {
-                    let Some(selected_id) = context.resolve_static_callback_param(
-                        plan.source,
-                        Some(spec_id),
-                        param_name,
-                    ) else {
+                    let arguments = context.prepared.specialization_type_args(spec_id);
+                    let Some(selected_id) = arguments
+                        .get(index)
+                        .and_then(|&argument| context.callback_machine(argument, arguments))
+                    else {
                         supported = false;
                         break;
                     };

@@ -957,6 +957,11 @@ fn resolve_machine_body(
     {
         let state = ast.items.state(state_handle);
         let state_scope = symbols.state_scope(ast, machine_scope, &state.name, source_id);
+        if state.name.is_source_backed() {
+            sink.side_table
+                .state_symbols
+                .push((state_handle, state_scope));
+        }
         if state_ordinal == 0 {
             entry_state_scope = Some(state_scope);
         }
@@ -1667,7 +1672,7 @@ fn resolve_reference(
             let text = name.as_str(ast);
             let named = matches!(node, TypeReferenceNode::Named(_));
             let reach = named && position == TypePosition::Reach;
-            if named && text.starts_with('\'') || reach && text == "_" {
+            if reach && text == "_" {
                 return None;
             }
             let namespaces = match position {
@@ -1924,23 +1929,14 @@ fn validate_package_type_application(
         .count();
     let public_count = type_params.len().saturating_sub(hidden_some_count);
 
-    let mut non_lifetime_count = 0usize;
-    let mut has_some_opening = false;
-    for &arg_handle in arg_handles {
-        match ast.type_references.type_reference(arg_handle) {
-            TypeReferenceNode::Named(ident) if ident.as_str(ast).starts_with('\'') => {}
-            TypeReferenceNode::SomeOpening(_) => {
-                non_lifetime_count += 1;
-                has_some_opening = true;
-            }
-            _ => {
-                non_lifetime_count += 1;
-            }
-        }
-    }
-
-    if has_some_opening {
-        if non_lifetime_count > type_params.len() {
+    // The parser stores lifetime arguments separately from the type arguments.
+    if arg_handles.iter().any(|&argument| {
+        matches!(
+            ast.type_references.type_reference(argument),
+            TypeReferenceNode::SomeOpening(_)
+        )
+    }) {
+        if arg_handles.len() > type_params.len() {
             SideTableSymbolIndex::record_refusal(
                 sink.side_table,
                 ResolveRefusalKind::InvalidConstructorApplication,
@@ -1950,31 +1946,25 @@ fn validate_package_type_application(
             );
             return;
         }
-        let mut arg_index = 0usize;
-        for &arg_handle in arg_handles {
-            match ast.type_references.type_reference(arg_handle) {
-                TypeReferenceNode::Named(ident) if ident.as_str(ast).starts_with('\'') => {}
-                TypeReferenceNode::SomeOpening(ident) => {
-                    if !matches!(
-                        type_params.get(arg_index).map(|param| &param.kind),
-                        Some(TypeParameterKind::SomeType)
-                    ) {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::InvalidConstructorApplication,
-                            ident.source_span(),
-                            None,
-                            Some(target),
-                        );
-                    }
-                    arg_index += 1;
-                }
-                _ => {
-                    arg_index += 1;
+        for (arg_index, &arg_handle) in arg_handles.iter().enumerate() {
+            if let TypeReferenceNode::SomeOpening(ident) =
+                ast.type_references.type_reference(arg_handle)
+            {
+                if !matches!(
+                    type_params.get(arg_index).map(|param| &param.kind),
+                    Some(TypeParameterKind::SomeType)
+                ) {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::InvalidConstructorApplication,
+                        ident.source_span(),
+                        None,
+                        Some(target),
+                    );
                 }
             }
         }
-    } else if hidden_some_count > 0 && non_lifetime_count != public_count {
+    } else if hidden_some_count > 0 && arg_handles.len() != public_count {
         SideTableSymbolIndex::record_refusal(
             sink.side_table,
             ResolveRefusalKind::InvalidConstructorApplication,
@@ -1985,6 +1975,49 @@ fn validate_package_type_application(
     }
 }
 
+fn resolve_applied_member(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    symbol: SymbolId,
+    span: SourceSpan,
+    member: Option<&StaticMachineArgument>,
+) -> Option<SymbolId> {
+    let Some(member) = member.filter(|_| {
+        symbols
+            .record(symbol)
+            .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
+    }) else {
+        return Some(symbol);
+    };
+    let [name] = member.path.as_ref() else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            span,
+            None,
+            Some(symbol),
+        );
+        return None;
+    };
+    let member_name = symbols.intern_identifier(ast, name);
+    let Some(selected) = symbols.find_direct_child_by_name_and_kind(
+        symbol,
+        member_name,
+        SideTableSymbolKind::Machine,
+    ) else {
+        SideTableSymbolIndex::record_refusal(
+            sink.side_table,
+            ResolveRefusalKind::UndeclaredIdentifier,
+            name.source_span(),
+            None,
+            Some(symbol),
+        );
+        return None;
+    };
+
+    Some(selected)
+}
 fn resolve_static_machine_argument(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -2021,9 +2054,7 @@ fn resolve_static_machine_argument(
         return None;
     }
     with_identifier_path_segments(ast, &argument.path, |segments| {
-        if segments.len() == 1
-            && (segments[0].starts_with('\'') || matches!(segments[0], "true" | "false"))
-        {
+        if segments.len() == 1 && matches!(segments[0], "true" | "false") {
             return None;
         }
         match symbols.resolve_qualified_path(
@@ -2034,41 +2065,17 @@ fn resolve_static_machine_argument(
             namespace_mask | NS_CONFORMANCE,
         ) {
             QualifiedNameLookup::Resolved { symbol, .. } => {
-                let symbol = if let Some(application) = &argument.application
-                    && let Some(member) = ast.expressions.static_member(application.member)
-                    && symbols
-                        .record(symbol)
-                        .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
-                {
-                    let [name] = member.path.as_ref() else {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            argument.path[0].source_span(),
-                            None,
-                            Some(symbol),
-                        );
-                        return None;
-                    };
-                    let member_name = symbols.intern_identifier(ast, name);
-                    let Some(selected) = symbols.find_direct_child_by_name_and_kind(
-                        symbol,
-                        member_name,
-                        SideTableSymbolKind::Machine,
-                    ) else {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            name.source_span(),
-                            None,
-                            Some(symbol),
-                        );
-                        return None;
-                    };
-                    selected
-                } else {
-                    symbol
-                };
+                let symbol = resolve_applied_member(
+                    ast,
+                    sink,
+                    symbols,
+                    symbol,
+                    argument.path[0].source_span(),
+                    argument
+                        .application
+                        .as_ref()
+                        .and_then(|application| ast.expressions.static_member(application.member)),
+                )?;
                 if let Some(name) = argument.path.last()
                     && let Some(declaration) = symbols.record(symbol)
                 {
@@ -2621,6 +2628,16 @@ fn resolve_expression(
                     lookup_mask,
                 ) {
                     QualifiedNameLookup::Resolved { symbol, .. } => {
+                        let symbol = resolve_applied_member(
+                            ast,
+                            sink,
+                            symbols,
+                            symbol,
+                            member_idents[0].source_span(),
+                            application.as_ref().and_then(|application| {
+                                ast.expressions.static_member(application.member)
+                            }),
+                        )?;
                         if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
                             SideTableSymbolIndex::record_refusal(
                                 sink.side_table,

@@ -688,6 +688,32 @@ impl SideTableSymbolIndex {
                 {
                     Intrinsic::AtomicFence
                 }
+                SideTableSymbolKind::Domain if module == Some(BundledFile::CoreNumericPolicy) => {
+                    match name {
+                        "Wrapping" => Intrinsic::Wrapping,
+                        "Saturating" => Intrinsic::Saturating,
+                        "Trapping" => Intrinsic::Trapping,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Machine if module == Some(BundledFile::CoreInteger) => {
+                    match name {
+                        "bounds" => Intrinsic::IntegerBounds,
+                        "carrier" => Intrinsic::IntegerCarrier,
+                        "is_fixed_width_integer" => Intrinsic::FixedWidthInteger,
+                        "quotient" => Intrinsic::IntegerQuotient,
+                        "remainder" => Intrinsic::IntegerRemainder,
+                        "embed" => Intrinsic::Embed,
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Data
+                    if record.parent.is_some()
+                        && record.parent == self.core_nat_module
+                        && name == "Nat" =>
+                {
+                    Intrinsic::Natural
+                }
                 SideTableSymbolKind::Machine if module == Some(BundledFile::CoreReflect) => {
                     match name {
                         "inspect_record_fields" => Intrinsic::InspectRecordFields,
@@ -787,6 +813,9 @@ impl SideTableSymbolIndex {
                 }
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
                     "Type" => Intrinsic::TypeWitness,
+                    "Int" => Intrinsic::MathematicalInteger,
+                    "f32" => Intrinsic::Binary32,
+                    "f64" => Intrinsic::Binary64,
                     "Strict" => Intrinsic::Strict,
                     "Squash" | "Box" | "Level" | "Prop" | "Proposition" | "Truth" => {
                         Intrinsic::Proposition
@@ -803,8 +832,11 @@ impl SideTableSymbolIndex {
                 {
                     match name {
                         "code_layout" => Intrinsic::CodeLayout,
-                        "Identity" | "ensures" | "requires" | "holds" => Intrinsic::Predicate,
-                        "old" | "separate" => Intrinsic::Snapshot,
+                        "Identity" => Intrinsic::Identity,
+                        "ensures" | "requires" | "holds" => Intrinsic::Predicate,
+                        "old" => Intrinsic::Old,
+                        "separate" => Intrinsic::Snapshot,
+                        "residual" => Intrinsic::Residual,
                         "embed" => Intrinsic::Embed,
                         "size_of" | "align_of" => Intrinsic::Extent,
                         "address_of" => Intrinsic::Address,
@@ -1379,9 +1411,9 @@ impl SideTableSymbolIndex {
             let mut length = 0usize;
             let mut overflow = None;
             push_segment(&mut stack, &mut length, &mut overflow, alias);
-            for_each_double_colon_segment(locator.declaration, |member| {
+            for member in locator.components() {
                 push_segment(&mut stack, &mut length, &mut overflow, member);
-            });
+            }
             for &member in &segments[1..] {
                 push_segment(&mut stack, &mut length, &mut overflow, member);
             }
@@ -1758,100 +1790,61 @@ fn push_segment<'a>(
 }
 
 #[inline]
-pub(crate) fn find_double_colon(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 2 {
-        return None;
-    }
-    for (index, &byte) in bytes[..bytes.len() - 1].iter().enumerate() {
-        if byte == b':' && bytes[index + 1] == b':' {
-            return Some(index);
+pub(crate) fn contains_double_colon(text: &str) -> bool {
+    semantic_vocabulary::SourceLocator::parse(text)
+        .is_some_and(|locator| locator.alias.is_some() || locator.member().is_some())
+}
+
+fn with_source_components<'source, R>(
+    parts: impl IntoIterator<Item = &'source str>,
+    f: impl FnOnce(&[&str]) -> R,
+) -> R {
+    use semantic_vocabulary::SourceLocator;
+    let mut stack = [""; 8];
+    let mut length = 0;
+    let mut overflow = None;
+    for text in parts {
+        if SourceLocator::alias_component(text).is_some() && length == 0 {
+            push_segment(&mut stack, &mut length, &mut overflow, text);
+            continue;
+        }
+        let Some(locator) = SourceLocator::parse(text) else {
+            return f(&[]);
+        };
+        if let Some(alias) = locator.alias {
+            if length != 0 {
+                return f(&[]);
+            }
+            push_segment(
+                &mut stack,
+                &mut length,
+                &mut overflow,
+                &text[..alias.len() + 2],
+            );
+        }
+        for member in locator.components() {
+            push_segment(&mut stack, &mut length, &mut overflow, member);
         }
     }
-    None
+    f(overflow.as_deref().unwrap_or(&stack[..length]))
 }
 
-#[inline]
-pub(crate) fn contains_double_colon(text: &str) -> bool {
-    find_double_colon(text.as_bytes()).is_some()
-}
-
-#[inline]
-fn for_each_double_colon_segment<'a>(mut rest: &'a str, mut visit: impl FnMut(&'a str)) {
-    while let Some(pos) = find_double_colon(rest.as_bytes()) {
-        visit(&rest[..pos]);
-        rest = &rest[pos + 2..];
-    }
-    visit(rest);
-}
-
-/// Splits a `::`-delimited path on the stack (spilling to a `Vec` only beyond 8 segments).
-#[inline]
 pub(crate) fn with_str_path_segments<R>(text: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
-        return f(&[text]);
-    };
-    let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
-    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
-        push_segment(&mut stack, &mut len, &mut overflow, part);
-    });
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    with_source_components([text], f)
 }
-
-/// Splits `prefix` followed by a `::`-delimited `text` on the stack (spilling beyond 8 segments).
-#[inline]
 pub(crate) fn with_prefix_and_str_path_segments<R>(
     prefix: &str,
     text: &str,
     f: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    let Some(first_sep) = find_double_colon(text.as_bytes()) else {
-        return f(&[prefix, text]);
-    };
-    let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    push_segment(&mut stack, &mut len, &mut overflow, prefix);
-    push_segment(&mut stack, &mut len, &mut overflow, &text[..first_sep]);
-    for_each_double_colon_segment(&text[first_sep + 2..], |part| {
-        push_segment(&mut stack, &mut len, &mut overflow, part);
-    });
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    with_source_components([prefix, text], f)
 }
-
-/// Flattens an `Identifier` slice (splitting any embedded `::`) onto a stack buffer.
-#[inline]
 pub(crate) fn with_identifier_path_segments<R>(
     syntax: &SyntaxTrees,
     idents: &[Identifier],
     f: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    if idents.len() == 1 {
-        let text = idents[0].as_str(syntax);
-        if !contains_double_colon(text) {
-            return f(&[text]);
-        }
-    } else if idents.len() == 2 {
-        let first = idents[0].as_str(syntax);
-        let second = idents[1].as_str(syntax);
-        if !contains_double_colon(first) && !contains_double_colon(second) {
-            return f(&[first, second]);
-        }
-    }
-    let mut stack = [""; 8];
-    let mut len = 0usize;
-    let mut overflow: Option<Vec<&str>> = None;
-    for ident in idents {
-        for_each_double_colon_segment(ident.as_str(syntax), |part| {
-            push_segment(&mut stack, &mut len, &mut overflow, part);
-        });
-    }
-    let segments = overflow.as_deref().unwrap_or(&stack[..len]);
-    f(segments)
+    with_source_components(idents.iter().map(|identifier| identifier.as_str(syntax)), f)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2158,7 +2151,13 @@ mod tests {
             );
         });
 
-        // Byte-level `::` helpers handle single colons, multi-segment paths, and trailing delimiters.
+        with_str_path_segments("|dep|::Alpha::method", |parts| {
+            assert_eq!(parts, &["|dep|", "Alpha", "method"])
+        });
+        with_str_path_segments("Alpha::::method", |parts| assert!(parts.is_empty()));
+        with_prefix_and_str_path_segments("Alpha", "|other|::method", |parts| {
+            assert!(parts.is_empty())
+        });
         assert!(!contains_double_colon(""));
         assert!(!contains_double_colon("a:b"));
         assert!(contains_double_colon("a::b"));

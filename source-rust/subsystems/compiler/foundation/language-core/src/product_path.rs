@@ -32,6 +32,11 @@ impl<'source> SourceLocator<'source> {
             .then_some(Self { alias, declaration })
     }
 
+    /// Visit every owner and member in source order after validating the locator.
+    pub fn components(self) -> impl Iterator<Item = &'source str> {
+        self.declaration.split("::")
+    }
+
     /// The first component in a namespace reference selects the import.
     /// All remaining components belong to the selected module.
     pub fn namespace(self) -> Option<(&'source str, &'source str)> {

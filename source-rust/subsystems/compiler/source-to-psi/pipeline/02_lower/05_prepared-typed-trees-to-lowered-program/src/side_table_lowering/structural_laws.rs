@@ -331,8 +331,13 @@ impl Reader<'_, '_> {
                 Some(Value::Term(Operand::Constructor(case, terms)))
             }
             ExpressionNode::Call(call) => {
-                let function =
-                    super::contracts::find_inline_machine_by_name(context, &[], expression, call)?;
+                let function = super::contracts::resolved_inline_machine(
+                    context,
+                    None,
+                    &[],
+                    expression,
+                    call,
+                )?;
                 let state = entry(syntax, function)?;
                 if data_symbol(context, state.return_type) != Some(self.carrier.symbol)
                     || !function.service_reaches.is_empty()
@@ -450,9 +455,7 @@ impl Reader<'_, '_> {
 fn carrier_for(context: &SideTableContext<'_>, expression: ExpressionHandle) -> Option<u32> {
     let syntax = context.syntax;
     let operands = match syntax.expressions.expression(expression) {
-        ExpressionNode::Call(call)
-            if super::contracts::call_leaf_name(context, call) == "Identity" =>
-        {
+        ExpressionNode::Call(call) if super::contracts::is_identity(context, expression, call) => {
             let [left, right] = syntax.expressions.expression_handles(call.arguments) else {
                 return None;
             };
@@ -466,7 +469,7 @@ fn carrier_for(context: &SideTableContext<'_>, expression: ExpressionHandle) -> 
     operands.into_iter().find_map(|operand| {
         if let ExpressionNode::Call(call) = syntax.expressions.expression(operand)
             && let Some(function) =
-                super::contracts::find_inline_machine_by_name(context, &[], operand, call)
+                super::contracts::resolved_inline_machine(context, None, &[], operand, call)
             && let Some(state) = entry(syntax, function)
         {
             return data_symbol(context, state.return_type);
@@ -642,7 +645,7 @@ fn append_law(
     for (kind, expression) in facts {
         let (left, right) = match syntax.expressions.expression(expression) {
             ExpressionNode::Call(call)
-                if super::contracts::call_leaf_name(context, call) == "Identity" =>
+                if super::contracts::is_identity(context, expression, call) =>
             {
                 let [left, right] = syntax.expressions.expression_handles(call.arguments) else {
                     return Err(invalid());

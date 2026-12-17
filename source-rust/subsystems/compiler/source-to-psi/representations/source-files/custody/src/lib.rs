@@ -125,7 +125,12 @@ impl SourceFile {
 
     /// The admitted filename relative to its source root, independent of the host checkout.
     pub fn logical_filename(&self) -> Result<String, String> {
-        let mut relative = self.path.strip_prefix(&self.package_root).map_err(|_| {
+        let root = if self.package_root == std::path::Path::new(".") && self.path.is_relative() {
+            std::path::Path::new("")
+        } else {
+            &self.package_root
+        };
+        let mut relative = self.path.strip_prefix(root).map_err(|_| {
             format!(
                 "source `{}` is outside its owning root",
                 self.path.display()

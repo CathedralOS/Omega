@@ -196,24 +196,8 @@ pub fn canonical_normalized_foreign_import_symbol_name(
     )
 }
 
-fn matches_decimal_u64(text: &str, value: u64) -> bool {
-    let mut decimal_bytes = [0u8; 20];
-    let mut remaining_value = value;
-    let mut first_digit_index = 20;
-    loop {
-        first_digit_index -= 1;
-        decimal_bytes[first_digit_index] = b'0' + (remaining_value % 10) as u8;
-        remaining_value /= 10;
-        if remaining_value == 0 {
-            break;
-        }
-    }
-    text.as_bytes() == &decimal_bytes[first_digit_index..]
-}
-
 fn matches_canonical_private_machine_symbol_name(name: &str, machine: MachineId) -> bool {
-    name.strip_prefix("__omega_terminal_machine_")
-        .is_some_and(|rest| matches_decimal_u64(rest, machine.get()))
+    name == canonical_private_machine_symbol_name(machine)
 }
 
 fn matches_canonical_normalized_foreign_import_symbol_name(
@@ -221,12 +205,7 @@ fn matches_canonical_normalized_foreign_import_symbol_name(
     boundary: BoundaryMachineId,
     ordinal: u32,
 ) -> bool {
-    name.strip_prefix("__omega_terminal_normalized_foreign_import_")
-        .and_then(|rest| rest.split_once('_'))
-        .is_some_and(|(boundary_text, ordinal_text)| {
-            matches_decimal_u64(boundary_text, boundary.get())
-                && matches_decimal_u64(ordinal_text, u64::from(ordinal))
-        })
+    name == canonical_normalized_foreign_import_symbol_name(boundary, ordinal)
 }
 
 #[inline]

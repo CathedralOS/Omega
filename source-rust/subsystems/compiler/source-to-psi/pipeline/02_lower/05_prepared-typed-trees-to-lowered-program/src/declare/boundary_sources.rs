@@ -35,6 +35,10 @@ pub(crate) struct BoundaryDeclarationSource {
 }
 
 impl BoundaryDeclarationSource {
+    pub(crate) fn semantic_identity(&self) -> &str {
+        &self.semantic
+    }
+
     pub(crate) fn numeric_name(&self, core_sources: &[source_text::SourceId]) -> Option<&str> {
         match self.origin {
             BoundaryOrigin::Authored(source) if core_sources.contains(&source) => {

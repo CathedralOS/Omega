@@ -9,10 +9,9 @@ use semantic_vocabulary::{
 
 pub(crate) type Definition = (ContentAlgebra, Projection);
 
-pub(super) fn intrinsic(
+pub(super) fn foundation_identity(
     context: &SideTableContext<'_>,
     call: &syntax_trees::expression::TableCallExpression,
-    name: &str,
 ) -> bool {
     if !call.callee.is_valid() {
         return false;
@@ -21,22 +20,12 @@ pub(super) fn intrinsic(
     let ExpressionNode::Name { members, .. } = expressions.expression(call.callee) else {
         return false;
     };
-    let path = expressions.identifier_path_members(*members);
-    if name == "Identity" {
-        return super::super::access::library_member(
-            context,
-            path,
-            &["language", "core", "proof", "foundation"],
-            name,
-        );
-    }
-    let [identifier] = path else { return false };
-    identifier.as_str(context.syntax) == name
-        && !context.syntax.root_items().any(|item| {
-            matches!(item,Item::Machine(machine)
-            if machine.name.source_span().source_id==identifier.source_span().source_id
-            && machine.name.as_str(context.syntax)==name)
-        })
+    super::super::access::library_member(
+        context,
+        expressions.identifier_path_members(*members),
+        &["language", "core", "proof", "foundation"],
+        "Identity",
+    )
 }
 
 fn natural(
@@ -52,17 +41,14 @@ fn natural(
     let expressions = &syntax.expressions;
     let nested = |expression| natural(context, subject, expression, depth + 1);
     match expressions.expression(value) {
-        ExpressionNode::Name { members, .. }
-            if expressions
-                .identifier_path_members(*members)
-                .iter()
-                .map(|member| member.as_str(syntax))
-                .eq(["Nat", "Zero"]) =>
+        ExpressionNode::Name { .. }
+            if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::NaturalZero) =>
         {
             Some(Scalar::Natural("0".to_owned()))
         }
         ExpressionNode::StructLiteral(literal)
-            if literal.constructor_name.as_str(syntax) == "Nat::Succ" =>
+            if intrinsic_expression(context, value)
+                == Some(IntrinsicDeclaration::NaturalSuccessor) =>
         {
             let [previous] = expressions.struct_fields(literal.fields) else {
                 return None;
@@ -71,12 +57,17 @@ fn natural(
                 .then(|| nested(previous.value).map(Box::new).map(Scalar::Successor))?
         }
         ExpressionNode::Cast(cast)
-            if carrier_name_for_type_reference(context, cast.target_type).as_deref()
-                == Some("Nat") =>
+            if context
+                .resolved
+                .type_symbol(context.dense_index, cast.target_type)
+                .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+                == Some(IntrinsicDeclaration::Natural) =>
         {
             nested(cast.value)
         }
-        ExpressionNode::Call(call) if intrinsic(context, call, "embed") => {
+        ExpressionNode::Call(call)
+            if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::Embed) =>
+        {
             let [argument] = expressions.expression_handles(call.arguments) else {
                 return None;
             };
@@ -290,7 +281,7 @@ fn term(
         return None;
     };
     let arguments = expressions.expression_handles(call.arguments);
-    if intrinsic(context, call, "separate") {
+    if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Snapshot) {
         let [first, rest @ ..] = arguments else {
             return None;
         };
@@ -314,7 +305,9 @@ fn term(
     let (algebra, expression) = projection(context, definition, scope.machine_id).ok()??;
     let [subject] = arguments else { return None };
     let (version, source) = match expressions.expression(*subject) {
-        ExpressionNode::Call(old) if intrinsic(context, old, "old") => {
+        ExpressionNode::Call(old)
+            if intrinsic_expression(context, *subject) == Some(IntrinsicDeclaration::Old) =>
+        {
             let [value] = expressions.expression_handles(old.arguments) else {
                 return None;
             };
@@ -364,7 +357,7 @@ pub(super) fn equation(
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(handle) else {
         return None;
     };
-    if !intrinsic(context, call, "Identity") {
+    if !foundation_identity(context, call) {
         return None;
     }
     let [left, right] = context
@@ -381,7 +374,7 @@ pub(super) fn equation(
     let mut kept = None;
     for (candidate, opposite) in [(left, right), (right, left)] {
         if let ExpressionNode::Call(residual) = context.syntax.expressions.expression(candidate)
-            && intrinsic(context, residual, "residual")
+            && intrinsic_expression(context, candidate) == Some(IntrinsicDeclaration::Residual)
         {
             let [whole, part] = context
                 .syntax

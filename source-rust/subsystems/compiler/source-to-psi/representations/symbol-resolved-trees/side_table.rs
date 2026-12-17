@@ -461,6 +461,19 @@ pub enum IntrinsicDeclaration {
     CompositionMode,
     TypeWitness,
     Strict,
+    Binary32,
+    Binary64,
+    Old,
+    IntegerBounds,
+    IntegerCarrier,
+    FixedWidthInteger,
+    IntegerQuotient,
+    IntegerRemainder,
+    Wrapping,
+    Saturating,
+    Trapping,
+    MathematicalInteger,
+    Natural,
     NaturalZero,
     NaturalSuccessor,
     FloatMeaning,
@@ -479,6 +492,7 @@ pub enum IntrinsicDeclaration {
     CodeLayout,
     Predicate,
     Snapshot,
+    Residual,
     Embed,
     Extent,
     Address,
@@ -547,6 +561,7 @@ pub struct ResolvedSideTable {
     pub selected_machines: Vec<(SymbolId, SymbolId)>,
     pub conformance_traits: Vec<(SymbolId, SymbolId)>,
     pub satisfied_traits: Vec<(SourceSpan, SymbolId)>,
+    pub state_symbols: Vec<(syntax_trees::item::StateHandle, SymbolId)>,
     pub parameter_symbols: Vec<(SourceSpan, SymbolId)>,
     pub parameter_bounds: Vec<(SymbolId, SymbolId)>,
     pub nominal_contracts: Vec<(SymbolId, SymbolId)>,
@@ -602,6 +617,7 @@ impl PartialEq for ResolvedSideTable {
             && self.selected_machines == other.selected_machines
             && self.conformance_traits == other.conformance_traits
             && self.satisfied_traits == other.satisfied_traits
+            && self.state_symbols == other.state_symbols
             && self.parameter_symbols == other.parameter_symbols
             && self.parameter_bounds == other.parameter_bounds
             && self.nominal_contracts == other.nominal_contracts
@@ -648,6 +664,7 @@ impl ResolvedSideTable {
             selected_machines: Vec::new(),
             conformance_traits: Vec::new(),
             satisfied_traits: Vec::new(),
+            state_symbols: Vec::new(),
             parameter_symbols: Vec::new(),
             parameter_bounds: Vec::new(),
             nominal_contracts: Vec::new(),

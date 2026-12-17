@@ -23,14 +23,13 @@ use terminal_semantics::callable_values::{
 
 /// Identifies one entry belonging to a checked Product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckedEntry<'a> {
+pub enum CheckedEntry {
     /// The checked deployment's bound program entry (for example `main`).
     ProductRoot,
     /// An explicit checked machine ID in the deployment's Terminal Psi module.
     Machine(MachineId),
-    /// A machine in the deployment's Terminal Psi module matched by its full
-    /// callable identity or unique `::name` suffix.
-    Named(&'a str),
+    /// An exact callable in the checked deployment's identity table.
+    Callable(terminal_psi::TerminalIdentityIndex),
 }
 
 /// How an outgoing boundary operation is bound in the checked deployment.
@@ -181,7 +180,7 @@ impl<T> BoundaryTable<T> {
 pub(super) fn query_checked_entry(
     program: &compiler::NativeProgram,
     target: TargetProfile,
-    entry: CheckedEntry<'_>,
+    entry: CheckedEntry,
 ) -> Result<CheckedEntryOutgoingOperations, Vec<Diagnostic>> {
     let module = program.semantic_module();
     let proposal = program.native_realization_proposal();
@@ -838,7 +837,7 @@ pub(super) fn query_checked_entry(
 fn resolve_entry_machine(
     module: &TerminalModule,
     program: &compiler::NativeProgram,
-    entry: CheckedEntry<'_>,
+    entry: CheckedEntry,
 ) -> Result<MachineId, Vec<Diagnostic>> {
     match entry {
         CheckedEntry::ProductRoot => {
@@ -862,33 +861,21 @@ fn resolve_entry_machine(
                 Err(OutgoingAnalysisError::MissingMachineId(id).into_diagnostics())
             }
         }
-        CheckedEntry::Named(name) => {
-            let mut exact_match: Option<MachineId> = None;
-            let mut suffix_match: Option<MachineId> = None;
-            let mut suffix_count: u8 = 0;
-            for machine in &module.machines {
-                if machine_name_matches_exact(module, machine, name) {
-                    if exact_match.is_some() {
-                        return Err(
-                            OutgoingAnalysisError::MultipleExactEntries(name).into_diagnostics()
-                        );
-                    }
-                    exact_match = Some(machine.id);
-                } else if exact_match.is_none()
-                    && suffix_count < 2
-                    && machine_name_matches_suffix(module, machine, name)
-                {
-                    suffix_match = Some(machine.id);
-                    suffix_count += 1;
-                }
-            }
-            if let Some(only_exact) = exact_match {
-                return Ok(only_exact);
-            }
-            match (suffix_count, suffix_match) {
-                (1, Some(only)) => Ok(only),
-                (0, _) => Err(OutgoingAnalysisError::MissingNamedEntry(name).into_diagnostics()),
-                _ => Err(OutgoingAnalysisError::AmbiguousNamedEntry(name).into_diagnostics()),
+        CheckedEntry::Callable(identity) => {
+            let mut machines = module.machines.iter().filter(|machine| {
+                machine
+                    .contract
+                    .declaration
+                    .as_ref()
+                    .is_some_and(|declaration| declaration.callable == identity)
+            });
+            match (
+                module.identities.text(identity),
+                machines.next(),
+                machines.next(),
+            ) {
+                (Some(_), Some(machine), None) => Ok(machine.id),
+                _ => Err(OutgoingAnalysisError::InvalidCallableEntry(identity).into_diagnostics()),
             }
         }
     }
@@ -908,84 +895,6 @@ fn machine_callable_name<'a>(
 /// Extract the inner declaration path from canonical identities such as
 /// `nominal(package-owner(...),path(main.omg::pure_health))` or
 /// `named-callable(path(nominal\(...,path\(main.omg::pure_health\)\)),...)`.
-fn extract_nominal_path(text: &str) -> Option<&str> {
-    let trimmed = text.trim_matches('"');
-    // Look for the last `,path(` or `,path\(` marker before its matching close paren.
-    if let Some((_, rest)) = trimmed.rsplit_once(",path\\(") {
-        return rest.split("\\)").next();
-    }
-    if let Some((_, rest)) = trimmed.rsplit_once(",path(") {
-        return rest.split(')').next();
-    }
-    Some(trimmed)
-}
-
-fn machine_name_matches_exact(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    name: &str,
-) -> bool {
-    let Some(decl) = machine.contract.declaration.as_ref() else {
-        return false;
-    };
-    let is_entry_state = module
-        .identities
-        .text(decl.state.identity())
-        .and_then(extract_nominal_path)
-        .is_some_and(|state| state == "entry" || state.ends_with("::entry"));
-    let matches = |index| {
-        module.identities.text(index).is_some_and(|text| {
-            text == name
-                || text.trim_matches('"') == name
-                || extract_nominal_path(text) == Some(name)
-        })
-    };
-    matches(decl.callable)
-        || matches(decl.semantic_declaration)
-        || (is_entry_state && matches(decl.machine.identity()))
-}
-
-fn machine_name_matches_suffix(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    name: &str,
-) -> bool {
-    let Some(decl) = machine.contract.declaration.as_ref() else {
-        return false;
-    };
-    let is_entry_state = module
-        .identities
-        .text(decl.state.identity())
-        .and_then(extract_nominal_path)
-        .is_some_and(|state| state == "entry" || state.ends_with("::entry"));
-    let matches_text = |text: &str| {
-        let candidate = extract_nominal_path(text).unwrap_or(text.trim_matches('"'));
-        let ends_with_scoped = |value: &str| {
-            value
-                .strip_suffix(name)
-                .is_some_and(|prefix| prefix.ends_with("::"))
-        };
-        candidate == name
-            || ends_with_scoped(candidate)
-            || candidate
-                .strip_suffix("::entry")
-                .is_some_and(ends_with_scoped)
-    };
-    module
-        .identities
-        .text(decl.callable)
-        .is_some_and(matches_text)
-        || module
-            .identities
-            .text(decl.semantic_declaration)
-            .is_some_and(matches_text)
-        || (is_entry_state
-            && module
-                .identities
-                .text(decl.machine.identity())
-                .is_some_and(matches_text))
-}
-
 fn machine_label(module: &TerminalModule, id: MachineId) -> String {
     module
         .machine(id)
@@ -1064,11 +973,7 @@ fn resolve_adapter_machine(
             return Some(row.candidate);
         }
     }
-    module
-        .machines
-        .iter()
-        .find(|machine| machine_name_matches_exact(module, machine, machine_identity))
-        .map(|machine| machine.id)
+    None
 }
 
 fn collect_declared_boundary_services(
@@ -1231,9 +1136,7 @@ enum OutgoingAnalysisError<'a> {
         err: &'a dyn fmt::Display,
     },
     MissingMachineId(MachineId),
-    MultipleExactEntries(&'a str),
-    MissingNamedEntry(&'a str),
-    AmbiguousNamedEntry(&'a str),
+    InvalidCallableEntry(terminal_psi::TerminalIdentityIndex),
 }
 
 impl OutgoingAnalysisError<'_> {
@@ -1272,15 +1175,9 @@ impl fmt::Display for OutgoingAnalysisError<'_> {
             Self::MissingMachineId(id) => {
                 write!(f, "checked Product has no machine with ID {}", id.get())
             }
-            Self::MultipleExactEntries(name) => {
-                write!(f, "entry name `{name}` matches multiple checked machines")
-            }
-            Self::MissingNamedEntry(name) => {
-                write!(f, "checked Product has no entry named `{name}`")
-            }
-            Self::AmbiguousNamedEntry(name) => write!(
+            Self::InvalidCallableEntry(identity) => write!(
                 f,
-                "entry name `{name}` is ambiguous across multiple checked machines"
+                "checked product has no unique machine for callable {identity:?}"
             ),
         }
     }

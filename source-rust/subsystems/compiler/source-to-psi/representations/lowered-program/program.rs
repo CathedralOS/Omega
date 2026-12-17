@@ -449,6 +449,9 @@ pub struct Elaboration {
     /// Boundary slot trait or top-level requirement owning each
     /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
+    /// Source spellings of closed data declarations for Build result readback.
+    /// Ordered by structural type. Generic applications and generated storage keep their full label.
+    pub build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, String)>,
     /// Sparse, in increasing boundary ID order. An ordinary boundary, including
     /// a user declaration with the same name, contributes no host authority.
     pub build_protocol_boundaries: Vec<(

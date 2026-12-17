@@ -366,6 +366,7 @@ impl SideTablePipelineRequest {
                                     resolved_path.display()
                                 ))]
                             })?;
+                        let pkg_root = std::fs::canonicalize(&pkg_root).unwrap_or(pkg_root);
                         let new_id = sources
                             .add_checked_instance(
                                 resolved_path.clone(),

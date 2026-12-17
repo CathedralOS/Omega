@@ -1359,33 +1359,20 @@ fn plan_machine_states(
             }
             // Inherited bodies are addressable only through their closed
             // specialization. They do not introduce a free machine name.
-            if !matches!(source, MachineSource::TraitDefault { .. }) {
-                context.bind_machine_name(machine_name.clone(), machine_id);
-            }
-            if let MachineSource::ConformanceMember {
-                conformance_item, ..
-            } = source
+            if is_monomorphic
+                && let MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                } = source
+                && let Some(owner) = context
+                    .resolved
+                    .item_symbol(context.dense_index, conformance_item)
+                && let Some(member) = context
+                    .resolved
+                    .conformance_member_symbol(owner.raw(), member_index)
             {
-                context.bind_method_machine(machine_name.clone(), machine_id);
-                if let Item::Conformance(conformance) = context.syntax.items.item(conformance_item)
-                    && let Some(ref alias_ident) = conformance.alias
-                {
-                    let qualifier = alias_ident.as_str(context.syntax).to_owned();
-                    if !qualifier.is_empty() {
-                        context.bind_qualified_method_machine(
-                            qualifier,
-                            machine_name.clone(),
-                            machine_id,
-                        );
-                    }
-                }
+                context.bind_symbol_machine(member.raw(), machine_id);
             }
-        }
-        if let Some(state_node) = state
-            && state_node.name.is_source_backed()
-        {
-            let state_name = state_node.name.as_str(context.syntax).to_owned();
-            context.bind_state_machine(source, spec_id, state_name, machine_id);
         }
         context.machine_plans.push(plan);
     }
@@ -1853,29 +1840,9 @@ pub(crate) fn policy_for_type_reference_qualified(
     context: &SideTableContext<'_>,
     type_reference: syntax_trees::types::TypeReferenceHandle,
 ) -> Option<crate::body::Policy> {
-    if !type_reference.is_valid() {
-        return None;
-    }
-    let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } = context
-        .syntax
-        .type_references
-        .type_reference(type_reference)
-    else {
-        return None;
-    };
     context
-        .syntax
-        .type_references
-        .constraints(*constraints)
-        .iter()
-        .find_map(|constraint| {
-            let raw = constraint.name.as_str(context.syntax);
-            match super::context::module_path(raw) {
-                "Wrapping" => Some(crate::body::Policy::Wrapping),
-                "Saturating" => Some(crate::body::Policy::Saturating),
-                _ => None,
-            }
-        })
+        .policy_for_type_reference(type_reference)
+        .filter(|policy| *policy != crate::body::Policy::Trapping)
 }
 
 /// Resolves a machine parameter or return `TypeReferenceHandle` against the machine's

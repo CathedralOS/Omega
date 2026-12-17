@@ -258,8 +258,6 @@ pub(crate) struct SideTableContext<'a> {
     type_to_callable_contract: Vec<Option<CallableContractId>>,
     /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
     machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
-    /// Flat lookup from `machine_name` to `MachineId` (used by `RequirementBinding` / callable values).
-    name_to_machine: Vec<(String, MachineId)>,
     /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
     name_to_boundary: Vec<(String, BoundaryMachineId)>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
@@ -301,8 +299,6 @@ pub(crate) struct SideTableContext<'a> {
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
     shared_byte_view_record: Option<StructuralTypeId>,
-    /// Flat lookup from `(MachineSource, Option<SpecId>, state_name)` to state `MachineId`.
-    state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     pub(super) domain_items: Vec<(u32, String, ItemHandle)>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
@@ -319,10 +315,6 @@ pub(crate) struct SideTableContext<'a> {
     const_items: Vec<(String, ItemHandle)>,
     /// Active `Item::Data` symbols currently being materialized (cycle guard for proof-only recursive types).
     materializing_data_symbols: Vec<u32>,
-    /// Flat lookup from conformance method name to `MachineId` (fallback for method syntax).
-    method_machines: Vec<(String, MachineId)>,
-    /// Flat lookup from `(conformance_subject, method_name)` to `MachineId`.
-    qualified_method_machines: Vec<(String, String, MachineId)>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
     /// Monotonic field ID counter for synthesized records/tuples/generic instances.
@@ -404,7 +396,6 @@ impl<'a> SideTableContext<'a> {
             selection_to_call: Vec::new(),
             type_to_callable_contract: vec![None; initial_type_capacity],
             machine_to_descriptor: Vec::new(),
-            name_to_machine: Vec::new(),
             name_to_boundary: Vec::new(),
             lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
@@ -422,7 +413,6 @@ impl<'a> SideTableContext<'a> {
             data_instances: Vec::new(),
             scalar_element_records: Vec::new(),
             shared_byte_view_record: None,
-            state_machines: Vec::new(),
             domain_items: Vec::new(),
             nominal: Vec::new(),
             nominal_indices: Vec::new(),
@@ -434,8 +424,6 @@ impl<'a> SideTableContext<'a> {
             views: Vec::new(),
             const_items: Vec::new(),
             materializing_data_symbols: Vec::new(),
-            method_machines: Vec::new(),
-            qualified_method_machines: Vec::new(),
             type_to_callable_signature: Vec::new(),
             next_field_id: 1,
             next_case_id: 1,
@@ -1098,16 +1086,6 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(crate) fn bind_machine_name(&mut self, name: String, machine_id: MachineId) {
-        self.name_to_machine.push((name, machine_id));
-    }
-
-    pub(crate) fn machine_for_name(&self, name: &str) -> Option<MachineId> {
-        self.name_to_machine
-            .iter()
-            .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
-    }
-
     pub(crate) fn bind_item_machine(&mut self, item_handle: ItemHandle, machine_id: MachineId) {
         if let Some((_, existing)) = self
             .item_to_machine
@@ -1124,48 +1102,6 @@ impl<'a> SideTableContext<'a> {
         self.item_to_machine
             .iter()
             .find_map(|&(handle, machine_id)| (handle == item_handle).then_some(machine_id))
-    }
-
-    fn resolve_nested_machine_in_current(
-        &self,
-        current_source: MachineSource,
-        name: &str,
-    ) -> Option<MachineId> {
-        let machine_decl = self.machine_decl(current_source)?;
-        for nested_handle in machine_decl.nested_machines.handles() {
-            if let Item::Machine(nested_decl) = self.syntax.items.item(nested_handle)
-                && nested_decl.name.as_str(self.syntax) == name
-            {
-                if let Some(sym) = self.resolved.item_symbol(self.dense_index, nested_handle)
-                    && let Some(machine_id) = self.machine_for_symbol(sym.raw())
-                {
-                    return Some(machine_id);
-                }
-                if let Some(machine_id) = self.machine_for_item_handle(nested_handle) {
-                    return Some(machine_id);
-                }
-            }
-        }
-        None
-    }
-
-    pub(super) fn resolve_static_callback_param(
-        &self,
-        current_source: MachineSource,
-        active_spec: Option<SpecId>,
-        param_name: &str,
-    ) -> Option<MachineId> {
-        let spec_id = active_spec?;
-        let machine_decl = self.machine_decl(current_source)?;
-        let spec_args = self.prepared.specialization_type_args(spec_id);
-        let type_params = self
-            .syntax
-            .items
-            .type_parameters(machine_decl.type_parameters);
-        let ordinal = type_params
-            .iter()
-            .position(|param| param.name.as_str(self.syntax) == param_name)?;
-        self.callback_machine(*spec_args.get(ordinal)?, spec_args)
     }
 
     pub(super) fn static_machine_source(&self, argument: u32) -> Option<MachineSource> {
@@ -2335,7 +2271,6 @@ impl<'a> SideTableContext<'a> {
         active_spec: Option<SpecId>,
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
-        target_name: &str,
         expected_result: Option<ValueType>,
     ) -> Option<ResolvedSideTableCall> {
         // A constant can be used by many caller specializations. Its own
@@ -2440,7 +2375,6 @@ impl<'a> SideTableContext<'a> {
             active_spec,
             call_expression,
             callee_expression,
-            target_name,
         ) {
             return Some(ResolvedSideTableCall::Machine(machine_id));
         }
@@ -2484,29 +2418,32 @@ impl<'a> SideTableContext<'a> {
             .flatten()
     }
 
-    pub(crate) fn bind_state_machine(
-        &mut self,
-        source: MachineSource,
-        spec_id: Option<SpecId>,
-        state_name: String,
-        machine_id: MachineId,
-    ) {
-        self.state_machines
-            .push((source, spec_id, state_name, machine_id));
-    }
-
     pub(crate) fn state_machine_for(
         &self,
         source: MachineSource,
         spec_id: Option<SpecId>,
-        state_name: &str,
+        symbol: SymbolId,
     ) -> Option<MachineId> {
-        self.state_machines
+        let machine = self.machine_decl(source)?;
+        let states = self.syntax.items.state_handles(machine.states);
+        let state = self
+            .resolved
+            .state_symbols
             .iter()
-            .find_map(|(entry_source, entry_spec, entry_name, machine_id)| {
-                (*entry_source == source && *entry_spec == spec_id && entry_name == state_name)
-                    .then_some(*machine_id)
+            .find_map(|&(state, candidate)| (candidate == symbol).then_some(state))?;
+        let index = states.iter().position(|&candidate| candidate == state)?;
+        self.machine_plans
+            .iter()
+            .find(|plan| {
+                plan.source == source && plan.spec_id == spec_id && plan.state_index == index
             })
+            .map(|plan| plan.machine_id)
+    }
+
+    pub(super) fn selected_machine_id(&self, symbol: SymbolId) -> Option<MachineId> {
+        let selected = self.resolved.selected_machine(symbol).unwrap_or(symbol);
+        self.machine_for_symbol(selected.raw())
+            .or_else(|| self.machine_for_item_handle(self.item_for_symbol(selected.raw())?))
     }
 
     fn nominal_index_label(&self, index: &CanonicalGenericArg) -> Option<String> {
@@ -2812,10 +2749,7 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn is_declared_domain_name(&self, name: &str) -> bool {
-        matches!(
-            module_path(name),
-            "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
-        ) || self.domain_definition_by_name(name).is_some()
+        self.domain_definition_by_name(name).is_some()
     }
 
     pub(super) fn value_parameter(
@@ -2869,38 +2803,6 @@ impl<'a> SideTableContext<'a> {
             .case_names
             .iter()
             .position(|name| name == local_member)
-    }
-
-    pub(crate) fn bind_method_machine(&mut self, method_name: String, machine_id: MachineId) {
-        self.method_machines.push((method_name, machine_id));
-    }
-
-    pub(crate) fn machine_for_method_name(&self, method_name: &str) -> Option<MachineId> {
-        self.method_machines
-            .iter()
-            .find_map(|(name, machine_id)| (name == method_name).then_some(*machine_id))
-    }
-
-    pub(crate) fn bind_qualified_method_machine(
-        &mut self,
-        qualifier: String,
-        method_name: String,
-        machine_id: MachineId,
-    ) {
-        self.qualified_method_machines
-            .push((qualifier, method_name, machine_id));
-    }
-
-    pub(crate) fn machine_for_qualified_method(
-        &self,
-        qualifier: &str,
-        method_name: &str,
-    ) -> Option<MachineId> {
-        self.qualified_method_machines
-            .iter()
-            .find_map(|(entry_qual, entry_method, machine_id)| {
-                (entry_qual == qualifier && entry_method == method_name).then_some(*machine_id)
-            })
     }
 
     pub(crate) fn bind_callable_signature(
@@ -3096,7 +2998,6 @@ impl<'a> SideTableContext<'a> {
         active_spec: Option<SpecId>,
         call_expression: ExpressionHandle,
         callee_expression: ExpressionHandle,
-        target_name: &str,
     ) -> Option<MachineId> {
         if let Some(call_slot) = self.dense_index.expression_slot(call_expression) {
             if let Some(spec_id) = active_spec
@@ -3156,74 +3057,9 @@ impl<'a> SideTableContext<'a> {
             {
                 return Some(machine_id);
             }
-            if let Some(machine_id) = self.machine_for_symbol(symbol.raw()) {
-                return Some(machine_id);
-            }
-        }
-        // Check sibling state in the same machine (for state-machine loops), then
-        // conformance methods, then top-level/nested machine names.
-        if !target_name.is_empty() {
-            if let Some(callback_machine) =
-                self.resolve_static_callback_param(current_source, active_spec, target_name)
-            {
-                return Some(callback_machine);
-            }
-            if let Some(nested_machine_id) =
-                self.resolve_nested_machine_in_current(current_source, target_name)
-            {
-                return Some(nested_machine_id);
-            }
-            if let Some(state_machine_id) =
-                self.state_machine_for(current_source, active_spec, target_name)
-            {
-                return Some(state_machine_id);
-            }
-            if let Some(method_machine_id) = self.machine_for_method_name(target_name) {
-                return Some(method_machine_id);
-            }
-            if let Some(named_machine_id) = self.machine_for_name(target_name) {
-                return Some(named_machine_id);
-            }
-        }
-        if callee_expression.is_valid()
-            && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                self.syntax.expressions.expression(callee_expression)
-        {
-            let path = self.syntax.expressions.identifier_path_members(*members);
-            if path.len() >= 2 {
-                let [owner, member] = path else {
-                    return None;
-                };
-                return self.machine_for_qualified_method(
-                    owner.as_str(self.syntax),
-                    member.as_str(self.syntax),
-                );
-            }
-            if let Some(last_ident) = path.last() {
-                let name = last_ident.as_str(self.syntax);
-                if let Some(callback_machine) =
-                    self.resolve_static_callback_param(current_source, active_spec, name)
-                {
-                    return Some(callback_machine);
-                }
-                if path.len() == 1
-                    && let Some(nested_machine_id) =
-                        self.resolve_nested_machine_in_current(current_source, name)
-                {
-                    return Some(nested_machine_id);
-                }
-                if let Some(state_machine_id) =
-                    self.state_machine_for(current_source, active_spec, name)
-                {
-                    return Some(state_machine_id);
-                }
-                if let Some(method_machine_id) = self.machine_for_method_name(name) {
-                    return Some(method_machine_id);
-                }
-                if let Some(named_machine_id) = self.machine_for_name(name) {
-                    return Some(named_machine_id);
-                }
-            }
+            return self
+                .selected_machine_id(symbol)
+                .or_else(|| self.state_machine_for(current_source, active_spec, symbol));
         }
         None
     }
@@ -3273,15 +3109,48 @@ impl<'a> SideTableContext<'a> {
             .type_references
             .constraints(*constraints)
             .iter()
-            .find_map(|constraint| policy_for_domain_name(constraint.name.as_str(self.syntax)))
+            .enumerate()
+            .find_map(|(ordinal, _)| self.policy_for_constraint(type_reference, ordinal))
     }
 
     /// Returns the first non-policy semantic domain leaf name on a `syntax_trees::types::TypeReferenceNode::Constrained`
     /// (unwrapping `Reference`), e.g. `"Marked"` for `f64 in Marked`.
+    pub(super) fn policy_for_symbol(&self, symbol: u32) -> Option<Policy> {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        match self.resolved.intrinsic(symbol)? {
+            Intrinsic::Wrapping => Some(Policy::Wrapping),
+            Intrinsic::Saturating => Some(Policy::Saturating),
+            Intrinsic::Trapping => Some(Policy::Trapping),
+            _ => None,
+        }
+    }
+
+    pub(super) fn policy_for_constraint(
+        &self,
+        reference: TypeReferenceHandle,
+        ordinal: usize,
+    ) -> Option<Policy> {
+        let domain = self.constraint_definition(reference, ordinal)?;
+        self.policy_for_symbol(super::access::domain_symbol(self, domain)?)
+    }
+
+    pub(super) fn semantic_domain_for_expression(
+        &self,
+        handle: ExpressionHandle,
+    ) -> Option<SymbolId> {
+        let symbol = self.resolved.expression_symbol(self.dense_index, handle)?;
+        matches!(
+            self.syntax.items.item(self.item_for_symbol(symbol.raw())?),
+            Item::Domain(_)
+        )
+        .then_some(symbol)
+        .filter(|domain| self.policy_for_symbol(domain.raw()).is_none())
+    }
+
     pub(crate) fn semantic_domain_for_type_reference(
         &self,
         mut type_reference: TypeReferenceHandle,
-    ) -> Option<String> {
+    ) -> Option<SymbolId> {
         while type_reference.is_valid() {
             match self.syntax.type_references.type_reference(type_reference) {
                 syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
@@ -3293,11 +3162,14 @@ impl<'a> SideTableContext<'a> {
                         .type_references
                         .constraints(*constraints)
                         .iter()
-                        .find_map(|constraint| {
-                            let raw = constraint.name.as_str(self.syntax);
-                            policy_for_domain_name(raw)
+                        .enumerate()
+                        .find_map(|(ordinal, _)| {
+                            let domain = self.constraint_definition(type_reference, ordinal)?;
+                            let symbol = super::access::domain_symbol(self, domain)?;
+                            self.policy_for_symbol(symbol)
                                 .is_none()
-                                .then(|| module_path(raw).to_owned())
+                                .then(|| SymbolId::new(symbol))
+                                .flatten()
                         });
                 }
                 _ => return None,
@@ -3306,8 +3178,6 @@ impl<'a> SideTableContext<'a> {
         None
     }
 
-    /// Resolves a user-declared binary operator machine (`machine == f64::Marked::same`)
-    /// matching `(operator, left_ty, right_ty, left_domain, right_domain)`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_operator_machine(
         &self,
@@ -3315,8 +3185,8 @@ impl<'a> SideTableContext<'a> {
         operator: syntax_trees::expression::BinaryOperator,
         left_ty: ValueType,
         right_ty: ValueType,
-        left_domain: Option<&str>,
-        right_domain: Option<&str>,
+        left_domain: Option<SymbolId>,
+        right_domain: Option<SymbolId>,
         signatures: &IdTable<MachineId, Signature>,
     ) -> Option<MachineId> {
         use language_core::OperatorSpelling;
@@ -3377,7 +3247,7 @@ impl<'a> SideTableContext<'a> {
                 self.syntax.items.state_parameter(params[1]).type_reference,
             );
             if param0_dom.is_some() || param1_dom.is_some() {
-                if param0_dom.as_deref() == left_domain && param1_dom.as_deref() == right_domain {
+                if param0_dom == left_domain && param1_dom == right_domain {
                     return Some(plan.machine_id);
                 }
             } else if matches!(left_ty, ValueType::Record(..)) {
@@ -3544,7 +3414,7 @@ impl<'a> SideTableContext<'a> {
             .enumerate()
         {
             let name = constraint.name.as_str(self.syntax);
-            if let Some(policy) = policy_for_domain_name(name) {
+            if let Some(policy) = self.policy_for_constraint(resident, ordinal) {
                 if qualification.policy.replace(policy).is_some() {
                     return Err(unsupported());
                 }
@@ -4286,9 +4156,7 @@ impl<'a> SideTableContext<'a> {
                     )
                 })?;
                 let base_value = self.lower_type(machine_id, carrier_type_id, spec_type_args)?;
-                let policy = self
-                    .domain_name_for_symbol(row.data_second)
-                    .and_then(policy_for_domain_name);
+                let policy = self.policy_for_symbol(row.data_second);
                 if let (Some(base), Some(policy)) = (base_value, policy) {
                     Ok(base.qualified(Qualification::of_policy(policy)))
                 } else {
@@ -5877,27 +5745,47 @@ impl<'a> SideTableContext<'a> {
     }
 }
 
-/// An import marker is one syntactic component. Preserve the entire path
-/// inside the module, including nested data and domain owners.
-pub(super) fn module_path(path: &str) -> &str {
-    if let Some((alias, member)) = path
-        .strip_prefix('|')
-        .and_then(|text| text.split_once("|::"))
-        && !alias.is_empty()
-        && !alias.contains('|')
-    {
-        return member;
-    }
-    path
+pub(super) fn float_constant(
+    literal: &numeric_literals::FloatLiteral,
+    expected: Option<ScalarType>,
+) -> (IeeeFloatFormat, semantic_vocabulary::IeeeFloatValue) {
+    use numeric_literals::FloatFormat;
+    use semantic_vocabulary::IeeeFloatValue;
+    let format = match literal.landing() {
+        Some(FloatFormat::F32) => IeeeFloatFormat::Binary32,
+        Some(FloatFormat::F64) => IeeeFloatFormat::Binary64,
+        None => match expected {
+            Some(ScalarType::IeeeFloat(format)) => format,
+            _ => IeeeFloatFormat::Binary64,
+        },
+    };
+    let value = match format {
+        IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(literal.f32_bits()),
+        IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(literal.value_f64().to_bits()),
+    };
+    (format, value)
 }
 
-pub(super) fn policy_for_domain_name(name: &str) -> Option<Policy> {
-    match module_path(name) {
-        "Wrapping" => Some(Policy::Wrapping),
-        "Saturating" => Some(Policy::Saturating),
-        "Trapping" => Some(Policy::Trapping),
-        _ => None,
-    }
+#[test]
+fn materialized_float_keeps_its_declared_width_without_a_text_suffix() {
+    let literal = numeric_literals::FloatLiteral::parse("1.25f32").unwrap();
+    assert_eq!(
+        float_constant(
+            &literal,
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
+        )
+        .0,
+        IeeeFloatFormat::Binary32
+    );
+    let unqualified = numeric_literals::FloatLiteral::parse("1.25").unwrap();
+    assert_eq!(
+        float_constant(
+            &unqualified,
+            Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
+        )
+        .0,
+        IeeeFloatFormat::Binary32
+    );
 }
 
 #[test]
