@@ -347,3 +347,160 @@ public machine static_callback_preserves_termination()
         false
     );
 }
+
+public machine runtime_callback_checks_both_abort_ceilings()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none crashes? Abort; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        true
+    );
+    refuse_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
+        true
+    );
+}
+
+public machine checked_record_alternatives_cover_the_call()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "data Pair [copy] requires self.left <= 60 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "data Pair [copy] requires self.left <= 61 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
+        false
+    );
+}
+
+public machine ordered_fields_retain_their_ieee_width()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "data Reading [copy] requires value >= 0.0 && value <= 0.25 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "data Reading [copy] requires value >= 0.0 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
+        false
+    );
+    publish_application(
+        @mutable storage,
+        "data Reading [copy] requires value >= 1.25f32 && value <= 2.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "data Reading [copy] requires value >= 1.25f32 && value <= 3.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
+        false
+    );
+}
+
+public machine boundary_abort_requires_its_own_ceiling()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none crashes? Abort; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        true
+    );
+}
+
+public machine mutable_result_preserves_only_disjoint_bounds()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, true)); let item: u8 = items[right]; }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
+        true
+    );
+    refuse_application(
+        @mutable storage,
+        "machine pick<'scope>(left: @'scope mutable u64, right: @mutable u64) -> @'scope mutable u64 { right } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; set(pick(@mutable left, @mutable right)); }",
+        true
+    );
+    refuse_application(@mutable storage, "machine set(slot: @mutable u64) { $slot = 9; } machine main() { let value: u64 = 1; set(@mutable value); }", false);
+}
+
+public machine returned_bytes_must_outlive_the_caller()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine label<'name>(ignored: @u32) -> @'name [u8] { transition $ignored == 1 { true -> \"ok\", false -> \"no\" } } machine main() { let value: u32 = 1; let text: @[u8] = label(@value); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "machine label<'name>(text: @[u8]) -> @'name [u8] { text } machine main() { let value: @[u8] = \"ok\"; let text: @[u8] = label(value); }",
+        true
+    );
+}
+
+public machine returned_write_borrow_allows_replacement_only()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = 42; }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = $destination; }",
+        true
+    );
+}
+
+public machine replacing_a_case_field_requires_an_owned_payload()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    publish_application(
+        @mutable storage,
+        "data Pair [copy] { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool = take(@mutable box); }",
+        false
+    );
+    refuse_application(
+        @mutable storage,
+        "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool = take(@mutable box); }",
+        false
+    );
+}

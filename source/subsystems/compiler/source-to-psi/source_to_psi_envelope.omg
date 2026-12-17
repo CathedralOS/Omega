@@ -19,6 +19,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
+use {syntax_trees_to_symbol_resolved_trees}/implementation_arguments.omg as implementations;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as stage03_type;
 use driver/source_batch/prepare_source_batch.omg as prepare_batch;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
@@ -574,12 +575,13 @@ machine direct_application(
                 |parser|::Root::Trait { .. } -> true,
                 |parser|::Root::Conformance { declaration } -> supported_conformance(roots, workspace, index as u32, declaration),
                 |parser|::Root::Machine { declaration } ->
-                    supported_machine(roots, declaration) || specialized_machine(roots, workspace, index as u32, declaration) || (index < entries.length
-                        && entries[index].root == index && entries[index].machine_id != 0 && entries[index].requirement != 0 && supported_shape(
+                    supported_machine(roots, declaration) || specialized_machine(roots, workspace, index as u32, declaration) || borrowed_result(
                         roots,
-                        declaration,
-                        0
-                    )),
+                        workspace,
+                        index as u32,
+                        declaration
+                    ) || (index < entries.length && entries[index].root == index && entries[index].machine_id != 0 && entries[index].requirement != 0
+                        && supported_shape(roots, declaration, 0, 0)),
                 _ -> false
             };
             transition supported {
@@ -620,7 +622,7 @@ machine specialized_machine(
     declaration: |machine_decl|::Machine
 ) -> bool {
     let arity: u32 = declaration.generics.type_parameters.count;
-    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity) {
+    transition arity > 0 && declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, arity, 0) {
         false -> false,
         true -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
@@ -692,7 +694,7 @@ machine has_field_bounds(
             let bound: |lpir|::FieldBound = program.field_bounds[offset];
             transition bound.owner == owner {
                 true ->
-                    match bound.depth >= 1u64 || bound.sufficient_case != 0u32 {
+                    match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || retained_alternative(program, bound.alternative as u64) {
                         true -> has_field_bounds(program, owner, offset + 1u64, true),
                         false -> false
                     },
@@ -700,6 +702,15 @@ machine has_field_bounds(
             }
         }
     }
+}
+
+// An alternative has no unconditional field bound. Stage 06 checks the
+// complete pair of field predicates through this record-owned guard.
+machine retained_alternative(
+    program: @|lpir|::LoweredProgram,
+    id: u64
+) -> bool {
+    id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0 && program.guards[id - 1].predicate in |lpir|::ScalarGuard::Alternative
 }
 
 machine direct_case_storage(
@@ -774,7 +785,7 @@ machine supported_helpers(
 }
 
 // A method cannot acquire Abort permission from an unrelated requirement.
-// Only a matching, unconditional ceiling on an ordinary trait grants it.
+// A boundary requirement must also have its checked boundary contract.
 machine permits_abort(
     workspace: @Stage06Workspace,
     owner: u32,
@@ -787,17 +798,22 @@ machine permits_abort(
     let method: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, member, |rside|::KIND_MACHINE);
     transition {
         owner == 0 || method == 0 || method as u64 > resolved.symbol_name.length -> false,
-        reference.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.type_references.count || id > resolved.type_syms.length ->
+        reference.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length ->
             false,
+        !(roots.tables.type_references.nodes[id - 1] in |syntax_types|::TypeReferenceNode::Named) -> false,
         _ -> {
-            let provider: u32 = resolved.type_syms[id - 1];
+            // Stage 02 indexes the trait on the conformance. A file-local
+            // type reference need not retain a symbol after preparation.
+            let provider: u32 = |implementations|::trait_symbol(resolved, owner);
             let name: u32 = resolved.symbol_name[(method - 1) as u64];
             let requirement: u32 = |rside|::find_child_by_name_and_kind(resolved, provider, name, |rside|::KIND_STATE);
             let signature: u32 = |stage03_type|::get_sym_type(@workspace.typed, method);
             transition {
                 !names_kind(@resolved.symbol_kind[..], provider, |rside|::KIND_TRAIT) || provider == 0 || provider as u64 > resolved.symbol_is_boundary_trait.length ->
                     false,
-                resolved.symbol_is_boundary_trait[(provider - 1) as u64] || requirement == 0 || requirement as u64 > resolved.symbol_decl_index.length -> false,
+                requirement == 0 || requirement as u64 > resolved.symbol_decl_index.length -> false,
+                resolved.symbol_is_boundary_trait[(provider - 1) as u64] && (requirement as u64 > workspace.typed.boundary_owner.length || workspace.typed.boundary_owner[(requirement - 1) as u64] != provider) ->
+                    false,
                 signature == |tside|::TYPE_NONE || signature != |stage03_type|::get_sym_type(@workspace.typed, requirement) -> false,
                 _ -> {
                     let slot: u64 = resolved.symbol_decl_index[(requirement - 1) as u64] as u64;
@@ -904,13 +920,80 @@ machine supported_machine(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine
 ) -> bool {
-    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0)
+    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0)
+}
+
+// A caller-chosen lifetime cannot be inferred from the erased reference
+// type. Accept a common mutable input lifetime only with the retained
+// binder identity. Without an input lifetime every return must be static.
+machine borrowed_result(
+    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
+    index: u32,
+    declaration: |machine_decl|::Machine
+) -> bool {
+    transition {
+        declaration.generics.lifetime_parameters.count != 1 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, 1) ->
+            false,
+        _ -> {
+            let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
+            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+            let id: u64 = |lpir|::find_machine_by_spec(@workspace.lowered, spec) as u64;
+            transition {
+                symbol == 0 || symbol as u64 > workspace.typed.common_mutable_lifetime.length || id == 0 || id > workspace.lowered.machines.length -> false,
+                _ -> {
+                    let body: |lpir|::LoweredMachine = workspace.lowered.machines[id - 1];
+                    let result: u32 = body.return_type;
+                    let element: u32 = |tside|::type_data_a(@workspace.typed.pool, result);
+                    let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
+                    transition {
+                        body.sym_id != symbol || |tside|::type_kind(@workspace.typed.pool, result) != |tside|::TY_KIND_REFERENCE -> false,
+                        access == |tside|::REF_ACCESS_MUTABLE -> scalar_value(element) && workspace.typed.common_mutable_lifetime[(symbol - 1) as u64],
+                        access != |tside|::REF_ACCESS_SHARED || |tside|::type_kind(@workspace.typed.pool, element) != |tside|::TY_KIND_SLICE -> false,
+                        _ ->
+                            |tside|::type_data_a(@workspace.typed.pool, element) == |tside|::TYPE_U8 && literal_returns(
+                                @workspace.lowered,
+                                body.block_start as u64,
+                                body.block_count,
+                                false
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine literal_returns(
+        program: @|lpir|::LoweredProgram,
+        slot: u64,
+        remaining: u32,
+        found: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> found,
+            slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
+            _ -> {
+                let block: |lpir|::LoweredBlock = program.blocks[slot];
+                let value: u64 = block.term_val_a as u64;
+                transition {
+                    block.terminator_kind == |lpir|::TERM_BRANCH || block.terminator_kind == |lpir|::TERM_JUMP ->
+                        literal_returns(program, slot + 1, remaining - 1, found),
+                    block.terminator_kind != |lpir|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length -> false,
+                    program.insts[value - 1].op != |lpir|::OP_CONST_BYTES -> false,
+                    _ -> literal_returns(program, slot + 1, remaining - 1, true)
+                }
+            }
+        }
+    }
 }
 
 machine supported_shape(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine,
-    static_arity: u32
+    static_arity: u32,
+    lifetime_arity: u32
 ) -> bool {
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
@@ -918,7 +1001,7 @@ machine supported_shape(
     let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
         && supported_clauses(@roots.clauses, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
-        && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == 0
+        && declaration.generics.type_parameters.count == static_arity && declaration.generics.lifetime_parameters.count == lifetime_arity
 }
 
 // Unguarded crash clauses (both `crashes?` and `crashes`), operational
@@ -994,8 +1077,10 @@ machine direct_borrow(
             let referent: u32 = |tside|::type_data_a(@typed.pool, ty);
             let target_node: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
             (record_reference(typed, ty) && typed.expr_types[id - 1] == referent && (target_node in |values|::ExpressionNode::Name || target_node in |values|::ExpressionNode::Member))
-                || (|tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED && scalar_value(referent) && typed.expr_types[id - 1] == referent)
-                || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE && target_node in |values|::ExpressionNode::Range)
+                || (target_node in |values|::ExpressionNode::Name && scalar_value(referent) && typed.expr_types[id - 1] == referent && (expression.access as u32 == |tside|::REF_ACCESS_MUTABLE
+                || expression.access == |semantics|::REF_WRITE_ONLY)) || (|tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED
+                && scalar_value(referent) && typed.expr_types[id - 1] == referent) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
+                && target_node in |values|::ExpressionNode::Range)
                 // An indexed window already has the shared reference type.
                 || (target_node in |values|::ExpressionNode::Indexed && typed.expr_types[id - 1] == ty && |tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED
                 && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
@@ -1067,8 +1152,8 @@ machine direct_field(
     // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (direct_value(typed, ty) || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
-            && id <= typed.expr_types.length {
+            && (direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count
+            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
@@ -1118,12 +1203,12 @@ machine supported_local_store(
                         || fixed_nested_scalar_array(@workspace.typed, type_id)),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    (scalar_value(type_id) || float_scalar(@workspace.typed, type_id)) && local_receiver(roots, workspace, receiver, 16u64) && direct_field(
-                        roots,
-                        @workspace.typed,
-                        value,
-                        type_id
-                    )
+                    let case_value: bool = |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA && |lpir|::record_for(
+                        @workspace.lowered,
+                        |tside|::type_data_a(@workspace.typed.pool, type_id)
+                    ) in |lpir|::SourceRecord::Cases;
+                    (scalar_value(type_id) || float_scalar(@workspace.typed, type_id) || case_value) && local_receiver(roots, workspace, receiver, 16u64)
+                        && direct_field(roots, @workspace.typed, value, type_id)
                 },
                 |values|::ExpressionNode::Unary { expression } ->
                     expression.operator in |values|::UnaryOperator::Dereference && writable_scalar_deref(
@@ -1529,6 +1614,8 @@ machine supported_boolean_operation(
             match {
                 lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality || logical,
                 logical -> false,
+                lhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, rhs),
+                rhs == |tside|::TYPE_UNTYPED_FLOAT -> float_scalar(typed, lhs),
                 float_scalar(typed, lhs) && float_scalar(typed, rhs) -> lhs == rhs && (equality || order),
                 lhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
                 rhs == |tside|::TYPE_UNTYPED_INT -> local_integer(typed, lhs),
