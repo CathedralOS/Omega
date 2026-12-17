@@ -101,4 +101,5 @@ machine build(
     _ = builder.tests.group::<|stage05_tests|::PreparedTypedTreesToLoweredProgramTests::run>();
     _ = builder.tests.group::<|lower_tests|::LowerSyntaxTests::run>();
     _ = builder.tests.group::<|lower_tests|::OperationRecordTests::run>();
+    _ = builder.tests.group::<|lower_tests|::ImplementationArgumentTests::run>();
 }
