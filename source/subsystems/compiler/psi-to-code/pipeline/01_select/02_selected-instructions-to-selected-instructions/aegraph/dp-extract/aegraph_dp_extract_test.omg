@@ -9,6 +9,7 @@ use byte_placement.omg as bp;
 use byte_cost.omg as bc;
 use dag_oracle_and_calibrator.omg as doc;
 use schedule_oracle.omg as so;
+use width_elimination.omg as we;
 use dp_extract_entrypoints.omg as dpe;
 
 public data TestBufs {
@@ -4500,4 +4501,563 @@ public machine test_schedule_oracle_arm64_diamond_fusion_and_fail_closed(
         @mutable best_tput_order[..]
     );
     require_true(bad_arena.status == (|so|::SCHED_ERR_GRAPH_LIMIT as u32));
+}
+
+public machine test_width_elimination_certificate_and_fail_closed(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    mutable domain_states: [|we|::WidthState; 1024];
+    mutable table_costs: [u64; 4096];
+    mutable tables_a: [|we|::WidthTable; 128];
+    mutable tables_b: [|we|::WidthTable; 128];
+    mutable bucket: [|we|::WidthTable; 128];
+    mutable steps: [|we|::WidthStep; 64];
+    mutable step_choices: [u8; 4096];
+    mutable plan_out: [u32; 64];
+
+    // 1. Arm64 `shared_constants` (`shared_constants_reduce_from_width_three_to_two` 1:1):
+    // 12 classes (0..11), roots = [0, 1, 2, 3].
+    let sc_offsets: [u32; 13] = [
+        0u32,
+        1u32,
+        4u32,
+        7u32,
+        10u32,
+        13u32,
+        15u32,
+        16u32,
+        19u32,
+        22u32,
+        23u32,
+        24u32,
+        25u32
+    ];
+    let sc_edges: [u32; 22] = [
+        4u32,
+        5u32,
+        4u32,
+        6u32,
+        5u32,
+        7u32,
+        7u32,
+        6u32,
+        5u32,
+        8u32,
+        8u32,
+        6u32,
+        9u32,
+        10u32,
+        9u32,
+        6u32,
+        9u32,
+        11u32,
+        9u32,
+        9u32,
+        0u32,
+        9u32
+    ];
+    let sc_roots: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    mutable sc_tiles: [|we|::WidthTile; 25] = [
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 8u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 2u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 8u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 4u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 6u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 8u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 8u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 10u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 12u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 14u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 15u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 16u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 18u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 19u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 21u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        }
+    ];
+
+    // Unpruned exceeds width 2.
+    let sc_unpruned: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        12u64,
+        @sc_offsets[..],
+        @sc_tiles[..],
+        @sc_edges[..],
+        @sc_roots[..],
+        false,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(sc_unpruned.valid == 0u64);
+
+    // Pruned reduces to width 2 with exact optimum 28 bytes.
+    let sc_pruned: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        12u64,
+        @sc_offsets[..],
+        @sc_tiles[..],
+        @sc_edges[..],
+        @sc_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(sc_pruned.valid == 1u64 && sc_pruned.width == 2u64 && sc_pruned.bytes == 28u64);
+
+    // Synthetic price change on classes 4, 7, 8 (direct cost 8) prevents width-2 reduction.
+    sc_tiles[10u64].bytes = 8u32;
+    sc_tiles[16u64].bytes = 8u32;
+    sc_tiles[19u64].bytes = 8u32;
+    let sc_expensive: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        12u64,
+        @sc_offsets[..],
+        @sc_tiles[..],
+        @sc_edges[..],
+        @sc_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(sc_expensive.valid == 0u64);
+
+    // 2. Shared producer paid once across repeated roots [0, 1, 0] and repeated operands [2, 2].
+    let dup_offsets: [u32; 4] = [0u32, 2u32, 4u32, 5u32];
+    let dup_tiles: [|we|::WidthTile; 5] = [
+        |we|::WidthTile {
+            bytes: 7u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 2u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 7u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 8u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        }
+    ];
+    let dup_edges: [u32; 3] = [2u32, 2u32, 2u32];
+    let dup_roots: [u32; 3] = [0u32, 1u32, 0u32];
+    let dup_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        3u64,
+        @dup_offsets[..],
+        @dup_tiles[..],
+        @dup_edges[..],
+        @dup_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(dup_cert.valid == 1u64 && dup_cert.width == 1u64 && dup_cert.bytes == 10u64);
+    require_true(plan_out[0u64] == 1u32 && plan_out[1u64] == 1u32 && plan_out[2u64] == 0u32);
+
+    // 3. Common operand required at different depths: mandatory = bit(0) | bit(2) = 5, bytes = 7.
+    let depth_offsets: [u32; 4] = [0u32, 2u32, 3u32, 4u32];
+    let depth_tiles: [|we|::WidthTile; 4] = [
+        |we|::WidthTile {
+            bytes: 5u32,
+            children_start: 0u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 2u32,
+            children_start: 1u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        }
+    ];
+    let depth_edges: [u32; 3] = [2u32, 1u32, 2u32];
+    let depth_roots: [u32; 1] = [0u32];
+    let mand_res: |we|::WidthMandatoryResult = |dpe|::dpe_width_mandatory_mask(3u64, @depth_offsets[..], @depth_tiles[..], @depth_edges[..], @depth_roots[..]);
+    require_true(mand_res.valid == 1u64 && mand_res.required_mask == 5u64);
+    let depth_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        3u64,
+        @depth_offsets[..],
+        @depth_tiles[..],
+        @depth_edges[..],
+        @depth_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(depth_cert.valid == 1u64 && depth_cert.bytes == 7u64);
+
+    // 4. Width-3 incomparable core (K_{3,3}) fails closed even with pruning enabled.
+    let w3_offsets: [u32; 7] = [0u32, 3u32, 6u32, 9u32, 10u32, 11u32, 12u32];
+    let w3_tiles: [|we|::WidthTile; 12] = [
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 1u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 2u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        }
+    ];
+    let w3_edges: [u32; 3] = [3u32, 4u32, 5u32];
+    let w3_roots: [u32; 3] = [0u32, 1u32, 2u32];
+    let w3_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        6u64,
+        @w3_offsets[..],
+        @w3_tiles[..],
+        @w3_edges[..],
+        @w3_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(w3_cert.valid == 0u64);
+
+    // 5. Negative twins: unknown price, cycle, and undersized cost arena fail closed.
+    let unk_offsets: [u32; 2] = [0u32, 2u32];
+    let unk_tiles: [|we|::WidthTile; 2] = [
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 0u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 0u32
+        }
+    ];
+    let unk_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        1u64,
+        @unk_offsets[..],
+        @unk_tiles[..],
+        @depth_edges[0u64..0u64],
+        @depth_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(unk_cert.valid == 0u64);
+
+    let cyc_offsets: [u32; 2] = [0u32, 2u32];
+    let cyc_tiles: [|we|::WidthTile; 2] = [
+        |we|::WidthTile {
+            bytes: 1u32,
+            children_start: 0u32,
+            children_len: 0u32,
+            known_bytes: 1u32
+        },
+        |we|::WidthTile {
+            bytes: 2u32,
+            children_start: 0u32,
+            children_len: 1u32,
+            known_bytes: 1u32
+        }
+    ];
+    let cyc_edges: [u32; 1] = [0u32];
+    let cyc_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        1u64,
+        @cyc_offsets[..],
+        @cyc_tiles[..],
+        @cyc_edges[..],
+        @depth_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable table_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(cyc_cert.valid == 0u64);
+
+    mutable tiny_costs: [u64; 1];
+    let tiny_cert: |we|::WidthCertificate = |dpe|::dpe_width_certify(
+        3u64,
+        @dup_offsets[..],
+        @dup_tiles[..],
+        @dup_edges[..],
+        @dup_roots[..],
+        true,
+        @mutable domain_states[..],
+        @mutable tiny_costs[..],
+        @mutable tables_a[..],
+        @mutable tables_b[..],
+        @mutable bucket[..],
+        @mutable steps[..],
+        @mutable step_choices[..],
+        @mutable plan_out[..]
+    );
+    require_true(tiny_cert.valid == 0u64);
 }

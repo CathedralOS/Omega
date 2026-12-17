@@ -3,12 +3,47 @@
 use super::{Graph, verify};
 
 const IMPOSSIBLE: u64 = u64::MAX;
+const NO_CHOICE: u8 = u8::MAX;
+const MAX_CLASSES: usize = 64;
+const MAX_TILES_PER_CLASS: usize = 15;
 
 #[derive(Clone, Copy)]
 struct State {
-    choice: Option<usize>,
+    choice: u8,
     price: u64,
     needs: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Boundary {
+    classes: [u8; 2],
+    len: u8,
+}
+
+impl Boundary {
+    #[inline]
+    fn contains(&self, class: u8) -> bool {
+        (self.len >= 1 && self.classes[0] == class) || (self.len == 2 && self.classes[1] == class)
+    }
+}
+
+struct DomainTable {
+    offsets: [u32; MAX_CLASSES + 1],
+    states: Vec<State>,
+}
+
+impl DomainTable {
+    #[inline]
+    fn class_states(&self, class: usize) -> &[State] {
+        let start = self.offsets[class] as usize;
+        let end = self.offsets[class + 1] as usize;
+        &self.states[start..end]
+    }
+
+    #[inline]
+    fn class_len(&self, class: usize) -> usize {
+        (self.offsets[class + 1] - self.offsets[class]) as usize
+    }
 }
 
 fn bit(class: usize) -> u64 {
@@ -29,17 +64,24 @@ fn members(mut mask: u64) -> impl Iterator<Item = usize> {
 // An operand can be unavoidable even if it occurs at different depths
 // under different alternatives. A free leaf can always be provided.
 fn mandatory(graph: &Graph) -> Option<u64> {
-    let mut closure = vec![0; graph.classes.len()];
-    let mut pending = (0..graph.classes.len()).fold(0, |mask, class| mask | bit(class));
-    let mut required = 0;
+    let class_count = graph.classes.len();
+    if class_count > MAX_CLASSES {
+        return None;
+    }
+    let mut closure = [0u64; MAX_CLASSES];
+    let mut pending = (0..class_count).fold(0u64, |mask, class| mask | bit(class));
+    let mut required = 0u64;
     while pending != 0 {
         let previous = pending;
         'classes: for class in members(previous) {
             let mut common = u64::MAX;
             for tile in &graph.classes[class] {
-                let mut dependencies = 0;
+                let mut dependencies = 0u64;
                 for &child in &tile.children {
-                    if *closure.get(child)? == 0 {
+                    if child >= class_count {
+                        return None;
+                    }
+                    if closure[child] == 0 {
                         continue 'classes;
                     }
                     dependencies |= closure[child];
@@ -57,69 +99,89 @@ fn mandatory(graph: &Graph) -> Option<u64> {
         }
     }
     for &root in &graph.roots {
-        required |= *closure.get(root)?;
+        if root >= class_count {
+            return None;
+        }
+        required |= closure[root];
     }
     Some(required)
 }
 
-fn domains(graph: &Graph, required: u64, prune: bool) -> Vec<Vec<State>> {
-    graph
-        .classes
-        .iter()
-        .enumerate()
-        .map(|(class, tiles)| {
-            let mut states: Vec<_> = tiles
-                .iter()
-                .enumerate()
-                .map(|(index, tile)| State {
-                    choice: Some(index),
-                    price: u64::from(tile.bytes.unwrap()),
-                    needs: tile
-                        .children
-                        .iter()
-                        .fold(0, |mask, &child| mask | bit(child))
-                        & !required,
-                })
-                .collect();
-            if prune {
-                let alternatives = states.clone();
-                // A substitute must need a subset. Break equal-price, identical
-                // requirements by original position so one witness survives.
-                states.retain(|state| {
-                    !alternatives.iter().any(|other| {
-                        other.needs & !state.needs == 0
-                            && (other.price, other.needs.count_ones(), other.choice)
-                                < (state.price, state.needs.count_ones(), state.choice)
-                    })
+fn domains(graph: &Graph, required: u64, prune: bool) -> DomainTable {
+    let total_tiles: usize = graph.classes.iter().map(Vec::len).sum();
+    let mut offsets = [0u32; MAX_CLASSES + 1];
+    let mut states = Vec::with_capacity(total_tiles + graph.classes.len());
+    let mut raw = [State {
+        choice: NO_CHOICE,
+        price: 0,
+        needs: 0,
+    }; MAX_TILES_PER_CLASS];
+    for (class, tiles) in graph.classes.iter().enumerate() {
+        let tile_count = tiles.len();
+        for (index, tile) in tiles.iter().enumerate() {
+            raw[index] = State {
+                choice: index as u8,
+                price: u64::from(tile.bytes.unwrap()),
+                needs: tile
+                    .children
+                    .iter()
+                    .fold(0u64, |mask, &child| mask | bit(child))
+                    & !required,
+            };
+        }
+        let slice = &raw[..tile_count];
+        if prune {
+            // A substitute must need a subset. Break equal-price, identical
+            // requirements by original position so one witness survives.
+            for state in slice {
+                let dominated = slice.iter().any(|other| {
+                    other.needs & !state.needs == 0
+                        && (other.price, other.needs.count_ones(), other.choice)
+                            < (state.price, state.needs.count_ones(), state.choice)
                 });
+                if !dominated {
+                    states.push(*state);
+                }
             }
-            if required & bit(class) == 0 {
-                states.push(State {
-                    choice: None,
-                    price: 0,
-                    needs: 0,
-                });
-            }
-            states
-        })
-        .collect()
+        } else {
+            states.extend_from_slice(slice);
+        }
+        if required & bit(class) == 0 {
+            states.push(State {
+                choice: NO_CHOICE,
+                price: 0,
+                needs: 0,
+            });
+        }
+        offsets[class + 1] = states.len() as u32;
+    }
+    DomainTable { offsets, states }
 }
 
+#[derive(Clone, Copy)]
 struct Table {
-    boundary: Vec<usize>,
-    costs: Vec<u64>,
+    boundary: Boundary,
+    costs_start: u32,
 }
 
-fn row(boundary: &[usize], domains: &[Vec<State>], assignment: &[usize]) -> usize {
-    boundary.iter().fold(0, |index, &class| {
-        index * domains[class].len() + assignment[class]
-    })
+#[inline]
+fn row(boundary: Boundary, domains: &DomainTable, assignment: &[u8; MAX_CLASSES]) -> usize {
+    match boundary.len {
+        0 => 0,
+        1 => assignment[boundary.classes[0] as usize] as usize,
+        _ => {
+            let c0 = boundary.classes[0] as usize;
+            let c1 = boundary.classes[1] as usize;
+            (assignment[c0] as usize) * domains.class_len(c1) + (assignment[c1] as usize)
+        }
+    }
 }
 
+#[derive(Clone, Copy)]
 struct Step {
-    class: usize,
-    boundary: Vec<usize>,
-    choices: Vec<usize>,
+    class: u8,
+    boundary: Boundary,
+    choices_start: u32,
 }
 
 pub(super) struct Certificate {
@@ -130,121 +192,205 @@ pub(super) struct Certificate {
 
 pub(super) fn certificate(graph: &Graph, prune: bool) -> Option<Certificate> {
     // At most 64 classes, 16 states including absence, 256 rows per table.
-    if graph.classes.len() > 64
+    let class_count = graph.classes.len();
+    if class_count > MAX_CLASSES
         || graph
             .classes
             .iter()
-            .any(|tiles| tiles.is_empty() || tiles.len() > 15)
+            .any(|tiles| tiles.is_empty() || tiles.len() > MAX_TILES_PER_CLASS)
     {
         return None;
     }
     let required = mandatory(graph)?;
     let domains = domains(graph, required, prune);
     let mut pending = required;
-    let mut active = 0;
+    let mut active = 0u64;
     let mut tables = Vec::new();
+    let mut table_costs = Vec::new();
     while let Some(parent) = members(pending).next() {
         active |= bit(parent);
-        let optional = domains[parent]
+        let parent_states = domains.class_states(parent);
+        let optional = parent_states
             .iter()
-            .fold(0, |mask, state| mask | state.needs);
+            .fold(0u64, |mask, state| mask | state.needs);
         pending = (pending | optional) & !active;
         for child in members(optional) {
-            let mut costs = Vec::new();
-            for source in &domains[parent] {
-                for target in &domains[child] {
-                    costs.push(
-                        if source.needs & bit(child) != 0 && target.choice.is_none() {
-                            IMPOSSIBLE
-                        } else {
-                            0
-                        },
-                    );
+            let child_states = domains.class_states(child);
+            let costs_start = table_costs.len() as u32;
+            table_costs.reserve(parent_states.len() * child_states.len());
+            let child_bit = bit(child);
+            for source in parent_states {
+                let needs_child = source.needs & child_bit != 0;
+                for target in child_states {
+                    table_costs.push(if needs_child && target.choice == NO_CHOICE {
+                        IMPOSSIBLE
+                    } else {
+                        0
+                    });
                 }
             }
             tables.push(Table {
-                boundary: vec![parent, child],
-                costs,
+                boundary: Boundary {
+                    classes: [parent as u8, child as u8],
+                    len: 2,
+                },
+                costs_start,
             });
         }
     }
 
-    let mut assignment = vec![0; domains.len()];
-    let mut steps = Vec::new();
+    let mut assignment = [0u8; MAX_CLASSES];
+    let mut neighbors = [0u64; MAX_CLASSES];
+    let mut bucket: Vec<Table> = Vec::new();
+    let mut next_tables: Vec<Table> = Vec::new();
+    let mut steps = Vec::with_capacity(active.count_ones() as usize);
+    let mut step_choices = Vec::new();
     let mut bytes = 0u64;
-    let mut width = 0;
-    let mut peak = 0;
+    let mut width = 0usize;
+    let mut peak = 0usize;
     while active != 0 {
-        let mut neighbors = vec![0u64; domains.len()];
+        neighbors[..class_count].fill(0);
         for table in &tables {
-            if let &[left, right] = table.boundary.as_slice() {
+            if table.boundary.len == 2 {
+                let left = table.boundary.classes[0] as usize;
+                let right = table.boundary.classes[1] as usize;
                 neighbors[left] |= bit(right);
                 neighbors[right] |= bit(left);
             }
         }
         let class = members(active).min_by_key(|&class| neighbors[class].count_ones())?;
-        let boundary: Vec<_> = members(neighbors[class]).collect();
-        if boundary.len() > 2 {
+        let neighbor_mask = neighbors[class];
+        let degree = neighbor_mask.count_ones() as usize;
+        if degree > 2 {
             return None;
         }
-        active &= !bit(class);
-        let (bucket, rest): (Vec<_>, Vec<_>) = tables
-            .into_iter()
-            .partition(|table| table.boundary.contains(&class));
-        tables = rest;
-        let rows = boundary
-            .iter()
-            .map(|&neighbor| domains[neighbor].len())
-            .product::<usize>();
-        width = width.max(boundary.len());
-        peak = peak.max(rows);
-        let mut costs = Vec::with_capacity(rows);
-        let mut choices = Vec::with_capacity(rows);
-        for mut index in 0..rows {
-            for &neighbor in boundary.iter().rev() {
-                assignment[neighbor] = index % domains[neighbor].len();
-                index /= domains[neighbor].len();
-            }
-            let (cost, choice) = domains[class]
-                .iter()
-                .enumerate()
-                .map(|(position, state)| {
-                    assignment[class] = position;
-                    let cost = bucket.iter().fold(state.price, |total, table| {
-                        total.saturating_add(
-                            table.costs[row(&table.boundary, &domains, &assignment)],
-                        )
-                    });
-                    (cost, position)
-                })
-                .min()?;
-            costs.push(cost);
-            choices.push(choice);
+        let mut boundary = Boundary {
+            classes: [0, 0],
+            len: degree as u8,
+        };
+        let mut rem = neighbor_mask;
+        for slot in boundary.classes.iter_mut().take(degree) {
+            let member = rem.trailing_zeros() as u8;
+            *slot = member;
+            rem &= rem - 1;
         }
-        if boundary.is_empty() {
-            bytes = bytes.checked_add(costs[0])?;
+        active &= !bit(class);
+        bucket.clear();
+        next_tables.clear();
+        let class_u8 = class as u8;
+        for &table in &tables {
+            if table.boundary.contains(class_u8) {
+                bucket.push(table);
+            } else {
+                next_tables.push(table);
+            }
+        }
+        std::mem::swap(&mut tables, &mut next_tables);
+        let rows = match boundary.len {
+            0 => 1,
+            1 => domains.class_len(boundary.classes[0] as usize),
+            _ => {
+                domains.class_len(boundary.classes[0] as usize)
+                    * domains.class_len(boundary.classes[1] as usize)
+            }
+        };
+        width = width.max(degree);
+        peak = peak.max(rows);
+        let costs_start = table_costs.len() as u32;
+        if boundary.len > 0 {
+            table_costs.reserve(rows);
+        }
+        let choices_start = step_choices.len() as u32;
+        step_choices.reserve(rows);
+        let class_states = domains.class_states(class);
+        let mut zero_boundary_cost = 0u64;
+        for row_index in 0..rows {
+            match boundary.len {
+                0 => {}
+                1 => {
+                    assignment[boundary.classes[0] as usize] = row_index as u8;
+                }
+                _ => {
+                    let c0 = boundary.classes[0] as usize;
+                    let c1 = boundary.classes[1] as usize;
+                    let d1 = domains.class_len(c1);
+                    assignment[c0] = (row_index / d1) as u8;
+                    assignment[c1] = (row_index % d1) as u8;
+                }
+            }
+            let mut best_cost = u64::MAX;
+            let mut best_choice = 0u8;
+            let mut has_best = false;
+            for (position, state) in class_states.iter().enumerate() {
+                assignment[class] = position as u8;
+                let mut total = state.price;
+                for table in &bucket {
+                    let offset =
+                        table.costs_start as usize + row(table.boundary, &domains, &assignment);
+                    total = total.saturating_add(table_costs[offset]);
+                }
+                if !has_best || total < best_cost {
+                    best_cost = total;
+                    best_choice = position as u8;
+                    has_best = true;
+                }
+            }
+            if !has_best {
+                return None;
+            }
+            if boundary.len == 0 {
+                zero_boundary_cost = best_cost;
+            } else {
+                table_costs.push(best_cost);
+            }
+            step_choices.push(best_choice);
+        }
+        if boundary.len == 0 {
+            bytes = bytes.checked_add(zero_boundary_cost)?;
         } else {
             tables.push(Table {
-                boundary: boundary.clone(),
-                costs,
+                boundary,
+                costs_start,
             });
         }
         steps.push(Step {
-            class,
+            class: class_u8,
             boundary,
-            choices,
+            choices_start,
         });
     }
     for step in steps.iter().rev() {
-        assignment[step.class] = step.choices[row(&step.boundary, &domains, &assignment)];
+        let offset = step.choices_start as usize + row(step.boundary, &domains, &assignment);
+        assignment[step.class as usize] = step_choices[offset];
     }
-    let mut plan = vec![None; domains.len()];
-    let mut demanded = graph.roots.clone();
-    while let Some(class) = demanded.pop() {
-        if plan[class].is_none() {
-            let choice = domains[class][assignment[class]].choice?;
-            plan[class] = Some(choice);
-            demanded.extend_from_slice(&graph.classes[class][choice].children);
+    let mut plan = vec![None; class_count];
+    let mut demanded = [0u8; MAX_CLASSES];
+    let mut demanded_len = 0usize;
+    let mut queued = 0u64;
+    for &root in &graph.roots {
+        let root_bit = bit(root);
+        if queued & root_bit == 0 {
+            queued |= root_bit;
+            demanded[demanded_len] = root as u8;
+            demanded_len += 1;
+        }
+    }
+    while demanded_len > 0 {
+        demanded_len -= 1;
+        let class = demanded[demanded_len] as usize;
+        let choice_u8 = domains.class_states(class)[assignment[class] as usize].choice;
+        if choice_u8 == NO_CHOICE {
+            return None;
+        }
+        let choice = choice_u8 as usize;
+        plan[class] = Some(choice);
+        for &child in &graph.classes[class][choice].children {
+            let child_bit = bit(child);
+            if queued & child_bit == 0 {
+                queued |= child_bit;
+                demanded[demanded_len] = child as u8;
+                demanded_len += 1;
+            }
         }
     }
     assert_eq!(verify(graph, &plan), Ok(bytes));
