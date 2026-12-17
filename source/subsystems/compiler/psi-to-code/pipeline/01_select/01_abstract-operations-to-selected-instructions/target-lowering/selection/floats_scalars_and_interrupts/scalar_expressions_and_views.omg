@@ -1,0 +1,1731 @@
+// 1:1 port of target-lowering `target_lowering/scalar/`:
+//   - `expressions.rs`: `scalar_shape`, `scalar_parameter_location`, `KnownScalar` / `KnownInteger`,
+//     `insert_value`, `negate_boolean` (with double-negation elimination), `equal_boolean`,
+//     `equal_integer`, `order_integer`, `unsigned_u64_endpoint`
+//   - `descriptor_operands.rs`: `descriptor_projection`, `descriptor_metadata_projection`,
+//     `observes_count`, `observes_measured_length`, `matches_descriptor`,
+//     `storage_backs_view_parameter`
+//   - `element_views/establishment.rs`: `establish_element_view_source` (5-tier backing resolution,
+//     FixedRange window stripping, WholeCollection/WholeRepresentation/RepresentationBytes geometry,
+//     leaf-offset verification, inline vs borrowed carrier size checks, checked stride/offset math)
+
+use floats_scalars_and_interrupts.omg as fsi;
+
+public const SEV_ERR_OK: u8 = 0u8;
+public const SEV_ERR_VALUE_TYPE_MISMATCH: u8 = 1u8;
+public const SEV_ERR_PARAM_WIDTH_UNSUPPORTED: u8 = 2u8;
+public const SEV_ERR_UNSUPPORTED_PARAM_PLACEMENT: u8 = 3u8;
+public const SEV_ERR_DUPLICATE_VALUE: u8 = 4u8;
+public const SEV_ERR_UNSUPPORTED_OPERATION: u8 = 5u8;
+public const SEV_ERR_CAPACITY: u8 = 6u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const U32_MAX: u64 = 4294967295u64;
+public const U64_MAX: u64 = 18446744073709551615u64;
+public const I64_SIGN_BIT: u64 = 9223372036854775808u64;
+
+public const CLOSED_SCALAR_CALLABLE: u8 = 0u8;
+public const CLOSED_SCALAR_BOOL: u8 = 1u8;
+public const CLOSED_SCALAR_INT: u8 = 2u8;
+public const CLOSED_SCALAR_F32: u8 = 3u8;
+public const CLOSED_SCALAR_F64: u8 = 4u8;
+
+public const SHAPE_INT: u8 = 0u8;
+public const SHAPE_FLOAT: u8 = 1u8;
+
+public const LOC_REGISTER: u8 = 0u8;
+public const LOC_STACK: u8 = 1u8;
+public const LOC_OTHER: u8 = 2u8;
+
+public const PARAM_LOC_REGISTER: u8 = 0u8;
+public const PARAM_LOC_INCOMING_STACK: u8 = 1u8;
+public const PARAM_LOC_MULTIWORD: u8 = 2u8;
+
+public const PATH_SEG_FIELD: u8 = 0u8;
+public const PATH_SEG_REFERENT: u8 = 1u8;
+public const PATH_SEG_RUNTIME_INDEX: u8 = 2u8;
+public const PATH_SEG_FIXED_RANGE: u8 = 3u8;
+
+public const REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const REGION_WHOLE_REPRESENTATION: u8 = 1u8;
+public const REGION_REPRESENTATION_BYTES: u8 = 2u8;
+
+public const EXTENT_FIXED: u8 = 0u8;
+public const EXTENT_LIVE_LENGTH: u8 = 1u8;
+public const EXTENT_STORED_LENGTH: u8 = 2u8;
+public const EXTENT_PARAMETER: u8 = 3u8;
+public const EXTENT_APPLICATION: u8 = 4u8;
+
+public const STORAGE_INLINE: u8 = 0u8;
+public const STORAGE_BORROWED: u8 = 1u8;
+
+public const COLL_SHAPE_FIXED_ARRAY: u8 = 0u8;
+public const COLL_SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const COLL_SHAPE_BYTE_SEQUENCE: u8 = 2u8;
+public const COLL_SHAPE_OTHER: u8 = 3u8;
+
+public const BACKING_SRC_PARAM: u8 = 0u8;
+public const BACKING_SRC_LIVE_AGGREGATE: u8 = 1u8;
+public const BACKING_SRC_ACTIVATION_CLAIM: u8 = 2u8;
+public const BACKING_SRC_DESCRIPTOR: u8 = 3u8;
+public const BACKING_SRC_ADDRESS: u8 = 4u8;
+
+// =========================================================================
+// 1. expressions.rs: shapes, parameter locations, KnownScalar folding
+// =========================================================================
+
+public data ClosedScalarSpec [copy] {
+    is_closed: bool;
+    kind: u8;
+    int_signed: bool;
+    int_bits: u64;
+    is_address: bool;
+}
+
+public data ValueShapeResult [copy] {
+    err: u8;
+    shape_kind: u8;
+    byte_size: u64;
+    alignment: u64;
+    bad_bits: u64;
+}
+
+public data PlacementLocSpec [copy] {
+    kind: u8;
+    register_id: u64;
+    value_byte_offset: u64;
+    byte_size: u64;
+    stack_byte_offset: u64;
+}
+
+public data ScalarParamLocationResult [copy] {
+    err: u8;
+    loc_kind: u8;
+    register_or_offset: u64;
+}
+
+machine next_pow2_min8(
+    bytes: u64
+) -> u64 {
+    match bytes <= 1u64 {
+        true -> 1u64,
+        false ->
+            match bytes <= 2u64 {
+                true -> 2u64,
+                false ->
+                    match bytes <= 4u64 {
+                        true -> 4u64,
+                        false -> 8u64
+                    }
+            }
+    }
+}
+
+public machine scalar_shape(
+    spec: ClosedScalarSpec,
+    require_native_parameter: bool
+) -> ValueShapeResult {
+    match !spec.is_closed {
+        true -> ValueShapeResult {
+                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                shape_kind: 0u8,
+                byte_size: 0u64,
+                alignment: 0u64,
+                bad_bits: 0u64
+            },
+        false ->
+            match require_native_parameter {
+                true ->
+                    match spec.kind == CLOSED_SCALAR_CALLABLE {
+                        true -> ValueShapeResult {
+                                err: SEV_ERR_OK,
+                                shape_kind: SHAPE_INT,
+                                byte_size: 8u64,
+                                alignment: 8u64,
+                                bad_bits: 0u64
+                            },
+                        false ->
+                            match spec.kind == CLOSED_SCALAR_BOOL {
+                                true -> ValueShapeResult {
+                                        err: SEV_ERR_OK,
+                                        shape_kind: SHAPE_INT,
+                                        byte_size: 1u64,
+                                        alignment: 1u64,
+                                        bad_bits: 0u64
+                                    },
+                                false ->
+                                    match spec.kind == CLOSED_SCALAR_F32 {
+                                        true -> ValueShapeResult {
+                                                err: SEV_ERR_OK,
+                                                shape_kind: SHAPE_FLOAT,
+                                                byte_size: 4u64,
+                                                alignment: 4u64,
+                                                bad_bits: 0u64
+                                            },
+                                        false ->
+                                            match spec.kind == CLOSED_SCALAR_F64 {
+                                                true ->
+                                                    ValueShapeResult {
+                                                        err: SEV_ERR_OK,
+                                                        shape_kind: SHAPE_FLOAT,
+                                                        byte_size: 8u64,
+                                                        alignment: 8u64,
+                                                        bad_bits: 0u64
+                                                    },
+                                                false ->
+                                                    match spec.kind == CLOSED_SCALAR_INT {
+                                                        false ->
+                                                            ValueShapeResult {
+                                                                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                                                                shape_kind: 0u8,
+                                                                byte_size: 0u64,
+                                                                alignment: 0u64,
+                                                                bad_bits: 0u64
+                                                            },
+                                                        true ->
+                                                            // Internal native scalar carrier supports 1..=64 bits and 128-bit multiword.
+                                                            match spec.int_bits >= 1u64 && spec.int_bits <= 64u64 {
+                                                                true -> {
+                                                                    let raw_bytes: u64 = (spec.int_bits + 7u64) / 8u64;
+                                                                    let carrier: u64 = next_pow2_min8(raw_bytes);
+                                                                    ValueShapeResult {
+                                                                        err: SEV_ERR_OK,
+                                                                        shape_kind: SHAPE_INT,
+                                                                        byte_size: carrier,
+                                                                        alignment: carrier,
+                                                                        bad_bits: 0u64
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match spec.int_bits == 128u64 {
+                                                                        true ->
+                                                                            ValueShapeResult {
+                                                                                err: SEV_ERR_OK,
+                                                                                shape_kind: SHAPE_INT,
+                                                                                byte_size: 16u64,
+                                                                                alignment: 8u64,
+                                                                                bad_bits: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            ValueShapeResult {
+                                                                                err: SEV_ERR_PARAM_WIDTH_UNSUPPORTED,
+                                                                                shape_kind: 0u8,
+                                                                                byte_size: 0u64,
+                                                                                alignment: 0u64,
+                                                                                bad_bits: spec.int_bits
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match spec.kind == CLOSED_SCALAR_CALLABLE {
+                        true -> ValueShapeResult {
+                                err: SEV_ERR_OK,
+                                shape_kind: SHAPE_INT,
+                                byte_size: 8u64,
+                                alignment: 8u64,
+                                bad_bits: 0u64
+                            },
+                        false ->
+                            match spec.kind == CLOSED_SCALAR_BOOL {
+                                true -> ValueShapeResult {
+                                        err: SEV_ERR_OK,
+                                        shape_kind: SHAPE_INT,
+                                        byte_size: 1u64,
+                                        alignment: 1u64,
+                                        bad_bits: 0u64
+                                    },
+                                false ->
+                                    match spec.kind == CLOSED_SCALAR_F32 {
+                                        true -> ValueShapeResult {
+                                                err: SEV_ERR_OK,
+                                                shape_kind: SHAPE_FLOAT,
+                                                byte_size: 4u64,
+                                                alignment: 4u64,
+                                                bad_bits: 0u64
+                                            },
+                                        false ->
+                                            match spec.kind == CLOSED_SCALAR_F64 {
+                                                true ->
+                                                    ValueShapeResult {
+                                                        err: SEV_ERR_OK,
+                                                        shape_kind: SHAPE_FLOAT,
+                                                        byte_size: 8u64,
+                                                        alignment: 8u64,
+                                                        bad_bits: 0u64
+                                                    },
+                                                false ->
+                                                    match spec.kind == CLOSED_SCALAR_INT && spec.int_bits >= 1u64 && spec.int_bits <= 65536u64 {
+                                                        true -> {
+                                                            let bytes: u64 = (spec.int_bits + 7u64) / 8u64;
+                                                            ValueShapeResult {
+                                                                err: SEV_ERR_OK,
+                                                                shape_kind: SHAPE_INT,
+                                                                byte_size: bytes,
+                                                                alignment: next_pow2_min8(bytes),
+                                                                bad_bits: 0u64
+                                                            }
+                                                        },
+                                                        false ->
+                                                            ValueShapeResult {
+                                                                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                                                                shape_kind: 0u8,
+                                                                byte_size: 0u64,
+                                                                alignment: 0u64,
+                                                                bad_bits: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine scalar_parameter_location(
+    spec: ClosedScalarSpec,
+    placement_shape_bytes: u64,
+    locations: @[PlacementLocSpec]
+) -> ScalarParamLocationResult {
+    let sh: ValueShapeResult = scalar_shape(spec, true);
+    match sh.err != SEV_ERR_OK {
+        true -> ScalarParamLocationResult { err: sh.err, loc_kind: 0u8, register_or_offset: 0u64 },
+        false ->
+            match sh.byte_size > 8u64 && placement_shape_bytes == sh.byte_size {
+                true -> ScalarParamLocationResult {
+                        err: SEV_ERR_OK,
+                        loc_kind: PARAM_LOC_MULTIWORD,
+                        register_or_offset: 0u64
+                    },
+                false ->
+                    match locations.length != 1u64 {
+                        true -> ScalarParamLocationResult {
+                                err: SEV_ERR_UNSUPPORTED_PARAM_PLACEMENT,
+                                loc_kind: 0u8,
+                                register_or_offset: 0u64
+                            },
+                        false -> {
+                            let loc: PlacementLocSpec = locations[0u64];
+                            match loc.kind == LOC_REGISTER && loc.value_byte_offset == 0u64 && loc.byte_size == sh.byte_size {
+                                true -> ScalarParamLocationResult {
+                                        err: SEV_ERR_OK,
+                                        loc_kind: PARAM_LOC_REGISTER,
+                                        register_or_offset: loc.register_id
+                                    },
+                                false ->
+                                    match loc.kind == LOC_STACK && loc.value_byte_offset == 0u64 && loc.byte_size == sh.byte_size {
+                                        true ->
+                                            ScalarParamLocationResult {
+                                                err: SEV_ERR_OK,
+                                                loc_kind: PARAM_LOC_INCOMING_STACK,
+                                                register_or_offset: loc.stack_byte_offset
+                                            },
+                                        false -> ScalarParamLocationResult {
+                                                err: SEV_ERR_UNSUPPORTED_PARAM_PLACEMENT,
+                                                loc_kind: 0u8,
+                                                register_or_offset: 0u64
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public data BoolExprKind [copy] {
+    case Immediate;
+    case Runtime;
+    case Not;
+    case Equal;
+    case IntegerEqual;
+    case IntegerLessThan;
+    case IntegerLessOrEqual;
+}
+
+public data BoolExprNode [copy] {
+    kind: BoolExprKind;
+    psi_op: u64;
+    source_value: u64;
+    bool_imm: bool;
+    left_id: u64;
+    right_id: u64;
+    left_bits: u64;
+    right_bits: u64;
+}
+
+public data IntExprKind [copy] {
+    case Immediate;
+    case Runtime;
+    case ByteSequenceLength;
+    case ElementViewLength;
+    case ScalarHome;
+}
+
+public data IntExprNode [copy] {
+    kind: IntExprKind;
+    source_value: u64;
+    imm_bits: u64;
+    imm_negative: bool;
+    scalar_signed: bool;
+    scalar_bits: u64;
+    observed_place: u64;
+    observed_access: u8;
+    observed_path_start: u64;
+    observed_path_len: u64;
+}
+
+public data KnownScalarKind [copy] {
+    case Absent;
+    case Boolean;
+    case BooleanRuntime;
+    case IntegerImmediate;
+    case IntegerRuntime;
+}
+
+public data KnownScalar [copy] {
+    kind: KnownScalarKind;
+    bool_val: bool;
+    expr_id: u64;
+    int_signed: bool;
+    int_bits: u64;
+    int_is_address: bool;
+    int_imm_bits: u64;
+    int_imm_negative: bool;
+}
+
+public data ExprArenaState [copy] {
+    bool_len: u64;
+    int_len: u64;
+}
+
+public data KnownScalarResult [copy] {
+    err: u8;
+    value: KnownScalar;
+}
+
+public data EndpointResult [copy] {
+    err: u8;
+    int_expr_id: u64;
+}
+
+public machine empty_known_scalar(
+) -> KnownScalar {
+    KnownScalar {
+        kind: KnownScalarKind::Absent,
+        bool_val: false,
+        expr_id: 0u64,
+        int_signed: false,
+        int_bits: 0u64,
+        int_is_address: false,
+        int_imm_bits: 0u64,
+        int_imm_negative: false
+    }
+}
+
+public machine insert_known_scalar(
+    values: @mutable [KnownScalar],
+    value_id: u64,
+    scalar: KnownScalar
+) -> u8 {
+    match value_id >= values.length {
+        true -> SEV_ERR_CAPACITY,
+        false -> {
+            let cur: KnownScalar = values[value_id];
+            let ck: KnownScalarKind = cur.kind;
+            match ck {
+                KnownScalarKind::Absent -> {
+                    values[value_id] = scalar;
+                    SEV_ERR_OK
+                },
+                _ -> SEV_ERR_DUPLICATE_VALUE
+            }
+        }
+    }
+}
+
+machine push_bool_expr(
+    arena: @mutable ExprArenaState,
+    bools: @mutable [BoolExprNode],
+    node: BoolExprNode
+) -> u64 {
+    match arena.bool_len < bools.length {
+        true -> {
+            let id: u64 = arena.bool_len;
+            bools[id] = node;
+            arena.bool_len = id + 1u64;
+            id
+        },
+        false -> U64_MAX
+    }
+}
+
+machine push_int_expr(
+    arena: @mutable ExprArenaState,
+    ints: @mutable [IntExprNode],
+    node: IntExprNode
+) -> u64 {
+    match arena.int_len < ints.length {
+        true -> {
+            let id: u64 = arena.int_len;
+            ints[id] = node;
+            arena.int_len = id + 1u64;
+            id
+        },
+        false -> U64_MAX
+    }
+}
+
+public machine negate_boolean(
+    arena: @mutable ExprArenaState,
+    bools: @mutable [BoolExprNode],
+    value: KnownScalar,
+    psi_op: u64
+) -> KnownScalarResult {
+    let k: KnownScalarKind = value.kind;
+    match k {
+        KnownScalarKind::Boolean ->
+            KnownScalarResult {
+                err: SEV_ERR_OK,
+                value: KnownScalar {
+                    kind: KnownScalarKind::Boolean,
+                    bool_val: !value.bool_val,
+                    expr_id: 0u64,
+                    int_signed: false,
+                    int_bits: 0u64,
+                    int_is_address: false,
+                    int_imm_bits: 0u64,
+                    int_imm_negative: false
+                }
+            },
+        KnownScalarKind::BooleanRuntime ->
+            match value.expr_id < arena.bool_len && value.expr_id < bools.length {
+                false -> KnownScalarResult {
+                        err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                        value: empty_known_scalar()
+                    },
+                true -> {
+                    let cur: BoolExprNode = bools[value.expr_id];
+                    let ck: BoolExprKind = cur.kind;
+                    match ck {
+                        // Double negation elimination: Not(Not(x)) -> x!
+                        BoolExprKind::Not ->
+                            KnownScalarResult {
+                                err: SEV_ERR_OK,
+                                value: KnownScalar {
+                                    kind: KnownScalarKind::BooleanRuntime,
+                                    bool_val: false,
+                                    expr_id: cur.left_id,
+                                    int_signed: false,
+                                    int_bits: 0u64,
+                                    int_is_address: false,
+                                    int_imm_bits: 0u64,
+                                    int_imm_negative: false
+                                }
+                            },
+                        _ -> {
+                            let nid: u64 = push_bool_expr(
+                                arena,
+                                bools,
+                                BoolExprNode {
+                                    kind: BoolExprKind::Not,
+                                    psi_op: psi_op,
+                                    source_value: 0u64,
+                                    bool_imm: false,
+                                    left_id: value.expr_id,
+                                    right_id: 0u64,
+                                    left_bits: 0u64,
+                                    right_bits: 0u64
+                                }
+                            );
+                            match nid == U64_MAX {
+                                true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                                false ->
+                                    KnownScalarResult {
+                                        err: SEV_ERR_OK,
+                                        value: KnownScalar {
+                                            kind: KnownScalarKind::BooleanRuntime,
+                                            bool_val: false,
+                                            expr_id: nid,
+                                            int_signed: false,
+                                            int_bits: 0u64,
+                                            int_is_address: false,
+                                            int_imm_bits: 0u64,
+                                            int_imm_negative: false
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+        _ -> KnownScalarResult {
+                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                value: empty_known_scalar()
+            }
+    }
+}
+
+public machine equal_boolean(
+    arena: @mutable ExprArenaState,
+    bools: @mutable [BoolExprNode],
+    left: KnownScalar,
+    right: KnownScalar,
+    psi_op: u64
+) -> KnownScalarResult {
+    let lk: KnownScalarKind = left.kind;
+    let rk: KnownScalarKind = right.kind;
+    match lk {
+        KnownScalarKind::Boolean ->
+            match rk {
+                KnownScalarKind::Boolean ->
+                    KnownScalarResult {
+                        err: SEV_ERR_OK,
+                        value: KnownScalar {
+                            kind: KnownScalarKind::Boolean,
+                            bool_val: left.bool_val == right.bool_val,
+                            expr_id: 0u64,
+                            int_signed: false,
+                            int_bits: 0u64,
+                            int_is_address: false,
+                            int_imm_bits: 0u64,
+                            int_imm_negative: false
+                        }
+                    },
+                KnownScalarKind::BooleanRuntime ->
+                    match left.bool_val {
+                        true -> KnownScalarResult { err: SEV_ERR_OK, value: right },
+                        false -> negate_boolean(arena, bools, right, psi_op)
+                    },
+                _ -> KnownScalarResult {
+                        err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                        value: empty_known_scalar()
+                    }
+            },
+        KnownScalarKind::BooleanRuntime ->
+            match rk {
+                KnownScalarKind::Boolean ->
+                    match right.bool_val {
+                        true -> KnownScalarResult { err: SEV_ERR_OK, value: left },
+                        false -> negate_boolean(arena, bools, left, psi_op)
+                    },
+                KnownScalarKind::BooleanRuntime -> {
+                    let eid: u64 = push_bool_expr(
+                        arena,
+                        bools,
+                        BoolExprNode {
+                            kind: BoolExprKind::Equal,
+                            psi_op: psi_op,
+                            source_value: 0u64,
+                            bool_imm: false,
+                            left_id: left.expr_id,
+                            right_id: right.expr_id,
+                            left_bits: 0u64,
+                            right_bits: 0u64
+                        }
+                    );
+                    match eid == U64_MAX {
+                        true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                        false ->
+                            KnownScalarResult {
+                                err: SEV_ERR_OK,
+                                value: KnownScalar {
+                                    kind: KnownScalarKind::BooleanRuntime,
+                                    bool_val: false,
+                                    expr_id: eid,
+                                    int_signed: false,
+                                    int_bits: 0u64,
+                                    int_is_address: false,
+                                    int_imm_bits: 0u64,
+                                    int_imm_negative: false
+                                }
+                            }
+                    }
+                },
+                _ -> KnownScalarResult {
+                        err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                        value: empty_known_scalar()
+                    }
+            },
+        _ -> KnownScalarResult {
+                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                value: empty_known_scalar()
+            }
+    }
+}
+
+machine is_known_int(
+    k: KnownScalarKind
+) -> bool {
+    match k {
+        KnownScalarKind::IntegerImmediate -> true,
+        KnownScalarKind::IntegerRuntime -> true,
+        _ -> false
+    }
+}
+
+machine is_known_int_imm(
+    k: KnownScalarKind
+) -> bool {
+    match k {
+        KnownScalarKind::IntegerImmediate -> true,
+        _ -> false
+    }
+}
+
+machine int_types_equal(
+    a: KnownScalar,
+    b: KnownScalar
+) -> bool {
+    a.int_signed == b.int_signed && a.int_bits == b.int_bits && a.int_is_address == b.int_is_address
+}
+
+// Compare two mathematical integers represented as (is_negative, magnitude_or_twos_complement):
+// returns 0 (Less), 1 (Equal), 2 (Greater).
+machine cmp_imm_pair(
+    l_neg: bool,
+    l_bits: u64,
+    r_neg: bool,
+    r_bits: u64
+) -> u8 {
+    match l_neg != r_neg {
+        true ->
+            match l_neg {
+                true -> 0u8,
+                false -> 2u8
+            },
+        false ->
+            // Both negative (stored as two's-complement u64 with top bit set) or both non-negative:
+            // unsigned u64 order matches signed order within the same sign!
+            match l_bits < r_bits {
+                true -> 0u8,
+                false ->
+                    match l_bits > r_bits {
+                        true -> 2u8,
+                        false -> 1u8
+                    }
+            }
+    }
+}
+
+machine known_int_to_expr_id(
+    arena: @mutable ExprArenaState,
+    ints: @mutable [IntExprNode],
+    val_id: u64,
+    s: KnownScalar
+) -> u64 {
+    match is_known_int_imm(s.kind) {
+        true ->
+            push_int_expr(
+                arena,
+                ints,
+                IntExprNode {
+                    kind: IntExprKind::Immediate,
+                    source_value: val_id,
+                    imm_bits: s.int_imm_bits,
+                    imm_negative: s.int_imm_negative,
+                    scalar_signed: s.int_signed,
+                    scalar_bits: s.int_bits,
+                    observed_place: 0u64,
+                    observed_access: 0u8,
+                    observed_path_start: 0u64,
+                    observed_path_len: 0u64
+                }
+            ),
+        false -> s.expr_id
+    }
+}
+
+public machine equal_integer(
+    arena: @mutable ExprArenaState,
+    bools: @mutable [BoolExprNode],
+    ints: @mutable [IntExprNode],
+    left_id: u64,
+    left: KnownScalar,
+    right_id: u64,
+    right: KnownScalar,
+    psi_op: u64
+) -> KnownScalarResult {
+    match !is_known_int(left.kind) || !is_known_int(right.kind) {
+        true -> KnownScalarResult {
+                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                value: empty_known_scalar()
+            },
+        false ->
+            match !int_types_equal(left, right) && (left.int_is_address || right.int_is_address) {
+                true -> KnownScalarResult {
+                        err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                        value: empty_known_scalar()
+                    },
+                false ->
+                    match is_known_int_imm(left.kind) && is_known_int_imm(right.kind) {
+                        true -> {
+                            let ord: u8 = cmp_imm_pair(left.int_imm_negative, left.int_imm_bits, right.int_imm_negative, right.int_imm_bits);
+                            KnownScalarResult {
+                                err: SEV_ERR_OK,
+                                value: KnownScalar {
+                                    kind: KnownScalarKind::Boolean,
+                                    bool_val: ord == 1u8,
+                                    expr_id: 0u64,
+                                    int_signed: false,
+                                    int_bits: 0u64,
+                                    int_is_address: false,
+                                    int_imm_bits: 0u64,
+                                    int_imm_negative: false
+                                }
+                            }
+                        },
+                        false -> {
+                            let lid: u64 = known_int_to_expr_id(arena, ints, left_id, left);
+                            let rid: u64 = known_int_to_expr_id(arena, ints, right_id, right);
+                            match lid == U64_MAX || rid == U64_MAX {
+                                true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                                false -> {
+                                    let bid: u64 = push_bool_expr(
+                                        arena,
+                                        bools,
+                                        BoolExprNode {
+                                            kind: BoolExprKind::IntegerEqual,
+                                            psi_op: psi_op,
+                                            source_value: 0u64,
+                                            bool_imm: false,
+                                            left_id: lid,
+                                            right_id: rid,
+                                            left_bits: left.int_bits,
+                                            right_bits: right.int_bits
+                                        }
+                                    );
+                                    match bid == U64_MAX {
+                                        true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                                        false ->
+                                            KnownScalarResult {
+                                                err: SEV_ERR_OK,
+                                                value: KnownScalar {
+                                                    kind: KnownScalarKind::BooleanRuntime,
+                                                    bool_val: false,
+                                                    expr_id: bid,
+                                                    int_signed: false,
+                                                    int_bits: 0u64,
+                                                    int_is_address: false,
+                                                    int_imm_bits: 0u64,
+                                                    int_imm_negative: false
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine order_integer(
+    arena: @mutable ExprArenaState,
+    bools: @mutable [BoolExprNode],
+    ints: @mutable [IntExprNode],
+    left_id: u64,
+    left: KnownScalar,
+    right_id: u64,
+    right: KnownScalar,
+    psi_op: u64,
+    inclusive: bool
+) -> KnownScalarResult {
+    match !is_known_int(left.kind) || !is_known_int(right.kind) {
+        true -> KnownScalarResult {
+                err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                value: empty_known_scalar()
+            },
+        false ->
+            match !int_types_equal(left, right) && (left.int_is_address || right.int_is_address) {
+                true -> KnownScalarResult {
+                        err: SEV_ERR_VALUE_TYPE_MISMATCH,
+                        value: empty_known_scalar()
+                    },
+                false ->
+                    match is_known_int_imm(left.kind) && is_known_int_imm(right.kind) {
+                        true -> {
+                            let ord: u8 = cmp_imm_pair(left.int_imm_negative, left.int_imm_bits, right.int_imm_negative, right.int_imm_bits);
+                            let res_b: bool = match inclusive {
+                                true -> ord != 2u8,
+                                false -> ord == 0u8
+                            };
+                            KnownScalarResult {
+                                err: SEV_ERR_OK,
+                                value: KnownScalar {
+                                    kind: KnownScalarKind::Boolean,
+                                    bool_val: res_b,
+                                    expr_id: 0u64,
+                                    int_signed: false,
+                                    int_bits: 0u64,
+                                    int_is_address: false,
+                                    int_imm_bits: 0u64,
+                                    int_imm_negative: false
+                                }
+                            }
+                        },
+                        false -> {
+                            let lid: u64 = known_int_to_expr_id(arena, ints, left_id, left);
+                            let rid: u64 = known_int_to_expr_id(arena, ints, right_id, right);
+                            match lid == U64_MAX || rid == U64_MAX {
+                                true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                                false -> {
+                                    let bk: BoolExprKind = match inclusive {
+                                        true -> BoolExprKind::IntegerLessOrEqual,
+                                        false -> BoolExprKind::IntegerLessThan
+                                    };
+                                    let bid: u64 = push_bool_expr(
+                                        arena,
+                                        bools,
+                                        BoolExprNode {
+                                            kind: bk,
+                                            psi_op: psi_op,
+                                            source_value: 0u64,
+                                            bool_imm: false,
+                                            left_id: lid,
+                                            right_id: rid,
+                                            left_bits: left.int_bits,
+                                            right_bits: right.int_bits
+                                        }
+                                    );
+                                    match bid == U64_MAX {
+                                        true -> KnownScalarResult { err: SEV_ERR_CAPACITY, value: empty_known_scalar() },
+                                        false ->
+                                            KnownScalarResult {
+                                                err: SEV_ERR_OK,
+                                                value: KnownScalar {
+                                                    kind: KnownScalarKind::BooleanRuntime,
+                                                    bool_val: false,
+                                                    expr_id: bid,
+                                                    int_signed: false,
+                                                    int_bits: 0u64,
+                                                    int_is_address: false,
+                                                    int_imm_bits: 0u64,
+                                                    int_imm_negative: false
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine unsigned_u64_endpoint(
+    arena: @mutable ExprArenaState,
+    ints: @mutable [IntExprNode],
+    values: @[KnownScalar],
+    value_id: u64
+) -> EndpointResult {
+    match value_id >= values.length {
+        true -> EndpointResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, int_expr_id: 0u64 },
+        false -> {
+            let s: KnownScalar = values[value_id];
+            match !is_known_int(s.kind) || s.int_signed || s.int_bits != 64u64 {
+                true -> EndpointResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, int_expr_id: 0u64 },
+                false -> {
+                    let eid: u64 = known_int_to_expr_id(arena, ints, value_id, s);
+                    match eid == U64_MAX {
+                        true -> EndpointResult { err: SEV_ERR_CAPACITY, int_expr_id: 0u64 },
+                        false -> EndpointResult { err: SEV_ERR_OK, int_expr_id: eid }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. descriptor_operands.rs: projection, observes_count/measured_length, view backing
+// =========================================================================
+
+public data PathSegment [copy] {
+    kind: u8;
+    id_or_start: u64;
+    end_val: u64;
+}
+
+public data DescriptorArg [copy] {
+    place_id: u64;
+    access: u8;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data DescriptorRootInfo [copy] {
+    found: bool;
+    structural_type: u64;
+    access: u8;
+    multiplicity: u8;
+}
+
+public data DescriptorProjSpec [copy] {
+    source: DescriptorArg;
+    metadata: bool;
+    root: DescriptorRootInfo;
+    projection_accessible: bool;
+    regions_valid: bool;
+    selected_type: u64;
+}
+
+public data DescriptorProjResult [copy] {
+    err: u8;
+    selected_type: u64;
+}
+
+public data ObservedLenOp [copy] {
+    is_bytes: bool;
+    result_value: u64;
+    observed: DescriptorArg;
+}
+
+public data MeasuredLenEntry [copy] {
+    value_id: u64;
+    observed: DescriptorArg;
+}
+
+public data StorageBacksViewSpec [copy] {
+    is_view_descriptor_param: bool;
+    param_decl_found: bool;
+    is_element_view_shape: bool;
+    view_element_type: u64;
+    is_borrowed_byte_carrier: bool;
+    found_u8_byte_element: bool;
+    has_collection_backing: bool;
+    collection_view_descriptor_valid: bool;
+}
+
+machine path_has_referent_loop(
+    segs: @[PathSegment],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires start <= segs.length
+    requires len <= segs.length - start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match segs[start + idx].kind == PATH_SEG_REFERENT {
+                true -> true,
+                false -> path_has_referent_loop(segs, start, len, idx + 1u64)
+            }
+    }
+}
+
+machine safe_validate_runtime_indices(
+    tables: @|fsi|::ScalarTables,
+    runtime_runs: @[|fsi|::RuntimeIndexSelector]
+) -> u8 {
+    match tables.int_count <= |fsi|::MAX_ENTRIES && tables.home_count <= |fsi|::MAX_ENTRIES && tables.bool_count <= |fsi|::MAX_ENTRIES && tables.float_count <= |fsi|::MAX_ENTRIES
+            && tables.block_param_count <= |fsi|::MAX_ENTRIES && tables.fn_param_count <= |fsi|::MAX_ENTRIES {
+        true -> |fsi|::validate_runtime_indices(tables, runtime_runs),
+        false -> |fsi|::ERR_VALUE_TYPE_MISMATCH
+    }
+}
+
+public machine descriptor_projection(
+    spec: DescriptorProjSpec,
+    segs: @[PathSegment],
+    tables: @|fsi|::ScalarTables,
+    runtime_runs: @[|fsi|::RuntimeIndexSelector]
+) -> DescriptorProjResult {
+    let acc: u8 = spec.source.access;
+    let access_allowed: bool = acc == |fsi|::ACCESS_OWNED || acc == |fsi|::ACCESS_SHARED_BORROW || acc == |fsi|::ACCESS_MUTABLE_BORROW || (spec.metadata
+        && acc == ACCESS_WRITE_ONLY_BORROW);
+    match !access_allowed || spec.source.path_start > segs.length || spec.source.path_len > segs.length - spec.source.path_start {
+        true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
+        false -> {
+            let wo_ref: bool = acc == ACCESS_WRITE_ONLY_BORROW && path_has_referent_loop(segs, spec.source.path_start, spec.source.path_len, 0u64);
+            match wo_ref || !spec.root.found {
+                true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
+                false -> {
+                    let r_acc: u8 = spec.root.access;
+                    let compat: bool = r_acc == acc || r_acc == |fsi|::ACCESS_OWNED || (r_acc == |fsi|::ACCESS_MUTABLE_BORROW && acc == |fsi|::ACCESS_SHARED_BORROW);
+                    match !compat || !spec.projection_accessible {
+                        true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
+                        false ->
+                            match spec.source.path_len == 0u64 {
+                                true -> DescriptorProjResult { err: SEV_ERR_OK, selected_type: spec.root.structural_type },
+                                false ->
+                                    match !spec.regions_valid {
+                                        true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
+                                        false ->
+                                            match safe_validate_runtime_indices(tables, runtime_runs) != |fsi|::ERR_OK {
+                                                true -> DescriptorProjResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, selected_type: 0u64 },
+                                                false -> DescriptorProjResult { err: SEV_ERR_OK, selected_type: spec.selected_type }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine paths_match_loop(
+    segs: @[PathSegment],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires a_start <= segs.length
+    requires b_start <= segs.length
+    requires len <= segs.length - a_start
+    requires len <= segs.length - b_start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            let l: PathSegment = segs[a_start + idx];
+            let r: PathSegment = segs[b_start + idx];
+            match l.kind == r.kind && l.id_or_start == r.id_or_start && (l.kind == PATH_SEG_RUNTIME_INDEX || l.end_val == r.end_val) {
+                true -> paths_match_loop(segs, a_start, b_start, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine matches_descriptor(
+    observed: DescriptorArg,
+    source: DescriptorArg,
+    segs: @[PathSegment]
+) -> bool {
+    match observed.place_id != source.place_id || observed.access == ACCESS_WRITE_ONLY_BORROW || observed.path_len != source.path_len {
+        true -> false,
+        false ->
+            match observed.path_start <= segs.length && source.path_start <= segs.length && observed.path_len <= segs.length - observed.path_start
+                    && source.path_len <= segs.length - source.path_start {
+                true -> paths_match_loop(segs, observed.path_start, source.path_start, observed.path_len, 0u64),
+                false -> false
+            }
+    }
+}
+
+machine observes_count_loop(
+    ops: @[ObservedLenOp],
+    idx: u64,
+    length_val: u64,
+    source: DescriptorArg,
+    bytes: bool,
+    segs: @[PathSegment]
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx >= ops.length {
+        true -> false,
+        false -> {
+            let op: ObservedLenOp = ops[idx];
+            match op.is_bytes == bytes && op.result_value == length_val && matches_descriptor(op.observed, source, segs) {
+                true -> true,
+                false -> observes_count_loop(ops, idx + 1u64, length_val, source, bytes, segs)
+            }
+        }
+    }
+}
+
+public machine observes_count(
+    values: @[KnownScalar],
+    ops: @[ObservedLenOp],
+    segs: @[PathSegment],
+    length_val: u64,
+    source: DescriptorArg,
+    bytes: bool
+) -> bool {
+    match length_val >= values.length {
+        true -> false,
+        false -> {
+            let s: KnownScalar = values[length_val];
+            match !is_known_int(s.kind) || s.int_signed || s.int_bits != 64u64 {
+                true -> false,
+                false -> observes_count_loop(ops, 0u64, length_val, source, bytes, segs)
+            }
+        }
+    }
+}
+
+machine find_measured_length_loop(
+    lengths: @[MeasuredLenEntry],
+    idx: u64,
+    length_val: u64,
+    source: DescriptorArg,
+    segs: @[PathSegment]
+) -> bool
+    requires idx <= lengths.length
+    terminates by lengths.length - idx
+{
+    match idx >= lengths.length {
+        true -> false,
+        false -> {
+            let e: MeasuredLenEntry = lengths[idx];
+            match e.value_id == length_val && matches_descriptor(e.observed, source, segs) {
+                true -> true,
+                false -> find_measured_length_loop(lengths, idx + 1u64, length_val, source, segs)
+            }
+        }
+    }
+}
+
+public machine observes_measured_length(
+    values: @[KnownScalar],
+    ints: @[IntExprNode],
+    lengths: @[MeasuredLenEntry],
+    segs: @[PathSegment],
+    length_val: u64,
+    source: DescriptorArg,
+    bytes: bool
+) -> bool {
+    match length_val >= values.length {
+        true -> false,
+        false -> {
+            let s: KnownScalar = values[length_val];
+            let sk: KnownScalarKind = s.kind;
+            match sk {
+                KnownScalarKind::IntegerRuntime ->
+                    match s.int_signed || s.int_bits != 64u64 || s.expr_id >= ints.length {
+                        true -> false,
+                        false -> {
+                            let node: IntExprNode = ints[s.expr_id];
+                            let nk: IntExprKind = node.kind;
+                            let obs: DescriptorArg = DescriptorArg {
+                                place_id: node.observed_place,
+                                access: node.observed_access,
+                                path_start: node.observed_path_start,
+                                path_len: node.observed_path_len
+                            };
+                            match nk {
+                                IntExprKind::ByteSequenceLength -> bytes && node.source_value == length_val && matches_descriptor(obs, source, segs),
+                                IntExprKind::ElementViewLength -> !bytes && node.source_value == length_val && matches_descriptor(obs, source, segs),
+                                IntExprKind::ScalarHome ->
+                                    node.source_value == length_val && !node.scalar_signed && node.scalar_bits == 64u64 && find_measured_length_loop(
+                                        lengths,
+                                        0u64,
+                                        length_val,
+                                        source,
+                                        segs
+                                    ),
+                                _ -> false
+                            }
+                        }
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine storage_backs_view_parameter(
+    spec: StorageBacksViewSpec
+) -> bool {
+    match !spec.is_view_descriptor_param || !spec.param_decl_found {
+        true -> false,
+        false -> {
+            let elem_ok: bool = spec.is_element_view_shape || (spec.is_borrowed_byte_carrier && spec.found_u8_byte_element);
+            elem_ok && spec.has_collection_backing && spec.collection_view_descriptor_valid
+        }
+    }
+}
+
+// =========================================================================
+// 3. element_views/establishment.rs: establish_element_view_source
+// =========================================================================
+
+public data LeafOffsetCheck [copy] {
+    expected_offset: u64;
+    actual_found: bool;
+    actual_offset: u64;
+}
+
+public data ElementViewEstSpec [copy] {
+    source: DescriptorArg;
+    element_type: u64;
+    region_kind: u8;
+    // 5-tier backing resolution flags
+    has_struct_param: bool;
+    struct_param_matches: bool;
+    struct_param_root: u64;
+    has_live_aggregate: bool;
+    live_aggregate_root: u64;
+    has_activation_claim: bool;
+    activation_claim_root: u64;
+    has_descriptor_backing: bool;
+    descriptor_root: u64;
+    has_address_backing: bool;
+    address_root: u64;
+    // Declared root & accessibility
+    has_declared_root: bool;
+    declared_root: u64;
+    projection_accessible: bool;
+    // Projected collection geometry
+    collection_projected: bool;
+    collection_shape: u8;
+    collection_orig_element: u64;
+    collection_offset: u64;
+    collection_byte_size: u64;
+    has_owned_sequence: bool;
+    owned_seq_capacity: u64;
+    owned_seq_elements_offset: u64;
+    owned_seq_stride: u64;
+    // Region geometry
+    geometry_valid: bool;
+    backing_extent_kind: u8;
+    backing_extent_val: u64;
+    backing_storage: u8;
+    // Representation relation / layout
+    has_rep_relation: bool;
+    source_layout_size: u64;
+    source_layout_align: u64;
+    source_shape_size: u64;
+    source_shape_align: u64;
+    target_layout_size: u64;
+    target_layout_align: u64;
+    // Target element shape
+    element_byte_size: u64;
+    element_alignment: u64;
+}
+
+public data ElementViewEstResult [copy] {
+    err: u8;
+    root_type: u64;
+    source_byte_offset: u64;
+    extent_kind: u8;
+    extent_val: u64;
+    element_stride: u64;
+    backing_source: u8;
+}
+
+machine all_leaf_offsets_match_loop(
+    leaves: @[LeafOffsetCheck],
+    idx: u64
+) -> bool
+    requires idx <= leaves.length
+    terminates by leaves.length - idx
+{
+    match idx >= leaves.length {
+        true -> true,
+        false -> {
+            let lf: LeafOffsetCheck = leaves[idx];
+            match lf.actual_found && lf.actual_offset == lf.expected_offset {
+                true -> all_leaf_offsets_match_loop(leaves, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine checked_align_up_u32(
+    size: u64,
+    align: u64
+) -> u64 {
+    match align == 0u64 || size > U32_MAX || align > U32_MAX {
+        true -> U64_MAX,
+        false -> {
+            let rem: u64 = size % align;
+            match rem == 0u64 {
+                true -> size,
+                false -> {
+                    let add: u64 = align - rem;
+                    match size <= U32_MAX - add {
+                        true -> size + add,
+                        false -> U64_MAX
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64_loop(
+    a: u64,
+    b: u64,
+    acc: u64
+) -> u64
+    terminates by b
+{
+    match b == 0u64 {
+        true -> acc,
+        false -> {
+            let odd: bool = (b & 1u64) == 1u64;
+            let overflow_acc: bool = odd && acc > U64_MAX - a;
+            match overflow_acc {
+                true -> U64_MAX,
+                false -> {
+                    let next_acc: u64 = match odd {
+                        true -> acc + a,
+                        false -> acc
+                    };
+                    let next_b: u64 = b / 2u64;
+                    match next_b == 0u64 {
+                        true -> next_acc,
+                        false ->
+                            match a <= 9223372036854775807u64 {
+                                true -> checked_mul_u64_loop(a + a, next_b, next_acc),
+                                false -> U64_MAX
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a == 0u64 || b == 0u64 {
+        true -> 0u64,
+        false -> checked_mul_u64_loop(a, b, 0u64)
+    }
+}
+
+machine err_est(
+    code: u8
+) -> ElementViewEstResult {
+    ElementViewEstResult {
+        err: code,
+        root_type: 0u64,
+        source_byte_offset: 0u64,
+        extent_kind: 0u8,
+        extent_val: 0u64,
+        element_stride: 0u64,
+        backing_source: 0u8
+    }
+}
+
+public machine establish_element_view_source(
+    spec: ElementViewEstSpec,
+    segs: @[PathSegment],
+    tables: @|fsi|::ScalarTables,
+    runtime_runs: @[|fsi|::RuntimeIndexSelector],
+    source_leaves: @[LeafOffsetCheck],
+    target_leaves: @[LeafOffsetCheck]
+) -> ElementViewEstResult {
+    // 1. Validate reading borrow access & strip trailing FixedRange window.
+    let reading_borrow: bool = spec.source.access == |fsi|::ACCESS_SHARED_BORROW || spec.source.access == |fsi|::ACCESS_MUTABLE_BORROW;
+    match !reading_borrow || spec.source.path_start > segs.length || spec.source.path_len > segs.length - spec.source.path_start {
+        true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+        false -> {
+            mutable has_window: bool = false;
+            mutable win_start: u64 = 0u64;
+            mutable win_end: u64 = 0u64;
+            match spec.source.path_len > 0u64 {
+                true -> {
+                    let p_start: u64 = spec.source.path_start;
+                    let off_m1: u64 = spec.source.path_len - 1u64;
+                    match p_start <= 1073741824u64 && off_m1 <= 1073741824u64 {
+                        true -> {
+                            let last_idx: u64 = p_start + off_m1;
+                            match last_idx < segs.length {
+                                true -> {
+                                    let last: PathSegment = segs[last_idx];
+                                    match last.kind == PATH_SEG_FIXED_RANGE {
+                                        true -> {
+                                            has_window = true;
+                                            win_start = last.id_or_start;
+                                            win_end = last.end_val;
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+
+            // 2. 5-tier backing resolution.
+            mutable found_backing: bool = false;
+            mutable root_type: u64 = 0u64;
+            mutable backing_src: u8 = 0u8;
+            match spec.has_struct_param {
+                true ->
+                    match spec.struct_param_matches {
+                        true -> {
+                            found_backing = true;
+                            root_type = spec.struct_param_root;
+                            backing_src = BACKING_SRC_PARAM;
+                        },
+                        false -> {}
+                    },
+                false ->
+                    match spec.has_live_aggregate {
+                        true -> {
+                            found_backing = true;
+                            root_type = spec.live_aggregate_root;
+                            backing_src = BACKING_SRC_LIVE_AGGREGATE;
+                        },
+                        false ->
+                            match spec.has_activation_claim {
+                                true -> {
+                                    found_backing = true;
+                                    root_type = spec.activation_claim_root;
+                                    backing_src = BACKING_SRC_ACTIVATION_CLAIM;
+                                },
+                                false ->
+                                    match spec.has_descriptor_backing {
+                                        true -> {
+                                            found_backing = true;
+                                            root_type = spec.descriptor_root;
+                                            backing_src = BACKING_SRC_DESCRIPTOR;
+                                        },
+                                        false ->
+                                            match spec.has_address_backing {
+                                                true -> {
+                                                    found_backing = true;
+                                                    root_type = spec.address_root;
+                                                    backing_src = BACKING_SRC_ADDRESS;
+                                                },
+                                                false -> {}
+                                            }
+                                    }
+                            }
+                    }
+            };
+
+            match !found_backing || !spec.has_declared_root || spec.declared_root != root_type || !spec.projection_accessible || !spec.collection_projected
+                    || !spec.geometry_valid {
+                true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                false ->
+                    match safe_validate_runtime_indices(tables, runtime_runs) != |fsi|::ERR_OK {
+                        true -> err_est(SEV_ERR_VALUE_TYPE_MISMATCH),
+                        false -> {
+                            // 3. WholeCollection with differing FixedArray element requires valid representation relation & leaves.
+                            let needs_fixed_rep: bool = spec.region_kind == REGION_WHOLE_COLLECTION && spec.collection_shape == COLL_SHAPE_FIXED_ARRAY
+                                && spec.collection_orig_element != spec.element_type;
+                            let fixed_rep_ok: bool = !needs_fixed_rep || (spec.has_rep_relation && spec.source_shape_size == spec.source_layout_size
+                                && spec.source_shape_align == spec.source_layout_align && spec.element_byte_size == spec.target_layout_size && spec.element_alignment == spec.target_layout_align
+                                && all_leaf_offsets_match_loop(source_leaves, 0u64) && all_leaf_offsets_match_loop(target_leaves, 0u64));
+                            match !fixed_rep_ok {
+                                true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                false -> {
+                                    // 4. Compute (extent_kind, extent_val, storage, has_rep, rep_source_stride).
+                                    mutable geom_ok: bool = true;
+                                    mutable ext_kind: u8 = spec.backing_extent_kind;
+                                    mutable ext_val: u64 = spec.backing_extent_val;
+                                    mutable storage: u8 = spec.backing_storage;
+                                    mutable has_rep: bool = false;
+                                    mutable has_rep_src_stride: bool = false;
+                                    mutable rep_src_stride: u64 = 0u64;
+
+                                    match spec.region_kind == REGION_WHOLE_COLLECTION {
+                                        true ->
+                                            match spec.has_owned_sequence {
+                                                true -> {
+                                                    ext_kind = EXTENT_LIVE_LENGTH;
+                                                    ext_val = spec.owned_seq_capacity;
+                                                    storage = STORAGE_INLINE;
+                                                },
+                                                false -> {}
+                                            },
+                                        false ->
+                                            match spec.region_kind == REGION_WHOLE_REPRESENTATION {
+                                                true -> {
+                                                    let valid_coll: bool = spec.collection_shape == COLL_SHAPE_FIXED_ARRAY || spec.collection_shape == COLL_SHAPE_ELEMENT_VIEW;
+                                                    let basic_ok: bool = valid_coll && !spec.has_owned_sequence && !has_window && spec.source.access == |fsi|::ACCESS_SHARED_BORROW
+                                                        && spec.target_layout_size > 0u64 && spec.source_layout_size > 0u64 && spec.source_layout_align >= spec.target_layout_align
+                                                        && spec.backing_extent_kind != EXTENT_LIVE_LENGTH;
+                                                    match !basic_ok {
+                                                        true -> {
+                                                            geom_ok = false;
+                                                        },
+                                                        false -> {
+                                                            let div_rem_ok: bool = spec.source_layout_size % spec.target_layout_size == 0u64;
+                                                            let ratio: u64 = spec.source_layout_size / spec.target_layout_size;
+                                                            let mul_ok: bool = spec.backing_extent_kind != EXTENT_FIXED || checked_mul_u64(
+                                                                spec.backing_extent_val,
+                                                                ratio
+                                                            ) != U64_MAX;
+                                                            let src_ok: bool = spec.source_shape_size == spec.source_layout_size && spec.source_shape_align == spec.source_layout_align
+                                                                && all_leaf_offsets_match_loop(source_leaves, 0u64);
+                                                            match !div_rem_ok || !mul_ok || !src_ok {
+                                                                true -> {
+                                                                    geom_ok = false;
+                                                                },
+                                                                false -> {
+                                                                    has_rep = true;
+                                                                    has_rep_src_stride = true;
+                                                                    rep_src_stride = spec.source_layout_size;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    // RepresentationBytes
+                                                    match has_window {
+                                                        true -> {
+                                                            geom_ok = false;
+                                                        },
+                                                        false -> {
+                                                            storage = match spec.collection_shape == COLL_SHAPE_BYTE_SEQUENCE {
+                                                                true -> STORAGE_BORROWED,
+                                                                false -> STORAGE_INLINE
+                                                            };
+                                                            ext_kind = EXTENT_FIXED;
+                                                            has_rep = true;
+                                                        }
+                                                    }
+                                            }
+                                    };
+
+                                    let stride: u64 = checked_align_up_u32(spec.element_byte_size, spec.element_alignment);
+                                    let live_hdr: u64 = match spec.has_owned_sequence {
+                                        true -> spec.owned_seq_elements_offset,
+                                        false -> 8u64
+                                    };
+                                    match !geom_ok || stride == U64_MAX || stride == 0u64 || (spec.has_owned_sequence && spec.owned_seq_stride != stride) {
+                                        true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                        false -> {
+                                            // 5. Verify storage byte size matches collection.byte_size.
+                                            let storage_ok: bool = match storage == STORAGE_INLINE {
+                                                true -> {
+                                                    let expected_bytes: u64 = match has_rep_src_stride {
+                                                        true ->
+                                                            match ext_kind == EXTENT_FIXED {
+                                                                true -> checked_mul_u64(rep_src_stride, ext_val),
+                                                                false -> U64_MAX
+                                                            },
+                                                        false ->
+                                                            match has_rep {
+                                                                true ->
+                                                                    match ext_kind == EXTENT_FIXED {
+                                                                        true -> ext_val,
+                                                                        false -> U64_MAX
+                                                                    },
+                                                                false ->
+                                                                    match ext_kind == EXTENT_FIXED {
+                                                                        true -> checked_mul_u64(stride, ext_val),
+                                                                        false ->
+                                                                            match ext_kind == EXTENT_LIVE_LENGTH {
+                                                                                true -> {
+                                                                                    let span: u64 = checked_mul_u64(stride, ext_val);
+                                                                                    match span != U64_MAX && span <= U64_MAX - live_hdr {
+                                                                                        true -> span + live_hdr,
+                                                                                        false -> U64_MAX
+                                                                                    }
+                                                                                },
+                                                                                false -> U64_MAX
+                                                                            }
+                                                                    }
+                                                            }
+                                                    };
+                                                    expected_bytes != U64_MAX && expected_bytes == spec.collection_byte_size
+                                                },
+                                                false -> {
+                                                    let carrier_sz: u64 = match ext_kind == EXTENT_STORED_LENGTH {
+                                                        true -> 16u64,
+                                                        false ->
+                                                            match ext_kind == EXTENT_FIXED {
+                                                                true -> 8u64,
+                                                                false -> 0u64
+                                                            }
+                                                    };
+                                                    carrier_sz > 0u64 && spec.collection_byte_size == carrier_sz && !has_window
+                                                }
+                                            };
+
+                                            // 6. Verify target representation layout if present.
+                                            let rep_target_ok: bool = !has_rep || (spec.target_layout_size == stride && spec.target_layout_align == spec.element_alignment
+                                                && all_leaf_offsets_match_loop(target_leaves, 0u64));
+
+                                            match !storage_ok || !rep_target_ok {
+                                                true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                                false ->
+                                                    // 7. Compute (window_offset, final_extent) and checked source_byte_offset.
+                                                    match has_window {
+                                                        true ->
+                                                            match ext_kind == EXTENT_FIXED && win_start <= win_end && win_end <= ext_val {
+                                                                false -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                                                true -> {
+                                                                    let w_off: u64 = checked_mul_u64(win_start, stride);
+                                                                    match w_off > U32_MAX || spec.collection_offset > U32_MAX || spec.collection_offset > U32_MAX - w_off {
+                                                                        true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                                                        false ->
+                                                                            ElementViewEstResult {
+                                                                                err: SEV_ERR_OK,
+                                                                                root_type: root_type,
+                                                                                source_byte_offset: spec.collection_offset + w_off,
+                                                                                extent_kind: EXTENT_FIXED,
+                                                                                extent_val: win_end - win_start,
+                                                                                element_stride: stride,
+                                                                                backing_source: backing_src
+                                                                            }
+                                                                    }
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match ext_kind == EXTENT_FIXED {
+                                                                true ->
+                                                                    ElementViewEstResult {
+                                                                        err: SEV_ERR_OK,
+                                                                        root_type: root_type,
+                                                                        source_byte_offset: spec.collection_offset,
+                                                                        extent_kind: EXTENT_FIXED,
+                                                                        extent_val: ext_val,
+                                                                        element_stride: stride,
+                                                                        backing_source: backing_src
+                                                                    },
+                                                                false ->
+                                                                    match ext_kind == EXTENT_LIVE_LENGTH {
+                                                                        true ->
+                                                                            match live_hdr > U32_MAX || spec.collection_offset > U32_MAX || spec.collection_offset > U32_MAX - live_hdr {
+                                                                                true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
+                                                                                false ->
+                                                                                    ElementViewEstResult {
+                                                                                        err: SEV_ERR_OK,
+                                                                                        root_type: root_type,
+                                                                                        source_byte_offset: spec.collection_offset + live_hdr,
+                                                                                        extent_kind: EXTENT_LIVE_LENGTH,
+                                                                                        extent_val: 0u64,
+                                                                                        element_stride: stride,
+                                                                                        backing_source: backing_src
+                                                                                    }
+                                                                            },
+                                                                        false ->
+                                                                            match ext_kind == EXTENT_STORED_LENGTH {
+                                                                                true ->
+                                                                                    ElementViewEstResult {
+                                                                                        err: SEV_ERR_OK,
+                                                                                        root_type: root_type,
+                                                                                        source_byte_offset: spec.collection_offset,
+                                                                                        extent_kind: EXTENT_STORED_LENGTH,
+                                                                                        extent_val: 0u64,
+                                                                                        element_stride: stride,
+                                                                                        backing_source: backing_src
+                                                                                    },
+                                                                                false -> err_est(SEV_ERR_UNSUPPORTED_OPERATION)
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
