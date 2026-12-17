@@ -8105,3 +8105,156 @@ public machine emit_projected_byte_sequence_backing_ptr(
         }
     }
 }
+
+// =========================================================================
+// Alpha AccessorScalarAccess emitters (scalar and structural Read / Take /
+// Write / Swap over placed AccessView pointer-slot + index reference geometry;
+// mirrors PR #20459 in Rust `isa-alpha/selection.rs`).
+// =========================================================================
+
+public const ALPHA_ACCESSOR_READ: u8 = 0u8;
+public const ALPHA_ACCESSOR_TAKE: u8 = 1u8;
+public const ALPHA_ACCESSOR_WRITE: u8 = 2u8;
+public const ALPHA_ACCESSOR_SWAP: u8 = 3u8;
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_reference_geometry_address`:
+// chases `pointer_slots` and scales `indices` from `base_ptr_reg`, then adds
+// the static `byte_offset`, storing the resolved field byte address in `dst_ptr_reg`.
+// Clobbers `R3..R5`, `R11`.
+public machine emit_reference_geometry_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    byte_offset: u64,
+    dst_ptr_reg: u8
+) -> bool {
+    match emit_case_base_address(t, out, base_ptr_reg, pointer_slots, indices, dst_ptr_reg) {
+        false -> false,
+        true -> {
+            emit_flush_static_offset(t, out, dst_ptr_reg, byte_offset);
+            true
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Scalar`):
+// resolves the accessor field address into `R15`, performs Read/Take/Write/Swap
+// across 1/2/4/8-byte LE signed/unsigned scalar carriers, and stages `replacement_reg`
+// into `R14` before reading so `Swap` is aliasing-safe even when `dst_reg == replacement_reg`.
+// Clobbers `R3..R8`, `R11..R15`.
+public machine emit_accessor_scalar_access(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    byte_offset: u64,
+    op_kind: u8,
+    width_bytes: u8,
+    signed: bool,
+    replacement_reg: u8,
+    dst_reg: u8
+) -> bool {
+    transition base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false -> {
+            let returns_old: bool = op_kind != ALPHA_ACCESSOR_WRITE;
+            let writes: bool = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+            transition (returns_old && dst_reg >= 32u8) || (writes && replacement_reg >= 32u8) {
+                true -> false,
+                false -> {
+                    match emit_reference_geometry_address(t, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
+                        false -> false,
+                        true -> {
+                            match writes {
+                                true -> |tape|::pair(t, out, |tape|::MOV, 14u8, replacement_reg),
+                                false -> {}
+                            };
+                            let read_ok: bool = match returns_old {
+                                true -> emit_structural_scalar_field_read(t, out, 15u8, 0u64, width_bytes, signed, dst_reg),
+                                false -> true
+                            };
+                            transition !read_ok {
+                                true -> false,
+                                false -> {
+                                    match writes {
+                                        true -> emit_structural_scalar_field_store(t, out, 15u8, 0u64, 14u8, width_bytes),
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection.rs` `emit_accessor_access` (`AccessorTransfer::Structural`):
+// requires `stable_observation == true`, resolves the accessor location address into `R15`,
+// copies `byte_size` displaced bytes into `displaced_ptr_reg` on Read/Take/Swap, and copies
+// `byte_size` replacement bytes from the resolved replacement geometry into `R15` on Write/Swap.
+// Clobbers `R3..R6`, `R11`, `R12`, `R14`, `R15`.
+public machine emit_accessor_structural_access(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_slots: @[AlphaCasePointerSlot],
+    indices: @[AlphaRuntimeIndex],
+    byte_offset: u64,
+    op_kind: u8,
+    stable_observation: bool,
+    byte_size: u64,
+    displaced_ptr_reg: u8,
+    replacement_base_ptr_reg: u8,
+    replacement_slots: @[AlphaCasePointerSlot],
+    replacement_indices: @[AlphaRuntimeIndex],
+    replacement_byte_offset: u64
+) -> bool {
+    transition !stable_observation || base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP {
+        true -> false,
+        false -> {
+            let returns_old: bool = op_kind != ALPHA_ACCESSOR_WRITE;
+            let writes: bool = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+            transition (returns_old && displaced_ptr_reg >= 32u8) || (writes && replacement_base_ptr_reg >= 32u8) {
+                true -> false,
+                false -> {
+                    match emit_reference_geometry_address(t, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
+                        false -> false,
+                        true -> {
+                            let read_ok: bool = match returns_old {
+                                true -> emit_copy_ptr_bytes(t, out, displaced_ptr_reg, 15u8, byte_size),
+                                false -> true
+                            };
+                            transition !read_ok {
+                                true -> false,
+                                false -> {
+                                    match writes {
+                                        true -> {
+                                            match emit_reference_geometry_address(
+                                                    t,
+                                                    out,
+                                                    replacement_base_ptr_reg,
+                                                    replacement_slots,
+                                                    replacement_indices,
+                                                    replacement_byte_offset,
+                                                    14u8
+                                                ) {
+                                                false -> false,
+                                                true -> emit_copy_ptr_bytes(t, out, 15u8, 14u8, byte_size)
+                                            }
+                                        },
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
