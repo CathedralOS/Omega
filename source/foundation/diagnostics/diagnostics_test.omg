@@ -6,6 +6,7 @@ use provision.omg as prov;
 use refusal_kind.omg as rk;
 use refusal_identities.omg as rids;
 use diagnostic.omg as diag;
+use diagnostics_entrypoints.omg as entry;
 use text.omg as txt;
 use line_cursor.omg as lc;
 
@@ -388,4 +389,39 @@ public machine test_line_cursor_lf_crlf_utf8_and_batch(
     require_true(pu1.line == 1u64 && pu1.column == 3u64);
     let pu2: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @utf8_src[..], 4u64);
     require_true(pu2.line == 2u64 && pu2.column == 1u64);
+}
+
+public machine test_unified_diagnostics_entrypoints(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    // diagnostic: error vs warning severity construction.
+    let err_d: |diag|::Diagnostic = |entry|::diagnostic_error(|st|::span_new(0u64, 5u64));
+    let warn_d: |diag|::Diagnostic = |entry|::diagnostic_warning(|st|::span_new(0u64, 5u64));
+    require_true(err_d.severity != warn_d.severity);
+
+    // line_cursor: newline advance moves to line 2 column 1.
+    mutable cur: |lc|::LineCursor = |entry|::line_cursor_new();
+    let pos: |st|::SourcePosition = |entry|::line_cursor_advance_to(@mutable cur, "ab\ncd", 3u64);
+    require_true(pos.line == 2u64 && pos.column == 1u64);
+
+    // provision: known coverage resource vs unknown fail-closed COV_NONE.
+    require_true(|entry|::coverage_form_from_resource("coverage_call_forms") == |prov|::COV_CALL_FORM);
+    require_true(|entry|::coverage_form_from_resource("unknown_resource") == |prov|::COV_NONE);
+
+    // refusal_identities + refusal_kind: valid lex identity vs fail-closed invalid family/code.
+    require_true(|entry|::is_valid_identity(|rk|::REFUSAL_FAMILY_LEX, |rk|::REFUSAL_LEX_OUTSIDE_LEXICAL_PROFILE));
+    require_true(!|entry|::is_valid_identity(|rk|::REFUSAL_FAMILY_NONE, 0u16));
+    let rk_ok: |rk|::RefusalKind = |entry|::refusal_kind_new(|rk|::REFUSAL_FAMILY_LEX, |rk|::REFUSAL_LEX_OUTSIDE_LEXICAL_PROFILE);
+    let rk_none: |rk|::RefusalKind = |entry|::refusal_kind_none();
+    require_true(rk_ok.family == |rk|::REFUSAL_FAMILY_LEX && rk_none.family == |rk|::REFUSAL_FAMILY_NONE);
+
+    // text: escaped literal bytes write positive + fail-closed tiny buffer.
+    let ok_fmt: |txt|::FormatOut = |entry|::write_escaped_literal_bytes("hi\n", 0u64, 3u64, @mutable bufs.out[..], 0u64);
+    mutable tiny: [u8; 1];
+    let bad_fmt: |txt|::FormatOut = |entry|::write_escaped_literal_bytes("hello", 0u64, 5u64, @mutable tiny[..], 0u64);
+    require_true(ok_fmt.ok && ok_fmt.next_pos > 0u64);
+    require_true(!bad_fmt.ok);
 }

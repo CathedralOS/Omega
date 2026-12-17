@@ -1,3 +1,4 @@
+use lexer_literals_entrypoints.omg as entry;
 use numbers.omg;
 use quoted_bytes.omg as qb;
 
@@ -147,4 +148,31 @@ public machine lex_numeric_spans(
     require_true(!missing.is_float && missing.radix == 16 && missing.empty_digits && missing.end_offset == 3);
     let exp: |numbers|::NumericSpan = |numbers|::scan_number("1e+", 0);
     require_true(exp.is_float && exp.has_exponent && exp.empty_exponent && exp.end_offset == 3);
+}
+
+public machine test_unified_lexer_literals_entrypoints(
+    bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap
+{
+    // identifiers: start classification + end scan positive and non-ident boundary.
+    require_true(|entry|::is_ident_start(97u8));
+    require_true(!|entry|::is_ident_start(48u8));
+    require_true(|entry|::identifier_end("alpha_1+2", 0u64) == 7u64);
+    require_true(|entry|::identifier_end("+abc", 0u64) == 0u64);
+
+    // numbers: radix prefix + valid vs empty-digit numeric scan.
+    require_true(|entry|::prefix_radix(120u8) == 16u64);
+    require_true(|entry|::prefix_radix(122u8) == 10u64);
+    let ok_num: |numbers|::NumericSpan = |entry|::scan_number("0x1f", 0u64);
+    let bad_num: |numbers|::NumericSpan = |entry|::scan_number("0x_", 0u64);
+    require_true(ok_num.radix == 16u64 && !ok_num.empty_digits && ok_num.end_offset == 4u64);
+    require_true(bad_num.radix == 16u64 && bad_num.empty_digits);
+
+    // quoted_bytes: valid quoted literal decode + fail-closed unterminated literal.
+    let ok_q: |qb|::ScannedQuotedLiteral = |entry|::scan_quoted("\"ok\"", 0u64, @mutable bufs.decoded[..]);
+    let bad_q: |qb|::ScannedQuotedLiteral = |entry|::scan_quoted_validate("\"unterminated", 0u64);
+    require_true(ok_q.status == |qb|::QUOTED_OK && ok_q.decoded_len == 2u64);
+    require_true(bad_q.status != |qb|::QUOTED_OK);
 }
