@@ -333,3 +333,145 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
     assert_true(!|iet|::sorted_u64_contains(@unsorted_call[..], 12u64));
     assert_true(|iet|::filter_private_helpers(@mutable helpers[..], 2u64, @unsorted_call[..]) == 0u64);
 }
+
+// Mirrors Rust `#18674` (mutable slice element tracing) and `#18959`
+// (direct shared byte view origin routing at provider calls).
+public machine test_inline_view_elements_and_provider_arg_origin_checks()
+    satisfies BoundaryAccessPermissionsTests::run
+    crashes? Trap
+{
+    mutable decls: [|bar|::InlineTypeDecl; 3];
+    // 1 = inline u64 scalar
+    decls[0u64] = |bar|::InlineTypeDecl {
+        type_id: 1u64,
+        has_erased_lifetimes: false,
+        shape_kind: 0u64,
+        scalar_kind: 2u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 0u64,
+        child_b: 0u64
+    };
+    // 2 = packed inline record containing u64
+    decls[1u64] = |bar|::InlineTypeDecl {
+        type_id: 2u64,
+        has_erased_lifetimes: false,
+        shape_kind: 4u64,
+        scalar_kind: 0u64,
+        has_custom_storage: false,
+        leaf_fields_inline_ok: true,
+        child_a: 1u64,
+        child_b: 0u64
+    };
+    // 3 = non-inline custom storage record
+    decls[2u64] = |bar|::InlineTypeDecl {
+        type_id: 3u64,
+        has_erased_lifetimes: false,
+        shape_kind: 4u64,
+        scalar_kind: 0u64,
+        has_custom_storage: true,
+        leaf_fields_inline_ok: true,
+        child_a: 1u64,
+        child_b: 0u64
+    };
+
+    mutable scratch: [u64; 8];
+    // #18674 positive: direct unrestricted `@mutable [WorkState]` routes to MUTABLE_INLINE_VIEW with may_write = true.
+    let mut_slice_arg: |opc|::ProviderArgCheck = |opc|::ProviderArgCheck {
+        formal_access: |bar|::FORMAL_ACCESS_MUTABLE_BORROW,
+        actual_access: |bar|::FORMAL_ACCESS_MUTABLE_BORROW,
+        formal_has_operation_rules: false,
+        type_has_governed_scalar: false,
+        formal_multiplicity: |bar|::MULTIPLICITY_UNRESTRICTED,
+        has_query: true,
+        is_element_view: true,
+        view_has_declared_access: false,
+        descriptor_value_access_known: false,
+        descriptor_value_access: 0u64,
+        element_type_id: 2u64,
+        element_shared_mutation_is_none: true,
+        is_shared_readable_byte_view: false,
+        borrowed_result_leaves_empty: false,
+        formal_shared_mutation_is_none: true,
+        has_shared_byte_element_view: false
+    };
+    let mut_res: |opc|::ProviderArgCheckOutcome = |opc|::classify_provider_argument_origin_check(mut_slice_arg, @decls[..], @mutable scratch[..]);
+    assert_true(mut_res.admitted && mut_res.route == |opc|::PROVIDER_ARG_MUTABLE_INLINE_VIEW && mut_res.may_write);
+
+    // #18674 negative twins: non-inline element, shared mutation on element, linear multiplicity, or missing query fail closed.
+    mutable bad_elem: |opc|::ProviderArgCheck = mut_slice_arg;
+    bad_elem.element_type_id = 3u64;
+    assert_true(!|opc|::classify_provider_argument_origin_check(bad_elem, @decls[..], @mutable scratch[..]).admitted);
+
+    mutable bad_shared_mut: |opc|::ProviderArgCheck = mut_slice_arg;
+    bad_shared_mut.element_shared_mutation_is_none = false;
+    assert_true(!|opc|::classify_provider_argument_origin_check(bad_shared_mut, @decls[..], @mutable scratch[..]).admitted);
+
+    mutable bad_linear: |opc|::ProviderArgCheck = mut_slice_arg;
+    bad_linear.formal_multiplicity = |bar|::MULTIPLICITY_LINEAR;
+    assert_true(!|opc|::classify_provider_argument_origin_check(bad_linear, @decls[..], @mutable scratch[..]).admitted);
+
+    mutable bad_no_query: |opc|::ProviderArgCheck = mut_slice_arg;
+    bad_no_query.has_query = false;
+    assert_true(!|opc|::classify_provider_argument_origin_check(bad_no_query, @decls[..], @mutable scratch[..]).admitted);
+
+    // #18674 owned shared element view also admitted by inline_view_elements_admitted for SharedBorrow.
+    assert_true(|bar|::inline_view_elements_admitted(
+        @decls[..],
+        true,
+        true,
+        true,
+        |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        |bar|::FORMAL_ACCESS_OWNED,
+        |bar|::MULTIPLICITY_UNRESTRICTED,
+        1u64,
+        true,
+        true,
+        |bar|::FORMAL_ACCESS_SHARED_BORROW
+    ));
+
+    // #18959 positive: direct unrestricted shared byte slice with query bypasses borrowed_result_leaves emptiness.
+    let shared_byte_arg: |opc|::ProviderArgCheck = |opc|::ProviderArgCheck {
+        formal_access: |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        actual_access: |bar|::FORMAL_ACCESS_SHARED_BORROW,
+        formal_has_operation_rules: false,
+        type_has_governed_scalar: false,
+        formal_multiplicity: |bar|::MULTIPLICITY_UNRESTRICTED,
+        has_query: true,
+        is_element_view: false,
+        view_has_declared_access: false,
+        descriptor_value_access_known: false,
+        descriptor_value_access: 0u64,
+        element_type_id: 0u64,
+        element_shared_mutation_is_none: true,
+        is_shared_readable_byte_view: true,
+        borrowed_result_leaves_empty: false,
+        formal_shared_mutation_is_none: true,
+        has_shared_byte_element_view: false
+    };
+    let byte_res: |opc|::ProviderArgCheckOutcome = |opc|::classify_provider_argument_origin_check(shared_byte_arg, @decls[..], @mutable scratch[..]);
+    assert_true(byte_res.admitted && byte_res.route == |opc|::PROVIDER_ARG_DIRECT_SHARED_BYTE_VIEW && !byte_res.may_write);
+
+    // #18959 negative twins: missing query, linear multiplicity, non-readable byte view, or governed scalar refuse.
+    mutable byte_no_query: |opc|::ProviderArgCheck = shared_byte_arg;
+    byte_no_query.has_query = false;
+    byte_no_query.has_shared_byte_element_view = true;
+    assert_true(!|opc|::classify_provider_argument_origin_check(byte_no_query, @decls[..], @mutable scratch[..]).admitted);
+
+    mutable byte_linear: |opc|::ProviderArgCheck = shared_byte_arg;
+    byte_linear.formal_multiplicity = |bar|::MULTIPLICITY_LINEAR;
+    assert_true(!|opc|::classify_provider_argument_origin_check(byte_linear, @decls[..], @mutable scratch[..]).admitted);
+
+    mutable byte_governed: |opc|::ProviderArgCheck = shared_byte_arg;
+    byte_governed.type_has_governed_scalar = true;
+    assert_true(!|opc|::classify_provider_argument_origin_check(byte_governed, @decls[..], @mutable scratch[..]).admitted);
+
+    // Standard read-only indexed byte fallback works when borrowed_result_leaves_empty == true.
+    mutable elem_view_fallback: |opc|::ProviderArgCheck = shared_byte_arg;
+    elem_view_fallback.has_query = false;
+    elem_view_fallback.is_shared_readable_byte_view = false;
+    elem_view_fallback.borrowed_result_leaves_empty = true;
+    elem_view_fallback.has_shared_byte_element_view = true;
+    let fb_res: |opc|::ProviderArgCheckOutcome = |opc|::classify_provider_argument_origin_check(elem_view_fallback, @decls[..], @mutable scratch[..]);
+    assert_true(fb_res.admitted && fb_res.route == |opc|::PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW && !fb_res.may_write);
+}
