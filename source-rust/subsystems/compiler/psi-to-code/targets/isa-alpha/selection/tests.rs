@@ -9,6 +9,10 @@ fn selector() -> Selector<'static> {
         machine: MachineId::new(1).unwrap(),
         resolver: None,
         locals: vec![],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
         place_types: vec![],
         array_locals: vec![],
         structural_arrays: vec![],
@@ -2498,7 +2502,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
     let shared_view = resolve_local_element_view(&resolver, shared_view_id).unwrap();
     let struct_arr_layout = resolve_structural_array_layout(&resolver, struct_arr_id).unwrap();
     assert_eq!(mut_view.stride, 4);
-    assert_eq!(mut_view.element_width, 4);
+    assert_eq!(mut_view.element_width, Some(4));
     assert!(mut_view.writable);
     assert!(!shared_view.writable);
     assert_eq!(struct_arr_layout.stride, 16);
@@ -2770,6 +2774,10 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         machine: MachineId::new(1).unwrap(),
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
         locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
         place_types: vec![
             (p(1), arr_u16_ty),
             (p(2), view_u16_shared),
@@ -2875,6 +2883,10 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             (p(5), 9),
             (p(6), 13),
         ],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
         place_types: vec![
             (p(1), rec_ty),
             (p(2), rec_ty),
@@ -2986,5 +2998,176 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     assert_eq!(
         eval_selected_with_locals(&sel_proj.code, &proj_inputs, v(7), 16).unwrap(),
         u64::from(b'a')
+    );
+
+    // 3. Structural ElementView (@[Rec]) accessed through a borrowed param pointer + FixedIndex(1).Field(11).
+    let view_rec_shared = StructuralTypeId::new(10).unwrap();
+    let view_rec_mut = StructuralTypeId::new(11).unwrap();
+    drop(sel);
+    drop(sel_proj);
+    drop(resolver);
+    let mut rows_with_rec_view = rows;
+    rows_with_rec_view.push(make_ty(
+        view_rec_shared,
+        StructuralTypeShape::ElementView {
+            element: rec_ty,
+            access: Some(StructuralAccess::SharedBorrow),
+        },
+    ));
+    rows_with_rec_view.push(make_ty(
+        view_rec_mut,
+        StructuralTypeShape::ElementView {
+            element: rec_ty,
+            access: Some(StructuralAccess::MutableBorrow),
+        },
+    ));
+    let view_resolver = StructuralLayoutResolver::new(&rows_with_rec_view).unwrap();
+    let rec_view_shared_layout =
+        resolve_local_element_view(&view_resolver, view_rec_shared).unwrap();
+    let rec_view_mut_layout = resolve_local_element_view(&view_resolver, view_rec_mut).unwrap();
+    let mut rec_fields_param = Vec::new();
+    collect_record_fields(&view_resolver, p(1), rec_ty, &mut rec_fields_param).unwrap();
+    collect_record_fields(&view_resolver, p(2), rec_ty, &mut rec_fields_param).unwrap();
+    rec_fields_param.sort_unstable_by_key(|&(key, _)| key);
+    let mut sel_param = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(view_resolver),
+        locals: vec![
+            (p(1), 0),
+            (p(2), 2),
+            (p(3), 4),
+            (p(4), 8),
+            (p(5), 10),
+            (p(6), 11),
+        ],
+        param_pointers: vec![p(5)],
+        readonly_param_places: vec![p(5)],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
+        place_types: vec![
+            (p(1), rec_ty),
+            (p(2), rec_ty),
+            (p(3), rec_arr_ty),
+            (p(4), view_rec_shared),
+            (p(5), view_rec_shared),
+            (p(6), view_rec_mut),
+        ],
+        array_locals: vec![],
+        structural_arrays: vec![(p(3), struct_arr_layout)],
+        element_views: vec![
+            (p(4), rec_view_shared_layout),
+            (p(5), rec_view_shared_layout),
+            (p(6), rec_view_mut_layout),
+        ],
+        record_fields: rec_fields_param,
+        sum_cases: vec![],
+        byte_locals: vec![],
+        value_types: vec![],
+        code: vec![],
+        next_label: 0,
+    };
+    sel_param
+        .establish_fields(
+            p(1),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(1),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(2),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    sel_param
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(3),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(4),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    sel_param
+        .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
+        .unwrap();
+    sel_param
+        .establish_element_view(
+            p(4),
+            view_rec_shared,
+            p(4),
+            &StructuralArgument {
+                place: p(3),
+                access: StructuralAccess::SharedBorrow,
+                path: vec![],
+            },
+            rec_ty,
+            ElementViewRegion::WholeCollection,
+            &[],
+        )
+        .unwrap();
+    sel_param.local_address(p(4)).unwrap();
+    sel_param.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    sel_param.raw_local_slot_address(p(5)).unwrap();
+    sel_param.code.push(Instruction::Store(SCRATCH, TEMP1));
+    assert!(
+        sel_param
+            .establish_element_view(
+                p(6),
+                view_rec_mut,
+                p(6),
+                &StructuralArgument {
+                    place: p(5),
+                    access: StructuralAccess::SharedBorrow,
+                    path: vec![],
+                },
+                rec_ty,
+                ElementViewRegion::WholeCollection,
+                &[],
+            )
+            .is_err()
+    );
+    sel_param.element_view_length(p(5), 8, v(6)).unwrap();
+    sel_param
+        .read_local_projected_scalar(
+            p(5),
+            &[
+                StructuralPathSegment::FixedIndex(1),
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+            ],
+            &[],
+            i32_scalar,
+            v(5),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_param.code, &proj_inputs, v(6), 14).unwrap(),
+        2
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel_param.code, &proj_inputs, v(5), 14).unwrap(),
+        (-42i64) as u64
     );
 }
