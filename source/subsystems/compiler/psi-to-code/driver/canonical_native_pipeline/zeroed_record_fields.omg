@@ -1,7 +1,8 @@
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
-// Only nonescaping records with direct scalar fields and read-only scalar arrays reach this path.
+// Nonescaping records use declaration-ordered scalar leaves. Owned record
+// members copy their source homes at the constructor, before later stores.
 // Wire admission proves the declaration, place owner, and stored scalar type.
 // All writes precede control flow splits, so even a later read has
 // either the original zero or one exact reaching store. No address escapes.
@@ -443,20 +444,35 @@ machine load_element(
 // reaching store for the corresponding field before any load is visible.
 machine initialize_record(
     locals: @mutable LocalFields,
-    place: u64,
+    op: @|body|::ScalarOperation,
     values: @[u64],
-    field: u64
+    records: @|inputs|::Table,
+    field: u64,
+    scalar: u64,
+    nested: u64,
+    remaining: u64
 ) -> bool
-    requires field <= values.length
-    terminates by values.length - field
+    terminates by remaining
 {
-    transition field == values.length {
-        true -> true,
-        false -> {
-            let target: LocalField = field_at(locals, place, field);
-            transition store_field(locals, target, values[field]) {
+    let count: u64 = op.record_arguments.count as u64;
+    let slot: u64 = (op.record_arguments.first as u64) +| nested;
+    transition {
+        remaining == 0 -> field == op.constant && scalar == values.length && nested == count,
+        field >= op.constant || (nested < count && (slot >= records.count || slot >= records.rows.length)) -> false,
+        nested < count && slot < records.rows.length && records.rows[slot].destination_field <= field -> {
+            let source: |inputs|::Input = records.rows[slot];
+            transition {
+                source.destination_field != field || source.count == 0 || source.count > op.constant - field || source.place == op.left -> false,
+                !copy_record(locals, op.left, source.place, field, 0, source.count, 0) -> false,
+                _ -> initialize_record(locals, op, values, records, field +| source.count, scalar, nested + 1, remaining - 1)
+            }
+        },
+        scalar >= values.length -> false,
+        _ -> {
+            let target: LocalField = field_at(locals, op.left, field);
+            transition store_field(locals, target, values[scalar]) {
                 false -> false,
-                true -> initialize_record(locals, place, values, field + 1)
+                true -> initialize_record(locals, op, values, records, field + 1, scalar + 1, nested, remaining - 1)
             }
         }
     }
@@ -658,6 +674,7 @@ machine move_fields(
 }
 
 public machine lower(
+    records: @|inputs|::Table,
     arguments: @[u64],
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
@@ -730,10 +747,12 @@ public machine lower(
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
             transition {
-                !unit || op.right == 0 || count != op.constant || base > arguments.length || count > arguments.length - base -> rejected,
-                !establish(locals, op.left, count) -> rejected,
-                _ -> FieldStep {
-                        ok: initialize_record(locals, op.left, @arguments[base..base + count], 0),
+                !unit || op.right == 0 || (count +| (op.record_arguments.fields as u64)) != op.constant || base > arguments.length || count > arguments.length - base ->
+                    rejected,
+                !establish(locals, op.left, op.constant) -> rejected,
+                _ ->
+                    FieldStep {
+                        ok: initialize_record(locals, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)),
                         next_dest: dest
                     }
             }

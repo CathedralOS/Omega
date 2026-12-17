@@ -1,4 +1,4 @@
-// Machine signatures and call sites each name an ordered range of
+// Machine signatures, calls and record constructors each name an ordered range of
 // whole records. Scalar arguments already have their own value list.
 // The ranges live as long as the decoded module's block table.
 use {psi_declaration_encoding}/tags.omg;
@@ -7,6 +7,9 @@ public data Input [copy] {
     place: u64;
     storage: u64;
     count: u64;
+    // Constructor operands name the first destination leaf. Arguments
+    // of a call are already in parameter order.
+    destination_field: u64;
     identity: u32;
     access: u8;
     multiplicity: u8;
