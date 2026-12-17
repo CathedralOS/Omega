@@ -164,7 +164,8 @@ pub(super) fn lower_worker_coroutine(
     let mut next_cfg_id = func.blocks.len();
     let mut block_param_locals_vec: Vec<Vec<(u32, ValType)>> =
         Vec::with_capacity(func.blocks.len());
-    let mut block_borrowed_places: FlatIdMap<BlockId, Vec<PlaceId>> = FlatIdMap::new();
+    let mut block_borrowed_places =
+        super::function::BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
     for blk in &func.blocks {
         let mut p_locals =
             Vec::with_capacity(blk.parameters.len() + blk.structural_parameters.len());
@@ -174,18 +175,17 @@ pub(super) fn lower_worker_coroutine(
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
             p_locals.push((loc, vt));
         }
-        let mut borrowed_places = Vec::new();
         for sp in &blk.structural_parameters {
             ctx.place_types.or_insert(sp.place, sp.structural_type);
             if sp.access != terminal_psi::StructuralAccess::Owned {
                 let ptr_loc = ctx.alloc_local(addr_ty);
                 ctx.place_ptr_locals.insert(sp.place, ptr_loc);
                 p_locals.push((ptr_loc, addr_ty));
-                borrowed_places.push(sp.place);
+                block_borrowed_places.push_place(sp.place);
             }
         }
         block_param_locals_vec.push(p_locals);
-        block_borrowed_places.insert(blk.block, borrowed_places);
+        block_borrowed_places.finish_block();
     }
 
     for (blk, p_locals) in func.blocks.iter().zip(block_param_locals_vec) {

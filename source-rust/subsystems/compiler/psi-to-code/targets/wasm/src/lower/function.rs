@@ -977,7 +977,7 @@ pub(super) fn lower_single_function(
     let mut next_cfg_id = func.blocks.len();
     let mut block_param_locals_vec: Vec<Vec<(u32, ValType)>> =
         Vec::with_capacity(func.blocks.len());
-    let mut block_borrowed_places: FlatIdMap<BlockId, Vec<PlaceId>> = FlatIdMap::new();
+    let mut block_borrowed_places = BlockBorrowedPlaces::with_block_capacity(func.blocks.len());
     for blk in &func.blocks {
         let mut p_locals =
             Vec::with_capacity(blk.parameters.len() + blk.structural_parameters.len());
@@ -987,18 +987,17 @@ pub(super) fn lower_single_function(
             ctx.value_scalars.insert(bp.value, bp.scalar_type);
             p_locals.push((loc, vt));
         }
-        let mut borrowed_places = Vec::new();
         for sp in &blk.structural_parameters {
             ctx.place_types.or_insert(sp.place, sp.structural_type);
             if sp.access != terminal_psi::StructuralAccess::Owned {
                 let ptr_loc = ctx.alloc_local(addr_ty);
                 ctx.place_ptr_locals.insert(sp.place, ptr_loc);
                 p_locals.push((ptr_loc, addr_ty));
-                borrowed_places.push(sp.place);
+                block_borrowed_places.push_place(sp.place);
             }
         }
         block_param_locals_vec.push(p_locals);
-        block_borrowed_places.insert(blk.block, borrowed_places);
+        block_borrowed_places.finish_block();
     }
 
     for (blk, p_locals) in func.blocks.iter().zip(block_param_locals_vec) {
@@ -1143,11 +1142,51 @@ pub(super) fn copy_structural_bindings(
         .collect()
 }
 
+/// Flat CSR of non-owned structural parameter places per `CfgBlockId`, avoiding
+/// per-block `Vec<PlaceId>` heap allocations and `FlatIdMap` lookups on edges.
+pub(super) struct BlockBorrowedPlaces {
+    offsets: Vec<u32>,
+    places: Vec<PlaceId>,
+}
+
+impl BlockBorrowedPlaces {
+    pub(super) fn with_block_capacity(block_count: usize) -> Self {
+        let mut offsets = Vec::with_capacity(block_count + 1);
+        offsets.push(0);
+        Self {
+            offsets,
+            places: Vec::new(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn push_place(&mut self, place: PlaceId) {
+        self.places.push(place);
+    }
+
+    #[inline]
+    pub(super) fn finish_block(&mut self) {
+        let end = u32::try_from(self.places.len()).expect("wasm borrowed place count fits u32");
+        self.offsets.push(end);
+    }
+
+    #[inline]
+    pub(super) fn for_cfg_block(&self, id: CfgBlockId) -> &[PlaceId] {
+        let idx = id.0;
+        if idx + 1 >= self.offsets.len() {
+            return &[];
+        }
+        let start = self.offsets[idx] as usize;
+        let end = self.offsets[idx + 1] as usize;
+        &self.places[start..end]
+    }
+}
+
 pub(super) fn try_lower_terminator_op(
     op: &AbstractOperation,
     blk: &AbstractBlock,
     block_idx_map: &FlatIdMap<BlockId, CfgBlockId>,
-    block_borrowed_places: &FlatIdMap<BlockId, Vec<PlaceId>>,
+    block_borrowed_places: &BlockBorrowedPlaces,
     extra_cfg_blocks: &mut Vec<CfgBlock<Vec<Instruction>>>,
     next_cfg_id: &mut usize,
     ctx: &mut FnLowerCtx<'_>,
@@ -1161,10 +1200,8 @@ pub(super) fn try_lower_terminator_op(
             cleanup_actions,
             ..
         } => {
-            let target_borrowed = block_borrowed_places
-                .get(target)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let target_id = block_idx_map[target];
+            let target_borrowed = block_borrowed_places.for_cfg_block(target_id);
             let extra_ptr_locs =
                 copy_structural_bindings(target_borrowed, structural_bindings, ctx, blk_insns);
             ctx.emit_cleanup_actions(cleanup_actions, blk_insns);
@@ -1177,7 +1214,7 @@ pub(super) fn try_lower_terminator_op(
                 .collect();
             arg_locs.extend(extra_ptr_locs);
             Ok(Some(CfgTerminator::Goto(CfgEdge {
-                target: block_idx_map[target],
+                target: target_id,
                 arg_locals: arg_locs,
             })))
         }
@@ -1197,10 +1234,7 @@ pub(super) fn try_lower_terminator_op(
                     })
                     .collect();
                 let target_id = block_idx_map[&succ.target];
-                let target_borrowed = block_borrowed_places
-                    .get(&succ.target)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                let target_borrowed = block_borrowed_places.for_cfg_block(target_id);
                 if succ.structural_bindings.is_empty()
                     && succ.cleanup_actions.is_empty()
                     && target_borrowed.is_empty()
@@ -1270,10 +1304,7 @@ pub(super) fn try_lower_terminator_op(
                     .map(|case_layout| case_layout.tag_value)
                     .unwrap_or(0);
                 let target_id = block_idx_map[&edge.target];
-                let target_borrowed = block_borrowed_places
-                    .get(&edge.target)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
+                let target_borrowed = block_borrowed_places.for_cfg_block(target_id);
                 if edge.payloads.is_empty()
                     && edge.structural_bindings.is_empty()
                     && edge.cleanup_actions.is_empty()

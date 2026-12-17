@@ -365,7 +365,8 @@ fn export_ordinals(
         .application()
         .call_projection()
         .map_err(|why| realization_error("component entry ABI", why))?;
-    let mut ordinals: Vec<Option<u32>> = vec![None; boundary.parameter_order.len()];
+    const UNASSIGNED_ORDINAL: u32 = u32::MAX;
+    let mut ordinals: Vec<u32> = vec![UNASSIGNED_ORDINAL; boundary.parameter_order.len()];
     let mut populated = 0usize;
     for parameter in projection.parameters() {
         let calling_conventions::BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } =
@@ -376,15 +377,22 @@ fn export_ordinals(
                 "private callback formals require component-owned thunks",
             ));
         };
+        if parameter.native_ordinal == UNASSIGNED_ORDINAL {
+            return Err(realization_error(
+                "component entry ABI",
+                "native parameter ordinal exceeds compact u32 table capacity",
+            ));
+        }
         let slot = ordinals.get_mut(formal_ordinal as usize).ok_or_else(|| {
             realization_error(
                 "component entry ABI",
                 "export formal roster differs from its calling application",
             )
         })?;
-        if slot.replace(parameter.native_ordinal).is_none() {
+        if *slot == UNASSIGNED_ORDINAL {
             populated += 1;
         }
+        *slot = parameter.native_ordinal;
     }
     if populated != boundary.parameter_order.len() {
         return Err(realization_error(
@@ -396,12 +404,16 @@ fn export_ordinals(
         .parameter_positions(terminal_psi::BoundaryParameterKind::Scalar)
         .chain(boundary.parameter_positions(terminal_psi::BoundaryParameterKind::Structural))
         .map(|formal| {
-            ordinals.get(formal).copied().flatten().ok_or_else(|| {
-                realization_error(
-                    "component entry ABI",
-                    "export formal has no native parameter",
-                )
-            })
+            ordinals
+                .get(formal)
+                .copied()
+                .filter(|&ordinal| ordinal != UNASSIGNED_ORDINAL)
+                .ok_or_else(|| {
+                    realization_error(
+                        "component entry ABI",
+                        "export formal has no native parameter",
+                    )
+                })
         })
         .collect()
 }

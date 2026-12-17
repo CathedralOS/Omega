@@ -221,7 +221,7 @@ impl<'contract> PlannedProgramBodies<'contract> {
         demand.enqueue(&root.plan)?;
         let mut bodies = Vec::with_capacity(demand.pending.len());
         while let Some(&index) = demand.pending.get(bodies.len()) {
-            let occurrence = &occurrences[index];
+            let occurrence = &occurrences[index as usize];
             let target = plan_callback_target(request, occurrence, program_provider_context)?;
             demand.enqueue(&target.target.plan)?;
             bodies.push((PrivateEntryContract::from(occurrence), target));
@@ -238,14 +238,22 @@ impl<'contract> PlannedProgramBodies<'contract> {
 /// names its direct callees after target lowering, including installed gates.
 struct PrivateBodyDemand<'a> {
     occurrences: &'a [TerminalCallbackOccurrenceProposal],
-    by_placement: Vec<Option<usize>>,
+    by_placement: Vec<u32>,
     queued: Vec<bool>,
-    pending: Vec<usize>,
+    pending: Vec<u32>,
 }
+
+const UNMAPPED_PLACEMENT: u32 = u32::MAX;
 
 impl<'a> PrivateBodyDemand<'a> {
     fn new(occurrences: &'a [TerminalCallbackOccurrenceProposal]) -> Result<Self, Vec<Diagnostic>> {
-        let mut by_placement = vec![None; occurrences.len()];
+        if occurrences.len() >= UNMAPPED_PLACEMENT as usize {
+            return Err(realization_error(
+                "callback body closure",
+                "callback occurrence count exceeds compact u32 table capacity",
+            ));
+        }
+        let mut by_placement = vec![UNMAPPED_PLACEMENT; occurrences.len()];
         for (index, row) in occurrences.iter().enumerate() {
             let slot = by_placement.get_mut(row.placement_index()).ok_or_else(|| {
                 realization_error(
@@ -253,12 +261,13 @@ impl<'a> PrivateBodyDemand<'a> {
                     "placement falls outside complete original roster",
                 )
             })?;
-            if slot.replace(index).is_some() {
+            if *slot != UNMAPPED_PLACEMENT {
                 return Err(realization_error(
                     "callback body closure",
                     "original callback placement is duplicated",
                 ));
             }
+            *slot = index as u32;
         }
         Ok(Self {
             occurrences,
@@ -285,15 +294,17 @@ impl<'a> PrivateBodyDemand<'a> {
         }
         let first_new = self.pending.len();
         for &identity in references {
-            let index = identity
+            let index_u32 = identity
                 .callback_thunk_placement_index()
-                .and_then(|placement| self.by_placement.get(placement).copied().flatten())
+                .and_then(|placement| self.by_placement.get(placement).copied())
+                .filter(|&mapped| mapped != UNMAPPED_PLACEMENT)
                 .ok_or_else(|| {
                     realization_error(
                         "callback body closure",
                         "referenced private function has no original placement",
                     )
                 })?;
+            let index = index_u32 as usize;
             let row = &self.occurrences[index];
             let matches = |operation, placement, function| {
                 operation == row.terminal_operation()
@@ -317,7 +328,7 @@ impl<'a> PrivateBodyDemand<'a> {
                 ));
             }
             if !std::mem::replace(&mut self.queued[index], true) {
-                self.pending.push(index);
+                self.pending.push(index_u32);
             }
         }
         // Keep the producer's occurrence order for siblings, including when a
@@ -339,7 +350,7 @@ pub fn inspect_private_body_demand(
     for body in bodies {
         demand.enqueue(body)?;
     }
-    Ok(demand.pending)
+    Ok(demand.pending.into_iter().map(|i| i as usize).collect())
 }
 
 fn plan_callback_target(
