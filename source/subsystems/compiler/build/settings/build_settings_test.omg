@@ -81,7 +81,7 @@ machine slice_eq(
     }
 }
 
-machine test_normalized_settings_and_x86_claim(
+public machine test_normalized_settings_and_x86_claim(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
@@ -169,7 +169,7 @@ machine test_normalized_settings_and_x86_claim(
     assert_true(zero_profile_admit.status == |ns|::X86_CLAIM_ADMIT_ERR && zero_profile_admit.error_code == |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
 }
 
-machine test_optimization_rollback_and_display(
+public machine test_optimization_rollback_and_display(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
@@ -332,7 +332,7 @@ machine test_optimization_rollback_and_display(
     }
 }
 
-machine test_settings_extract_rules(
+public machine test_settings_extract_rules(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run

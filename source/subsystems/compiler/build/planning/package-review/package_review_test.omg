@@ -2521,7 +2521,7 @@ public machine test_shared_scope_merge_same_product_source_and_math_callables(
     require_true(|dc|::validate_mathematical_callable_header(true, 0u64, false, false, false, false, false, false, false, false, true).status == |dc|::MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER);
 }
 
-machine test_wired_provider_review_entrypoints(
+public machine test_wired_provider_review_entrypoints(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run

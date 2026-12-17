@@ -57,7 +57,7 @@ machine bytes_eq(
     }
 }
 
-machine test_observation_identity_deterministic_and_sensitive()
+public machine test_observation_identity_deterministic_and_sensitive()
     satisfies BuildObservationsTests::run
     crashes? Trap
 {
@@ -349,7 +349,7 @@ machine test_observation_identity_deterministic_and_sensitive()
     ).ok);
 }
 
-machine test_completed_outputs_manifest_encoding()
+public machine test_completed_outputs_manifest_encoding()
     satisfies BuildObservationsTests::run
     crashes? Trap
 {
@@ -376,7 +376,7 @@ machine test_completed_outputs_manifest_encoding()
     require_true(small_res.status == |co|::COMPLETED_STATUS_BUFFER_TOO_SMALL);
 }
 
-machine test_restricted_request_and_snapshot_projection()
+public machine test_restricted_request_and_snapshot_projection()
     satisfies BuildObservationsTests::run
     crashes? Trap
 {
