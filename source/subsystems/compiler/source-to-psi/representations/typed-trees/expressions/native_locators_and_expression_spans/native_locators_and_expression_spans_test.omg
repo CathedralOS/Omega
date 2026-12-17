@@ -1,5 +1,6 @@
 use native_locator_shapes.omg as loc;
 use expression_span_storage.omg as spans;
+use native_locators_and_expression_spans_entrypoints.omg as ep;
 
 public trait NativeLocatorsAndExpressionSpansTests {
     machine run()
@@ -304,4 +305,24 @@ public machine test_expression_span_in_place_reuse_and_saved_subject()
     let captures: [u64; 3] = [101u64, 202u64, 303u64];
     require_true(|spans|::find_capture_position_loop(@captures[..], 0u64, 3u64, 202u64) == 1u64);
     require_true(|spans|::find_capture_position_loop(@captures[..], 0u64, 3u64, 999u64) == 3u64);
+}
+
+public machine test_wired_all_native_locators_and_expression_spans_entrypoints()
+    satisfies NativeLocatorsAndExpressionSpansTests::run
+    crashes? Trap
+{
+    // expression_span_storage.omg through facade
+    let caps: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 20u64) == 1u64);
+    require_true(|ep|::find_capture_position_loop(@caps[..], 0u64, 3u64, 99u64) == 3u64);
+    mutable arena: [u64; 8] = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let src: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 2u64 };
+    let snap: |spans|::SpanUpdateResult = |ep|::snapshot_span_fast(@mutable arena[..], 2u64, src);
+    require_true(snap.arena_len == 4u64 && snap.span.start == 2u64 && snap.span.len == 2u64);
+
+    // native_locator_shapes.omg through facade
+    let empty_params: [|loc|::WidthParam; 0] = [];
+    require_true(!|ep|::validate_named_width_parameters(@empty_params[..], 0u64, 1u64, 2u64, 3u64).valid);
+    let empty_fields: [|loc|::FunctionFieldBindingField; 0] = [];
+    require_true(!|ep|::validate_function_field_binding_shape(@empty_fields[..], 0u64, false, true, false));
 }

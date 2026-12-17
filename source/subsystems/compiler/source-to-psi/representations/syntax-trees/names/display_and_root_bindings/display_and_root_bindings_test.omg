@@ -1,5 +1,6 @@
 use operator_display.omg as opd;
 use root_binding_rules.omg as rbr;
+use display_and_root_bindings_entrypoints.omg as ep;
 
 public trait DisplayAndRootBindingsTests {
     machine run()
@@ -114,4 +115,39 @@ public machine test_root_binding_candidate_and_operands()
     // Applied slot (3) -> InvalidSlotOperand (2); applied impl (3) -> InvalidImplOperand (3)
     require_true(|rbr|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
     require_true(|rbr|::validate_root_binding_declaration(good_call, 0u8, 3u8).status == 3u8);
+}
+
+public machine test_wired_all_display_and_root_bindings_entrypoints()
+    satisfies DisplayAndRootBindingsTests::run
+    crashes? Trap
+{
+    // operator_display.omg through facade
+    require_true(|ep|::binary_operator_len(0u8) == 1u64);
+    require_true(|ep|::binary_operator_len(18u8) == 0u64);
+    require_true(|ep|::unary_operator_byte(1u8) == 33u8);
+    require_true(|ep|::unary_operator_byte(9u8) == 0u8);
+
+    // root_binding_rules.omg through facade
+    let good_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
+        target_is_static: true,
+        has_receiver: true,
+        machine_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        arg_count: 3u64,
+        target_is_bind: true,
+        receiver_is_plain_build_ident: true
+    };
+    let bad_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
+        target_is_static: false,
+        has_receiver: true,
+        machine_arg_count: 0u64,
+        evidence_arg_count: 0u64,
+        arg_count: 3u64,
+        target_is_bind: true,
+        receiver_is_plain_build_ident: true
+    };
+    require_true(|ep|::is_root_binding_candidate(good_call));
+    require_true(!|ep|::is_root_binding_candidate(bad_call));
+    require_true(|ep|::validate_root_binding_declaration(good_call, 2u8, 0u8).status == 0u8);
+    require_true(|ep|::validate_root_binding_declaration(good_call, 3u8, 0u8).status == 2u8);
 }

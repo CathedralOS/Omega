@@ -1,0 +1,85 @@
+// Unified package entrypoints for `source-to-psi/representations/syntax-trees/names/display_and_root_bindings`.
+// Wires `operator_display.omg` and `root_binding_rules.omg` behind a single package facade.
+
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use operator_display.omg as opd;
+use root_binding_rules.omg as rbr;
+
+// --- operator_display.omg ---
+
+public machine binary_operator_len(
+    op: u8
+) -> u64 {
+    |opd|::binary_operator_len(op)
+}
+
+public machine write_binary_operator(
+    op: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> |opd|::WriteResult {
+    |opd|::write_binary_operator(op, out, pos)
+}
+
+public machine unary_operator_byte(
+    op: u8
+) -> u8 {
+    |opd|::unary_operator_byte(op)
+}
+
+public machine match_list_framing_mode(
+    item_count: u64
+) -> u8 {
+    |opd|::match_list_framing_mode(item_count)
+}
+
+public machine classify_range_shape(
+    has_start: bool,
+    has_end: bool,
+    end_inclusive: bool
+) -> u8 {
+    |opd|::classify_range_shape(has_start, has_end, end_inclusive)
+}
+
+public machine write_joined_path(
+    buf: @[u8],
+    starts: @[u64],
+    lens: @[u64],
+    out: @mutable [u8]
+) -> |opd|::WriteResult {
+    |opd|::write_joined_path(buf, starts, lens, out)
+}
+
+// --- root_binding_rules.omg ---
+
+public machine is_root_binding_candidate(
+    call: |rbr|::CallCandidate
+) -> bool {
+    |rbr|::is_root_binding_candidate(call)
+}
+
+public machine validate_root_binding_declaration(
+    call: |rbr|::CallCandidate,
+    slot_kind: u8,
+    impl_kind: u8
+) -> |rbr|::RootBindingValidation {
+    |rbr|::validate_root_binding_declaration(call, slot_kind, impl_kind)
+}
+
+public machine candidate(
+    call: |expressions|::TableCallExpression,
+    target_is_bind: bool,
+    owner_is_build: bool
+) -> |rbr|::CallCandidate {
+    |rbr|::candidate(call, target_is_bind, owner_is_build)
+}
+
+public machine validate_operands(
+    table: @|expressions|::ExpressionTable,
+    shape: |rbr|::CallCandidate,
+    slot: |rel|::PageHandle,
+    implementation: |rel|::PageHandle
+) -> |rbr|::RootBindingValidation {
+    |rbr|::validate_operands(table, shape, slot, implementation)
+}

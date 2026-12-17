@@ -1,5 +1,6 @@
 use primitive_operators.omg as po;
 use declaration_visibility.omg as dv;
+use primitive_operators_and_visibility_entrypoints.omg as ep;
 
 public trait PrimitiveOperatorsAndVisibilityTests {
     machine run()
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -203,4 +203,21 @@ public machine test_declaration_visibility_and_authored_selection()
     mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     require_true(|dv|::authored_selection_visibility(@symbols[..], @headers[..], 3u32, @mutable visited[..]) == |dv|::VIS_PUBLIC);
     require_true(|dv|::authored_selection_visibility(@symbols[..], @headers[..], 5u32, @mutable visited[..]) == |dv|::VIS_PRIVATE);
+}
+
+public machine test_wired_all_primitive_operators_and_visibility_entrypoints()
+    satisfies PrimitiveOperatorsAndVisibilityTests::run
+    crashes? Trap
+{
+    // declaration_visibility.omg through facade
+    require_true(|ep|::requires_declaration_visibility(|dv|::KIND_MACHINE));
+    require_true(!|ep|::requires_declaration_visibility(|dv|::KIND_OTHER));
+
+    // primitive_operators.omg through facade
+    require_true(|ep|::accepts_integer_literal(|po|::PRIM_U64));
+    require_true(!|ep|::accepts_integer_literal(|po|::PRIM_BOOL));
+    require_true(|ep|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_U64, |po|::PRIM_U64) == |po|::PRIM_U64);
+    require_true(|ep|::builtin_integer_result_carrier(|po|::OP_LT, |po|::PRIM_U64, |po|::PRIM_U64) == |po|::PRIM_NONE);
+    require_true(|ep|::float_operation_returns_boolean(|po|::OP_EQ));
+    require_true(!|ep|::float_operation_returns_boolean(|po|::OP_ADD));
 }
