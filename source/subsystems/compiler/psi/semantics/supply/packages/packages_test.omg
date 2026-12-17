@@ -1,4 +1,5 @@
 use packages.omg as pkg;
+use packages_entrypoints.omg as pe;
 
 public trait PackagesTests {
     machine run()
@@ -195,4 +196,43 @@ public machine test_site_ownership_and_event_requirements()
     // CallMachine on projected descriptor 77 without Invoke site -> SITE_INVOKE_MISSING_OPENING.
     let missing_invoke: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 88u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 77u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
     require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_invoke[..]) == |pkg|::SITE_INVOKE_MISSING_OPENING);
+}
+
+public machine test_wired_supply_packages_subpackages()
+    satisfies PackagesTests::run
+    crashes? Trap
+{
+    // 1. construction (`psi_semantics_package_construction`)
+    require_true(|pe|::pkg_validate_checked_store_basic(0u8, true, true, false, true, true) == 0u8);
+    require_true(|pe|::pkg_validate_checked_store_basic(0u8, false, true, false, true, true) == 1u8);
+
+    // 2. field-paths (`package_field_paths`)
+    require_true(|pe|::pkg_select_uniform_array_membership_ok(4u64, 1u64));
+    require_true(!|pe|::pkg_select_uniform_array_membership_ok(0u64, 1u64));
+
+    // 3. opening (`psi_semantics_package_opening`)
+    require_true(|pe|::pkg_primitive_output_storage_ok(0u8, 5u8));
+    require_true(!|pe|::pkg_primitive_output_storage_ok(4u8, 0u8));
+
+    // 4. restoration (`psi_semantics_package_restoration`)
+    require_true(|pe|::pkg_enters_package_fast_skip(false, true, false));
+    require_true(!|pe|::pkg_enters_package_fast_skip(false, false, false));
+
+    // 5. returned (`package_returned`)
+    require_true(|pe|::pkg_lookup_single_returned_referent(1u64, 2u64, 3u64, 42u64, 3u64) == 42u64);
+    require_true(|pe|::pkg_lookup_single_returned_referent(1u64, 2u64, 3u64, 42u64, 9u64) == 0u64);
+
+    // 6. subjects-and-owned (`psi_semantics_package_subjects_and_owned`)
+    require_true(|pe|::pkg_same_storage_at(1u64, false, false, 2u64, false, true, 7u64, true, 7u64));
+    require_true(!|pe|::pkg_same_storage_at(1u64, false, true, 2u64, false, true, 7u64, true, 7u64));
+
+    // 7. substitution (`package_substitution`)
+    let pub_w: [u64; 2] = [10u64, 20u64];
+    let act_w: [u64; 2] = [100u64, 200u64];
+    require_true(|pe|::pkg_lookup_witness_or_zero(@pub_w[..], @act_w[..], 20u64) == 200u64);
+    require_true(|pe|::pkg_lookup_witness_or_zero(@pub_w[..], @act_w[..], 99u64) == 0u64);
+
+    // 8. witnesses (`package_witnesses`)
+    require_true(|pe|::pkg_require_single_copy_evidence(true, true));
+    require_true(!|pe|::pkg_require_single_copy_evidence(true, false));
 }
