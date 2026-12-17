@@ -835,6 +835,22 @@ impl Backing {
         }
     }
 
+    /// Resolving a reference up to the first dynamic index leaves its
+    /// suffix in the physical place only. Record that suffix when lending
+    /// the place so subsequent views compare the actual capture events.
+    pub(in crate::storage::places) fn needs_index_capture(&self) -> bool {
+        !self.regions.is_empty() && self.regions.iter().all(|region| {
+            region.place_is_exact
+                && !region.native_storage
+                && region.window_projection.is_none()
+                && matches!(
+                    &region.origin,
+                    Some(DescriptorCallOrigin::Argument { projection, .. })
+                        if !projection.indirect && !Self::retains_indices(&region.place, projection)
+                )
+        })
+    }
+
     fn retains_indices(place: &Lineage, projection: &Projection) -> bool {
         let Ok(address) = projection.captured_address_path() else {
             return false;

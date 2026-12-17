@@ -438,6 +438,61 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn a_slice_of_an_indexed_field_keeps_the_returned_row_borrowed() {
+    let source = r#"
+        data Label { bytes: [u8; 8]; length: u64; }
+        data Row { labels: [Label; 2]; }
+        data Table { rows: [Row; 2]; }
+        machine row_at(table: @Table, row: u64) -> @Row {
+            transition row < 2 {
+                true -> @table.rows[row],
+                false -> @table.rows[0]
+            }
+        }
+        machine label_text(label: @Label) -> @[u8] {
+            transition label.length <= 8 {
+                true -> @label.bytes[0..label.length],
+                false -> @label.bytes[0..0]
+            }
+        }
+        machine first(bytes: @[u8]) -> u8 {
+            transition bytes.length > 0 {
+                true -> bytes[0],
+                false -> 0
+            }
+        }
+        machine read_cell(table: @mutable Table, row: u64, column: u64) -> u8 {
+            let selected: @Row = row_at(table, row);
+            transition column < 2 {
+                true -> {
+                    let text: @[u8] = label_text(@selected.labels[column]);
+                    first(text)
+                },
+                false -> 0
+            }
+        }
+        machine main() {
+            mutable table: Table;
+            _ = read_cell(@mutable table, 1, 1);
+        }
+    "#;
+    Program::of(source).judged(|_| {}).accepted();
+
+    let overlapping = source.replace(
+        "first(text)",
+        "table.rows[0].labels[0].bytes[0] = 42; first(text)",
+    );
+    match Program::of(&overlapping).judged(|_| {}) {
+        program::Verdict::Refused(refusal) => assert_eq!(
+            refusal.reason,
+            terminal_check_tables::RefusalReason::Conflict
+        ),
+        program::Verdict::Rejected(rejection) => assert!(!rejection.conflicts.is_empty()),
+        other => panic!("expected the selected bytes to remain borrowed, got {other:?}"),
+    }
+}
+
+#[test]
 fn an_indexed_borrow_only_holds_the_owner_through_its_last_use() {
     let source = r#"
         data Item { value: i32; }

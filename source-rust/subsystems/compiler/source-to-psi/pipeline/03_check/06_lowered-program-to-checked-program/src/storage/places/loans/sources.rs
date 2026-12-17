@@ -281,31 +281,31 @@ impl<'a> super::super::Storage<'a> {
                 let prefix_path = path.get(..position).ok_or_else(|| {
                     self.foreign(concerns, "indexed borrow lost its canonical source path")
                 })?;
-                let mut captured =
+                let captured =
                     self.capture_payload(references, &prefix, prefix_path, at, concerns)?;
-                if captured.exact && matches!(captured.region, LoanRegion::Storage(_)) {
-                    if path.len() != raw.segments.len() {
-                        return Err(
-                            self.foreign(concerns, "indexed borrow lost its canonical source path")
-                        );
-                    }
-                    // Replay the same actual argument as its block arrival.
-                    // The selector's proof and formation point belong to that
-                    // capture, not to a reconstructed storage path.
-                    let origins = references
-                        .borrowed_source_storage_family(self.machine, at, raw.root, path)
-                        .map_err(|detail| self.foreign(concerns, detail))?;
-                    captured.region = LoanRegion::Storage(self.captured_backing(
-                        raw,
-                        &[],
-                        origins,
-                        None,
-                        concerns,
-                    )?);
+                if !captured.exact || !matches!(captured.region, LoanRegion::Storage(_)) {
+                    return Ok(captured.region);
                 }
-                return Ok(captured.region);
+            } else {
+                let region = self.storage_loan_region(references, raw, at, concerns)?;
+                if !path.iter().any(|step| step.runtime_index().is_some())
+                    || !matches!(&region, LoanRegion::Storage(backing) if backing.needs_index_capture())
+                {
+                    return Ok(region);
+                }
             }
-            return self.storage_loan_region(references, raw, at, concerns);
+            if path.len() != raw.segments.len() {
+                return Err(self.foreign(concerns, "indexed borrow lost its canonical source path"));
+            }
+            // An indexed borrow must carry the selector proof and formation
+            // point from the actual argument, including indices following
+            // a reference returned by an earlier call.
+            let origins = references
+                .borrowed_source_storage_family(self.machine, at, raw.root, path)
+                .map_err(|detail| self.foreign(concerns, detail))?;
+            return self
+                .captured_backing(raw, &[], origins, None, concerns)
+                .map(LoanRegion::Storage);
         }
         self.capture_payload(references, raw, path, at, concerns)
             .map(|capture| capture.region)
