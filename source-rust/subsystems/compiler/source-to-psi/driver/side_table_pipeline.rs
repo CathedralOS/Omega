@@ -29,7 +29,7 @@ use terminal_check_tables::mathematics::MathematicalSignature;
 use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
 use typed_trees_to_prepared_typed_trees::{
-    SpecializationRequest, prepare_syntax_side_table_with_requests,
+    SpecializationRequest, prepare_syntax_side_table_with_options,
 };
 
 use crate::driver::frontend_stats::FrontendStageStats;
@@ -733,6 +733,7 @@ pub struct SideTableCheckedProgram {
 /// of the additive side-table pipeline without constructing legacy `TypedTrees`.
 #[derive(Default)]
 pub struct SideTablePolicyBindings {
+    pub providers: Vec<typed_trees_to_prepared_typed_trees::ExplicitProviderBinding>,
     pub layout_target: Option<layout_plans::LayoutTargetFacts>,
     pub fixed_layout_policies: Vec<(u32, SpecId)>,
     pub domain_access_policies: Vec<(u32, SpecId, build_model::values::BuildTimeValue)>,
@@ -827,12 +828,15 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     }
 
     // Stage 04: (&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable) -> PreparedSideTable.
-    let mut prepared = prepare_syntax_side_table_with_requests(
+    let mut prepared = prepare_syntax_side_table_with_options(
         &typed_program.ast,
         &typed_program.dense_index,
         &typed_program.resolved,
         &typed_program.typed,
-        &request.specialization_requests,
+        typed_trees_to_prepared_typed_trees::PreparationOptions {
+            specialization_requests: &request.specialization_requests,
+            explicit_provider_bindings: policies.map_or(&[], |bindings| &bindings.providers),
+        },
     );
     if let Err(diagnostics) =
         crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
@@ -1534,6 +1538,7 @@ mod policy_settlement_tests {
 
         // Negative twin 1: fixed-layout policy bindings without LayoutTargetFacts fail closed.
         let missing_target = SideTablePolicyBindings {
+            providers: Vec::new(),
             layout_target: None,
             fixed_layout_policies: vec![(
                 u32::MAX,
@@ -1555,6 +1560,7 @@ mod policy_settlement_tests {
 
         // Negative twin 2: fixed-layout policy binding for missing data declaration fails closed.
         let missing_data = SideTablePolicyBindings {
+            providers: Vec::new(),
             layout_target: Some(layout_plans::LayoutTargetFacts {
                 profile: "x86_64-unknown-linux".into(),
                 pointer_size: 8,
@@ -1576,6 +1582,7 @@ mod policy_settlement_tests {
 
         // Negative twin 3: domain-access policy binding for missing domain fails closed.
         let missing_domain = SideTablePolicyBindings {
+            providers: Vec::new(),
             layout_target: None,
             fixed_layout_policies: Vec::new(),
             domain_access_policies: vec![(

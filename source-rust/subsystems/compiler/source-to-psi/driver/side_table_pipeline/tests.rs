@@ -3537,6 +3537,151 @@ machine main() {
 }
 
 #[test]
+fn nominal_carrier_and_guarded_call_twins() {
+    use diagnostics::{CheckingRefusalKind, RefusalKind};
+    let root = repo_root();
+    let library = root.join("source/library");
+    let publish = |case: &str| {
+        let path = format!("samples/spec/language/{case}/main.omg");
+        publish_additive_sample_entry_for_parity(&root, &path, &library, true, "main").map(|_| ())
+    };
+    for case in [
+        "applied_requirement_indices",
+        "applied_requirement_indices/local",
+        "applied_requirement_indices/target_body",
+        "qualified_field_capacity/local",
+        "guarded_call_entry/local",
+    ] {
+        publish(case).unwrap_or_else(|errors| panic!("{case} {errors:?}"));
+    }
+    let errors =
+        publish("applied_requirement_indices/invalid_local").expect_err("wrong type index");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("domain indices must match the local declaration")),
+        "{errors:?}"
+    );
+    for (case, refusal) in [
+        (
+            "qualified_field_capacity/invalid_local",
+            CheckingRefusalKind::UnprovedDataDomain,
+        ),
+        (
+            "guarded_call_entry/invalid_local",
+            CheckingRefusalKind::UnprovedCallRequirement,
+        ),
+    ] {
+        let errors = publish(case).expect_err("invalid sample published");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.refusal_kind == Some(RefusalKind::Checking(refusal))),
+            "{case} {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn target_extent_twins() {
+    use syntax_trees::item::Item;
+    use typed_trees_to_prepared_typed_trees::ExplicitProviderBinding;
+    let root = repo_root().join("samples/spec/language/target_scoped_constant_realization");
+    for case in [
+        "",
+        "local",
+        "target_body",
+        "invalid_local",
+        "invalid_target_body",
+    ] {
+        let text = std::fs::read_to_string(root.join(case).join("main.omg")).unwrap();
+        let (syntax, sources) = parse_fixture(&text);
+        let mut seed = SideTablePipelineRequest::from_syntax_trees(syntax.clone());
+        seed.resolution.sources = Some(sources.clone());
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(seed.resolution);
+        let symbol = |name: &str| {
+            resolved
+                .ast
+                .root_item_handles()
+                .iter()
+                .find_map(|&handle| {
+                    let ident = match resolved.ast.items.item(handle) {
+                        Item::Trait(definition) => &definition.name,
+                        Item::Conformance(conformance) => conformance.alias.as_ref()?,
+                        _ => return None,
+                    };
+                    (ident.as_str(&resolved.ast) == name).then(|| {
+                        resolved
+                            .side_table
+                            .item_symbol(&resolved.dense_index, handle)
+                            .unwrap()
+                            .raw()
+                    })
+                })
+                .unwrap_or_else(|| panic!("provider or requirement {name} missing"))
+        };
+        let check = |providers: &[&str], source_text: &str| {
+            let (syntax, sources) = parse_fixture(source_text);
+            let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
+            request.resolution.sources = Some(sources);
+            request.entry_machine_name = Some("main".into());
+            let policies = super::SideTablePolicyBindings {
+                providers: providers
+                    .iter()
+                    .map(|provider| ExplicitProviderBinding {
+                        requirement_symbol_id: symbol("Answer"),
+                        provider_symbol_id: symbol(provider),
+                        kind: prepared_source::side_table::ProviderBindingKind::BoundaryRequirement,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let checked = super::check_syntax_via_side_tables_with_policies(request, &policies)?;
+            super::publish_checked_program(
+                checked.checked.program(),
+                terminal_codec::TerminalPublication::Portable,
+                &mut crate::CompileTimings::default(),
+            )
+            .map(|_| ())
+        };
+        for (provider, bytes) in [("Small", 4), ("Large", 8)] {
+            let result = check(&[provider], &text);
+            if case.starts_with("invalid") {
+                let errors = result.expect_err("an extent of two cannot discharge observed - 4");
+                assert!(
+                    errors.iter().any(|error| matches!(
+                        error.refusal_kind,
+                        Some(diagnostics::RefusalKind::Checking(
+                            diagnostics::CheckingRefusalKind::UnprovedOperationSafety
+                        ))
+                    )),
+                    "{case} {provider} {errors:?}"
+                );
+            } else {
+                result.unwrap_or_else(|errors| panic!("{case} {provider} {errors:?}"));
+            }
+            if case.is_empty() {
+                // Both exact subtractions must be safe. Merely proving size >= 4
+                // would miss a stale provider choice shared by both targets.
+                let exact = text.replace("transition size_of", &format!(
+                    "let low: u64 = size_of::<Main>() - {bytes}u64; let high: u64 = {bytes}u64 - size_of::<Main>(); transition size_of"
+                ));
+                check(&[provider], &exact).unwrap_or_else(|errors| panic!("{provider} {errors:?}"));
+            }
+        }
+        if case.is_empty() {
+            for providers in [&[][..], &["Small", "Large"][..]] {
+                assert!(
+                    check(providers, &text).is_err(),
+                    "unresolved providers {providers:?} published"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn trait_param_nominal_domains_and_target_family_contract_twins() {
     let root = repo_root();
     let library_root = root.join("source/library");

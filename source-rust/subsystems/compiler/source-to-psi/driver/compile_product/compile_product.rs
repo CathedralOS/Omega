@@ -554,13 +554,55 @@ pub fn compile_product_via_side_tables(
             .collect());
     }
 
+    // Stage 04 can close a provider-dependent constant only if every
+    // realized target selects the same implementation. Keep target-varying
+    // choices in the existing per-target supply work below.
+    let mut extent_providers = Vec::new();
+    let selections = || {
+        prepared_product
+            .providers
+            .iter()
+            .chain(&prepared_product.default_providers)
+    };
+    let targets = source.product.realization_targets;
+    for selection in selections() {
+        let subject = selection.subject.symbol;
+        let provider = selection.provider.symbol;
+        let consistent = if targets.is_empty() {
+            selections()
+                .filter(|row| row.subject.symbol == subject)
+                .all(|row| row.provider.symbol == provider)
+        } else {
+            targets.iter().all(|target| {
+                selections()
+                    .find(|row| {
+                        row.subject.symbol == subject
+                            && row
+                                .target
+                                .is_none_or(|chosen| chosen.canonical_name() == *target)
+                    })
+                    .is_some_and(|row| row.provider.symbol == provider)
+            })
+        };
+        let binding = typed_trees_to_prepared_typed_trees::ExplicitProviderBinding {
+            requirement_symbol_id: subject.raw(),
+            provider_symbol_id: provider.raw(),
+            kind: prepared_source::side_table::ProviderBindingKind::BoundaryRequirement,
+        };
+        if consistent && !extent_providers.contains(&binding) {
+            extent_providers.push(binding);
+        }
+    }
     let prepared_side_table =
-        typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+        typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,
             &typed.typed,
-            &request.specialization_requests,
+            typed_trees_to_prepared_typed_trees::PreparationOptions {
+                specialization_requests: &request.specialization_requests,
+                explicit_provider_bindings: &extent_providers,
+            },
         );
     stats.record_prepared_side_table(&prepared_side_table);
     if !prepared_side_table.is_ok() {

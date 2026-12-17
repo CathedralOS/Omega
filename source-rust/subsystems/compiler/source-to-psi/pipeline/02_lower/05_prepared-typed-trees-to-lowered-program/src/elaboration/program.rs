@@ -100,6 +100,7 @@ pub(crate) fn lower_side_table_program(
     boundaries: &declare::boundaries::BoundaryNamespace,
     field_openings: &read::field_openings::FieldOpenings,
     schemas: &[terminal_psi::TerminalPackageSchema],
+    nominal: &[qualifications::NominalApplication],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -136,6 +137,7 @@ pub(crate) fn lower_side_table_program(
         None,
         None,
         Some((field_openings, schemas)),
+        nominal,
         worker_budget::current_workers() > 1,
     )
     .and_then(PreparedProgram::into_check_form)
@@ -239,6 +241,7 @@ pub(crate) fn lower_program<'source>(
         typed_source,
         declarations,
         declarations.map(|program| (&program.field_openings, program.package_schemas.as_slice())),
+        &[],
         worker_budget::current_workers() > 1,
     )
 }
@@ -402,6 +405,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         &read::field_openings::FieldOpenings,
         &[terminal_psi::TerminalPackageSchema],
     )>,
+    nominal: &[qualifications::NominalApplication],
     parallel: bool,
 ) -> Checked<PreparedProgram<'source>> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -534,6 +538,13 @@ pub(super) fn lower_program_with_parallel<'source>(
             terminal_check_tables::row(&outcomes, entry, entry, Construct::Machine)?
                 .service_reach
                 .clone();
+    }
+    if !nominal.is_empty() {
+        let mut identities = declared.identities.into_builder();
+        declared
+            .structural_domains
+            .append_nominal(diagnostic, nominal, &mut identities)?;
+        declared.identities = identities.build();
     }
     module.identities = declared.identities;
     module.types.structural_types = declared.structural_types;

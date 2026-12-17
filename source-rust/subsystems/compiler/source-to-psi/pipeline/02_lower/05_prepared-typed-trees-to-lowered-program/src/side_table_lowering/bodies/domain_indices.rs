@@ -77,7 +77,14 @@ impl BodyLowerer<'_, '_> {
                 && self
                     .context
                     .domain_definition_by_name(constraint.name.as_str(syntax))
-                    .is_some_and(|domain| domain.facts.is_empty())
+                    .is_some_and(|domain| {
+                        domain.facts.is_empty()
+                            && syntax
+                                .items
+                                .type_parameters(domain.type_parameters)
+                                .iter()
+                                .any(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
+                    })
         }) else {
             return Ok(None);
         };

@@ -18,6 +18,56 @@ use crate::body::{DomainInstance, DomainSet, Policy, Qualification, ValueType};
 use crate::publication::{identity, identity_at};
 use crate::{Unserved, refuse};
 
+/// A closed, predicate-free structural domain application from additive lowering.
+pub(crate) struct NominalApplication {
+    pub instance: DomainInstance,
+    pub carrier: StructuralTypeId,
+    pub subject: String,
+    pub identity: String,
+}
+
+impl StructuralDomains {
+    pub(crate) fn append_nominal(
+        &mut self,
+        diagnostic: MachineId,
+        applications: &[NominalApplication],
+        identities: &mut TerminalIdentityTableBuilder,
+    ) -> Checked<()> {
+        let mut last_semantic = self
+            .declarations
+            .iter()
+            .map(|row| row.semantic_domain.get())
+            .max()
+            .unwrap_or(0);
+        for application in applications {
+            let invalid = || identity(diagnostic, "structural domain identity overflow");
+            let id =
+                StructuralDomainId::new(self.declarations.len() as u64 + 1).ok_or_else(invalid)?;
+            last_semantic = last_semantic.checked_add(1).ok_or_else(invalid)?;
+            self.declarations.push(StructuralDomainDeclaration {
+                subject_identity: identities.intern(&application.subject),
+                identity: identities.intern(&application.identity),
+                carrier: application.carrier,
+                id,
+                semantic_domain: DomainSemanticId::new(last_semantic).ok_or_else(invalid)?,
+                access_policy: None,
+                establishment_routes: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: Some(StructuralDomainPredicate {
+                    subject: crate::body::self_place().ok_or_else(invalid)?,
+                    proposition: semantic_vocabulary::Proposition::Truth,
+                }),
+                content_projection: None,
+                byte_predicate: None,
+            });
+            self.source_bindings
+                .push((application.instance, application.carrier, id));
+        }
+        Ok(())
+    }
+}
+
 /// Structural domain declarations paired with the source instance and type that
 /// created each entry.
 #[derive(Default)]

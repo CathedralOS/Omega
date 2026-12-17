@@ -1454,6 +1454,7 @@ fn lower_from_side_tables_internal(
         &context.boundaries,
         &context.field_openings,
         &context.package_schemas,
+        &context.nominal,
         publication,
     )?;
 
@@ -3178,6 +3179,7 @@ pub fn lower_side_table_declaration_forms(
                 &empty_boundaries,
                 &empty_field_openings,
                 &[],
+                &[],
                 terminal_codec::TerminalPublication::Portable,
             )?;
             attach_single_form_declaration_and_envelope(
@@ -3330,6 +3332,7 @@ pub fn lower_side_table_declaration_forms(
                     &empty_boundaries,
                     &empty_field_openings,
                     &[],
+                    &context.nominal,
                     terminal_codec::TerminalPublication::Portable,
                 ) else {
                     continue;
