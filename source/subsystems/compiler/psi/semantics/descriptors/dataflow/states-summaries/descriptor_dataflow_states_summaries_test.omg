@@ -325,3 +325,59 @@ public machine test_export_rules()
     assert_true(|ss|::exported_argument_access_allowed(0u64, true));
     assert_true(!|ss|::exported_argument_access_allowed(0u64, false));
 }
+
+public machine test_rank_table_dense_block_offsets_and_sparse_fallback()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    // Dense blocks: block 1 has dense ordinals 0, 1, 2; block 2 is empty;
+    // block 3 has gapped ordinals 0, 5, 9 (tests both direct probe and single-block bsearch).
+    let dense_rows: [|pre|::FlowPositionKey; 6] = [
+        |pre|::FlowPositionKey { block_id: 1u64, ordinal: 0u32 },
+        |pre|::FlowPositionKey { block_id: 1u64, ordinal: 1u32 },
+        |pre|::FlowPositionKey { block_id: 1u64, ordinal: 2u32 },
+        |pre|::FlowPositionKey { block_id: 3u64, ordinal: 0u32 },
+        |pre|::FlowPositionKey { block_id: 3u64, ordinal: 5u32 },
+        |pre|::FlowPositionKey { block_id: 3u64, ordinal: 9u32 }
+    ];
+    mutable offsets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let olen: u64 = |pre|::build_rank_block_offsets(@dense_rows[..], @mutable offsets[..]);
+    assert_true(olen == 4u64);
+    assert_true(offsets[0u64] == 0u32 && offsets[1u64] == 3u32 && offsets[2u64] == 3u32 && offsets[3u64] == 6u32);
+
+    // Direct O(1) probe hits on contiguous ordinals.
+    let r_b1_o2: |pre|::RankLookupResult = |pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 1u64, ordinal: 2u32 });
+    assert_true(r_b1_o2.found && r_b1_o2.row == 2u64 && r_b1_o2.used_direct_probe);
+
+    let r_b3_o0: |pre|::RankLookupResult = |pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 3u64, ordinal: 0u32 });
+    assert_true(r_b3_o0.found && r_b3_o0.row == 3u64 && r_b3_o0.used_direct_probe);
+
+    // Single-block binary search fallback on gapped ordinal 5 and 9.
+    let r_b3_o5: |pre|::RankLookupResult = |pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 3u64, ordinal: 5u32 });
+    assert_true(r_b3_o5.found && r_b3_o5.row == 4u64 && !r_b3_o5.used_direct_probe);
+
+    let r_b3_o9: |pre|::RankLookupResult = |pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 3u64, ordinal: 9u32 });
+    assert_true(r_b3_o9.found && r_b3_o9.row == 5u64 && !r_b3_o9.used_direct_probe);
+
+    // Negative twins: missing ordinal, empty gap block 2, out-of-range block 4, zero block.
+    assert_true(!|pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 3u64, ordinal: 4u32 }).found);
+    assert_true(!|pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 2u64, ordinal: 0u32 }).found);
+    assert_true(!|pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 4u64, ordinal: 0u32 }).found);
+    assert_true(!|pre|::lookup_rank_row(@dense_rows[..], @offsets[..], olen, |pre|::FlowPositionKey { block_id: 0u64, ordinal: 0u32 }).found);
+
+    // Sparse block IDs (max_slot >= dense_limit = 64) decline block_offsets and use global binary search.
+    let sparse_rows: [|pre|::FlowPositionKey; 2] = [
+        |pre|::FlowPositionKey { block_id: 1u64, ordinal: 0u32 },
+        |pre|::FlowPositionKey { block_id: 500u64, ordinal: 7u32 }
+    ];
+    let sparse_olen: u64 = |pre|::build_rank_block_offsets(@sparse_rows[..], @mutable offsets[..]);
+    assert_true(sparse_olen == 0u64);
+    let r_sparse: |pre|::RankLookupResult = |pre|::lookup_rank_row(
+        @sparse_rows[..],
+        @offsets[..],
+        sparse_olen,
+        |pre|::FlowPositionKey { block_id: 500u64, ordinal: 7u32 }
+    );
+    assert_true(r_sparse.found && r_sparse.row == 1u64 && !r_sparse.used_direct_probe);
+    assert_true(!|pre|::lookup_rank_row(@sparse_rows[..], @offsets[..], sparse_olen, |pre|::FlowPositionKey { block_id: 500u64, ordinal: 8u32 }).found);
+}
