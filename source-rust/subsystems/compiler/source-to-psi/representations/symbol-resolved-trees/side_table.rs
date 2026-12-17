@@ -163,6 +163,14 @@ pub enum ResolveRefusalKind {
     InvalidCompilerMachineDeclaration = 19,
 }
 
+/// The written name and its enclosing declaration survive the resolver's
+/// temporary name pool as handles into the same frozen syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub struct TypeLookup {
+    pub reference: TypeReferenceHandle,
+    pub declaration: ItemHandle,
+}
+
 /// Structured Stage 02 resolution refusal anchored to an authored source span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct ResolveRefusal {
@@ -170,6 +178,7 @@ pub struct ResolveRefusal {
     pub span: SourceSpan,
     pub existing_symbol: Option<SymbolId>,
     pub related_symbol: Option<SymbolId>,
+    pub type_lookup: Option<TypeLookup>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -882,6 +891,53 @@ pub struct ResolvedSyntaxProgram {
 }
 
 impl ResolvedSyntaxProgram {
+    pub fn resolution_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
+        self.side_table
+            .refusals()
+            .iter()
+            .map(|refusal| self.resolution_diagnostic(refusal))
+            .collect()
+    }
+
+    pub fn resolution_diagnostic(&self, refusal: &ResolveRefusal) -> diagnostics::Diagnostic {
+        let message = refusal
+            .type_lookup
+            .and_then(|lookup| self.missing_type_message(lookup))
+            .unwrap_or_else(|| format!("side-table resolution refused ({:?})", refusal.kind));
+        diagnostics::Diagnostic::error(message).with_source_span(refusal.span)
+    }
+
+    fn missing_type_message(&self, lookup: TypeLookup) -> Option<String> {
+        use syntax_trees::item::Item;
+        use syntax_trees::types::TypeReferenceNode;
+
+        let missing = match self.ast.type_references.type_reference(lookup.reference) {
+            TypeReferenceNode::Named(name)
+            | TypeReferenceNode::Generic {
+                base_name: name, ..
+            } => name.as_str(&self.ast),
+            _ => return None,
+        };
+        let (context, label) = match self.ast.root_item(lookup.declaration) {
+            Item::Machine(machine) => ("signature", &machine.name),
+            Item::Trait(definition) => ("trait", &definition.name),
+            Item::Data(data) => ("data declaration", &data.name),
+            Item::TypeAlias(alias) => ("", &alias.name),
+            _ => return None,
+        };
+        let label = label.as_str(&self.ast);
+        if missing.is_empty() || label.is_empty() {
+            return None;
+        }
+        let mut message = format!(
+            "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `{missing}`"
+        );
+        if !context.is_empty() {
+            message.push_str(&format!(" while reading the {context} of `{label}`"));
+        }
+        Some(message)
+    }
+
     /// Moves a frozen [`SyntaxTrees`] into a [`ResolvedSyntaxProgram`] without copying
     /// any syntax nodes, pre-sizing all dense side-tables in O(1).
     pub fn from_syntax_trees(ast: SyntaxTrees) -> Self {

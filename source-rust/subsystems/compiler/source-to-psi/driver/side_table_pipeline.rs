@@ -795,18 +795,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         stage_stats.record_resolved_side_table(&resolved_program.side_table);
     }
     if !resolved_program.is_ok() {
-        return Err(resolved_program
-            .side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table resolution refused ({:?})",
-                    refusal.kind
-                ))
-                .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(resolved_program.resolution_diagnostics());
     }
 
     // Stage 03: ResolvedSyntaxProgram -> TypedSyntaxProgram (zero-copy move).

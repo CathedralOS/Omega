@@ -102,13 +102,7 @@ impl DeferredBuildImports {
                     reported[index] = true;
                 }
             } else {
-                errors.push(
-                    Diagnostic::error(format!(
-                        "side-table resolution refused ({:?})",
-                        refusal.kind
-                    ))
-                    .with_source_span(refusal.span),
-                );
+                errors.push(program.resolution_diagnostic(refusal));
             }
         }
         errors

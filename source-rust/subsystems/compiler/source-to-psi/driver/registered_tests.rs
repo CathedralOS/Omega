@@ -339,18 +339,7 @@ pub fn compile_adapted_test_via_side_tables(
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
     });
     if !resolved.is_ok() {
-        return Err(resolved
-            .side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table resolution refused ({:?})",
-                    refusal.kind
-                ))
-                .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(resolved.resolution_diagnostics());
     }
 
     let files = &source.parsed.files;
