@@ -3102,6 +3102,14 @@ public machine test_canonical_publish_roundtrip(
         true -> pub_res.written,
         _ -> 0u64
     };
+    require_ok(bufs.scratch.metadata.provenance.machine_count == 2);
+    require_ok(bufs.scratch.state_id_idx[0] < bufs.scratch.param_type_idx[0]);
+    require_ok(bufs.scratch.param_type_idx[0] < bufs.scratch.callable_id_idx[0]);
+    require_ok(bufs.scratch.result_type_idx[0] == bufs.scratch.param_type_idx[0]);
+    require_ok(bufs.scratch.metadata.provenance.machines[0].name.len == 6);
+    require_ok(bufs.scratch.metadata.provenance.machines[1].name.len == 4);
+    require_ok(bufs.scratch.metadata.provenance.caller_count == 1);
+    require_ok(bufs.scratch.metadata.provenance.callers[0].machine == 2 && bufs.scratch.metadata.provenance.callers[0].caller == 1);
     // Verify PSIART v4 magic and format marker 4.
     require_ok(bufs.artifact[0u64] == 80u8 && bufs.artifact[1u64] == 83u8 && bufs.artifact[8u64] == 4u8 && bufs.artifact[9u64] == 0u8);
     // Round-trip through hosted scalar_inspection.
@@ -3168,6 +3176,7 @@ public machine test_canonical_publish_roundtrip(
     // checked, reported, and bound by the semantic fingerprint.
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 2 };
     check_independent_bodies(bufs, true);
+    require_ok(bufs.scratch.metadata.provenance.caller_count == 0);
     // A disconnected self-call needs recursion evidence only if it
     // promises termination. Selecting another entry changes neither rule.
     bufs.input.ops[0].callee = 1;
