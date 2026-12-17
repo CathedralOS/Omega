@@ -22,7 +22,7 @@ public data InheritedLocals [copy] {
 
 public data ParameterFlow {
     inherited: [InheritedLocals; |scalar|::MAX_BLOCKS];
-    joined: [bool; |scalar|::MAX_BLOCKS];
+    emitted: [bool; |scalar|::MAX_BLOCKS];
     seen: [bool; |scalar|::MAX_BLOCKS];
     consumed: [u64; |scalar|::MAX_BLOCKS];
 }
@@ -43,6 +43,7 @@ public machine enter(
     requires index < |scalar|::MAX_BLOCKS
 {
     flow.seen[index] = true;
+    flow.emitted[index] = true;
     BlockRoots {
         first_param: first_param,
         first_arg: first_arg,
@@ -80,13 +81,41 @@ machine consumed_here(
     }
 }
 
-// A join (including a backedge) must agree with every predecessor.
-// Differing live sets need edge cleanup before they can share a block.
+// A jump preserves live locals across a block parameter. An owned
+// argument cannot silently consume a resident on the way to the join.
 public machine carry(
     input: @|codec|::CanonicalPublishInput,
     roots: BlockRoots,
     flow: @mutable ParameterFlow,
     target: u64
+) -> bool {
+    intact(input, roots, roots.inherited.count) && carry_edge(input, roots, flow, target, roots.inherited)
+
+    machine intact(
+        input: @|codec|::CanonicalPublishInput,
+        roots: BlockRoots,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            left > roots.inherited.places.length -> false,
+            transferred(input, roots.inherited.places[left - 1] as u64, roots.first_arg, input.struct_arg_count) -> false,
+            _ -> intact(input, roots, left - 1)
+        }
+    }
+}
+
+// A block has one incoming ownership state. A shared continuation can
+// receive the same roots repeatedly, in the same destruction order.
+// A backedge cannot reopen a block that has already settled its locals.
+machine carry_edge(
+    input: @|codec|::CanonicalPublishInput,
+    roots: BlockRoots,
+    flow: @mutable ParameterFlow,
+    target: u64,
+    pending: InheritedLocals
 ) -> bool {
     let end: u64 = input.structural_param_count;
     transition {
@@ -96,15 +125,35 @@ public machine carry(
             let mask: u64 = outgoing(input, roots, end, roots.consumed);
             transition flow.seen[target -1] {
                 true -> {
-                    flow.joined[target -1] = true;
-                    flow.inherited[target -1].count == 0 && flow.consumed[target -1] == mask
+                    let prior: InheritedLocals = flow.inherited[target -1];
+                    flow.consumed[target -1] == mask && prior.count == pending.count && (pending.count == 0 || !flow.emitted[target -1]) && same(
+                        @prior,
+                        @pending,
+                        pending.count
+                    )
                 },
                 false -> {
+                    flow.inherited[target -1] = pending;
                     flow.seen[target -1] = true;
                     flow.consumed[target -1] = mask;
                     true
                 }
             }
+        }
+    }
+
+    machine same(
+        a: @InheritedLocals,
+        b: @InheritedLocals,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            left > a.places.length || left > b.places.length -> false,
+            a.places[left - 1] != b.places[left - 1] -> false,
+            _ -> same(a, b, left - 1)
         }
     }
 
@@ -131,7 +180,7 @@ public machine carry(
 
 // Empty exits can settle on the branch. An arm that still uses a
 // resident inherits it independently, including through short-circuit
-// tests. Only carry into a single-predecessor block that can settle it.
+// tests and jumps that deliver a value to a shared continuation.
 public machine branch_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     program: @|ir|::LoweredProgram,
@@ -153,49 +202,63 @@ public machine branch_discards(
     let settle_no: bool = terminal(program, base, no);
     transition {
         first > end || end > input.ops.length || !collect(input, first, end, 0) || !settle_inherited(input, roots, 0) -> false,
-        start == input.cleanup_action_count -> true,
-        transfers(program, locals, moves, input, base, yes, start) && transfers(program, locals, moves, input, base, no, start) -> {
-            input.cleanup_action_count = start;
-            true
-        },
-        !scalar_or_unit -> false,
-        (!settle_yes || !settle_no) && !remember(input, start, @mutable pending, 0) -> false,
-        !settle_yes && !inherit(program, base, yes, flow, pending) -> false,
-        !settle_no && !inherit(program, base, no, flow, pending) -> false,
-        settle_yes || settle_no -> write_discards(input, block_index, start, false, settle_yes, settle_no),
         _ -> {
-            input.cleanup_action_count = start;
-            true
+            match start != input.cleanup_action_count && transfers(program, locals, moves, input, base, yes, start) && transfers(
+                    program,
+                    locals,
+                    moves,
+                    input,
+                    base,
+                    no,
+                    start
+                ) {
+                true -> {
+                    input.cleanup_action_count = start;
+                },
+                false -> {}
+            };
+            let live: bool = start != input.cleanup_action_count;
+            transition {
+                live && !scalar_or_unit -> false,
+                live && (!settle_yes || !settle_no) && !remember(input, start, @mutable pending, 0) -> false,
+                !inherit(input, roots, program, base, yes, flow, pending, settle_yes) -> false,
+                !inherit(input, roots, program, base, no, flow, pending, settle_no) -> false,
+                !live -> true,
+                settle_yes || settle_no -> write_discards(input, block_index, start, false, settle_yes, settle_no),
+                _ -> {
+                    input.cleanup_action_count = start;
+                    true
+                }
+            }
         }
     }
 
     machine inherit(
+        input: @|codec|::CanonicalPublishInput,
+        roots: BlockRoots,
         program: @|ir|::LoweredProgram,
         base: u64,
         target: u64,
         flow: @mutable ParameterFlow,
-        pending: InheritedLocals
+        pending: InheritedLocals,
+        settle: bool
     ) -> bool {
-        let index: u64 = target -| 1;
-        let block: u64 = base +| index;
+        let block: u64 = base +| (target -| 1);
         transition {
+            settle || pending.count == 0 -> carry_edge(input, roots, flow, target, InheritedLocals { .. }),
             target == 0 || block >= program.blocks.length -> false,
             _ -> {
-                let kind: u8 = program.blocks[block].terminator_kind;
-                transition {
-                    kind != |ir|::TERM_RETURN && kind != |ir|::TERM_BRANCH -> false,
-                    index >= |scalar|::MAX_BLOCKS -> false,
-                    _ -> {
-                        let joined: bool = flow.joined[index];
-                        transition joined {
-                            true -> false,
-                            false -> {
-                                flow.inherited[index] = pending;
-                                true
-                            }
-                        }
-                    }
-                }
+                let arm: |ir|::LoweredBlock = program.blocks[block];
+                // Only a value-producing arm supplies a continuation argument.
+                // A bare jump cannot extend the lifetime of a borrowed resident.
+                let supplies: bool = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
+                (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || supplies) && carry_edge(
+                    input,
+                    roots,
+                    flow,
+                    target,
+                    pending
+                )
             }
         }
     }

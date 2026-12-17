@@ -3840,9 +3840,7 @@ machine translate_program(
                                         transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
-                                                transition !|cleanup|::carry(@workspace.input, roots, @mutable workspace.ownership, true_target)
-                                                        || !|cleanup|::carry(@workspace.input, roots, @mutable workspace.ownership, false_target)
-                                                        || !|cleanup|::branch_discards(
+                                                transition !|cleanup|::branch_discards(
                                                         @mutable workspace.input,
                                                         program,
                                                         @workspace.local_places[..],
