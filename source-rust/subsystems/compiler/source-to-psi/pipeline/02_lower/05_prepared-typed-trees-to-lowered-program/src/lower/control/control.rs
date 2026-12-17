@@ -343,9 +343,11 @@ impl Lowering<'_> {
 
     fn statement_retains_temporary_reference(&self, statement: &Statement) -> bool {
         match statement {
-            Statement::Bind { value, .. } | Statement::Observe { value, .. } => {
-                self.type_contains_reference(value.result)
-            }
+            // Observe saves an address. Its value type describes the referent,
+            // which can be a plain scalar. Let the ownership walk retire the
+            // backing after the last use of the saved address.
+            Statement::Observe { .. } => true,
+            Statement::Bind { value, .. } => self.type_contains_reference(value.result),
             Statement::Store { destination, .. } => {
                 self.type_contains_reference(destination.result)
             }

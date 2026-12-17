@@ -1340,6 +1340,23 @@ machine main() {{ overwrite(@mutable NAME[{range}]); }}
 }
 
 #[test]
+fn observed_temporaries_survive_local_reads_but_cannot_escape() {
+    let source = include_str!("../../tests/fixtures/borrows/run/observed_temporary/main.omg");
+    assert_main_returns_true(source);
+    assert_main_returns_true(&source.replace("data Mask", "data Mask [copy]"));
+
+    let escaping = include_str!("../../tests/fixtures/borrows/refuse/escaping_temporary/main.omg");
+    let errors = publish_additive_portable_for_entry(escaping, "main", false)
+        .expect_err("a locally borrowed temporary cannot back a returned reference");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("returned loan would outlive its local backing storage")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn simultaneous_temporary_borrows_retain_distinct_values_and_refuse_mutation() {
     use terminal_interpreter::{
         TerminalExecutionResult, TerminalExecutionStatus, TerminalScalarValue,
