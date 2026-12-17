@@ -381,3 +381,441 @@ machine OmegaScalarCompiler::check_constant_element(@mutable self, source: @[u8]
     }
     machine rejected() { self.record_reject(-1, 4, row.start); return 0; }
 }
+
+machine OmegaConstantImage::write_word(@mutable self, at: i32, low: i32, high: i32) {
+    self.bytes[at] = low & 255;
+    self.bytes[at + 1] = (low >> 8) & 255;
+    self.bytes[at + 2] = (low >> 16) & 255;
+    self.bytes[at + 3] = (low >> 24) & 255;
+    self.bytes[at + 4] = high & 255;
+    self.bytes[at + 5] = (high >> 8) & 255;
+    self.bytes[at + 6] = (high >> 16) & 255;
+    self.bytes[at + 7] = (high >> 24) & 255;
+}
+
+machine OmegaConstantImage::copy_bytes(@mutable self, src: i32, dst: i32, count: i32) {
+    transition true { true -> step(0) }
+    machine step(index: i32) {
+        transition index < count { true -> byte(index) _ -> return }
+    }
+    machine byte(index: i32) {
+        self.bytes[dst + index] = self.bytes[src + index];
+        transition true { true -> step(index + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::resolve_const_or_attached(
+    @mutable self, source: @[u8], expression: i32, row: OmegaExpressionSyntax
+) -> i32 {
+    transition row.payload3 > 1 {
+        true -> return self.resolve_attached_const(source, row)
+        _ -> return self.resolve_const_path(source, expression)
+    }
+}
+
+// Evaluate deferred copy-record and copy-sum constants once data layouts and
+// field bounds are finalized. Each constant owns checked immutable bytes in
+// constant_image (or shares an alias's image offset).
+machine OmegaScalarCompiler::check_record_consts(@mutable self, source: @[u8]) -> i32 {
+    let resume_unit: i32 = self.parser.unit_index;
+    transition true { true -> evaluate(0, resume_unit) }
+    machine evaluate(index: i32, saved_unit: i32) {
+        transition index < self.parser.const_count {
+            true -> check_one(index, saved_unit)
+            _ -> finish(saved_unit)
+        }
+    }
+    machine check_one(index: i32, saved_unit: i32) {
+        transition (self.demand.consts[index] == 1) && (self.const_states[index] == 4) {
+            true -> run_one(index, saved_unit)
+            _ -> evaluate(index + 1, saved_unit)
+        }
+    }
+    machine run_one(index: i32, saved_unit: i32) {
+        transition self.eval_record_const_decl(source, index, -1) {
+            1 -> evaluate(index + 1, saved_unit)
+            _ -> return 0
+        }
+    }
+    machine finish(saved_unit: i32) {
+        transition (self.construction.active == 1) && (saved_unit >= 0) && (self.parser.unit_index != saved_unit) {
+            true -> return self.select_construction_unit(source, saved_unit)
+            _ -> return 1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eval_record_const_decl(
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
+) -> i32 {
+    transition self.const_states[index] {
+        2 -> return 1
+        4 -> load(resume_unit)
+        _ -> unavailable()
+    }
+    machine unavailable() {
+        self.record_reject(-1, 4, self.declaration_name(OmegaDeclarationKind::Const, index).start);
+        return 0;
+    }
+    machine load(prev_unit: i32) {
+        let previous: i32 = self.diagnostic_offset;
+        let result: i32 = self.eval_record_const_definition(source, index, prev_unit);
+        self.diagnostic_offset = previous;
+        return result;
+    }
+}
+
+machine OmegaScalarCompiler::eval_record_const_definition(
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
+) -> i32 {
+    transition self.construction.active {
+        1 -> select_unit(resume_unit)
+        _ -> start(resume_unit)
+    }
+    machine select_unit(prev_unit: i32) {
+        transition self.select_construction_unit(source, self.construction.consts[index].unit) {
+            1 -> start(prev_unit)
+            _ -> return 0
+        }
+    }
+    machine start(prev_unit: i32) {
+        self.const_states[index] = 5;
+        let row: OmegaConstSyntax = self.parser.consts[index];
+        self.diagnostic_offset = row.start;
+        let kind: i32 = self.const_types[index];
+        let data_id: i32 = kind - 100000;
+        transition (data_id >= 0) && (data_id < self.parser.data_count) &&
+            (self.parser.data_items[data_id].static_parameter_count == 0) &&
+            (self.type_copy(source, kind) == 1) &&
+            (self.has_known_layout(data_id) == 1) && (self.data_sizes[data_id] > 0) {
+            true -> check_init(prev_unit, row, kind, data_id, self.parser.expressions[row.value_expression])
+            _ -> unsupported(row.start)
+        }
+    }
+    machine check_init(prev_unit: i32, row: OmegaConstSyntax, kind: i32, data_id: i32, init: OmegaExpressionSyntax) {
+        transition init.kind {
+            OmegaExpressionKind::Path -> check_alias(prev_unit, row, kind, data_id,
+                self.resolve_const_or_attached(source, row.value_expression, init))
+            _ -> allocate(prev_unit, row, data_id, self.data_sizes[data_id])
+        }
+    }
+    machine check_alias(prev_unit: i32, row: OmegaConstSyntax, kind: i32, data_id: i32, target: i32) {
+        transition target >= 0 {
+            true -> eval_alias(prev_unit, row, kind, target)
+            _ -> allocate(prev_unit, row, data_id, self.data_sizes[data_id])
+        }
+    }
+    machine eval_alias(prev_unit: i32, row: OmegaConstSyntax, kind: i32, target: i32) {
+        transition self.eval_record_const_decl(source, target, self.parser.unit_index) {
+            1 -> match_alias(prev_unit, row, kind, target)
+            _ -> return 0
+        }
+    }
+    machine match_alias(prev_unit: i32, row: OmegaConstSyntax, kind: i32, target: i32) {
+        transition self.const_types[target] == kind {
+            true -> share(prev_unit, target)
+            _ -> rejected(row.name.start)
+        }
+    }
+    machine share(prev_unit: i32, target: i32) {
+        self.constant_image.offsets[index] = self.constant_image.offsets[target];
+        transition true { true -> finish(prev_unit) }
+    }
+    machine allocate(prev_unit: i32, row: OmegaConstSyntax, data_id: i32, size: i32) {
+        transition size <= 16777212 - self.constant_image.length {
+            true -> write_value(prev_unit, row, data_id, size, self.constant_image.length)
+            _ -> capacity(size)
+        }
+    }
+    machine write_value(prev_unit: i32, row: OmegaConstSyntax, data_id: i32, size: i32, start: i32) {
+        self.constant_image.length = start + size;
+        self.constant_image.offsets[index] = start;
+        let cleared: i32 = self.constant_image.clear_padding(start, start + size);
+        transition (cleared == 1) && (self.write_constant_record_value(source, data_id, row.value_expression, start, 32) == 1) {
+            true -> finish(prev_unit)
+            _ -> return 0
+        }
+    }
+    machine finish(prev_unit: i32) {
+        self.const_states[index] = 2;
+        transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
+            true -> return self.select_construction_unit(source, prev_unit)
+            _ -> return 1
+        }
+    }
+    machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
+    machine capacity(size: i32) {
+        self.status = OmegaScalarCompilationStatus::ResourceFailure;
+        self.outcome_tag = 2;
+        self.outcome_space = 2;
+        self.outcome_code = 12;
+        self.outcome_coordinate = self.constant_image.length;
+        self.outcome_limit = 16777212;
+        self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
+        return 0;
+    }
+}
+
+machine OmegaScalarCompiler::write_constant_record_value(
+    @mutable self, source: @[u8], data_id: i32, expression: i32, start: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (expression >= 0) && (data_id >= 0) && (data_id < self.parser.data_count) &&
+        (self.parser.data_items[data_id].static_parameter_count == 0) &&
+        (self.type_copy(source, 100000 + data_id) == 1) &&
+        (self.has_known_layout(data_id) == 1) && (self.data_sizes[data_id] > 0) {
+        true -> dispatch(self.parser.expressions[expression])
+        _ -> unsupported(self.diagnostic_offset)
+    }
+    machine dispatch(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::StructLiteral -> literal(self.parser.struct_literals[node.payload0])
+            OmegaExpressionKind::Path -> path_value(node)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine literal(lit: OmegaStructLiteralSyntax) {
+        transition self.parser.data_items[data_id].case_count == 0 {
+            true -> record_name(lit)
+            _ -> case_path(lit)
+        }
+    }
+    machine record_name(lit: OmegaStructLiteralSyntax) {
+        transition (lit.type_member_count > 0) &&
+            (self.resolve_data(source, self.parser.members[lit.first_type_member].start,
+                self.parser.members[lit.first_type_member + lit.type_member_count - 1].end) == data_id) {
+            true -> coverage(lit, -1, self.parser.data_items[data_id].field_count)
+            _ -> rejected(lit.start)
+        }
+    }
+    machine case_path(lit: OmegaStructLiteralSyntax) {
+        transition (lit.type_member_count > 1) &&
+            (self.resolve_data(source, self.parser.members[lit.first_type_member].start,
+                self.parser.members[lit.first_type_member + lit.type_member_count - 2].end) == data_id) {
+            true -> case_member(lit, self.parser.members[lit.first_type_member + lit.type_member_count - 1])
+            _ -> rejected(lit.start)
+        }
+    }
+    machine case_member(lit: OmegaStructLiteralSyntax, cname: OmegaRelativeSpan) {
+        let case_slot: i32 = self.resolve_case(source, data_id, cname.start, cname.end);
+        transition case_slot >= 0 {
+            true -> case_tag(lit, case_slot)
+            _ -> rejected(cname.start)
+        }
+    }
+    machine case_tag(lit: OmegaStructLiteralSyntax, case_slot: i32) {
+        self.constant_image.write_word(start, case_slot - self.parser.data_items[data_id].first_case, 0);
+        transition true { true -> coverage(lit, case_slot, self.parser.data_cases[case_slot].payload_field_count) }
+    }
+    machine coverage(lit: OmegaStructLiteralSyntax, case_slot: i32, declared: i32) {
+        transition (lit.field_count == declared) ||
+            ((lit.has_omission == 1) && (lit.field_count < declared)) {
+            true -> fields(lit, case_slot, 0)
+            _ -> rejected(lit.start)
+        }
+    }
+    machine fields(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32) {
+        transition offset < lit.field_count {
+            true -> field(lit, case_slot, offset, self.parser.struct_literal_fields[lit.first_field + offset])
+            _ -> return 1
+        }
+    }
+    machine field(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32, item: OmegaStructLiteralFieldSyntax) {
+        transition case_slot >= 0 {
+            true -> resolved(lit, case_slot, offset, item,
+                self.resolve_payload_field(source, case_slot, item.name.start, item.name.end))
+            _ -> resolved(lit, case_slot, offset, item,
+                self.resolve_field(source, data_id, item.name.start, item.name.end))
+        }
+    }
+    machine resolved(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32,
+        item: OmegaStructLiteralFieldSyntax, slot: i32) {
+        transition slot >= 0 {
+            true -> unique(lit, case_slot, offset, item, slot, 0)
+            _ -> rejected(item.name.start)
+        }
+    }
+    machine unique(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32,
+        item: OmegaStructLiteralFieldSyntax, slot: i32, previous: i32) {
+        transition previous < offset {
+            true -> compare(lit, case_slot, offset, item, slot, previous,
+                self.parser.struct_literal_fields[lit.first_field + previous].name)
+            _ -> write_field(lit, case_slot, offset, item, slot)
+        }
+    }
+    machine compare(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32,
+        item: OmegaStructLiteralFieldSyntax, slot: i32, previous: i32, other: OmegaRelativeSpan) {
+        transition self.span_equals(source, item.name.start, item.name.end, source[other.start..other.end]) {
+            1 -> rejected(item.name.start)
+            _ -> unique(lit, case_slot, offset, item, slot, previous + 1)
+        }
+    }
+    machine write_field(lit: OmegaStructLiteralSyntax, case_slot: i32, offset: i32,
+        item: OmegaStructLiteralFieldSyntax, slot: i32) {
+        transition self.write_constant_field_value(source, slot, item.value,
+            start + self.field_offsets[slot], depth - 1) {
+            1 -> fields(lit, case_slot, offset + 1)
+            _ -> return 0
+        }
+    }
+    machine path_value(node: OmegaExpressionSyntax) {
+        let target: i32 = self.resolve_const_or_attached(source, expression, node);
+        transition target >= 0 {
+            true -> copy_const(node, target)
+            _ -> path_case(node)
+        }
+    }
+    machine copy_const(node: OmegaExpressionSyntax, target: i32) {
+        transition self.eval_record_const_decl(source, target, self.parser.unit_index) {
+            1 -> copy_const_check(node, target)
+            _ -> return 0
+        }
+    }
+    machine copy_const_check(node: OmegaExpressionSyntax, target: i32) {
+        transition self.const_types[target] == 100000 + data_id {
+            true -> copy_const_bytes(target)
+            _ -> rejected(self.parser.members[node.payload0].start)
+        }
+    }
+    machine copy_const_bytes(target: i32) {
+        self.constant_image.copy_bytes(self.constant_image.offsets[target], start, self.data_sizes[data_id]);
+        return 1;
+    }
+    machine path_case(node: OmegaExpressionSyntax) {
+        transition (self.parser.data_items[data_id].case_count > 0) && (node.payload3 > 1) {
+            true -> case_value(node, self.case_value_type(source, node))
+            _ -> path_reject(node)
+        }
+    }
+    machine case_value(node: OmegaExpressionSyntax, kind: i32) {
+        transition kind == 100000 + data_id {
+            true -> case_nullary(self.parser.members[node.payload0 + 1])
+            _ -> case_mismatch(node, kind)
+        }
+    }
+    machine case_mismatch(node: OmegaExpressionSyntax, kind: i32) {
+        transition kind > 0 {
+            true -> rejected(self.parser.members[node.payload0].start)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine case_nullary(cname: OmegaRelativeSpan) {
+        let case_slot: i32 = self.resolve_case(source, data_id, cname.start, cname.end);
+        transition (case_slot >= 0) && (self.parser.data_cases[case_slot].payload_field_count == 0) {
+            true -> write_nullary(case_slot)
+            _ -> rejected(cname.start)
+        }
+    }
+    machine write_nullary(case_slot: i32) {
+        self.constant_image.write_word(start, case_slot - self.parser.data_items[data_id].first_case, 0);
+        return 1;
+    }
+    machine path_reject(node: OmegaExpressionSyntax) {
+        transition node.path_kind {
+            OmegaPathExpressionKind::Name -> path_reject_single(node)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine path_reject_single(node: OmegaExpressionSyntax) {
+        transition (node.payload1 == 1) && (node.payload2 == 0) && (node.payload3 == 1) {
+            true -> rejected(self.parser.members[node.payload0].start)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
+}
+
+machine OmegaScalarCompiler::write_constant_field_value(
+    @mutable self, source: @[u8], slot: i32, expression: i32, at: i32, depth: i32
+) -> i32 {
+    let ftype: i32 = self.field_types[slot];
+    transition omega_plain_zero_scalar(ftype) {
+        1 -> scalar(ftype)
+        _ -> compound(ftype)
+    }
+    machine scalar(kind: i32) {
+        transition self.eval_const_expr(source, expression, kind) {
+            1 -> scalar_bound()
+            _ -> return 0
+        }
+    }
+    machine scalar_bound() {
+        let limit: i32 = self.field_upper_bounds[slot];
+        transition (limit < 0) ||
+            ((self.const_eval_high == 0) && (self.const_eval_low >= 0) && (self.const_eval_low <= limit)) {
+            true -> scalar_write()
+            _ -> rejected(self.diagnostic_offset)
+        }
+    }
+    machine scalar_write() {
+        self.constant_image.write_word(at, self.const_eval_low, self.const_eval_high);
+        return 1;
+    }
+    machine compound(kind: i32) {
+        transition (kind >= 100000) && (kind < 104096) {
+            true -> return self.write_constant_record_value(source, kind - 100000, expression, at, depth)
+            _ -> array_check(kind, self.fixed_array_row(kind))
+        }
+    }
+    machine array_check(kind: i32, array_row: i32) {
+        transition array_row >= 0 {
+            true -> array_init(kind, array_row, self.parser.expressions[expression])
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine array_init(kind: i32, array_row: i32, node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Path -> array_alias(kind, node, self.resolve_const_or_attached(source, expression, node))
+            OmegaExpressionKind::ArrayLiteral -> array_literal(array_row, node,
+                self.array_element_kind(source, array_row), self.array_count(source, array_row))
+            OmegaExpressionKind::String -> array_string(array_row, node,
+                self.array_element_kind(source, array_row), self.array_count(source, array_row))
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine array_alias(kind: i32, node: OmegaExpressionSyntax, target: i32) {
+        transition (target >= 0) && (self.const_states[target] == 2) &&
+            (self.matches_array_or_value(source, kind, self.const_types[target]) == 1) {
+            true -> array_copy(target)
+            _ -> rejected(self.diagnostic_offset)
+        }
+    }
+    machine array_copy(target: i32) {
+        self.constant_image.copy_bytes(self.constant_image.offsets[target], at, self.field_extents[slot]);
+        return 1;
+    }
+    machine array_literal(array_row: i32, node: OmegaExpressionSyntax, elem: i32, count: i32) {
+        transition omega_plain_zero_scalar(elem) {
+            1 -> array_literal_count(node, elem, count)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine array_literal_count(node: OmegaExpressionSyntax, elem: i32, count: i32) {
+        transition node.payload1 == count {
+            true -> return self.write_constant_row(source, elem, node, at, at + self.field_extents[slot])
+            _ -> rejected(node.payload2)
+        }
+    }
+    machine array_string(array_row: i32, node: OmegaExpressionSyntax, elem: i32, count: i32) {
+        transition elem == 8 {
+            true -> array_string_len(node, count)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine array_string_len(node: OmegaExpressionSyntax, count: i32) {
+        transition node.payload2 == count {
+            true -> array_string_decode(node)
+            _ -> rejected(node.payload0)
+        }
+    }
+    machine array_string_decode(node: OmegaExpressionSyntax) {
+        transition self.constant_image.decode_quoted(source, node, at) {
+            1 -> return 1
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
+}
+

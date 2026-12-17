@@ -513,8 +513,10 @@ data OmegaScalarCompiler {
     dynamic_frames: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 7];
-    // Checked top-level scalar constants survive per-file syntax resets.
-    // const_states: 0 unvisited, 1 evaluating, 2 executable, 3 erased address extent.
+    // Checked top-level constants survive per-file syntax resets.
+    // const_states: 0 unvisited, 1 evaluating scalar/array, 2 executable,
+    // 3 erased address extent, 4 deferred named-data const awaiting layout,
+    // 5 evaluating named-data const.
     constant_image: OmegaConstantImage;
     const_states: [i32; 16384];
     const_carriers: [i32; 16384];
@@ -524,6 +526,9 @@ data OmegaScalarCompiler {
     const_highs: [i32; 16384];
     const_eval_low: i32;
     const_eval_high: i32;
+    // Tracks the currently checked tail-position value expression so CaseArmBody
+    // blocks in return position may close with a terminal transition run.
+    value_tail_expr: i32;
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -2354,7 +2359,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         transition (self.check_value(source, owner, state_index, before, arm.condition, 1) == 1) &&
-            (self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1) == 1) {
+            (self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1, expression) == 1) {
             true -> guarded_advance(arm, fallback, outer, first, count)
             _ -> guarded_fail(outer, first, count)
         }
@@ -2370,7 +2375,7 @@ machine OmegaScalarCompiler::check_value(
         transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count) }
     }
     machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
-        let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0);
+        let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0, expression);
         self.restore_branch_scope(outer, first, count);
         transition ok {
             1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
@@ -2444,7 +2449,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine check_subject_arm_value(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32,
         fact: i32, outer: OmegaBranchFact, first: i32, count: i32) {
-        transition self.check_match_value(source, owner, state_index, before, arm.value, expected, fact, 1) {
+        transition self.check_match_value(source, owner, state_index, before, arm.value, expected, fact, 1, expression) {
             1 -> subject_match_advance(row, arm, fallback, subject_kind, fact, outer, first, count)
             _ -> subject_match_fail(outer, first, count)
         }
@@ -2464,13 +2469,13 @@ machine OmegaScalarCompiler::check_value(
     machine check_match_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, fallback: i32, subject_kind: i32, pattern_type: i32,
         fact: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         transition (self.check_value(source, owner, state_index, before, arm.condition, pattern_type) == 1) &&
-            (self.check_match_value(source, owner, state_index, before, arm.value, expected, fact, 1) == 1) {
+            (self.check_match_value(source, owner, state_index, before, arm.value, expected, fact, 1, expression) == 1) {
             true -> match_arm(row, arm.next_arm, fallback, fact, subject_kind, outer, first, count)
             _ -> subject_match_fail(outer, first, count)
         }
     }
     machine check_match_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
-        let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0);
+        let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0, expression);
         self.restore_branch_scope(outer, first, count);
         transition ok {
             1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
@@ -2527,7 +2532,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine const_shape(const_idx: i32) {
-        transition self.fixed_array_row(expected) >= 0 {
+        transition (self.fixed_array_row(expected) >= 0) || ((expected >= 100000) && (expected < 104096)) {
             true -> retain(OmegaCheckedValueKind::ConstantArray, const_idx)
             _ -> retain_const_value(const_idx)
         }
@@ -5683,7 +5688,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine qualified_loans(slot: i32) {
         transition slot < self.parser.data_count + self.application_count {
             true -> verify_loan(slot, self.record_applications[slot])
-            _ -> reset_machine_layouts(0)
+            _ -> record_consts()
+        }
+    }
+    machine record_consts() {
+        self.value_tail_expr = -1;
+        transition self.check_record_consts(source) {
+            1 -> reset_machine_layouts(0)
+            _ -> return
         }
     }
     machine verify_loan(slot: i32, item: OmegaRecordApplication) {
@@ -13288,6 +13300,7 @@ machine OmegaScalarCompiler::eval_const_decl(
 ) -> i32 {
     transition self.const_states[index] {
         2 -> return 1
+        4 -> return 1
         3 -> unavailable()
         1 -> unavailable()
         _ -> load(resume_unit)
@@ -13367,7 +13380,7 @@ machine OmegaScalarCompiler::eval_const_definition(
         let tref: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
         transition tref.kind {
             OmegaTypeReferenceKind::FixedArray -> array_value(prev_unit, row)
-            OmegaTypeReferenceKind::Named -> check_named_type(row, tref)
+            OmegaTypeReferenceKind::Named -> check_named_type(prev_unit, row, tref)
             _ -> unsupported(row.start)
         }
     }
@@ -13392,11 +13405,26 @@ machine OmegaScalarCompiler::eval_const_definition(
         self.const_eval_high = 0;
         transition true { true -> retain(prev_unit, omega_fixed_array_type(65536 + slot, 0)) }
     }
-    machine check_named_type(row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax) {
-        transition (self.parser.reserved_namespace(source, tref.payload0, tref.payload1) == 1) ||
-            (self.resolve_data(source, tref.payload0, tref.payload1) >= 0) {
+    machine check_named_type(prev_unit: i32, row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax) {
+        transition self.parser.reserved_namespace(source, tref.payload0, tref.payload1) == 1 {
             true -> unsupported(row.start)
+            _ -> check_data_const(prev_unit, row, tref, self.resolve_data(source, tref.payload0, tref.payload1))
+        }
+    }
+    machine check_data_const(prev_unit: i32, row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax, data_id: i32) {
+        transition data_id >= 0 {
+            true -> defer_record(prev_unit, 100000 + data_id)
             _ -> rejected(tref.payload0)
+        }
+    }
+    machine defer_record(prev_unit: i32, kind: i32) {
+        self.const_types[index] = kind;
+        self.const_lows[index] = 0;
+        self.const_highs[index] = 0;
+        self.const_states[index] = 4;
+        transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
+            true -> restore(prev_unit)
+            _ -> return 1
         }
     }
     machine eval_value(prev_unit: i32, row: OmegaConstSyntax, kind: i32) {
