@@ -604,3 +604,131 @@ public machine test_flat_sorted_residences_pinned_lookup()
     assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 10u64, 2u64));
     assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 20u64, 5u64));
 }
+
+public machine test_inline_borrowed_component_cleanup_requires_declared_carrier()
+    satisfies PlainAffineRegionsAndAccessTests::run
+    crashes? Trap
+{
+    let shared_view_cap2: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
+        kind: |residence_decomposition|::BYTE_CARRIER_BOUNDED_VIEW,
+        capacity: 2u64,
+        access: |residence_decomposition|::BYTE_ACCESS_SHARED
+    };
+    let any_view_cap2: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
+        kind: |residence_decomposition|::BYTE_CARRIER_BOUNDED_VIEW,
+        capacity: 2u64,
+        access: |residence_decomposition|::BYTE_ACCESS_ANY
+    };
+    let wrong_cap_view: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
+        kind: |residence_decomposition|::BYTE_CARRIER_BOUNDED_VIEW,
+        capacity: 4u64,
+        access: |residence_decomposition|::BYTE_ACCESS_SHARED
+    };
+    let owned_cap2: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
+        kind: |residence_decomposition|::BYTE_CARRIER_BOUNDED_OWNED,
+        capacity: 2u64,
+        access: |residence_decomposition|::BYTE_ACCESS_ANY
+    };
+    let no_carrier: |residence_decomposition|::ByteCarrierDesc = |residence_decomposition|::ByteCarrierDesc {
+        kind: |residence_decomposition|::BYTE_CARRIER_NONE,
+        capacity: 0u64,
+        access: |residence_decomposition|::BYTE_ACCESS_ANY
+    };
+
+    let types: [|residence_decomposition|::ComponentCarrierDecl; 4] = [
+        |residence_decomposition|::ComponentCarrierDecl { type_id: 1u64, is_byte_sequence: false, carrier: no_carrier },
+        |residence_decomposition|::ComponentCarrierDecl {
+            type_id: 2u64,
+            is_byte_sequence: true,
+            carrier: shared_view_cap2
+        },
+        |residence_decomposition|::ComponentCarrierDecl {
+            type_id: 3u64,
+            is_byte_sequence: true,
+            carrier: wrong_cap_view
+        },
+        |residence_decomposition|::ComponentCarrierDecl {
+            type_id: 4u64,
+            is_byte_sequence: true,
+            carrier: any_view_cap2
+        }
+    ];
+
+    // 1. Exact declared carrier (id=2) succeeds and resolves child type 2.
+    let ok_field: |residence_decomposition|::ComponentFieldDesc = |residence_decomposition|::ComponentFieldDesc {
+        is_erased: false,
+        has_structural_type: false,
+        structural_type_id: 0u64,
+        byte_carrier: shared_view_cap2,
+        has_inline_carrier: true,
+        inline_carrier_type_id: 2u64
+    };
+    let res_ok: |residence_decomposition|::ComponentChildResolution = |residence_decomposition|::resolve_component_disposition_child(@types[..], ok_field);
+    assert_true(res_ok.status == |residence_decomposition|::DISPOSE_CHILD_TYPE && res_ok.child_type_id == 2u64);
+
+    // 2. Declared carrier with unspecified access (`ANY`, id=4) also matches concrete `Shared` field access.
+    mutable any_access_field: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    any_access_field.inline_carrier_type_id = 4u64;
+    let res_any: |residence_decomposition|::ComponentChildResolution = |residence_decomposition|::resolve_component_disposition_child(
+        @types[..],
+        any_access_field
+    );
+    assert_true(res_any.status == |residence_decomposition|::DISPOSE_CHILD_TYPE && res_any.child_type_id == 4u64);
+
+    // 3. Negative twins: missing inline_carrier, mismatched capacity (id=3), non-byte-sequence (id=1), unknown (id=99).
+    mutable missing_carrier: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    missing_carrier.has_inline_carrier = false;
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], missing_carrier).status == |residence_decomposition|::DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER);
+    mutable wrong_cap: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    wrong_cap.inline_carrier_type_id = 3u64;
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], wrong_cap).status == |residence_decomposition|::DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER);
+    mutable non_bs: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    non_bs.inline_carrier_type_id = 1u64;
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], non_bs).status == |residence_decomposition|::DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER);
+    mutable unknown_id: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    unknown_id.inline_carrier_type_id = 99u64;
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], unknown_id).status == |residence_decomposition|::DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER);
+
+    // 4. Duplicate carrier id fails closed (`exactly_one`).
+    let dup_types: [|residence_decomposition|::ComponentCarrierDecl; 2] = [
+        |residence_decomposition|::ComponentCarrierDecl {
+            type_id: 2u64,
+            is_byte_sequence: true,
+            carrier: shared_view_cap2
+        },
+        |residence_decomposition|::ComponentCarrierDecl {
+            type_id: 2u64,
+            is_byte_sequence: true,
+            carrier: shared_view_cap2
+        }
+    ];
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@dup_types[..], ok_field).status == |residence_decomposition|::DISPOSE_ERR_MISSING_OR_MISMATCHED_INLINE_CARRIER);
+
+    // 5. Erased field fails closed; structural child resolves directly; owned byte sequence needs no child disposition.
+    mutable erased_field: |residence_decomposition|::ComponentFieldDesc = ok_field;
+    erased_field.is_erased = true;
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], erased_field).status == |residence_decomposition|::DISPOSE_ERR_ERASED_COMPONENT);
+    let structural_field: |residence_decomposition|::ComponentFieldDesc = |residence_decomposition|::ComponentFieldDesc {
+        is_erased: false,
+        has_structural_type: true,
+        structural_type_id: 77u64,
+        byte_carrier: no_carrier,
+        has_inline_carrier: false,
+        inline_carrier_type_id: 0u64
+    };
+    let res_struct: |residence_decomposition|::ComponentChildResolution = |residence_decomposition|::resolve_component_disposition_child(
+        @types[..],
+        structural_field
+    );
+    assert_true(res_struct.status == |residence_decomposition|::DISPOSE_CHILD_TYPE && res_struct.child_type_id == 77u64);
+
+    let owned_bs_field: |residence_decomposition|::ComponentFieldDesc = |residence_decomposition|::ComponentFieldDesc {
+        is_erased: false,
+        has_structural_type: false,
+        structural_type_id: 0u64,
+        byte_carrier: owned_cap2,
+        has_inline_carrier: false,
+        inline_carrier_type_id: 0u64
+    };
+    assert_true(|residence_decomposition|::resolve_component_disposition_child(@types[..], owned_bs_field).status == |residence_decomposition|::DISPOSE_CHILD_NONE);
+}
