@@ -35,6 +35,8 @@ use {runtime_spill_selection}/runtime_spill_selection.omg as s3_rssel;
 use {runtime_spill_slots}/runtime_spill_slots.omg as s3_rssl;
 use {runtime_spill_spans}/runtime_spill_spans.omg as s3_rssp;
 use {runtime_spill_uses}/dominance.omg as s3_rsu;
+use {runtime_spill_uses}/runtime_spill_uses_entrypoints.omg as s3_rsu_entry;
+use {runtime_spill_uses}/unit_effects_and_constraints.omg as s3_rsu_uec;
 use {stage03_runtime_split}/admission.omg as s3_rsplit;
 use {stage03_allocation_traffic}/spill_cost.omg as s3_sc;
 use {stage03_allocation_traffic}/schedule.omg as s3_tsch;
@@ -354,4 +356,49 @@ public machine stage03_home_same_home_leader(
     registers.length
 {
     |s3_ha_entry|::ha_same_home_leader(registers, reg_count, root_by_id, vreg)
+}
+
+public machine stage03_spill_is_call_or_heavy_clobber(
+    has_call_target: bool,
+    is_normalized_foreign_call: bool,
+    clobber_count: u64
+) -> bool {
+    |s3_rsu_entry|::rsu_is_call_or_heavy_clobber(has_call_target, is_normalized_foreign_call, clobber_count)
+}
+
+public machine stage03_spill_can_run_call_boundary_split(
+    span_policy: u8,
+    store_writes_victim_class: bool,
+    has_access_clobbers: bool,
+    direct_frame_load: bool,
+    direct_frame_store: bool,
+    has_bits_conversion: bool,
+    self_pass_edges_empty: bool,
+    structural_uses_empty: bool,
+    resident_bindings_empty: bool
+) -> bool {
+    |s3_rsu_entry|::rsu_can_run_call_boundary_split(
+        span_policy,
+        store_writes_victim_class,
+        has_access_clobbers,
+        direct_frame_load,
+        direct_frame_store,
+        has_bits_conversion,
+        self_pass_edges_empty,
+        structural_uses_empty,
+        resident_bindings_empty
+    )
+}
+
+public machine stage03_spill_slot_descriptor(
+    transfer_kind: u8
+) -> |s3_rsu_uec|::SpillSlotDescriptor {
+    |s3_rsu_entry|::rsu_spill_slot_descriptor(transfer_kind)
+}
+
+public machine stage03_spill_width_for_scalar_type(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    |s3_rsu_entry|::rsu_spill_width_for_scalar_type(scalar_kind, integer_bits)
 }
