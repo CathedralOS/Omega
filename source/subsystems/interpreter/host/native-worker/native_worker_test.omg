@@ -1209,3 +1209,120 @@ public machine test_wired_all_native_worker_entrypoints()
     require_true(|nwe|::nw_classify_worker_request_tag(1u8) == |wlcl|::REQUEST_INSTALL);
     require_true(|nwe|::nw_classify_worker_request_tag(255u8) == |wlcl|::REQUEST_UNKNOWN);
 }
+
+public machine test_windows_mapped_fs_handles_nt_params_and_confinement()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+{
+    // 1. NT CreateFile parameter translation, disposition bounds, and FILE_FLAG_* options.
+    let nt_bad_disp: |wmf|::WindowsCreateFileNtParams = |wmf|::build_windows_create_file_nt_params(|wmf|::GENERIC_READ, 6u32, 0u32, false, false);
+    require_true(nt_bad_disp.error_code == |wmf|::WIN32_ERROR_INVALID_PARAMETER);
+
+    let nt_file: |wmf|::WindowsCreateFileNtParams = |wmf|::build_windows_create_file_nt_params(
+        |wmf|::GENERIC_READ,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        |wmf|::FILE_FLAG_WRITE_THROUGH_BIT | |wmf|::FILE_FLAG_SEQUENTIAL_SCAN_BIT,
+        true,
+        false
+    );
+    require_true(nt_file.error_code == |wmf|::WIN32_ERROR_NONE);
+    require_true(nt_file.nt_access == (|wmf|::FILE_GENERIC_READ | |wmf|::FILE_READ_ATTRIBUTES | |wmf|::SYNCHRONIZE));
+    require_true(nt_file.file_attributes == |wmf|::FILE_ATTRIBUTE_NORMAL_BIT);
+    require_true(nt_file.create_options == (|wmf|::NT_FILE_SYNCHRONOUS_IO_NONALERT | |wmf|::NT_FILE_OPEN_REPARSE_POINT | |wmf|::NT_FILE_NON_DIRECTORY_FILE | |wmf|::NT_FILE_WRITE_THROUGH | |wmf|::NT_FILE_SEQUENTIAL_ONLY));
+    require_true(!nt_file.allow_reparse_metadata);
+
+    let nt_dir_del: |wmf|::WindowsCreateFileNtParams = |wmf|::build_windows_create_file_nt_params(
+        |wmf|::GENERIC_READ,
+        |wmf|::OPEN_EXISTING_DISPOSITION,
+        |wmf|::FILE_FLAG_BACKUP_SEMANTICS_BIT | |wmf|::FILE_FLAG_DELETE_ON_CLOSE_BIT | |wmf|::FILE_FLAG_RANDOM_ACCESS_BIT | 1u32,
+        false,
+        false
+    );
+    require_true(nt_dir_del.error_code == |wmf|::WIN32_ERROR_NONE && nt_dir_del.file_attributes == 1u32);
+    require_true(nt_dir_del.create_options == (|wmf|::NT_FILE_SYNCHRONOUS_IO_NONALERT | |wmf|::NT_FILE_OPEN_REPARSE_POINT | |wmf|::NT_FILE_OPEN_FOR_BACKUP_INTENT | |wmf|::NT_FILE_RANDOM_ACCESS | |wmf|::NT_FILE_DELETE_ON_CLOSE));
+
+    // 2. Guest handle table: issue, lookup, writable enforcement, close/reuse, and Uncertain tombstone.
+    mutable slots: [|wmf|::WindowsHandleSlot; 3] = [
+        |wmf|::WindowsHandleSlot {
+            state: |wmf|::WIN_HANDLE_STATE_FREE,
+            is_read_write: false,
+            is_mount_root: false
+        },
+        |wmf|::WindowsHandleSlot {
+            state: |wmf|::WIN_HANDLE_STATE_FREE,
+            is_read_write: false,
+            is_mount_root: false
+        },
+        |wmf|::WindowsHandleSlot {
+            state: |wmf|::WIN_HANDLE_STATE_FREE,
+            is_read_write: false,
+            is_mount_root: false
+        }
+    ];
+    let st0: |wmf|::WindowsHandleTableState = |wmf|::WindowsHandleTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let i0: |wmf|::WindowsHandleIssueResult = |wmf|::issue_windows_guest_handle(@mutable slots[..], st0, true, true);
+    require_true(i0.error_code == |wmf|::WIN32_ERROR_NONE && i0.guest_handle == 3i64 && i0.table_state.active_length == 1u64);
+    let i1: |wmf|::WindowsHandleIssueResult = |wmf|::issue_windows_guest_handle(@mutable slots[..], i0.table_state, false, false);
+    require_true(i1.error_code == |wmf|::WIN32_ERROR_NONE && i1.guest_handle == 4i64 && i1.table_state.active_length == 2u64);
+
+    let lk_ok: |wmf|::WindowsHandleLookupResult = |wmf|::lookup_windows_guest_handle(@slots[..], i1.table_state.active_length, 3i64, true);
+    require_true(lk_ok.error_code == |wmf|::WIN32_ERROR_NONE && lk_ok.slot_index == 0u64 && lk_ok.is_read_write && lk_ok.is_mount_root);
+    let lk_ro: |wmf|::WindowsHandleLookupResult = |wmf|::lookup_windows_guest_handle(@slots[..], i1.table_state.active_length, 4i64, true);
+    require_true(lk_ro.error_code == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::lookup_windows_guest_handle(@slots[..], i1.table_state.active_length, 2i64, false).error_code == |wmf|::WIN32_ERROR_INVALID_HANDLE);
+
+    // Close handle 3 with OS failure -> Uncertain tombstone (not reused, lookup returns INVALID_HANDLE).
+    let cl_fail: |wmf|::WindowsHandleCloseResult = |wmf|::close_windows_guest_handle(@mutable slots[..], i1.table_state, 3i64, false);
+    require_true(!cl_fail.ok && cl_fail.error_code == |wmf|::WIN32_ERROR_GEN_FAILURE);
+    require_true(|wmf|::lookup_windows_guest_handle(@slots[..], cl_fail.table_state.active_length, 3i64, false).error_code == |wmf|::WIN32_ERROR_INVALID_HANDLE);
+
+    // Close handle 4 cleanly -> slot 1 becomes free and is reused on next issue.
+    let cl_ok: |wmf|::WindowsHandleCloseResult = |wmf|::close_windows_guest_handle(@mutable slots[..], cl_fail.table_state, 4i64, true);
+    require_true(cl_ok.ok && cl_ok.error_code == |wmf|::WIN32_ERROR_NONE && cl_ok.table_state.first_free_slot == 1u64);
+    let i2: |wmf|::WindowsHandleIssueResult = |wmf|::issue_windows_guest_handle(@mutable slots[..], cl_ok.table_state, true, false);
+    require_true(i2.error_code == |wmf|::WIN32_ERROR_NONE && i2.guest_handle == 4i64);
+
+    // 3. DuplicateHandle, ReOpenFile, SetFileInformationByHandle, NtOpenFile relative, Move/Link, Opened-object verification.
+    require_true(|wmf|::validate_windows_duplicate_handle_request(-1i64, -1i64, 0u32, 0i32, |wmf|::DUPLICATE_SAME_ACCESS_OPTION) == |wmf|::WIN32_ERROR_NONE);
+    require_true(|wmf|::validate_windows_duplicate_handle_request(1i64, -1i64, 0u32, 0i32, |wmf|::DUPLICATE_SAME_ACCESS_OPTION) == |wmf|::WIN32_ERROR_INVALID_PARAMETER);
+    require_true(|wmf|::validate_windows_reopen_file_request(false, |wmf|::GENERIC_WRITE) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_reopen_file_request(true, |wmf|::GENERIC_WRITE) == |wmf|::WIN32_ERROR_NONE);
+
+    require_true(|wmf|::validate_windows_set_file_info_request(false, false, 1u32, 40u64) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_set_file_info_request(true, true, |wmf|::FILE_DISPOSITION_INFO_CLASS_ID, 4u64) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_set_file_info_request(true, false, |wmf|::FILE_DISPOSITION_INFO_CLASS_ID, 4u64) == |wmf|::WIN32_ERROR_NONE);
+
+    let child_ok: [u8; 4] = "note";
+    let child_slash: [u8; 3] = "a/b";
+    let child_dotdot: [u8; 2] = "..";
+    require_true(|wmf|::validate_windows_nt_open_relative_child(@child_ok[..], false, |wmf|::GENERIC_READ, false, true) == 0i32);
+    require_true(|wmf|::validate_windows_nt_open_relative_child(@child_slash[..], false, |wmf|::GENERIC_READ, true, true) == |wmf|::NT_STATUS_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_nt_open_relative_child(@child_dotdot[..], false, |wmf|::GENERIC_READ, true, true) == |wmf|::NT_STATUS_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_nt_open_relative_child(@child_ok[..], false, |wmf|::GENERIC_WRITE, false, true) == |wmf|::NT_STATUS_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_nt_open_relative_child(@child_ok[..], false, |wmf|::GENERIC_READ, true, false) == |wmf|::NT_STATUS_ACCESS_DENIED);
+
+    require_true(|wmf|::validate_windows_move_or_link_request(false, |wmf|::MOVEFILE_REPLACE_EXISTING_BIT, true, false, true, false, true) == |wmf|::WIN32_ERROR_NONE);
+    require_true(|wmf|::validate_windows_move_or_link_request(false, 2u32, true, false, true, false, true) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_move_or_link_request(false, 0u32, true, true, true, false, true) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::validate_windows_move_or_link_request(true, 0u32, true, false, true, false, false) == |wmf|::WIN32_ERROR_NOT_SAME_DEVICE);
+
+    require_true(|wmf|::verify_windows_opened_object(|wmf|::FILE_TYPE_DISK_KIND, true, |wmf|::FILE_ATTRIBUTE_NORMAL_BIT, false) == |wmf|::WIN32_ERROR_NONE);
+    require_true(|wmf|::verify_windows_opened_object(2u32, true, |wmf|::FILE_ATTRIBUTE_NORMAL_BIT, false) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::verify_windows_opened_object(|wmf|::FILE_TYPE_DISK_KIND, true, |wmf|::FILE_ATTRIBUTE_REPARSE_POINT_BIT, false) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::verify_windows_opened_object(|wmf|::FILE_TYPE_DISK_KIND, true, |wmf|::FILE_ATTRIBUTE_REPARSE_POINT_BIT, true) == |wmf|::WIN32_ERROR_NONE);
+
+    // 4. FILE_BASIC_INFO & FILE_RENAME/LINK_INFORMATION header encoders + io_error_to_win32.
+    mutable basic_info: [u8; 40];
+    |wmf|::encode_windows_file_basic_info_attributes(0u32, @mutable basic_info);
+    require_true(basic_info[32u64] == 128u8 && basic_info[33u64] == 0u8 && basic_info[0u64] == 0u8);
+
+    mutable rename_hdr: [u8; 20];
+    let enc_ok: u32 = |wmf|::encode_windows_rename_or_link_info_header(true, 4660u64, 5u64, @mutable rename_hdr);
+    require_true(enc_ok == |wmf|::WIN32_ERROR_NONE && rename_hdr[0u64] == 1u8 && rename_hdr[8u64] == 52u8 && rename_hdr[9u64] == 18u8 && rename_hdr[16u64] == 10u8);
+    require_true(|wmf|::encode_windows_rename_or_link_info_header(false, 0u64, 2147483638u64, @mutable rename_hdr) == |wmf|::WIN32_ERROR_INVALID_NAME);
+
+    require_true(|wmf|::map_windows_io_error_to_win32(true, 681i32, |wmf|::WIN_IO_ERR_OTHER, false) == |wmf|::WIN32_ERROR_ACCESS_DENIED);
+    require_true(|wmf|::map_windows_io_error_to_win32(false, 0i32, |wmf|::WIN_IO_ERR_NOT_FOUND, true) == |wmf|::WIN32_ERROR_PATH_NOT_FOUND);
+    require_true(|wmf|::map_windows_io_error_to_win32(false, 0i32, |wmf|::WIN_IO_ERR_NOT_FOUND, false) == |wmf|::WIN32_ERROR_FILE_NOT_FOUND);
+    require_true(|wmf|::map_windows_io_error_to_win32(false, 0i32, |wmf|::WIN_IO_ERR_ALREADY_EXISTS, false) == |wmf|::WIN32_ERROR_ALREADY_EXISTS);
+}

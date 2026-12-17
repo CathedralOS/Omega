@@ -360,3 +360,615 @@ public machine evaluate_windows_create_file_policy(
         }
     }
 }
+
+public const WIN32_ERROR_GEN_FAILURE: u32 = 31u32;
+public const WIN32_ERROR_INSUFFICIENT_BUFFER: u32 = 122u32;
+public const WIN32_ERROR_STOPPED_ON_SYMLINK: u32 = 681u32;
+public const WIN32_ERROR_NO_UNICODE_TRANSLATION: u32 = 1113u32;
+
+public const CREATE_NEW_DISPOSITION: u32 = 1u32;
+public const CREATE_ALWAYS_DISPOSITION: u32 = 2u32;
+public const OPEN_ALWAYS_DISPOSITION: u32 = 4u32;
+public const TRUNCATE_EXISTING_DISPOSITION: u32 = 5u32;
+
+public const FILE_ATTRIBUTE_NORMAL_BIT: u32 = 128u32;
+public const FILE_ATTRIBUTE_REPARSE_POINT_BIT: u32 = 1024u32;
+public const FILE_TYPE_DISK_KIND: u32 = 1u32;
+public const DUPLICATE_SAME_ACCESS_OPTION: u32 = 2u32;
+public const FILE_DISPOSITION_INFO_CLASS_ID: u32 = 4u32;
+
+public const FILE_FLAG_WRITE_THROUGH_BIT: u32 = 2147483648u32;
+public const FILE_FLAG_NO_BUFFERING_BIT: u32 = 536870912u32;
+public const FILE_FLAG_RANDOM_ACCESS_BIT: u32 = 268435456u32;
+public const FILE_FLAG_SEQUENTIAL_SCAN_BIT: u32 = 134217728u32;
+
+public const NT_FILE_WRITE_THROUGH: u32 = 2u32;
+public const NT_FILE_SEQUENTIAL_ONLY: u32 = 4u32;
+public const NT_FILE_NO_INTERMEDIATE_BUFFERING: u32 = 8u32;
+public const NT_FILE_SYNCHRONOUS_IO_NONALERT: u32 = 32u32;
+public const NT_FILE_NON_DIRECTORY_FILE: u32 = 64u32;
+public const NT_FILE_RANDOM_ACCESS: u32 = 2048u32;
+public const NT_FILE_DELETE_ON_CLOSE: u32 = 4096u32;
+public const NT_FILE_OPEN_FOR_BACKUP_INTENT: u32 = 16384u32;
+public const NT_FILE_OPEN_REPARSE_POINT: u32 = 2097152u32;
+
+public const MOVEFILE_REPLACE_EXISTING_BIT: u32 = 1u32;
+public const MOVEFILE_WRITE_THROUGH_BIT: u32 = 8u32;
+public const ALLOWED_MOVE_FLAGS_MASK: u32 = 9u32;
+
+public const FIRST_WINDOWS_GUEST_HANDLE: i64 = 3i64;
+public const WIN_HANDLE_STATE_FREE: u8 = 0u8;
+public const WIN_HANDLE_STATE_OPEN: u8 = 1u8;
+public const WIN_HANDLE_STATE_UNCERTAIN: u8 = 2u8;
+
+public const WIN_IO_ERR_OTHER: u8 = 0u8;
+public const WIN_IO_ERR_NOT_FOUND: u8 = 1u8;
+public const WIN_IO_ERR_PERMISSION_DENIED: u8 = 2u8;
+public const WIN_IO_ERR_ALREADY_EXISTS: u8 = 3u8;
+public const WIN_IO_ERR_INVALID_INPUT: u8 = 4u8;
+
+public data WindowsCreateFileNtParams [copy] {
+    error_code: u32;
+    nt_access: u32;
+    file_attributes: u32;
+    create_options: u32;
+    allow_reparse_metadata: bool;
+}
+
+public data WindowsHandleSlot [copy] {
+    state: u8;
+    is_read_write: bool;
+    is_mount_root: bool;
+}
+
+public data WindowsHandleTableState [copy] {
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data WindowsHandleIssueResult [copy] {
+    error_code: u32;
+    guest_handle: i64;
+    table_state: WindowsHandleTableState;
+}
+
+public data WindowsHandleLookupResult [copy] {
+    error_code: u32;
+    slot_index: u64;
+    is_read_write: bool;
+    is_mount_root: bool;
+}
+
+public data WindowsHandleCloseResult [copy] {
+    ok: bool;
+    error_code: u32;
+    table_state: WindowsHandleTableState;
+}
+
+// Mirrors `WindowsFilesystem::create_file_inner` NT parameter translation and
+// disposition/flags validation.
+public machine build_windows_create_file_nt_params(
+    desired_access: u32,
+    creation_disposition: u32,
+    flags_and_attributes: u32,
+    is_read_only_mount: bool,
+    is_mount_root: bool
+) -> WindowsCreateFileNtParams {
+    let policy: WindowsCreateFilePolicyResult = evaluate_windows_create_file_policy(
+        desired_access,
+        creation_disposition,
+        flags_and_attributes,
+        is_read_only_mount,
+        is_mount_root
+    );
+    match policy.error_code != WIN32_ERROR_NONE {
+        true ->
+            WindowsCreateFileNtParams {
+                error_code: policy.error_code,
+                nt_access: 0u32,
+                file_attributes: 0u32,
+                create_options: 0u32,
+                allow_reparse_metadata: false
+            },
+        false -> {
+            let valid_disp: bool = creation_disposition == CREATE_NEW_DISPOSITION || creation_disposition == CREATE_ALWAYS_DISPOSITION || creation_disposition == OPEN_EXISTING_DISPOSITION
+                || creation_disposition == OPEN_ALWAYS_DISPOSITION || creation_disposition == TRUNCATE_EXISTING_DISPOSITION;
+            match !valid_disp {
+                true ->
+                    WindowsCreateFileNtParams {
+                        error_code: WIN32_ERROR_INVALID_PARAMETER,
+                        nt_access: 0u32,
+                        file_attributes: 0u32,
+                        create_options: 0u32,
+                        allow_reparse_metadata: false
+                    },
+                false -> {
+                    let nt_access: u32 = translate_windows_generic_access(desired_access) | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+                    let raw_attrs: u32 = flags_and_attributes & 32767u32;
+                    let file_attributes: u32 = match raw_attrs == 0u32 {
+                        true -> FILE_ATTRIBUTE_NORMAL_BIT,
+                        false -> raw_attrs
+                    };
+                    let base_opts: u32 = NT_FILE_SYNCHRONOUS_IO_NONALERT | NT_FILE_OPEN_REPARSE_POINT;
+                    let o1: u32 = match (flags_and_attributes & FILE_FLAG_BACKUP_SEMANTICS_BIT) != 0u32 {
+                        true -> base_opts | NT_FILE_OPEN_FOR_BACKUP_INTENT,
+                        false -> base_opts | NT_FILE_NON_DIRECTORY_FILE
+                    };
+                    let o2: u32 = match (flags_and_attributes & FILE_FLAG_WRITE_THROUGH_BIT) != 0u32 {
+                        true -> o1 | NT_FILE_WRITE_THROUGH,
+                        false -> o1
+                    };
+                    let o3: u32 = match (flags_and_attributes & FILE_FLAG_NO_BUFFERING_BIT) != 0u32 {
+                        true -> o2 | NT_FILE_NO_INTERMEDIATE_BUFFERING,
+                        false -> o2
+                    };
+                    let o4: u32 = match (flags_and_attributes & FILE_FLAG_RANDOM_ACCESS_BIT) != 0u32 {
+                        true -> o3 | NT_FILE_RANDOM_ACCESS,
+                        false -> o3
+                    };
+                    let o5: u32 = match (flags_and_attributes & FILE_FLAG_SEQUENTIAL_SCAN_BIT) != 0u32 {
+                        true -> o4 | NT_FILE_SEQUENTIAL_ONLY,
+                        false -> o4
+                    };
+                    let create_options: u32 = match (flags_and_attributes & FILE_FLAG_DELETE_ON_CLOSE_BIT) != 0u32 {
+                        true -> o5 | NT_FILE_DELETE_ON_CLOSE,
+                        false -> o5
+                    };
+                    WindowsCreateFileNtParams {
+                        error_code: WIN32_ERROR_NONE,
+                        nt_access: nt_access,
+                        file_attributes: file_attributes,
+                        create_options: create_options,
+                        allow_reparse_metadata: policy.allow_reparse_metadata
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_free_win_handle_loop(
+    slots: @[WindowsHandleSlot],
+    active_len: u64,
+    idx: u64
+) -> u64
+    requires active_len <= slots.length
+    requires idx <= active_len
+    ensures result <= active_len
+    terminates by active_len - idx
+{
+    match idx >= active_len {
+        true -> active_len,
+        false ->
+            match slots[idx].state == WIN_HANDLE_STATE_FREE {
+                true -> idx,
+                false -> find_free_win_handle_loop(slots, active_len, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `WindowsFilesystem::issue` with O(1) lowest-free-slot cursor reuse.
+public machine issue_windows_guest_handle(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    is_read_write: bool,
+    is_mount_root: bool
+) -> WindowsHandleIssueResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    let free_idx: u64 = find_free_win_handle_loop(@slots[..], table_state.active_length, table_state.first_free_slot);
+    match free_idx < table_state.active_length {
+        true ->
+            match free_idx > 9223372036854775804u64 {
+                true -> WindowsHandleIssueResult {
+                        error_code: WIN32_ERROR_GEN_FAILURE,
+                        guest_handle: -1i64,
+                        table_state: table_state
+                    },
+                false -> {
+                    slots[free_idx] = WindowsHandleSlot {
+                        state: WIN_HANDLE_STATE_OPEN,
+                        is_read_write: is_read_write,
+                        is_mount_root: is_mount_root
+                    };
+                    WindowsHandleIssueResult {
+                        error_code: WIN32_ERROR_NONE,
+                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (free_idx as i64),
+                        table_state: WindowsHandleTableState {
+                            active_length: table_state.active_length,
+                            first_free_slot: free_idx + 1u64
+                        }
+                    }
+                }
+            },
+        false ->
+            match table_state.active_length >= slots.length || table_state.active_length > 9223372036854775804u64 {
+                true -> WindowsHandleIssueResult {
+                        error_code: WIN32_ERROR_GEN_FAILURE,
+                        guest_handle: -1i64,
+                        table_state: table_state
+                    },
+                false -> {
+                    let slot_idx: u64 = table_state.active_length;
+                    slots[slot_idx] = WindowsHandleSlot {
+                        state: WIN_HANDLE_STATE_OPEN,
+                        is_read_write: is_read_write,
+                        is_mount_root: is_mount_root
+                    };
+                    let next_len: u64 = slot_idx + 1u64;
+                    WindowsHandleIssueResult {
+                        error_code: WIN32_ERROR_NONE,
+                        guest_handle: FIRST_WINDOWS_GUEST_HANDLE + (slot_idx as i64),
+                        table_state: WindowsHandleTableState { active_length: next_len, first_free_slot: next_len }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `WindowsFilesystem::lookup` and `lookup_writable_raw`.
+public machine lookup_windows_guest_handle(
+    slots: @[WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64,
+    require_writable: bool
+) -> WindowsHandleLookupResult
+    requires active_length <= slots.length
+{
+    match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
+        true -> WindowsHandleLookupResult {
+                error_code: WIN32_ERROR_INVALID_HANDLE,
+                slot_index: 0u64,
+                is_read_write: false,
+                is_mount_root: false
+            },
+        false -> {
+            let slot_idx: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
+            match slot_idx >= active_length {
+                true -> WindowsHandleLookupResult {
+                        error_code: WIN32_ERROR_INVALID_HANDLE,
+                        slot_index: 0u64,
+                        is_read_write: false,
+                        is_mount_root: false
+                    },
+                false -> {
+                    let entry: WindowsHandleSlot = slots[slot_idx];
+                    match entry.state != WIN_HANDLE_STATE_OPEN {
+                        true ->
+                            WindowsHandleLookupResult {
+                                error_code: WIN32_ERROR_INVALID_HANDLE,
+                                slot_index: 0u64,
+                                is_read_write: false,
+                                is_mount_root: false
+                            },
+                        false ->
+                            match require_writable && !entry.is_read_write {
+                                true ->
+                                    WindowsHandleLookupResult {
+                                        error_code: WIN32_ERROR_ACCESS_DENIED,
+                                        slot_index: slot_idx,
+                                        is_read_write: false,
+                                        is_mount_root: entry.is_mount_root
+                                    },
+                                false ->
+                                    WindowsHandleLookupResult {
+                                        error_code: WIN32_ERROR_NONE,
+                                        slot_index: slot_idx,
+                                        is_read_write: entry.is_read_write,
+                                        is_mount_root: entry.is_mount_root
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `WindowsFilesystem::close_handle` (including `Uncertain` tombstones on OS close failure).
+public machine close_windows_guest_handle(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    guest_handle: i64,
+    os_close_succeeded: bool
+) -> WindowsHandleCloseResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
+        true -> WindowsHandleCloseResult {
+                ok: false,
+                error_code: WIN32_ERROR_INVALID_HANDLE,
+                table_state: table_state
+            },
+        false -> {
+            let slot_idx: u64 = (guest_handle - FIRST_WINDOWS_GUEST_HANDLE) as u64;
+            match slot_idx >= table_state.active_length {
+                true -> WindowsHandleCloseResult {
+                        ok: false,
+                        error_code: WIN32_ERROR_INVALID_HANDLE,
+                        table_state: table_state
+                    },
+                false ->
+                    match slots[slot_idx].state != WIN_HANDLE_STATE_OPEN {
+                        true -> WindowsHandleCloseResult {
+                                ok: false,
+                                error_code: WIN32_ERROR_INVALID_HANDLE,
+                                table_state: table_state
+                            },
+                        false ->
+                            match os_close_succeeded {
+                                false -> {
+                                    slots[slot_idx] = WindowsHandleSlot {
+                                        state: WIN_HANDLE_STATE_UNCERTAIN,
+                                        is_read_write: false,
+                                        is_mount_root: false
+                                    };
+                                    WindowsHandleCloseResult {
+                                        ok: false,
+                                        error_code: WIN32_ERROR_GEN_FAILURE,
+                                        table_state: table_state
+                                    }
+                                },
+                                true -> {
+                                    slots[slot_idx] = WindowsHandleSlot {
+                                        state: WIN_HANDLE_STATE_FREE,
+                                        is_read_write: false,
+                                        is_mount_root: false
+                                    };
+                                    let next_free: u64 = match slot_idx < table_state.first_free_slot {
+                                        true -> slot_idx,
+                                        false -> table_state.first_free_slot
+                                    };
+                                    WindowsHandleCloseResult {
+                                        ok: true,
+                                        error_code: WIN32_ERROR_NONE,
+                                        table_state: WindowsHandleTableState {
+                                            active_length: table_state.active_length,
+                                            first_free_slot: next_free
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `WindowsFilesystem::duplicate_handle` parameter admission.
+public machine validate_windows_duplicate_handle_request(
+    source_process: i64,
+    target_process: i64,
+    desired_access: u32,
+    inherit: i32,
+    options: u32
+) -> u32 {
+    match source_process != -1i64 || target_process != -1i64 || desired_access != 0u32 || inherit != 0i32 || options != DUPLICATE_SAME_ACCESS_OPTION {
+        true -> WIN32_ERROR_INVALID_PARAMETER,
+        false -> WIN32_ERROR_NONE
+    }
+}
+
+// Mirrors `WindowsFilesystem::reopen_file` read-only confinement check.
+public machine validate_windows_reopen_file_request(
+    handle_is_read_write: bool,
+    desired_access: u32
+) -> u32 {
+    match (desired_access & WRITE_ACCESS_MASK) != 0u32 && !handle_is_read_write {
+        true -> WIN32_ERROR_ACCESS_DENIED,
+        false -> WIN32_ERROR_NONE
+    }
+}
+
+// Mirrors `WindowsFilesystem::set_file_information_by_handle` root-deletion and length checks.
+public machine validate_windows_set_file_info_request(
+    handle_is_read_write: bool,
+    handle_is_mount_root: bool,
+    info_class: u32,
+    input_byte_len: u64
+) -> u32 {
+    match !handle_is_read_write {
+        true -> WIN32_ERROR_ACCESS_DENIED,
+        false ->
+            match info_class == FILE_DISPOSITION_INFO_CLASS_ID && handle_is_mount_root {
+                true -> WIN32_ERROR_ACCESS_DENIED,
+                false ->
+                    match input_byte_len > 4294967295u64 {
+                        true -> WIN32_ERROR_INVALID_PARAMETER,
+                        false -> WIN32_ERROR_NONE
+                    }
+            }
+    }
+}
+
+machine child_name_has_forbidden_char_loop(
+    child_bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= child_bytes.length
+    terminates by child_bytes.length - idx
+{
+    match idx >= child_bytes.length {
+        true -> false,
+        false -> {
+            let b: u8 = child_bytes[idx];
+            match b == 47u8 || b == 92u8 || b == 58u8 || b == 0u8 {
+                true -> true,
+                false -> child_name_has_forbidden_char_loop(child_bytes, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `WindowsFilesystem::nt_open_file_relative` confinement checks.
+public machine validate_windows_nt_open_relative_child(
+    child_bytes: @[u8],
+    target_is_root: bool,
+    access: u32,
+    target_is_read_write: bool,
+    parent_identity_matches: bool
+) -> i32 {
+    let is_dot: bool = child_bytes.length == 1u64 && child_bytes[0u64] == 46u8;
+    let is_dotdot: bool = child_bytes.length == 2u64 && child_bytes[0u64] == 46u8 && child_bytes[1u64] == 46u8;
+    match child_bytes.length == 0u64 || is_dot || is_dotdot || child_name_has_forbidden_char_loop(child_bytes, 0u64) {
+        true -> NT_STATUS_ACCESS_DENIED,
+        false ->
+            match target_is_root || ((access & WRITE_ACCESS_MASK) != 0u32 && !target_is_read_write) || !parent_identity_matches {
+                true -> NT_STATUS_ACCESS_DENIED,
+                false -> 0i32
+            }
+    }
+}
+
+// Mirrors `WindowsFilesystem::move_or_link_inner` flags, writable-name, and same-mount guards.
+public machine validate_windows_move_or_link_request(
+    is_hard_link: bool,
+    flags: u32,
+    from_is_read_write: bool,
+    from_is_root: bool,
+    to_is_read_write: bool,
+    to_is_root: bool,
+    same_mapping: bool
+) -> u32 {
+    let disallowed_flags: u32 = flags & (4294967295u32 - ALLOWED_MOVE_FLAGS_MASK);
+    match !is_hard_link && disallowed_flags != 0u32 {
+        true -> WIN32_ERROR_ACCESS_DENIED,
+        false ->
+            match !from_is_read_write || from_is_root || !to_is_read_write || to_is_root {
+                true -> WIN32_ERROR_ACCESS_DENIED,
+                false ->
+                    match !same_mapping {
+                        true -> WIN32_ERROR_NOT_SAME_DEVICE,
+                        false -> WIN32_ERROR_NONE
+                    }
+            }
+    }
+}
+
+// Mirrors `verify_opened_object`: requires FILE_TYPE_DISK and refuses reparse points
+// unless explicit metadata-only inspection was admitted.
+public machine verify_windows_opened_object(
+    file_type: u32,
+    tag_query_succeeded: bool,
+    file_attributes: u32,
+    allow_reparse_metadata: bool
+) -> u32 {
+    match file_type != FILE_TYPE_DISK_KIND || !tag_query_succeeded {
+        true -> WIN32_ERROR_ACCESS_DENIED,
+        false ->
+            match (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT_BIT) != 0u32 && !allow_reparse_metadata {
+                true -> WIN32_ERROR_ACCESS_DENIED,
+                false -> WIN32_ERROR_NONE
+            }
+    }
+}
+
+machine zero_bytes_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx >= buf.length {
+        true -> {},
+        false -> {
+            buf[idx] = 0u8;
+            zero_bytes_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `set_file_attributes_inner` 40-byte `FILE_BASIC_INFO` encoding.
+public machine encode_windows_file_basic_info_attributes(
+    attributes: u32,
+    out_info: @mutable [u8; 40]
+) {
+    zero_bytes_loop(@mutable out_info[..], 0u64);
+    let effective: u32 = match attributes == 0u32 {
+        true -> FILE_ATTRIBUTE_NORMAL_BIT,
+        false -> attributes
+    };
+    out_info[32u64] = (effective & 255u32) as u8;
+    out_info[33u64] = ((effective >> 8u32) & 255u32) as u8;
+    out_info[34u64] = ((effective >> 16u32) & 255u32) as u8;
+    out_info[35u64] = ((effective >> 24u32) & 255u32) as u8;
+}
+
+// Mirrors `move_or_link_inner` 64-bit `FILE_RENAME_INFORMATION` / `FILE_LINK_INFORMATION` 20-byte header.
+public machine encode_windows_rename_or_link_info_header(
+    replace_if_exists: bool,
+    root_dir_handle: u64,
+    leaf_utf16_units: u64,
+    out_header: @mutable [u8; 20]
+) -> u32 {
+    match leaf_utf16_units > 2147483637u64 {
+        true -> WIN32_ERROR_INVALID_NAME,
+        false -> {
+            zero_bytes_loop(@mutable out_header[..], 0u64);
+            out_header[0u64] = match replace_if_exists {
+                true -> 1u8,
+                false -> 0u8
+            };
+            out_header[8u64] = (root_dir_handle & 255u64) as u8;
+            out_header[9u64] = ((root_dir_handle >> 8u64) & 255u64) as u8;
+            out_header[10u64] = ((root_dir_handle >> 16u64) & 255u64) as u8;
+            out_header[11u64] = ((root_dir_handle >> 24u64) & 255u64) as u8;
+            out_header[12u64] = ((root_dir_handle >> 32u64) & 255u64) as u8;
+            out_header[13u64] = ((root_dir_handle >> 40u64) & 255u64) as u8;
+            out_header[14u64] = ((root_dir_handle >> 48u64) & 255u64) as u8;
+            out_header[15u64] = ((root_dir_handle >> 56u64) & 255u64) as u8;
+            let name_bytes: u32 = (leaf_utf16_units * 2u64) as u32;
+            out_header[16u64] = (name_bytes & 255u32) as u8;
+            out_header[17u64] = ((name_bytes >> 8u32) & 255u32) as u8;
+            out_header[18u64] = ((name_bytes >> 16u32) & 255u32) as u8;
+            out_header[19u64] = ((name_bytes >> 24u32) & 255u32) as u8;
+            WIN32_ERROR_NONE
+        }
+    }
+}
+
+// Mirrors `io_error_to_win32` and `parent_io_to_win32` (including ERROR_STOPPED_ON_SYMLINK -> ERROR_ACCESS_DENIED).
+public machine map_windows_io_error_to_win32(
+    has_raw_os_error: bool,
+    raw_os_error: i32,
+    io_error_kind: u8,
+    is_parent_lookup: bool
+) -> u32 {
+    match is_parent_lookup && io_error_kind == WIN_IO_ERR_NOT_FOUND {
+        true -> WIN32_ERROR_PATH_NOT_FOUND,
+        false ->
+            match has_raw_os_error && raw_os_error > 0i32 {
+                true -> {
+                    let code: u32 = raw_os_error as u32;
+                    match code == WIN32_ERROR_STOPPED_ON_SYMLINK {
+                        true -> WIN32_ERROR_ACCESS_DENIED,
+                        false -> code
+                    }
+                },
+                false ->
+                    match io_error_kind == WIN_IO_ERR_NOT_FOUND {
+                        true -> WIN32_ERROR_FILE_NOT_FOUND,
+                        false ->
+                            match io_error_kind == WIN_IO_ERR_PERMISSION_DENIED {
+                                true -> WIN32_ERROR_ACCESS_DENIED,
+                                false ->
+                                    match io_error_kind == WIN_IO_ERR_ALREADY_EXISTS {
+                                        true -> WIN32_ERROR_ALREADY_EXISTS,
+                                        false ->
+                                            match io_error_kind == WIN_IO_ERR_INVALID_INPUT {
+                                                true -> WIN32_ERROR_INVALID_NAME,
+                                                false -> WIN32_ERROR_GEN_FAILURE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
