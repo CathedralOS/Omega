@@ -33,7 +33,8 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_page_bodies(source, roots, resolved, @empty[..0], item_count, false, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -55,7 +56,8 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -240,6 +242,8 @@ machine common_mutable_lifetime(
     }
 }
 
+// A const binder may name a requirement in a later source. Establish
+// member signatures across the selection before binding their users.
 machine type_signatures(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -249,6 +253,7 @@ machine type_signatures(
     limit: u64,
     member_owner: u32,
     headers_only: bool,
+    phase: Pass,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -257,7 +262,9 @@ machine type_signatures(
     transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
+            let member: bool = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
             match root_entry {
+                _ if member != (phase in Pass::Members) -> {},
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
@@ -326,7 +333,7 @@ machine type_signatures(
                 },
                 _ -> {}
             };
-            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, typed)
+            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, phase, typed)
         },
         false -> {}
     }
@@ -908,6 +915,7 @@ public data ModuleResult [copy] {
 
 data Pass [copy] {
     case Aliases;
+    case Members;
     case Signatures;
     case Bodies(headers_only: bool);
 }
@@ -1058,9 +1066,13 @@ machine visit(
                     load_page(@empty, typed);
                     type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed);
                 },
+                Pass::Members -> {
+                    load_page(page, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
+                },
                 Pass::Signatures -> {
                     load_page(page, typed);
-                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, binding.headers_only, phase, typed);
                     match |type_declarations|::installed_numeric_policy(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}
@@ -1133,8 +1145,9 @@ machine type_imports(
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
-            let phases: [Pass; 3] = [
+            let phases: [Pass; 4] = [
                 Pass::Aliases,
+                Pass::Members,
                 Pass::Signatures,
                 Pass::Bodies { headers_only: headers_only }
             ];
@@ -1159,10 +1172,10 @@ machine type_imports(
         phases: @[Pass],
         phase: u64
     ) -> ModuleResult
-        requires 3 <= phases.length && phase <= 3 && additional.length == bindings.length && additional.length < output.length
-        terminates by 3 - phase
+        requires phase <= phases.length && additional.length == bindings.length && additional.length < output.length
+        terminates by phases.length - phase
     {
-        transition phase < 3 {
+        transition phase < phases.length {
             false -> {
                 |stage03_type|::complete_stored_fields(resolved, typed);
                 transition |tside|::is_ok(typed) {

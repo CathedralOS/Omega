@@ -1132,9 +1132,9 @@ public machine test_const_callback_uses_the_selected_requirement()
     satisfies ImportedTypesTests::run
     crashes? Trap
 {
-    verify("public boundary trait Spawner { machine spawn(); }", true);
-    verify("public boundary trait Spawner { machine other(); } machine spawn() {}", false);
-    verify("boundary trait Spawner { machine spawn(); }", false);
+    verify("public boundary trait Spawner { machine spawn() reaches none; }", true);
+    verify("public boundary trait Spawner { machine other() reaches none; } machine spawn() {}", false);
+    verify("boundary trait Spawner { machine spawn() reaches none; }", false);
 
     machine verify(
         declaration: @[u8],
@@ -1143,7 +1143,7 @@ public machine test_const_callback_uses_the_selected_requirement()
         crashes? Trap
     {
         let entry: @[u8] = "machine entry() {}";
-        let caller: @[u8] = "use a.omg as api; trait Spawner { machine spawn(); } machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {}";
+        let caller: @[u8] = "use a.omg as api; machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {} trait Spawner { machine spawn(); }";
         mutable buf: [u8; 384];
         let start: u64 = |src|::append_bytes(@mutable buf[..], 0, entry);
         let split: u64 = |src|::append_bytes(@mutable buf[..], start, caller);
@@ -1179,10 +1179,31 @@ public machine test_const_callback_uses_the_selected_requirement()
             |resolve_batch|::ModuleResult::Complete -> {
                 check(accepted);
                 let name: u32 = |side|::lookup_name_id(@symbols.names, "spawn");
-                let local: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[0].root_syms[0], name, |side|::KIND_STATE);
+                let owner: u32 = |side|::find_child_by_name_and_kind(
+                    @symbols,
+                    bindings[0].module_scope,
+                    |side|::lookup_name_id(@symbols.names, "Spawner"),
+                    |side|::KIND_TRAIT
+                );
+                let local: u32 = |side|::find_child_by_name_and_kind(@symbols, owner, name, |side|::KIND_STATE);
                 let remote: u32 = |side|::find_child_by_name_and_kind(@symbols, bindings[1].root_syms[0], name, |side|::KIND_STATE);
                 check(local != 0 && remote != 0 && local != remote);
                 check(bindings[0].type_syms[0] == local && bindings[0].type_syms[1] == remote);
+                mutable typed: |types|::TypedSyntaxSideTable;
+                mutable output: [|type_batch|::TypedPage; 3];
+                check(|type_batch|::type_with_entry(
+                    entry,
+                    @pages[0].parsed.roots,
+                    @first,
+                    bytes,
+                    @pages[1..],
+                    @bindings[..],
+                    @mutable symbols,
+                    @mutable typed,
+                    @mutable output[..]
+                ) in |type_batch|::ModuleResult::Complete);
+                check(|types|::type_kind(@typed.pool, output[1].type_ref_types[0]) == |types|::TY_KIND_MACHINE);
+                check(|types|::type_kind(@typed.pool, output[1].type_ref_types[1]) == |types|::TY_KIND_MACHINE);
             },
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
                 check(!accepted && source_id == 1 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
