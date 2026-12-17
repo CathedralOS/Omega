@@ -1107,7 +1107,8 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         &mut elaboration,
         &entry_contract_inputs,
         address_type,
-    );
+    )
+    .map_err(|reason| vec![Diagnostic::error(reason)])?;
     if !prepared_provider_selections.is_empty() {
         let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
             .iter()
@@ -1170,7 +1171,8 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
         prepared_typed_trees_to_lowered_program::attach_side_table_provider_selections(
             &mut elaboration,
             &provider_inputs,
-        );
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }
     let entry_selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
@@ -1321,31 +1323,70 @@ pub(crate) struct CompletedProductSource {
     pub(crate) summary: Option<Arc<checked_program_to_psi::AcceptedTerminalSummary>>,
 }
 
-fn side_table_native_supply_to_build_supply(
-    supply: &SideTableNativeBuildSupply,
-    fallback_package: Option<semantic_vocabulary::PackageKeyIdentity>,
-) -> Option<provider_choice_inputs::NativeBuildSupply> {
-    let supplier_package = supply.selection.supplier_package.or(fallback_package)?;
-    let subject = symbols::SymbolHandle::from_parts(supply.selection.subject.raw(), 1);
-    Some(provider_choice_inputs::NativeBuildSupply {
-        selection: provider_choice_inputs::NativeBindingSelection {
-            application: None,
-            subject,
-            requirement: subject,
-            requirement_identity: supply.selection.requirement_name.clone(),
-            service_declaration: [0; 32],
-            target: supply.selection.target,
-            locator: supply.selection.locator.clone(),
-            producer: semantic_vocabulary::source_selections::NativeBindingProducer {
-                package: supplier_package,
-                declaration_path: supply.selection.requirement_name.clone(),
-                callable_identity: supply.selection.requirement_name.clone(),
-            },
-            source_occurrence_digest: [0; 32],
-            supplier_package,
-            source_span: supply.selection.source_span,
-        },
-        evaluation: Arc::clone(&supply.evaluation),
+fn native_supply_selection(
+    selection: &SideTableNativeBindingSelection,
+    formations: &[crate::declaration_selection::NativeBindingFormation],
+    schemas: &[terminal_psi::TerminalServiceSchema],
+) -> Result<provider_choice_inputs::NativeBindingSelection, String> {
+    use native_binding_declarations::NativeBindingOrigin;
+    let supplier_package = selection
+        .supplier_package
+        .ok_or("native binding lost its supplying package")?;
+    let (source, requirement_identity, service_declaration) = match &selection.origin {
+        NativeBindingOrigin::Captured {
+            source,
+            requirement_identity,
+            service_declaration,
+        } => (
+            source.clone(),
+            requirement_identity.clone(),
+            *service_declaration,
+        ),
+        NativeBindingOrigin::Local { request, author } => {
+            let mut matching = formations
+                .iter()
+                .filter(|formation| formation.author == *author && formation.request == *request);
+            let (Some(formation), None) = (matching.next(), matching.next()) else {
+                return Err("native binding needs one exact Build formation".into());
+            };
+            let source = formation.seal(supplier_package)?;
+            let mut declarations = schemas.iter().filter(|schema| {
+                let surface = &schema.surface;
+                surface.methods.iter().any(|method| {
+                    surface.identities.text(method.requirement_identity) == source.requirement_path
+                })
+            });
+            let (Some(schema), None) = (declarations.next(), declarations.next()) else {
+                return Err("native binding needs one checked service declaration".into());
+            };
+            let identity = source.requirement_path.clone();
+            (source, identity, schema.surface.declaration_commitment())
+        }
+    };
+    if source.producer.package != supplier_package
+        || source.source_occurrence_digest == [0; 32]
+        || service_declaration == [0; 32]
+        || requirement_identity.is_empty()
+        || source.producer.callable_identity.is_empty()
+        || source.producer.declaration_path.is_empty()
+    {
+        return Err(
+            "native binding lost its checked declaration or Build source occurrence".into(),
+        );
+    }
+    let subject = symbols::SymbolHandle::from_parts(selection.subject.raw(), 1);
+    Ok(provider_choice_inputs::NativeBindingSelection {
+        application: None,
+        subject,
+        requirement: subject,
+        requirement_identity,
+        service_declaration,
+        target: selection.target,
+        locator: selection.locator.clone(),
+        producer: source.producer,
+        source_occurrence_digest: source.source_occurrence_digest,
+        supplier_package,
+        source_span: selection.source_span,
     })
 }
 
@@ -1470,7 +1511,7 @@ impl CompletedProductSource {
         sources: &crate::source_inputs::SourceMap,
         inputs: &ProductSourceInputs<'_>,
         review_package: bool,
-    ) -> Self {
+    ) -> Result<Self, Vec<Diagnostic>> {
         let grants: Vec<symbols::root_grants::AuthoredRootGrant> = compiled
             .prepared
             .policy
@@ -1500,12 +1541,29 @@ impl CompletedProductSource {
                 )
             })
             .collect();
-        let native_supplies: Vec<provider_choice_inputs::NativeBuildSupply> = compiled
+        let native_supplies = compiled
             .prepared
             .native_supplies
             .iter()
-            .filter_map(|supply| side_table_native_supply_to_build_supply(supply, inputs.subject))
-            .collect();
+            .map(|supply| {
+                let selection = native_supply_selection(
+                    &supply.selection,
+                    inputs.native_bindings.formations,
+                    &compiled.summary.module().interfaces.service_schemas,
+                )
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                            .with_source_span(supply.selection.source_span),
+                    ]
+                })?;
+                Ok(provider_choice_inputs::NativeBuildSupply {
+                    selection,
+                    evaluation: Arc::clone(&supply.evaluation),
+                })
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         let supplied_providers = collect_supplied_provider_declarations(
             &compiled.prepared.providers,
             &compiled.prepared.default_providers,
@@ -1538,7 +1596,7 @@ impl CompletedProductSource {
             .map(|export| export.symbol)
             .collect();
         let requires_dependency_check = !inputs.reach_policy.edges.is_empty();
-        Self {
+        Ok(Self {
             grants,
             declarations,
             #[cfg(test)]
@@ -1557,7 +1615,7 @@ impl CompletedProductSource {
             side_table_explicit_providers: compiled.prepared.providers,
             exported_machine_symbols,
             summary: Some(Arc::new(compiled.summary)),
-        }
+        })
     }
 
     #[cfg(test)]
@@ -2099,6 +2157,102 @@ mod tests {
     use semantic_vocabulary::dependency_reach::{
         DependencyReach, DependencyServiceEdge, ExecutionReachPolicy,
     };
+
+    #[test]
+    fn native_supply_requires_exact_formation_and_service_commitments() {
+        use crate::declaration_selection::{
+            BuildOperation, NativeBindingFormation, ProductDeclarationOperand,
+            ProductDeclarationRequest,
+        };
+        use native_binding_declarations::NativeBindingOrigin;
+        use semantic_vocabulary::source_selections::ProductTarget;
+
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let request = Arc::new(ProductDeclarationRequest {
+            source_span: Default::default(),
+            operation: BuildOperation::NativeBinding,
+            operands: vec![ProductDeclarationOperand {
+                application: None,
+                path: "Clock::now".into(),
+                source_span: Default::default(),
+            }]
+            .into_boxed_slice(),
+        });
+        let mut formation = NativeBindingFormation {
+            request: request.clone(),
+            author: Default::default(),
+            author_package: Some(package),
+            root_scope: true,
+            declaration_path: "build".into(),
+            callable_identity: "build(@mutable Build)".into(),
+            source_occurrence_digest: [9; 32],
+            resolution_stratum: source_admission::SourceResolutionStratum::Base,
+        };
+        let mut selection = SideTableNativeBindingSelection {
+            supplier_package: Some(package),
+            target: ProductTarget::LinuxX86_64,
+            subject: symbol_resolved_trees::side_table::SymbolId::new(1).unwrap(),
+            requirement_name: "now".into(),
+            locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
+            source_span: Default::default(),
+            origin: NativeBindingOrigin::Local {
+                request,
+                author: formation.author,
+            },
+        };
+        let mut schema = terminal_psi::TerminalServiceSchema {
+            declaration: terminal_psi::TerminalIdentityIndex(1),
+            application: terminal_psi::TerminalIdentityIndex(1),
+            surface: Default::default(),
+        };
+        let surface = Arc::make_mut(&mut schema.surface);
+        surface.trait_name = surface.identities.intern("Clock");
+        surface.methods.push(Default::default());
+        surface.methods[0].name = "now".into();
+        surface.methods[0].requirement_identity = surface.identities.intern("Clock::now");
+        let commitment = surface.declaration_commitment();
+        let schemas = std::slice::from_ref(&schema);
+        let forms = std::slice::from_ref(&formation);
+        let local = native_supply_selection(&selection, forms, schemas).unwrap();
+        assert_eq!(local.service_declaration, commitment);
+        assert_eq!(
+            local.source_occurrence_digest,
+            formation.source_occurrence_digest
+        );
+        assert_eq!(
+            local.producer.callable_identity,
+            formation.callable_identity
+        );
+        assert_eq!(local.requirement_identity, "Clock::now");
+        assert!(native_supply_selection(&selection, &[], schemas).is_err());
+        assert!(native_supply_selection(&selection, forms, &[]).is_err());
+        assert!(
+            native_supply_selection(&selection, &[formation.clone(), formation.clone()], schemas)
+                .is_err()
+        );
+        assert!(
+            native_supply_selection(&selection, forms, &[schema.clone(), schema.clone()]).is_err()
+        );
+        formation.source_occurrence_digest = [0; 32];
+        assert!(native_supply_selection(&selection, &[formation.clone()], schemas).is_err());
+        formation.source_occurrence_digest = [12; 32];
+        selection.origin = NativeBindingOrigin::Captured {
+            source: formation.seal(package).unwrap(),
+            requirement_identity: "Clock::now".into(),
+            service_declaration: commitment,
+        };
+        let captured = native_supply_selection(&selection, &[], &[]).unwrap();
+        assert_eq!(captured.service_declaration, commitment);
+        assert_eq!(captured.source_occurrence_digest, [12; 32]);
+        if let NativeBindingOrigin::Captured {
+            service_declaration,
+            ..
+        } = &mut selection.origin
+        {
+            *service_declaration = [0; 32];
+        }
+        assert!(native_supply_selection(&selection, &[], &[]).is_err());
+    }
 
     #[test]
     fn resolve_deferred_services_fast_paths_resolves_root_and_refuses_unresolved() {

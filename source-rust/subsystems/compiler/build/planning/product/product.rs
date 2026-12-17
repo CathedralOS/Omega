@@ -722,6 +722,7 @@ impl<'a> ProductStage<'a> {
                 },
                 default_provider_selections: &self.defaults,
                 native_bindings: NativeBindingInputs {
+                    formations: &build.native_formations,
                     evaluation: build.config.native_binding_evaluation.as_ref(),
                     packages: &self.native,
                 },

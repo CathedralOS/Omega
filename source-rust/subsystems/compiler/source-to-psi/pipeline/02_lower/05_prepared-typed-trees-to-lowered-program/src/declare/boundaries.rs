@@ -295,16 +295,13 @@ impl BoundaryNamespace {
                 } else {
                     Some(Vec::new())
                 };
-            let checked = {
-                let mut service_declaration = [0u8; 32];
-                service_declaration[0..8].copy_from_slice(&id.get().to_le_bytes());
-                service_declaration[8] = 1;
-                CheckedBoundaryCallable {
-                    service_declaration,
-                    source: declaration,
-                    execution,
-                    method_arguments: Vec::new(),
-                }
+            // A standalone boundary owns its checked callable contract. Its
+            // module-local slot carries no declaration identity.
+            let checked = CheckedBoundaryCallable {
+                service_declaration: declaration.contract,
+                source: declaration,
+                execution,
+                method_arguments: Vec::new(),
             };
             let reference_outputs = if execution
                 == CheckedBoundaryExecution::OwnedActivation(

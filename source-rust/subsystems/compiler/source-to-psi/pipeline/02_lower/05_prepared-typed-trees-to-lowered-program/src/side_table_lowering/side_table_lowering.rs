@@ -402,6 +402,15 @@ fn populate_side_table_proof_scope(
     elaboration.module.scalars.scalar_applications.proof_scope = scope;
 }
 
+// An omitted result is the canonical Unit type. An explicitly empty
+// type identity is malformed and must be rejected by the encoder.
+fn declared_service_signature(
+    parameters: &[&str],
+    result: Option<&str>,
+) -> Result<[u8; 32], &'static str> {
+    service_surface::declared_type_signature(parameters.iter().copied(), result.unwrap_or("unit"))
+}
+
 /// Attach canonical [`terminal_psi::TerminalProgramEntryContract`], matching
 /// [`terminal_psi::TerminalServiceSchema`], [`terminal_psi::CallingAbiDeclaration`],
 /// [`terminal_psi::CallingPolicyRequest`], and proof-scope rows to a side-table
@@ -410,11 +419,11 @@ pub fn attach_side_table_program_entry_contracts(
     elaboration: &mut Elaboration,
     entries: &[SideTableEntryContractInput<'_>],
     address_type: IntegerType,
-) {
+) -> Result<(), &'static str> {
     let Some(terminal_psi::TargetMachineCallable::Machine(entry_machine)) =
         elaboration.module.entry
     else {
-        return;
+        return Ok(());
     };
     if entries.is_empty()
         || !elaboration
@@ -423,7 +432,7 @@ pub fn attach_side_table_program_entry_contracts(
             .program_entry_contracts
             .is_empty()
     {
-        return;
+        return Ok(());
     }
 
     let first_custody = entries[0].custody;
@@ -435,10 +444,10 @@ pub fn attach_side_table_program_entry_contracts(
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut seen_targets: Vec<&str> = Vec::new();
     for entry in entries {
-        if entry.boundary_schema.is_empty()
-            || entry.physical_source_digest == [0; 32]
-            || seen_targets.contains(&entry.target_name)
-        {
+        if entry.boundary_schema.is_empty() || entry.physical_source_digest == [0; 32] {
+            return Err("program entry lost its boundary schema or physical source digest");
+        }
+        if seen_targets.contains(&entry.target_name) {
             continue;
         }
         // The service surface and calling storage describe the same arrivals.
@@ -467,47 +476,35 @@ pub fn attach_side_table_program_entry_contracts(
             let trait_name = surface.identities.intern(entry.boundary_schema);
             surface.trait_name = trait_name;
             let mut requirement_identities = Vec::new();
-            let mut push_requirement =
-                |requirement: &str, params: &[&str], result: Option<&str>| {
-                    let Some((owner, name)) = requirement.rsplit_once("::") else {
-                        return;
-                    };
-                    if owner.is_empty() || name.is_empty() {
-                        return;
-                    }
-                    let req_id = surface.identities.intern(requirement);
-                    if requirement_identities.contains(&req_id) {
-                        return;
-                    }
-                    let parameter_type_identities: Vec<_> = params
-                        .iter()
-                        .map(|param| surface.identities.intern(param))
-                        .collect();
-                    let result_str = result.unwrap_or("");
-                    let result_type_identity = match result {
-                        Some(res) if !res.is_empty() => surface.identities.intern(res),
-                        _ => Default::default(),
-                    };
-                    let declared_type_signature = service_surface::declared_type_signature(
-                        params.iter().copied(),
-                        result_str,
-                    )
-                    .unwrap_or([0; 32]);
-                    surface.methods.push(service_surface::ServiceMethod {
-                        name: name.to_owned(),
-                        requirement_owner: owner.to_owned(),
-                        requirement_identity: req_id,
-                        parameter_count: params.len(),
-                        has_result: result.is_some(),
-                        parameter_type_identities,
-                        result_type_identity,
-                        declared_type_signature,
-                        ..Default::default()
-                    });
-                    requirement_identities.push(req_id);
-                };
-            for (name, parameters, result) in arrivals.clone() {
-                push_requirement(name, parameters, result);
+            for (requirement, params, result) in arrivals.clone() {
+                let (owner, name) = requirement
+                    .rsplit_once("::")
+                    .filter(|(owner, name)| !owner.is_empty() && !name.is_empty())
+                    .ok_or("program entry lost its declared requirement identity")?;
+                let req_id = surface.identities.intern(requirement);
+                if requirement_identities.contains(&req_id) {
+                    continue;
+                }
+                let parameter_type_identities: Vec<_> = params
+                    .iter()
+                    .map(|param| surface.identities.intern(param))
+                    .collect();
+                let declared_type_signature = declared_service_signature(params, result)?;
+                let result_type_identity = result
+                    .map(|name| surface.identities.intern(name))
+                    .unwrap_or_default();
+                surface.methods.push(service_surface::ServiceMethod {
+                    name: name.to_owned(),
+                    requirement_owner: owner.to_owned(),
+                    requirement_identity: req_id,
+                    parameter_count: params.len(),
+                    has_result: result.is_some(),
+                    parameter_type_identities,
+                    result_type_identity,
+                    declared_type_signature,
+                    ..Default::default()
+                });
+                requirement_identities.push(req_id);
             }
             surface
                 .receiver_applications
@@ -653,6 +650,7 @@ pub fn attach_side_table_program_entry_contracts(
         .calling_abi_signatures
         .sort_unstable_by_key(|row| row.id);
     elaboration.module.identities = identities.build();
+    Ok(())
 }
 
 /// Lowered member machine of a conformance item emitted on the side-table path.
@@ -694,9 +692,9 @@ pub struct SideTableProviderSelectionInput<'a> {
 pub fn attach_side_table_provider_selections(
     elaboration: &mut Elaboration,
     selections: &[SideTableProviderSelectionInput<'_>],
-) {
+) -> Result<(), &'static str> {
     if selections.is_empty() {
-        return;
+        return Ok(());
     }
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     for selection in selections {
@@ -733,16 +731,12 @@ pub fn attach_side_table_provider_selections(
                     .iter()
                     .map(|param| surface.identities.intern(param))
                     .collect();
-                let result_str = method.result_type.unwrap_or("");
-                let result_type_identity = match method.result_type {
-                    Some(res) if !res.is_empty() => surface.identities.intern(res),
-                    _ => Default::default(),
-                };
-                let declared_type_signature = service_surface::declared_type_signature(
-                    method.parameter_types.iter().copied(),
-                    result_str,
-                )
-                .unwrap_or([0; 32]);
+                let declared_type_signature =
+                    declared_service_signature(method.parameter_types, method.result_type)?;
+                let result_type_identity = method
+                    .result_type
+                    .map(|name| surface.identities.intern(name))
+                    .unwrap_or_default();
                 surface.methods.push(service_surface::ServiceMethod {
                     name: method.method_name.to_owned(),
                     requirement_owner: selection.schema_name.to_owned(),
@@ -1016,6 +1010,7 @@ pub fn attach_side_table_provider_selections(
         .service_schemas
         .sort_unstable_by_key(|row| (row.declaration, row.application));
     elaboration.module.identities = identities.build();
+    Ok(())
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -2636,9 +2631,6 @@ fn side_table_machine_contract_commitment(
         let bytes = state.to_le_bytes();
         commitment[chunk * 8..(chunk + 1) * 8].copy_from_slice(&bytes);
     }
-    if commitment == [0; 32] {
-        commitment[0] = 1;
-    }
     commitment
 }
 
@@ -3605,13 +3597,13 @@ fn attach_side_table_closed_reach_applications(
         let template_entry_id = identities.intern(machine_name);
         let template_callable = identities.intern(&format!("callable::{machine_name}"));
 
-        let mut base_commitment = [0u8; 32];
-        for (idx, byte) in machine_name.as_bytes().iter().enumerate() {
-            base_commitment[idx % 32] ^= *byte;
-        }
-        base_commitment[0] |= 0x01;
-
-        let (published_may_suspend, published_may_block, published_crashes, published_may_diverge) = {
+        let (
+            base_commitment,
+            published_may_suspend,
+            published_may_block,
+            published_crashes,
+            published_may_diverge,
+        ) = {
             let machine = &module.machines[machine_index];
             let Some(decl) = machine.declaration.as_ref() else {
                 continue;
@@ -3625,6 +3617,7 @@ fn attach_side_table_closed_reach_applications(
                 }
             }
             (
+                decl.contract,
                 decl.published_may_suspend,
                 decl.published_may_block,
                 [may_trap, may_abort],

@@ -322,6 +322,82 @@ fn lowered_addition() -> super::Elaboration {
 }
 
 #[test]
+fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
+    use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
+    let machine = super::MachineId::new(1).unwrap();
+    let address = semantic_vocabulary::IntegerType::supported_address_representation();
+    let mut elaboration = lowered_addition();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(machine));
+    let mut entry = super::SideTableEntryContractInput {
+        target_name: "linux_x86_64",
+        boundary_schema: "Startup",
+        semantic_arrival_requirement: "Startup::arrive",
+        physical_arrival_requirement: Some("Startup::enter"),
+        physical_parameters: &[""],
+        physical_result: None,
+        physical_source_digest: [0; 32],
+        policy_machine: None,
+        custody: DeclarationCustody::Toolchain,
+    };
+    assert!(
+        super::attach_side_table_program_entry_contracts(
+            &mut elaboration,
+            std::slice::from_ref(&entry),
+            address
+        )
+        .unwrap_err()
+        .contains("digest")
+    );
+    entry.physical_source_digest = [1; 32];
+    assert!(
+        super::attach_side_table_program_entry_contracts(&mut elaboration, &[entry], address)
+            .unwrap_err()
+            .contains("parameter")
+    );
+    assert!(elaboration.module.interfaces.service_schemas.is_empty());
+
+    let attach = |result_type| {
+        let mut elaboration = lowered_addition();
+        let methods = [super::SideTableProviderMethodInput {
+            method_name: "send",
+            requirement_name: "Port::send",
+            candidate_machine: machine,
+            boundary_id: None,
+            parameter_types: &["u64"],
+            result_type,
+        }];
+        super::attach_side_table_provider_selections(
+            &mut elaboration,
+            &[super::SideTableProviderSelectionInput {
+                target_name: "linux_x86_64",
+                schema_name: "Port",
+                trait_symbol_id: 1,
+                provider_name: "Local",
+                conformance_symbol_id: 2,
+                package: None,
+                custody: DeclarationCustody::Toolchain,
+                methods: &methods,
+            }],
+        )?;
+        Ok::<_, &'static str>(
+            elaboration.module.interfaces.service_schemas[0]
+                .surface
+                .methods[0]
+                .declared_type_signature,
+        )
+    };
+    assert_eq!(
+        attach(None).unwrap(),
+        service_surface::declared_type_signature(["u64"].into_iter(), "unit").unwrap()
+    );
+    assert_eq!(
+        attach(Some("u32")).unwrap(),
+        service_surface::declared_type_signature(["u64"].into_iter(), "u32").unwrap()
+    );
+    assert!(attach(Some("")).unwrap_err().contains("result"));
+}
+
+#[test]
 fn entry_signatures_keep_complete_structural_backing() {
     use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
@@ -342,6 +418,19 @@ fn entry_signatures_keep_complete_structural_backing() {
             custody: DeclarationCustody::Toolchain,
         }],
         semantic_vocabulary::IntegerType::supported_address_representation(),
+    )
+    .unwrap();
+    let methods = &elaboration.module.interfaces.service_schemas[0]
+        .surface
+        .methods;
+    assert_eq!(
+        methods[0].declared_type_signature,
+        service_surface::declared_type_signature(["Extent", "Extent"].into_iter(), "unit").unwrap()
+    );
+    assert_eq!(
+        methods[1].declared_type_signature,
+        service_surface::declared_type_signature(["u64", "address", "i32"].into_iter(), "i32")
+            .unwrap()
     );
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;
@@ -417,7 +506,8 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
             },
         ],
         semantic_vocabulary::IntegerType::supported_address_representation(),
-    );
+    )
+    .unwrap();
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;
     assert_eq!(signatures.len(), 3);
@@ -2678,6 +2768,8 @@ fn lowers_boundary_declaration_and_boundary_call() {
         .declaration
         .as_ref()
         .expect("boundary machine must carry CheckedBoundaryCallable");
+    assert_eq!(checked.service_declaration, checked.source.contract);
+    assert_ne!(checked.service_declaration, [0; 32]);
     for coordinate in [
         checked.source.machine.identity(),
         checked.source.state.identity(),

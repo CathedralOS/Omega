@@ -2860,6 +2860,27 @@ fn static_binding_open_index_distributivity() {
 }
 
 #[test]
+fn static_callback_template_retains_the_declared_contract() {
+    let root = repo_root();
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/language/static_callback_reach/local/main.omg",
+        &root.join("source/library"),
+    )
+    .unwrap();
+    let mut applications = 0;
+    for machine in &artifact.view().module().machines {
+        if let Some(application) = &machine.closed_reach_application {
+            let declaration = machine.declaration.as_ref().unwrap();
+            assert_eq!(application.template_base_commitment, declaration.contract);
+            assert_ne!(application.template_base_commitment, [0; 32]);
+            applications += 1;
+        }
+    }
+    assert!(applications > 0);
+}
+
+#[test]
 fn side_table_conformance_const_and_static_callback_twins() {
     let root = repo_root();
     let library_root = root.join("source/library");
