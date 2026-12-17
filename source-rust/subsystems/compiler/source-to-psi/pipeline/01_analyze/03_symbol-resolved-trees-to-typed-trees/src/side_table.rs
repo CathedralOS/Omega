@@ -229,6 +229,7 @@ fn new_typer<'input>(
         resolved,
         typed: TypedSideTable::from_counts(counts),
         data_names: Vec::new(),
+        empty_data: Vec::new(),
         data_sources: Vec::new(),
         use_alias_sources: Vec::new(),
         machine_satisfies: Vec::new(),
@@ -427,6 +428,8 @@ struct SideTableTyper<'input> {
     resolved: &'input ResolvedSideTable,
     typed: TypedSideTable,
     data_names: Vec<(u32, String)>,
+    /// Nominal declarations whose default domain directly requires false.
+    empty_data: Vec<TypeId>,
     data_sources: Vec<(u32, SourceId)>,
     use_alias_sources: Vec<(SourceId, String, SourceId)>,
     machine_satisfies: Vec<(String, String, String, Vec<TypeId>)>,
@@ -465,31 +468,7 @@ struct SideTableTyper<'input> {
 
 impl<'input> SideTableTyper<'input> {
     fn is_never_type(&self, type_id: TypeId) -> bool {
-        if type_id == TypeId::NEVER {
-            return true;
-        }
-        if let Some(row) = self.typed.type_pool.row(type_id)
-            && row.kind == TypeKind::Data
-        {
-            let owner_symbol = row.data_first;
-            let is_named_never = self
-                .data_names
-                .iter()
-                .any(|(sym, name)| *sym == owner_symbol && name == "Never");
-            if is_named_never
-                && !self
-                    .data_fields
-                    .iter()
-                    .any(|field| field.owner_symbol == owner_symbol)
-                && !self
-                    .data_variants
-                    .iter()
-                    .any(|variant| variant.owner_symbol == owner_symbol)
-            {
-                return true;
-            }
-        }
-        false
+        type_id == TypeId::NEVER || self.empty_data.contains(&type_id)
     }
 
     fn unify_binary_types(&self, left: TypeId, right: TypeId) -> Option<TypeId> {
@@ -1781,6 +1760,12 @@ impl<'input> SideTableTyper<'input> {
                         }
                         self.data_names
                             .push((symbol.raw(), data.name.as_str(self.ast).to_owned()));
+                        if self.ast.items.proof_facts(data.requires_facts).iter().any(|fact| {
+                            matches!(fact, ProofFact::Expression(expression)
+                                if matches!(self.ast.expressions.expression(*expression), ExpressionNode::Boolean(false)))
+                        }) {
+                            self.empty_data.push(data_type);
+                        }
                         self.data_sources
                             .push((symbol.raw(), data.name.source_span().source_id));
                         self.owner_lifetime_counts
@@ -7473,6 +7458,9 @@ impl<'input> SideTableTyper<'input> {
                     subject_types.push(self.type_expression(subject, None));
                 }
                 let mut unified_result = expected_type;
+                // A leading uninhabited arm cannot choose the expected type for
+                // its peers. Keep its declared type until the join is known.
+                let mut deferred_arms = Vec::new();
                 for arm in self.ast.expressions.match_arms(match_expression.arms) {
                     let saved_scope_depth = self.local_bindings.len();
                     let saved_equations = self.active_type_equations.len();
@@ -7493,16 +7481,29 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(arm_type) =
                         self.type_expression_with_expected(arm.value, unified_result)
                     {
-                        unified_result = match unified_result {
-                            None => Some(arm_type),
-                            Some(current) => self.typed.type_pool.unify_types(current, arm_type),
-                        };
+                        if unified_result.is_none() && self.is_never_type(arm_type) {
+                            deferred_arms.push((arm.value, arm_type));
+                        } else {
+                            unified_result = match unified_result {
+                                None => Some(arm_type),
+                                Some(current) => {
+                                    self.typed.type_pool.unify_types(current, arm_type)
+                                }
+                            };
+                        }
                     }
                     self.active_match_variants.truncate(saved_variants);
                     self.active_type_equations.truncate(saved_equations);
                     self.local_bindings.truncate(saved_scope_depth);
                 }
-                unified_result
+                if let Some(result) = unified_result {
+                    for (expression, actual) in deferred_arms {
+                        self.apply_expected_type(expression, result, actual);
+                    }
+                    Some(result)
+                } else {
+                    deferred_arms.first().map(|&(_, actual)| actual)
+                }
             }
             ExpressionNode::Range(range) => {
                 let start_type = self.type_expression_with_expected(range.start, expected_type);

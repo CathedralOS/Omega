@@ -28,13 +28,13 @@ pub(super) struct ActiveGenericParam {
     pub(super) const_type: Option<TypeId>,
 }
 
-/// Lowers any Omega builtin type spelling, including `Unit`, `Never`, `char`, `address`,
+/// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
 /// `usize`/`isize`, `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
 pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
     match name {
         "unit" | "Unit" => Some(TypeId::UNIT),
         "bool" | "Prop" => Some(TypeId::BOOL),
-        "never" | "Never" => Some(TypeId::NEVER),
+        "never" => Some(TypeId::NEVER),
         "str" => Some(TypeId::STR),
         "char" => Some(TypeId::U32),
         "Int" => Some(TypeId::UNTYPED_INT),

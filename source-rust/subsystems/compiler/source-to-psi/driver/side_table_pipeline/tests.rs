@@ -1118,6 +1118,27 @@ fn assert_main_returns_true(source: &str) {
 }
 
 #[test]
+fn match_joins_only_normally_returning_arms() {
+    let source = include_str!("../../tests/fixtures/matches/run/never_arm/main.omg");
+    assert_main_returns_true(source);
+    assert_main_returns_true(&source.replace("Empty", "Never"));
+    assert_main_returns_true(&source.replace("-> stop()", "-> { stop() }"));
+
+    // An inhabited result still has to match, even when the callee always crashes.
+    for name in ["Empty", "Never"] {
+        let invalid = source.replace(" requires false", "").replace("Empty", name);
+        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+            .expect_err("an inhabited record cannot join a unit or scalar result");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("TypeMismatch")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn recursive_dispatch_keeps_the_case_only_for_the_selected_element() {
     let source = "
 data Part [copy] { code: u64; }

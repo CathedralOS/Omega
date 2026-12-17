@@ -6320,8 +6320,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         None
                     };
-                    let effective_result =
-                        value.as_deref().and_then(|val| val.result).or(result_type);
+                    let effective_result = value
+                        .as_deref()
+                        .and_then(|tail| self.normal_result(block.tail, tail))
+                        .or(result_type);
                     Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::Block {
@@ -6564,6 +6566,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         })))
     }
 
+    // Preserve the callee's declared result for termination checking. An
+    // expression coerced from an empty type supplies no value to a block or join.
+    fn normal_result(&self, handle: ExpressionHandle, value: &Expression) -> Option<ValueType> {
+        let result = value.result?;
+        let coercion = self
+            .context
+            .dense_index
+            .expression_slot(handle)
+            .and_then(|slot| self.context.typed.coercion_for_expression(slot));
+        match coercion.map(|entry| entry.kind) {
+            Some(typed_trees::side_table::CoercionKind::NeverToExpected) => None,
+            _ => Some(result),
+        }
+    }
+
+    fn lower_match_arm(
+        &mut self,
+        handle: ExpressionHandle,
+        inferred_result: &mut Option<ValueType>,
+    ) -> Checked<Expression> {
+        let value = self.lower_expression(handle)?;
+        if inferred_result.is_none() {
+            *inferred_result = self.normal_result(handle, &value);
+        }
+        Ok(value)
+    }
+
     fn lower_match_expression(
         &mut self,
         match_expr: syntax_trees::expression::TableMatchExpression,
@@ -6611,10 +6640,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if lowered_subjects.is_empty() {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
             for arm in &arm_rows {
-                let arm_value = self.lower_expression(arm.value)?;
-                if inferred_result.is_none() {
-                    inferred_result = arm_value.result;
-                }
+                let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
                 if arm.guard.is_valid() {
                     let guard_expr = self.lower_expression(arm.guard)?;
                     arms.push((Selector::Guard(guard_expr), arm_value));
@@ -6648,10 +6674,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .copied();
                 match first_pattern {
                     None | Some(MatchPattern::Wildcard) => {
-                        let arm_value = self.lower_expression(arm.value)?;
-                        if inferred_result.is_none() {
-                            inferred_result = arm_value.result;
-                        }
+                        let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
                         if arm.guard.is_valid() {
                             let guard_expr = self.lower_expression(arm.guard)?;
                             arms.push((Selector::Guard(guard_expr), arm_value));
@@ -6673,7 +6696,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let prev_active_case = self.active_dispatch_case.replace(case_index);
                             let arm_result =
                                 (|| -> Checked<(Option<Box<Expression>>, Expression)> {
-                                    let arm_value = self.lower_expression(arm.value)?;
+                                    let arm_value =
+                                        self.lower_match_arm(arm.value, &mut inferred_result)?;
                                     let condition = if arm.guard.is_valid() {
                                         Some(Box::new(self.lower_expression(arm.guard)?))
                                     } else {
@@ -6683,9 +6707,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 })();
                             self.active_dispatch_case = prev_active_case;
                             let (condition, arm_value) = arm_result?;
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
                             arms.push((
                                 Selector::Case(CaseSelector {
                                     case: case_index,
@@ -6709,10 +6730,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm_origin,
                             )?
                         {
-                            let arm_value = self.lower_expression(arm.value)?;
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
+                            let arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
                             let selector_guard = if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
                                 Expression {
@@ -6728,16 +6747,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             } else {
                                 domain_pred
                             };
-                            let arm_value = self.lower_expression(arm.value)?;
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
+                            let arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
                             arms.push((Selector::Guard(selector_guard), arm_value));
                         } else {
-                            let arm_value = self.lower_expression(arm.value)?;
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
+                            let arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
@@ -6802,7 +6817,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     arm.guard,
                                     arm_origin,
                                 )?;
-                                let raw_arm_value = self.lower_expression(arm.value)?;
+                                let raw_arm_value =
+                                    self.lower_match_arm(arm.value, &mut inferred_result)?;
                                 Ok((final_cond, raw_arm_value))
                             })();
                             self.active_dispatch_case = prev_active_case;
@@ -6823,9 +6839,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source: arm_origin,
                                 }
                             };
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
                             arms.push((
                                 Selector::Case(CaseSelector {
                                     case: case_index,
@@ -6860,7 +6873,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm.guard,
                                 arm_origin,
                             )?;
-                            let raw_arm_value = self.lower_expression(arm.value)?;
+                            let raw_arm_value =
+                                self.lower_match_arm(arm.value, &mut inferred_result)?;
                             self.scope.name_slots.truncate(saved_name_len);
                             self.scope.symbol_slots.truncate(saved_sym_len);
                             let arm_value = if field_bindings.is_empty() {
@@ -6877,9 +6891,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     source: arm_origin,
                                 }
                             };
-                            if inferred_result.is_none() {
-                                inferred_result = arm_value.result;
-                            }
                             if let Some(cond) = final_cond {
                                 arms.push((Selector::Guard(cond), arm_value));
                             } else if default.is_none() {
@@ -6954,7 +6965,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
                 }
                 arm_cond = self.combine_optional_guards(arm_cond, arm.guard, arm_origin)?;
-                let raw_arm_value = self.lower_expression(arm.value)?;
+                let raw_arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
                 self.scope.name_slots.truncate(saved_name_len);
                 self.scope.symbol_slots.truncate(saved_sym_len);
 
@@ -6972,9 +6983,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source: arm_origin,
                     }
                 };
-                if inferred_result.is_none() {
-                    inferred_result = arm_value.result;
-                }
                 match arm_cond {
                     Some(cond_expr) => arms.push((Selector::Guard(cond_expr), arm_value)),
                     None => default = Some(Box::new(arm_value)),
