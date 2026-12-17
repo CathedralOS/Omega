@@ -1,7 +1,11 @@
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {admit_abstract_lowering}/establishment_and_atomics.omg as al;
 use {admit_native_pipeline}/admit_pipeline.omg as admit_pipe;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as cb;
+use {admit_calling_policy_plans}/calling_policies.omg as cp;
+use {admit_calling_policy_selection}/calling_policy_selection.omg as cps;
 use {admit_folded_entry_and_settlements}/folded_entry.omg as fe;
+use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as msl;
 use {admit_native_bindings}/plans.omg as nb;
 use {admit_native_execution_and_exports}/native_execution_and_exports.omg as ne;
 use {admit_program_entry}/program_entry.omg as pe;
@@ -9,7 +13,46 @@ use {admit_provider_rows_and_review}/provider_rows_and_review.omg as pr;
 use {admit_published_application}/published_application.omg as pa;
 use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as sc;
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as sil;
+use {admit_storage_lowering}/storage_lowering.omg as sl;
 use {admit_target_supply}/target_supply_rules.omg as ts;
+
+public machine stage00_collapse_residency_edge(
+    observes_or_joins: bool,
+    facts: @[|al|::ReachingFact]
+) -> |al|::ResidencyEdgeSummary {
+    |al|::collapse_residency_edge(observes_or_joins, facts)
+}
+
+public machine stage00_check_binding_entry_control(
+    binding_kind: u8,
+    arch: u8,
+    entry_control: u8,
+    syscall_immediate: u32
+) -> u32 {
+    |cp|::check_binding_entry_control(binding_kind, arch, entry_control, syscall_immediate)
+}
+
+public machine stage00_validate_calling_policy_custody(
+    calling_policy_request_count: u64,
+    has_publication_metadata: bool,
+    calling_custody_valid: bool
+) -> u64 {
+    |cps|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
+}
+
+public machine stage00_check_return_terminator_kind(
+    machine_result_kind: u8,
+    terminator_return_kind: u8
+) -> u8 {
+    |msl|::check_return_terminator_kind(machine_result_kind, terminator_return_kind)
+}
+
+public machine stage00_access_admits_referent(
+    required_access: u8,
+    actual_access: u8
+) -> bool {
+    |sl|::access_admits_referent(required_access, actual_access)
+}
 
 public machine stage00_validate_repeated_field_bounds(
     spec: |cb|::RepeatedFieldSpec,
