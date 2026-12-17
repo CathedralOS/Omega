@@ -1,0 +1,1763 @@
+// 1:1 Omega port of:
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/final_image/executable_regions.rs`
+// - `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/final_image/data_regions.rs`
+//
+// Owns exact domain-separated placement and replay of executable `.text`
+// (`PlacedExecutableRegionInventory`) and initialized `.data`
+// (`PlacedDataRegionInventory`) inventories with zero hard caps (caller-owned
+// slices), unsorted input sorting by `section_offset`, symbol-byte BLAKE3 +
+// FNV-1a evidence, executable `StateFootprintEvidence` / `StateEffectsEvidence`
+// inventory hooks, region-before-gap replay diagnostic precedence, and the
+// canonical empty initialized-data inventory (`placed_data_region_inventory_empty`).
+
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/fnv1a.omg as fnv;
+
+// ---------------------------------------------------------------------------
+// Status codes & origin tags
+// ---------------------------------------------------------------------------
+
+public const INV_OK: u8 = 0u8;
+public const INV_ERR_ZERO_WIDTH: u8 = 1u8;
+public const INV_ERR_RANGE_OVERFLOW: u8 = 2u8;
+public const INV_ERR_EXCEEDS_BYTES: u8 = 3u8;
+public const INV_ERR_OVERLAP_OR_ORDER: u8 = 4u8;
+public const INV_ERR_ADDRESS_OVERFLOW: u8 = 5u8;
+public const INV_ERR_BYTE_COUNT_MISMATCH: u8 = 6u8;
+public const INV_ERR_EXTENT_DIGEST_MISMATCH: u8 = 7u8;
+public const INV_ERR_EXTENT_FP_MISMATCH: u8 = 8u8;
+public const INV_ERR_REGION_ADDRESS_MISMATCH: u8 = 9u8;
+public const INV_ERR_REGION_DIGEST_MISMATCH: u8 = 10u8;
+public const INV_ERR_REGION_FP_MISMATCH: u8 = 11u8;
+public const INV_ERR_GAP_PARTITION_MISMATCH: u8 = 12u8;
+public const INV_ERR_INVENTORY_FP_MISMATCH: u8 = 13u8;
+public const INV_ERR_INVENTORY_DIGEST_MISMATCH: u8 = 14u8;
+public const INV_ERR_CAPACITY: u8 = 15u8;
+public const INV_ERR_INVALID_SYMBOL_SPAN: u8 = 16u8;
+public const INV_ERR_INVALID_ORIGIN: u8 = 17u8;
+
+// `FinalExecutableRegionOrigin` wire tags (`executable_regions.rs:82-88`)
+public const EXEC_ORIGIN_COMPILER_FUNCTION: u8 = 1u8;
+public const EXEC_ORIGIN_IMPORT_THUNK: u8 = 2u8;
+public const EXEC_ORIGIN_COMPILER_RODATA: u8 = 3u8;
+
+// `FinalDataRegionOrigin` wire tags (`data_regions.rs:79-85`)
+public const DATA_ORIGIN_COMPILER_DATA: u8 = 1u8;
+public const DATA_ORIGIN_IMPORT_BINDING_SLOT: u8 = 2u8;
+public const DATA_ORIGIN_ALIGNMENT_PADDING: u8 = 3u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+// ---------------------------------------------------------------------------
+// Flat zero-allocation records
+// ---------------------------------------------------------------------------
+
+public data FinalExecutableRegionSpec [copy] {
+    origin: u8;
+    section_offset: u64;
+    byte_count: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+    has_footprint: bool;
+    footprint_digest: [u8; 32];
+    footprint_report_fingerprint: u64;
+    has_entry_effects: bool;
+    entry_effects_digest: [u8; 32];
+}
+
+public data PlacedExecutableRegionRow [copy] {
+    origin: u8;
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+    has_footprint: bool;
+    footprint_digest: [u8; 32];
+    footprint_report_fingerprint: u64;
+    has_entry_effects: bool;
+    entry_effects_digest: [u8; 32];
+}
+
+public data FinalDataRegionSpec [copy] {
+    origin: u8;
+    section_offset: u64;
+    byte_count: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+}
+
+public data PlacedDataRegionRow [copy] {
+    origin: u8;
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+}
+
+public data PlacedRegionGapRow [copy] {
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+}
+
+public data PlacedInventorySummary [copy] {
+    status: u8;
+    base_address: u64;
+    byte_count: u64;
+    extent_digest: [u8; 32];
+    extent_report_fingerprint: u64;
+    inventory_digest: [u8; 32];
+    inventory_report_fingerprint: u64;
+    region_count: u64;
+    gap_count: u64;
+}
+
+data PlaceWalkState [copy] {
+    status: u8;
+    region_count: u64;
+    gap_count: u64;
+}
+
+data ReplayWalkState [copy] {
+    status: u8;
+    gap_index: u64;
+    gaps_ok: bool;
+}
+
+data InventoryEvidenceResult [copy] {
+    digest: [u8; 32];
+    fingerprint: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers (digests, fingerprints, comparisons, insertion sort)
+// ---------------------------------------------------------------------------
+
+machine zero32(
+) -> [u8; 32] {
+    mutable z: [u8; 32];
+    z
+}
+
+machine summary_err(
+    status: u8
+) -> PlacedInventorySummary {
+    let z: [u8; 32] = zero32();
+    PlacedInventorySummary {
+        status: status,
+        base_address: 0u64,
+        byte_count: 0u64,
+        extent_digest: z,
+        extent_report_fingerprint: 0u64,
+        inventory_digest: z,
+        inventory_report_fingerprint: 0u64,
+        region_count: 0u64,
+        gap_count: 0u64
+    }
+}
+
+machine digest32_eq_loop(
+    a: @[u8; 32],
+    b: @[u8; 32],
+    idx: u64
+) -> bool
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                false -> false,
+                true -> digest32_eq_loop(a, b, idx + 1u64)
+            }
+    }
+}
+
+public machine inv_digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    digest32_eq_loop(@a, @b, 0u64)
+}
+
+machine digest_domain_bytes(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, domain);
+    |de|::dde_u64(enc, bytes.length);
+    |de|::dde_raw(enc, bytes);
+    |de|::dde_finish(enc)
+}
+
+machine byte_report_fp(
+    bytes: @[u8]
+) -> u64 {
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable h, bytes);
+    |fnv|::fnv1a_finish(h)
+}
+
+machine valid_exec_origin(
+    origin: u8
+) -> bool {
+    origin == EXEC_ORIGIN_COMPILER_FUNCTION || origin == EXEC_ORIGIN_IMPORT_THUNK || origin == EXEC_ORIGIN_COMPILER_RODATA
+}
+
+machine valid_data_origin(
+    origin: u8
+) -> bool {
+    origin == DATA_ORIGIN_COMPILER_DATA || origin == DATA_ORIGIN_IMPORT_BINDING_SLOT || origin == DATA_ORIGIN_ALIGNMENT_PADDING
+}
+
+machine init_order_loop(
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= order.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            order[idx] = idx;
+            init_order_loop(order, count, idx + 1u64)
+        }
+    }
+}
+
+machine gap_matches_exact(
+    enc: @mutable |de|::DomainDigestEncoder,
+    gap_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    section_offset: u64,
+    byte_count: u64,
+    gaps: @[PlacedRegionGapRow],
+    gap_index: u64,
+    gaps_ok: bool
+) -> u8
+    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset
+{
+    match section_offset > U64_MAX - base_address {
+        true -> INV_ERR_ADDRESS_OVERFLOW,
+        false ->
+            match !gaps_ok || gap_index >= gaps.length {
+                true -> INV_ERR_GAP_PARTITION_MISMATCH,
+                false -> {
+                    let expected_addr: u64 = base_address + section_offset;
+                    let actual: PlacedRegionGapRow = gaps[gap_index];
+                    match actual.section_offset != section_offset || actual.address != expected_addr || actual.byte_count != byte_count {
+                        true -> INV_ERR_GAP_PARTITION_MISMATCH,
+                        false -> {
+                            let gs: @[u8] = @bytes[section_offset..section_offset + byte_count];
+                            match actual.byte_report_fingerprint != byte_report_fp(gs) {
+                                true -> INV_ERR_GAP_PARTITION_MISMATCH,
+                                false -> {
+                                    let expected_dig: [u8; 32] = digest_domain_bytes(enc, gap_domain, gs);
+                                    match inv_digest32_eq(actual.byte_digest, expected_dig) {
+                                        true -> INV_OK,
+                                        false -> INV_ERR_GAP_PARTITION_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine push_gap_slice(
+    enc: @mutable |de|::DomainDigestEncoder,
+    gap_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    offset: u64,
+    len: u64,
+    out_gaps: @mutable [PlacedRegionGapRow],
+    gap_count: u64
+) -> u8
+    requires offset <= bytes.length && len <= bytes.length - offset
+    requires gap_count <= out_gaps.length
+{
+    match gap_count >= out_gaps.length {
+        true -> INV_ERR_CAPACITY,
+        false ->
+            match offset > U64_MAX - base_address {
+                true -> INV_ERR_ADDRESS_OVERFLOW,
+                false -> {
+                    let gs: @[u8] = @bytes[offset..offset + len];
+                    out_gaps[gap_count] = PlacedRegionGapRow {
+                        section_offset: offset,
+                        address: base_address + offset,
+                        byte_count: len,
+                        byte_digest: digest_domain_bytes(enc, gap_domain, gs),
+                        byte_report_fingerprint: byte_report_fp(gs)
+                    };
+                    INV_OK
+                }
+            }
+    }
+}
+
+machine feed_gaps_evidence_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fp: @mutable |fnv|::Fnv1a,
+    gaps: @[PlacedRegionGapRow],
+    idx: u64
+)
+    requires idx <= gaps.length
+    terminates by gaps.length - idx
+{
+    transition idx < gaps.length {
+        false -> {},
+        true -> {
+            let g: PlacedRegionGapRow = gaps[idx];
+            let gd: [u8; 32] = g.byte_digest;
+            |de|::dde_u64(enc, g.section_offset);
+            |de|::dde_u64(enc, g.address);
+            |de|::dde_u64(enc, g.byte_count);
+            |de|::dde_raw(enc, @gd[..]);
+            |fnv|::fnv1a_u64(fp, g.section_offset);
+            |fnv|::fnv1a_u64(fp, g.address);
+            |fnv|::fnv1a_u64(fp, g.byte_count);
+            |fnv|::fnv1a_u64(fp, g.byte_report_fingerprint);
+            feed_gaps_evidence_loop(enc, fp, gaps, idx + 1u64)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Executable `.text` regions (`executable_regions.rs`)
+// ---------------------------------------------------------------------------
+
+machine exec_specs_sorted_loop(
+    specs: @[FinalExecutableRegionSpec],
+    idx: u64
+) -> bool
+    requires idx <= specs.length
+    terminates by specs.length - idx
+{
+    transition idx < specs.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < specs.length {
+                false -> true,
+                true ->
+                    match specs[idx].section_offset <= specs[next_idx].section_offset {
+                        false -> false,
+                        true -> exec_specs_sorted_loop(specs, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine exec_sort_insert_loop(
+    specs: @[FinalExecutableRegionSpec],
+    order: @mutable [u64],
+    count: u64,
+    pos: u64,
+    key_idx: u64,
+    key_off: u64
+)
+    requires count <= specs.length && count <= order.length && pos < count
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> {
+            order[0u64] = key_idx;
+        },
+        true -> {
+            let prev: u64 = pos - 1u64;
+            let prev_idx: u64 = order[prev];
+            match prev_idx < specs.length && specs[prev_idx].section_offset > key_off {
+                false -> {
+                    order[pos] = key_idx;
+                },
+                true -> {
+                    order[pos] = prev_idx;
+                    exec_sort_insert_loop(specs, order, count, prev, key_idx, key_off)
+                }
+            }
+        }
+    }
+}
+
+machine exec_sort_order_loop(
+    specs: @[FinalExecutableRegionSpec],
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= specs.length && count <= order.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let key_idx: u64 = order[idx];
+            match key_idx < specs.length {
+                true -> exec_sort_insert_loop(specs, order, count, idx, key_idx, specs[key_idx].section_offset),
+                false -> {}
+            };
+            exec_sort_order_loop(specs, order, count, idx + 1u64)
+        }
+    }
+}
+
+machine place_exec_walk_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    base_address: u64,
+    text_bytes: @[u8],
+    specs: @[FinalExecutableRegionSpec],
+    symbol_pool: @[u8],
+    use_order: bool,
+    order: @[u64],
+    idx: u64,
+    cursor: u64,
+    out_regions: @mutable [PlacedExecutableRegionRow],
+    region_count: u64,
+    out_gaps: @mutable [PlacedRegionGapRow],
+    gap_count: u64
+) -> PlaceWalkState
+    requires idx <= specs.length && cursor <= text_bytes.length
+    requires region_count <= out_regions.length && gap_count <= out_gaps.length
+    requires !use_order || specs.length <= order.length
+    terminates by specs.length - idx
+{
+    transition idx < specs.length {
+        false ->
+            match cursor < text_bytes.length {
+                false -> PlaceWalkState {
+                        status: INV_OK,
+                        region_count: region_count,
+                        gap_count: gap_count
+                    },
+                true ->
+                    match gap_count < out_gaps.length {
+                        false -> PlaceWalkState {
+                                status: INV_ERR_CAPACITY,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        true -> {
+                            let gst: u8 = push_gap_slice(enc, gap_domain, base_address, text_bytes, cursor, text_bytes.length - cursor, out_gaps, gap_count);
+                            match gst != INV_OK {
+                                true -> PlaceWalkState {
+                                        status: gst,
+                                        region_count: region_count,
+                                        gap_count: gap_count
+                                    },
+                                false -> PlaceWalkState {
+                                        status: INV_OK,
+                                        region_count: region_count,
+                                        gap_count: gap_count + 1u64
+                                    }
+                            }
+                        }
+                    }
+            },
+        true -> {
+            let spec_idx: u64 = match use_order {
+                false -> idx,
+                true -> order[idx]
+            };
+            match spec_idx < specs.length {
+                false -> PlaceWalkState {
+                        status: INV_ERR_CAPACITY,
+                        region_count: region_count,
+                        gap_count: gap_count
+                    },
+                true -> {
+                    let spec: FinalExecutableRegionSpec = specs[spec_idx];
+                    match !valid_exec_origin(spec.origin) {
+                        true -> PlaceWalkState {
+                                status: INV_ERR_INVALID_ORIGIN,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        false ->
+                            match spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start {
+                                true -> PlaceWalkState {
+                                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                        region_count: region_count,
+                                        gap_count: gap_count
+                                    },
+                                false ->
+                                    match spec.byte_count == 0u64 {
+                                        true -> PlaceWalkState {
+                                                status: INV_ERR_ZERO_WIDTH,
+                                                region_count: region_count,
+                                                gap_count: gap_count
+                                            },
+                                        false ->
+                                            match spec.section_offset > U64_MAX - spec.byte_count {
+                                                true -> PlaceWalkState {
+                                                        status: INV_ERR_RANGE_OVERFLOW,
+                                                        region_count: region_count,
+                                                        gap_count: gap_count
+                                                    },
+                                                false ->
+                                                    match spec.section_offset > text_bytes.length || spec.byte_count > text_bytes.length - spec.section_offset {
+                                                        true ->
+                                                            PlaceWalkState {
+                                                                status: INV_ERR_EXCEEDS_BYTES,
+                                                                region_count: region_count,
+                                                                gap_count: gap_count
+                                                            },
+                                                        false ->
+                                                            match spec.section_offset < cursor {
+                                                                true ->
+                                                                    PlaceWalkState {
+                                                                        status: INV_ERR_OVERLAP_OR_ORDER,
+                                                                        region_count: region_count,
+                                                                        gap_count: gap_count
+                                                                    },
+                                                                false -> {
+                                                                    let need_gap: bool = spec.section_offset > cursor;
+                                                                    let gap_st: u8 = match need_gap {
+                                                                        false -> INV_OK,
+                                                                        true ->
+                                                                            push_gap_slice(
+                                                                                enc,
+                                                                                gap_domain,
+                                                                                base_address,
+                                                                                text_bytes,
+                                                                                cursor,
+                                                                                spec.section_offset - cursor,
+                                                                                out_gaps,
+                                                                                gap_count
+                                                                            )
+                                                                    };
+                                                                    match gap_st != INV_OK {
+                                                                        true ->
+                                                                            PlaceWalkState {
+                                                                                status: gap_st,
+                                                                                region_count: region_count,
+                                                                                gap_count: gap_count
+                                                                            },
+                                                                        false -> {
+                                                                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
+                                                                                false -> gap_count,
+                                                                                true -> gap_count + 1u64
+                                                                            };
+                                                                            match spec.section_offset > U64_MAX - base_address {
+                                                                                true ->
+                                                                                    PlaceWalkState {
+                                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                                        region_count: region_count,
+                                                                                        gap_count: next_gap_count
+                                                                                    },
+                                                                                false ->
+                                                                                    match region_count >= out_regions.length {
+                                                                                        true ->
+                                                                                            PlaceWalkState {
+                                                                                                status: INV_ERR_CAPACITY,
+                                                                                                region_count: region_count,
+                                                                                                gap_count: next_gap_count
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let end_off: u64 = spec.section_offset + spec.byte_count;
+                                                                                            let rs: @[u8] = @text_bytes[spec.section_offset..end_off];
+                                                                                            out_regions[region_count] = PlacedExecutableRegionRow {
+                                                                                                origin: spec.origin,
+                                                                                                section_offset: spec.section_offset,
+                                                                                                address: base_address + spec.section_offset,
+                                                                                                byte_count: spec.byte_count,
+                                                                                                byte_digest: digest_domain_bytes(enc, region_domain, rs),
+                                                                                                byte_report_fingerprint: byte_report_fp(rs),
+                                                                                                symbol_start: spec.symbol_start,
+                                                                                                symbol_len: spec.symbol_len,
+                                                                                                has_footprint: spec.has_footprint,
+                                                                                                footprint_digest: spec.footprint_digest,
+                                                                                                footprint_report_fingerprint: spec.footprint_report_fingerprint,
+                                                                                                has_entry_effects: spec.has_entry_effects,
+                                                                                                entry_effects_digest: spec.entry_effects_digest
+                                                                                            };
+                                                                                            place_exec_walk_loop(
+                                                                                                enc,
+                                                                                                region_domain,
+                                                                                                gap_domain,
+                                                                                                base_address,
+                                                                                                text_bytes,
+                                                                                                specs,
+                                                                                                symbol_pool,
+                                                                                                use_order,
+                                                                                                order,
+                                                                                                idx + 1u64,
+                                                                                                end_off,
+                                                                                                out_regions,
+                                                                                                region_count + 1u64,
+                                                                                                out_gaps,
+                                                                                                next_gap_count
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine feed_exec_regions_evidence_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fp: @mutable |fnv|::Fnv1a,
+    regions: @[PlacedExecutableRegionRow],
+    symbol_pool: @[u8],
+    idx: u64
+)
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false -> {},
+        true -> {
+            let r: PlacedExecutableRegionRow = regions[idx];
+            let bd: [u8; 32] = r.byte_digest;
+            |de|::dde_byte(enc, r.origin);
+            |de|::dde_u64(enc, r.section_offset);
+            |de|::dde_u64(enc, r.address);
+            |de|::dde_u64(enc, r.byte_count);
+            |de|::dde_raw(enc, @bd[..]);
+            |fnv|::fnv1a_byte(fp, r.origin);
+            |fnv|::fnv1a_u64(fp, r.section_offset);
+            |fnv|::fnv1a_u64(fp, r.address);
+            |fnv|::fnv1a_u64(fp, r.byte_count);
+            |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
+            match r.symbol_start <= symbol_pool.length && r.symbol_len <= symbol_pool.length - r.symbol_start {
+                true -> {
+                    let sym: @[u8] = @symbol_pool[r.symbol_start..r.symbol_start + r.symbol_len];
+                    |de|::dde_u64(enc, sym.length);
+                    |de|::dde_raw(enc, sym);
+                    |fnv|::fnv1a_bytes(fp, sym);
+                },
+                false -> |de|::dde_u64(enc, 0u64)
+            };
+            |fnv|::fnv1a_byte(fp, 0u8);
+            match r.has_footprint {
+                false -> {
+                    |de|::dde_byte(enc, 0u8);
+                    |fnv|::fnv1a_byte(fp, 0u8);
+                },
+                true -> {
+                    let fd: [u8; 32] = r.footprint_digest;
+                    |de|::dde_byte(enc, 1u8);
+                    |de|::dde_raw(enc, @fd[..]);
+                    |fnv|::fnv1a_byte(fp, 1u8);
+                    |fnv|::fnv1a_u64(fp, r.footprint_report_fingerprint);
+                }
+            };
+            match r.has_entry_effects {
+                false -> {
+                    |de|::dde_byte(enc, 0u8);
+                    |fnv|::fnv1a_byte(fp, 0u8);
+                },
+                true -> {
+                    let ed: [u8; 32] = r.entry_effects_digest;
+                    |de|::dde_byte(enc, 1u8);
+                    |de|::dde_raw(enc, @ed[..]);
+                    |fnv|::fnv1a_byte(fp, 1u8);
+                    |fnv|::fnv1a_bytes(fp, @ed[..]);
+                }
+            };
+            feed_exec_regions_evidence_loop(enc, fp, regions, symbol_pool, idx + 1u64)
+        }
+    }
+}
+
+machine compute_exec_inventory_evidence(
+    enc: @mutable |de|::DomainDigestEncoder,
+    base_address: u64,
+    text_byte_count: u64,
+    text_digest: [u8; 32],
+    text_fp: u64,
+    regions: @[PlacedExecutableRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow]
+) -> InventoryEvidenceResult {
+    let inv_domain: [u8; 51] = "omega.placed-executable-region-inventory.blake3.v2\0";
+    |de|::dde_init(enc, @inv_domain[..]);
+    |de|::dde_u64(enc, base_address);
+    |de|::dde_u64(enc, text_byte_count);
+    |de|::dde_raw(enc, @text_digest[..]);
+    |de|::dde_u64(enc, regions.length);
+
+    mutable fp: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable fp, base_address);
+    |fnv|::fnv1a_u64(@mutable fp, text_byte_count);
+    |fnv|::fnv1a_u64(@mutable fp, text_fp);
+
+    feed_exec_regions_evidence_loop(enc, @mutable fp, regions, symbol_pool, 0u64);
+    |de|::dde_u64(enc, gaps.length);
+    feed_gaps_evidence_loop(enc, @mutable fp, gaps, 0u64);
+    InventoryEvidenceResult {
+        digest: |de|::dde_finish(enc),
+        fingerprint: |fnv|::fnv1a_finish(fp)
+    }
+}
+
+// 1:1 port of `place_executable_regions` / `place_executable_extent`.
+// Sorts unsorted specs via caller-provided `order_scratch` without mutating `specs`.
+public machine place_executable_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    text_address: u64,
+    text_bytes: @[u8],
+    specs: @[FinalExecutableRegionSpec],
+    symbol_pool: @[u8],
+    order_scratch: @mutable [u64],
+    out_regions: @mutable [PlacedExecutableRegionRow],
+    out_gaps: @mutable [PlacedRegionGapRow]
+) -> PlacedInventorySummary {
+    match specs.length > out_regions.length {
+        true -> summary_err(INV_ERR_CAPACITY),
+        false -> {
+            let already_sorted: bool = exec_specs_sorted_loop(specs, 0u64);
+            match !already_sorted && specs.length > order_scratch.length {
+                true -> summary_err(INV_ERR_CAPACITY),
+                false -> {
+                    match already_sorted {
+                        true -> {},
+                        false -> {
+                            init_order_loop(order_scratch, specs.length, 0u64);
+                            match specs.length > 1u64 {
+                                true -> exec_sort_order_loop(specs, order_scratch, specs.length, 1u64),
+                                false -> {}
+                            };
+                        }
+                    };
+                    let region_domain: [u8; 47] = "omega.placed-executable-region-bytes.blake3.v1\0";
+                    let gap_domain: [u8; 44] = "omega.placed-executable-gap-bytes.blake3.v1\0";
+                    let extent_domain: [u8; 38] = "omega.final-executable-text.blake3.v1\0";
+                    let walked: PlaceWalkState = place_exec_walk_loop(
+                        enc,
+                        @region_domain[..],
+                        @gap_domain[..],
+                        text_address,
+                        text_bytes,
+                        specs,
+                        symbol_pool,
+                        !already_sorted,
+                        @order_scratch[..],
+                        0u64,
+                        0u64,
+                        out_regions,
+                        0u64,
+                        out_gaps,
+                        0u64
+                    );
+                    match walked.status != INV_OK || walked.region_count > out_regions.length || walked.gap_count > out_gaps.length {
+                        true -> summary_err(walked.status),
+                        false -> {
+                            let text_digest: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], text_bytes);
+                            let text_fp: u64 = byte_report_fp(text_bytes);
+                            let ev: InventoryEvidenceResult = compute_exec_inventory_evidence(
+                                enc,
+                                text_address,
+                                text_bytes.length,
+                                text_digest,
+                                text_fp,
+                                @out_regions[0u64..walked.region_count],
+                                symbol_pool,
+                                @out_gaps[0u64..walked.gap_count]
+                            );
+                            PlacedInventorySummary {
+                                status: INV_OK,
+                                base_address: text_address,
+                                byte_count: text_bytes.length,
+                                extent_digest: text_digest,
+                                extent_report_fingerprint: text_fp,
+                                inventory_digest: ev.digest,
+                                inventory_report_fingerprint: ev.fingerprint,
+                                region_count: walked.region_count,
+                                gap_count: walked.gap_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine replay_exec_regions_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    base_address: u64,
+    text_bytes: @[u8],
+    regions: @[PlacedExecutableRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow],
+    idx: u64,
+    cursor: u64,
+    gap_index: u64,
+    gaps_ok: bool
+) -> ReplayWalkState
+    requires idx <= regions.length && cursor <= text_bytes.length
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false ->
+            match cursor < text_bytes.length {
+                false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
+                true -> {
+                    let gst: u8 = gap_matches_exact(enc, gap_domain, base_address, text_bytes, cursor, text_bytes.length - cursor, gaps, gap_index, gaps_ok);
+                    match gst == INV_ERR_ADDRESS_OVERFLOW {
+                        true -> ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                gap_index: gap_index,
+                                gaps_ok: false
+                            },
+                        false ->
+                            ReplayWalkState {
+                                status: INV_OK,
+                                gap_index: match gap_index < gaps.length {
+                                    true -> gap_index + 1u64,
+                                    false -> gap_index
+                                },
+                                gaps_ok: gaps_ok && gst == INV_OK
+                            }
+                    }
+                }
+            },
+        true -> {
+            let row: PlacedExecutableRegionRow = regions[idx];
+            match !valid_exec_origin(row.origin) {
+                true -> ReplayWalkState {
+                        status: INV_ERR_INVALID_ORIGIN,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                false ->
+                    match row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start {
+                        true -> ReplayWalkState {
+                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                gap_index: gap_index,
+                                gaps_ok: gaps_ok
+                            },
+                        false ->
+                            match row.byte_count == 0u64 {
+                                true -> ReplayWalkState {
+                                        status: INV_ERR_ZERO_WIDTH,
+                                        gap_index: gap_index,
+                                        gaps_ok: gaps_ok
+                                    },
+                                false ->
+                                    match row.section_offset > text_bytes.length || row.byte_count > text_bytes.length - row.section_offset {
+                                        true -> ReplayWalkState {
+                                                status: INV_ERR_EXCEEDS_BYTES,
+                                                gap_index: gap_index,
+                                                gaps_ok: gaps_ok
+                                            },
+                                        false ->
+                                            match row.section_offset < cursor {
+                                                true -> ReplayWalkState {
+                                                        status: INV_ERR_OVERLAP_OR_ORDER,
+                                                        gap_index: gap_index,
+                                                        gaps_ok: gaps_ok
+                                                    },
+                                                false -> {
+                                                    let need_gap: bool = row.section_offset > cursor;
+                                                    let gst: u8 = match need_gap {
+                                                        false -> INV_OK,
+                                                        true ->
+                                                            gap_matches_exact(
+                                                                enc,
+                                                                gap_domain,
+                                                                base_address,
+                                                                text_bytes,
+                                                                cursor,
+                                                                row.section_offset - cursor,
+                                                                gaps,
+                                                                gap_index,
+                                                                gaps_ok
+                                                            )
+                                                    };
+                                                    match gst == INV_ERR_ADDRESS_OVERFLOW {
+                                                        true -> ReplayWalkState {
+                                                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                gap_index: gap_index,
+                                                                gaps_ok: false
+                                                            },
+                                                        false -> {
+                                                            let next_gap_idx: u64 = match need_gap && gap_index < gaps.length {
+                                                                false -> gap_index,
+                                                                true -> gap_index + 1u64
+                                                            };
+                                                            let next_gaps_ok: bool = match need_gap {
+                                                                false -> gaps_ok,
+                                                                true -> gaps_ok && gst == INV_OK
+                                                            };
+                                                            match row.section_offset > U64_MAX - base_address {
+                                                                true ->
+                                                                    ReplayWalkState {
+                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                        gap_index: next_gap_idx,
+                                                                        gaps_ok: next_gaps_ok
+                                                                    },
+                                                                false ->
+                                                                    match row.address != base_address + row.section_offset {
+                                                                        true ->
+                                                                            ReplayWalkState {
+                                                                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
+                                                                                gap_index: next_gap_idx,
+                                                                                gaps_ok: next_gaps_ok
+                                                                            },
+                                                                        false -> {
+                                                                            let end_off: u64 = row.section_offset + row.byte_count;
+                                                                            let rs: @[u8] = @text_bytes[row.section_offset..end_off];
+                                                                            let expected_dig: [u8; 32] = digest_domain_bytes(enc, region_domain, rs);
+                                                                            match !inv_digest32_eq(row.byte_digest, expected_dig) {
+                                                                                true ->
+                                                                                    ReplayWalkState {
+                                                                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
+                                                                                        gap_index: next_gap_idx,
+                                                                                        gaps_ok: next_gaps_ok
+                                                                                    },
+                                                                                false ->
+                                                                                    match row.byte_report_fingerprint != byte_report_fp(rs) {
+                                                                                        true ->
+                                                                                            ReplayWalkState {
+                                                                                                status: INV_ERR_REGION_FP_MISMATCH,
+                                                                                                gap_index: next_gap_idx,
+                                                                                                gaps_ok: next_gaps_ok
+                                                                                            },
+                                                                                        false ->
+                                                                                            replay_exec_regions_loop(
+                                                                                                enc,
+                                                                                                region_domain,
+                                                                                                gap_domain,
+                                                                                                base_address,
+                                                                                                text_bytes,
+                                                                                                regions,
+                                                                                                symbol_pool,
+                                                                                                gaps,
+                                                                                                idx + 1u64,
+                                                                                                end_off,
+                                                                                                next_gap_idx,
+                                                                                                next_gaps_ok
+                                                                                            )
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_placed_executable_region_inventory`.
+public machine validate_placed_executable_region_inventory(
+    enc: @mutable |de|::DomainDigestEncoder,
+    summary: @PlacedInventorySummary,
+    regions: @[PlacedExecutableRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow],
+    final_text_bytes: @[u8]
+) -> u8 {
+    match summary.byte_count != final_text_bytes.length {
+        true -> INV_ERR_BYTE_COUNT_MISMATCH,
+        false -> {
+            let extent_domain: [u8; 38] = "omega.final-executable-text.blake3.v1\0";
+            let region_domain: [u8; 47] = "omega.placed-executable-region-bytes.blake3.v1\0";
+            let gap_domain: [u8; 44] = "omega.placed-executable-gap-bytes.blake3.v1\0";
+            let expected_ext_dig: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], final_text_bytes);
+            match !inv_digest32_eq(summary.extent_digest, expected_ext_dig) {
+                true -> INV_ERR_EXTENT_DIGEST_MISMATCH,
+                false ->
+                    match summary.extent_report_fingerprint != byte_report_fp(final_text_bytes) {
+                        true -> INV_ERR_EXTENT_FP_MISMATCH,
+                        false -> {
+                            let walked: ReplayWalkState = replay_exec_regions_loop(
+                                enc,
+                                @region_domain[..],
+                                @gap_domain[..],
+                                summary.base_address,
+                                final_text_bytes,
+                                regions,
+                                symbol_pool,
+                                gaps,
+                                0u64,
+                                0u64,
+                                0u64,
+                                true
+                            );
+                            match walked.status != INV_OK {
+                                true -> walked.status,
+                                false ->
+                                    match !walked.gaps_ok || walked.gap_index != gaps.length {
+                                        true -> INV_ERR_GAP_PARTITION_MISMATCH,
+                                        false -> {
+                                            let ev: InventoryEvidenceResult = compute_exec_inventory_evidence(
+                                                enc,
+                                                summary.base_address,
+                                                summary.byte_count,
+                                                summary.extent_digest,
+                                                summary.extent_report_fingerprint,
+                                                regions,
+                                                symbol_pool,
+                                                gaps
+                                            );
+                                            match summary.inventory_report_fingerprint != ev.fingerprint {
+                                                true -> INV_ERR_INVENTORY_FP_MISMATCH,
+                                                false ->
+                                                    match inv_digest32_eq(summary.inventory_digest, ev.digest) {
+                                                        true -> INV_OK,
+                                                        false -> INV_ERR_INVENTORY_DIGEST_MISMATCH
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Initialized `.data` regions (`data_regions.rs`)
+// ---------------------------------------------------------------------------
+
+machine data_specs_sorted_loop(
+    specs: @[FinalDataRegionSpec],
+    idx: u64
+) -> bool
+    requires idx <= specs.length
+    terminates by specs.length - idx
+{
+    transition idx < specs.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < specs.length {
+                false -> true,
+                true ->
+                    match specs[idx].section_offset <= specs[next_idx].section_offset {
+                        false -> false,
+                        true -> data_specs_sorted_loop(specs, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine data_sort_insert_loop(
+    specs: @[FinalDataRegionSpec],
+    order: @mutable [u64],
+    count: u64,
+    pos: u64,
+    key_idx: u64,
+    key_off: u64
+)
+    requires count <= specs.length && count <= order.length && pos < count
+    terminates by pos
+{
+    transition pos > 0u64 {
+        false -> {
+            order[0u64] = key_idx;
+        },
+        true -> {
+            let prev: u64 = pos - 1u64;
+            let prev_idx: u64 = order[prev];
+            match prev_idx < specs.length && specs[prev_idx].section_offset > key_off {
+                false -> {
+                    order[pos] = key_idx;
+                },
+                true -> {
+                    order[pos] = prev_idx;
+                    data_sort_insert_loop(specs, order, count, prev, key_idx, key_off)
+                }
+            }
+        }
+    }
+}
+
+machine data_sort_order_loop(
+    specs: @[FinalDataRegionSpec],
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= specs.length && count <= order.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let key_idx: u64 = order[idx];
+            match key_idx < specs.length {
+                true -> data_sort_insert_loop(specs, order, count, idx, key_idx, specs[key_idx].section_offset),
+                false -> {}
+            };
+            data_sort_order_loop(specs, order, count, idx + 1u64)
+        }
+    }
+}
+
+machine place_data_walk_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    base_address: u64,
+    data_bytes: @[u8],
+    specs: @[FinalDataRegionSpec],
+    symbol_pool: @[u8],
+    use_order: bool,
+    order: @[u64],
+    idx: u64,
+    cursor: u64,
+    out_regions: @mutable [PlacedDataRegionRow],
+    region_count: u64,
+    out_gaps: @mutable [PlacedRegionGapRow],
+    gap_count: u64
+) -> PlaceWalkState
+    requires idx <= specs.length && cursor <= data_bytes.length
+    requires region_count <= out_regions.length && gap_count <= out_gaps.length
+    requires !use_order || specs.length <= order.length
+    terminates by specs.length - idx
+{
+    transition idx < specs.length {
+        false ->
+            match cursor < data_bytes.length {
+                false -> PlaceWalkState {
+                        status: INV_OK,
+                        region_count: region_count,
+                        gap_count: gap_count
+                    },
+                true ->
+                    match gap_count < out_gaps.length {
+                        false -> PlaceWalkState {
+                                status: INV_ERR_CAPACITY,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        true -> {
+                            let gst: u8 = push_gap_slice(enc, gap_domain, base_address, data_bytes, cursor, data_bytes.length - cursor, out_gaps, gap_count);
+                            match gst != INV_OK {
+                                true -> PlaceWalkState {
+                                        status: gst,
+                                        region_count: region_count,
+                                        gap_count: gap_count
+                                    },
+                                false -> PlaceWalkState {
+                                        status: INV_OK,
+                                        region_count: region_count,
+                                        gap_count: gap_count + 1u64
+                                    }
+                            }
+                        }
+                    }
+            },
+        true -> {
+            let spec_idx: u64 = match use_order {
+                false -> idx,
+                true -> order[idx]
+            };
+            match spec_idx < specs.length {
+                false -> PlaceWalkState {
+                        status: INV_ERR_CAPACITY,
+                        region_count: region_count,
+                        gap_count: gap_count
+                    },
+                true -> {
+                    let spec: FinalDataRegionSpec = specs[spec_idx];
+                    match !valid_data_origin(spec.origin) {
+                        true -> PlaceWalkState {
+                                status: INV_ERR_INVALID_ORIGIN,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        false ->
+                            match spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start {
+                                true -> PlaceWalkState {
+                                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                        region_count: region_count,
+                                        gap_count: gap_count
+                                    },
+                                false ->
+                                    match spec.byte_count == 0u64 {
+                                        true -> PlaceWalkState {
+                                                status: INV_ERR_ZERO_WIDTH,
+                                                region_count: region_count,
+                                                gap_count: gap_count
+                                            },
+                                        false ->
+                                            match spec.section_offset > U64_MAX - spec.byte_count {
+                                                true -> PlaceWalkState {
+                                                        status: INV_ERR_RANGE_OVERFLOW,
+                                                        region_count: region_count,
+                                                        gap_count: gap_count
+                                                    },
+                                                false ->
+                                                    match spec.section_offset > data_bytes.length || spec.byte_count > data_bytes.length - spec.section_offset {
+                                                        true ->
+                                                            PlaceWalkState {
+                                                                status: INV_ERR_EXCEEDS_BYTES,
+                                                                region_count: region_count,
+                                                                gap_count: gap_count
+                                                            },
+                                                        false ->
+                                                            match spec.section_offset < cursor {
+                                                                true ->
+                                                                    PlaceWalkState {
+                                                                        status: INV_ERR_OVERLAP_OR_ORDER,
+                                                                        region_count: region_count,
+                                                                        gap_count: gap_count
+                                                                    },
+                                                                false -> {
+                                                                    let need_gap: bool = spec.section_offset > cursor;
+                                                                    let gap_st: u8 = match need_gap {
+                                                                        false -> INV_OK,
+                                                                        true ->
+                                                                            push_gap_slice(
+                                                                                enc,
+                                                                                gap_domain,
+                                                                                base_address,
+                                                                                data_bytes,
+                                                                                cursor,
+                                                                                spec.section_offset - cursor,
+                                                                                out_gaps,
+                                                                                gap_count
+                                                                            )
+                                                                    };
+                                                                    match gap_st != INV_OK {
+                                                                        true ->
+                                                                            PlaceWalkState {
+                                                                                status: gap_st,
+                                                                                region_count: region_count,
+                                                                                gap_count: gap_count
+                                                                            },
+                                                                        false -> {
+                                                                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
+                                                                                false -> gap_count,
+                                                                                true -> gap_count + 1u64
+                                                                            };
+                                                                            match spec.section_offset > U64_MAX - base_address {
+                                                                                true ->
+                                                                                    PlaceWalkState {
+                                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                                        region_count: region_count,
+                                                                                        gap_count: next_gap_count
+                                                                                    },
+                                                                                false ->
+                                                                                    match region_count >= out_regions.length {
+                                                                                        true ->
+                                                                                            PlaceWalkState {
+                                                                                                status: INV_ERR_CAPACITY,
+                                                                                                region_count: region_count,
+                                                                                                gap_count: next_gap_count
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let end_off: u64 = spec.section_offset + spec.byte_count;
+                                                                                            let rs: @[u8] = @data_bytes[spec.section_offset..end_off];
+                                                                                            out_regions[region_count] = PlacedDataRegionRow {
+                                                                                                origin: spec.origin,
+                                                                                                section_offset: spec.section_offset,
+                                                                                                address: base_address + spec.section_offset,
+                                                                                                byte_count: spec.byte_count,
+                                                                                                byte_digest: digest_domain_bytes(enc, region_domain, rs),
+                                                                                                byte_report_fingerprint: byte_report_fp(rs),
+                                                                                                symbol_start: spec.symbol_start,
+                                                                                                symbol_len: spec.symbol_len
+                                                                                            };
+                                                                                            place_data_walk_loop(
+                                                                                                enc,
+                                                                                                region_domain,
+                                                                                                gap_domain,
+                                                                                                base_address,
+                                                                                                data_bytes,
+                                                                                                specs,
+                                                                                                symbol_pool,
+                                                                                                use_order,
+                                                                                                order,
+                                                                                                idx + 1u64,
+                                                                                                end_off,
+                                                                                                out_regions,
+                                                                                                region_count + 1u64,
+                                                                                                out_gaps,
+                                                                                                next_gap_count
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine feed_data_regions_evidence_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    fp: @mutable |fnv|::Fnv1a,
+    regions: @[PlacedDataRegionRow],
+    symbol_pool: @[u8],
+    idx: u64
+)
+    requires idx <= regions.length
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false -> {},
+        true -> {
+            let r: PlacedDataRegionRow = regions[idx];
+            let bd: [u8; 32] = r.byte_digest;
+            |de|::dde_byte(enc, r.origin);
+            |de|::dde_u64(enc, r.section_offset);
+            |de|::dde_u64(enc, r.address);
+            |de|::dde_u64(enc, r.byte_count);
+            |de|::dde_raw(enc, @bd[..]);
+            |fnv|::fnv1a_byte(fp, r.origin);
+            |fnv|::fnv1a_u64(fp, r.section_offset);
+            |fnv|::fnv1a_u64(fp, r.address);
+            |fnv|::fnv1a_u64(fp, r.byte_count);
+            |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
+            match r.symbol_start <= symbol_pool.length && r.symbol_len <= symbol_pool.length - r.symbol_start {
+                true -> {
+                    let sym: @[u8] = @symbol_pool[r.symbol_start..r.symbol_start + r.symbol_len];
+                    |de|::dde_u64(enc, sym.length);
+                    |de|::dde_raw(enc, sym);
+                    |fnv|::fnv1a_bytes(fp, sym);
+                },
+                false -> |de|::dde_u64(enc, 0u64)
+            };
+            |fnv|::fnv1a_byte(fp, 0u8);
+            feed_data_regions_evidence_loop(enc, fp, regions, symbol_pool, idx + 1u64)
+        }
+    }
+}
+
+machine compute_data_inventory_evidence(
+    enc: @mutable |de|::DomainDigestEncoder,
+    base_address: u64,
+    data_byte_count: u64,
+    data_digest: [u8; 32],
+    data_fp: u64,
+    regions: @[PlacedDataRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow]
+) -> InventoryEvidenceResult {
+    let inv_domain: [u8; 45] = "omega.placed-data-region-inventory.blake3.v1\0";
+    |de|::dde_init(enc, @inv_domain[..]);
+    |de|::dde_u64(enc, base_address);
+    |de|::dde_u64(enc, data_byte_count);
+    |de|::dde_raw(enc, @data_digest[..]);
+    |de|::dde_u64(enc, regions.length);
+
+    mutable fp: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable fp, base_address);
+    |fnv|::fnv1a_u64(@mutable fp, data_byte_count);
+    |fnv|::fnv1a_u64(@mutable fp, data_fp);
+
+    feed_data_regions_evidence_loop(enc, @mutable fp, regions, symbol_pool, 0u64);
+    |de|::dde_u64(enc, gaps.length);
+    feed_gaps_evidence_loop(enc, @mutable fp, gaps, 0u64);
+    InventoryEvidenceResult {
+        digest: |de|::dde_finish(enc),
+        fingerprint: |fnv|::fnv1a_finish(fp)
+    }
+}
+
+// 1:1 port of `PlacedDataRegionInventory::empty`.
+public machine placed_data_region_inventory_empty(
+    enc: @mutable |de|::DomainDigestEncoder
+) -> PlacedInventorySummary {
+    let empty_bytes: [u8; 0] = [];
+    let empty_regions: [PlacedDataRegionRow; 0] = [];
+    let empty_gaps: [PlacedRegionGapRow; 0] = [];
+    let extent_domain: [u8; 39] = "omega.final-initialized-data.blake3.v1\0";
+    let data_digest: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], @empty_bytes[..]);
+    let data_fp: u64 = byte_report_fp(@empty_bytes[..]);
+    let ev: InventoryEvidenceResult = compute_data_inventory_evidence(
+        enc,
+        0u64,
+        0u64,
+        data_digest,
+        data_fp,
+        @empty_regions[..],
+        @empty_bytes[..],
+        @empty_gaps[..]
+    );
+    PlacedInventorySummary {
+        status: INV_OK,
+        base_address: 0u64,
+        byte_count: 0u64,
+        extent_digest: data_digest,
+        extent_report_fingerprint: data_fp,
+        inventory_digest: ev.digest,
+        inventory_report_fingerprint: ev.fingerprint,
+        region_count: 0u64,
+        gap_count: 0u64
+    }
+}
+
+// 1:1 port of `place_data_regions` / `place_data_extent`.
+public machine place_data_regions(
+    enc: @mutable |de|::DomainDigestEncoder,
+    data_address: u64,
+    data_bytes: @[u8],
+    specs: @[FinalDataRegionSpec],
+    symbol_pool: @[u8],
+    order_scratch: @mutable [u64],
+    out_regions: @mutable [PlacedDataRegionRow],
+    out_gaps: @mutable [PlacedRegionGapRow]
+) -> PlacedInventorySummary {
+    match specs.length > out_regions.length {
+        true -> summary_err(INV_ERR_CAPACITY),
+        false -> {
+            let already_sorted: bool = data_specs_sorted_loop(specs, 0u64);
+            match !already_sorted && specs.length > order_scratch.length {
+                true -> summary_err(INV_ERR_CAPACITY),
+                false -> {
+                    match already_sorted {
+                        true -> {},
+                        false -> {
+                            init_order_loop(order_scratch, specs.length, 0u64);
+                            match specs.length > 1u64 {
+                                true -> data_sort_order_loop(specs, order_scratch, specs.length, 1u64),
+                                false -> {}
+                            };
+                        }
+                    };
+                    let region_domain: [u8; 41] = "omega.placed-data-region-bytes.blake3.v1\0";
+                    let gap_domain: [u8; 38] = "omega.placed-data-gap-bytes.blake3.v1\0";
+                    let extent_domain: [u8; 39] = "omega.final-initialized-data.blake3.v1\0";
+                    let walked: PlaceWalkState = place_data_walk_loop(
+                        enc,
+                        @region_domain[..],
+                        @gap_domain[..],
+                        data_address,
+                        data_bytes,
+                        specs,
+                        symbol_pool,
+                        !already_sorted,
+                        @order_scratch[..],
+                        0u64,
+                        0u64,
+                        out_regions,
+                        0u64,
+                        out_gaps,
+                        0u64
+                    );
+                    match walked.status != INV_OK || walked.region_count > out_regions.length || walked.gap_count > out_gaps.length {
+                        true -> summary_err(walked.status),
+                        false -> {
+                            let data_digest: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], data_bytes);
+                            let data_fp: u64 = byte_report_fp(data_bytes);
+                            let ev: InventoryEvidenceResult = compute_data_inventory_evidence(
+                                enc,
+                                data_address,
+                                data_bytes.length,
+                                data_digest,
+                                data_fp,
+                                @out_regions[0u64..walked.region_count],
+                                symbol_pool,
+                                @out_gaps[0u64..walked.gap_count]
+                            );
+                            PlacedInventorySummary {
+                                status: INV_OK,
+                                base_address: data_address,
+                                byte_count: data_bytes.length,
+                                extent_digest: data_digest,
+                                extent_report_fingerprint: data_fp,
+                                inventory_digest: ev.digest,
+                                inventory_report_fingerprint: ev.fingerprint,
+                                region_count: walked.region_count,
+                                gap_count: walked.gap_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine replay_data_regions_loop(
+    enc: @mutable |de|::DomainDigestEncoder,
+    region_domain: @[u8],
+    gap_domain: @[u8],
+    base_address: u64,
+    data_bytes: @[u8],
+    regions: @[PlacedDataRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow],
+    idx: u64,
+    cursor: u64,
+    gap_index: u64,
+    gaps_ok: bool
+) -> ReplayWalkState
+    requires idx <= regions.length && cursor <= data_bytes.length
+    terminates by regions.length - idx
+{
+    transition idx < regions.length {
+        false ->
+            match cursor < data_bytes.length {
+                false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
+                true -> {
+                    let gst: u8 = gap_matches_exact(enc, gap_domain, base_address, data_bytes, cursor, data_bytes.length - cursor, gaps, gap_index, gaps_ok);
+                    match gst == INV_ERR_ADDRESS_OVERFLOW {
+                        true -> ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                gap_index: gap_index,
+                                gaps_ok: false
+                            },
+                        false ->
+                            ReplayWalkState {
+                                status: INV_OK,
+                                gap_index: match gap_index < gaps.length {
+                                    true -> gap_index + 1u64,
+                                    false -> gap_index
+                                },
+                                gaps_ok: gaps_ok && gst == INV_OK
+                            }
+                    }
+                }
+            },
+        true -> {
+            let row: PlacedDataRegionRow = regions[idx];
+            match !valid_data_origin(row.origin) {
+                true -> ReplayWalkState {
+                        status: INV_ERR_INVALID_ORIGIN,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                false ->
+                    match row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start {
+                        true -> ReplayWalkState {
+                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                gap_index: gap_index,
+                                gaps_ok: gaps_ok
+                            },
+                        false ->
+                            match row.byte_count == 0u64 {
+                                true -> ReplayWalkState {
+                                        status: INV_ERR_ZERO_WIDTH,
+                                        gap_index: gap_index,
+                                        gaps_ok: gaps_ok
+                                    },
+                                false ->
+                                    match row.section_offset > data_bytes.length || row.byte_count > data_bytes.length - row.section_offset {
+                                        true -> ReplayWalkState {
+                                                status: INV_ERR_EXCEEDS_BYTES,
+                                                gap_index: gap_index,
+                                                gaps_ok: gaps_ok
+                                            },
+                                        false ->
+                                            match row.section_offset < cursor {
+                                                true -> ReplayWalkState {
+                                                        status: INV_ERR_OVERLAP_OR_ORDER,
+                                                        gap_index: gap_index,
+                                                        gaps_ok: gaps_ok
+                                                    },
+                                                false -> {
+                                                    let need_gap: bool = row.section_offset > cursor;
+                                                    let gst: u8 = match need_gap {
+                                                        false -> INV_OK,
+                                                        true ->
+                                                            gap_matches_exact(
+                                                                enc,
+                                                                gap_domain,
+                                                                base_address,
+                                                                data_bytes,
+                                                                cursor,
+                                                                row.section_offset - cursor,
+                                                                gaps,
+                                                                gap_index,
+                                                                gaps_ok
+                                                            )
+                                                    };
+                                                    match gst == INV_ERR_ADDRESS_OVERFLOW {
+                                                        true -> ReplayWalkState {
+                                                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                gap_index: gap_index,
+                                                                gaps_ok: false
+                                                            },
+                                                        false -> {
+                                                            let next_gap_idx: u64 = match need_gap && gap_index < gaps.length {
+                                                                false -> gap_index,
+                                                                true -> gap_index + 1u64
+                                                            };
+                                                            let next_gaps_ok: bool = match need_gap {
+                                                                false -> gaps_ok,
+                                                                true -> gaps_ok && gst == INV_OK
+                                                            };
+                                                            match row.section_offset > U64_MAX - base_address {
+                                                                true ->
+                                                                    ReplayWalkState {
+                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                                                        gap_index: next_gap_idx,
+                                                                        gaps_ok: next_gaps_ok
+                                                                    },
+                                                                false ->
+                                                                    match row.address != base_address + row.section_offset {
+                                                                        true ->
+                                                                            ReplayWalkState {
+                                                                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
+                                                                                gap_index: next_gap_idx,
+                                                                                gaps_ok: next_gaps_ok
+                                                                            },
+                                                                        false -> {
+                                                                            let end_off: u64 = row.section_offset + row.byte_count;
+                                                                            let rs: @[u8] = @data_bytes[row.section_offset..end_off];
+                                                                            let expected_dig: [u8; 32] = digest_domain_bytes(enc, region_domain, rs);
+                                                                            match !inv_digest32_eq(row.byte_digest, expected_dig) {
+                                                                                true ->
+                                                                                    ReplayWalkState {
+                                                                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
+                                                                                        gap_index: next_gap_idx,
+                                                                                        gaps_ok: next_gaps_ok
+                                                                                    },
+                                                                                false ->
+                                                                                    match row.byte_report_fingerprint != byte_report_fp(rs) {
+                                                                                        true ->
+                                                                                            ReplayWalkState {
+                                                                                                status: INV_ERR_REGION_FP_MISMATCH,
+                                                                                                gap_index: next_gap_idx,
+                                                                                                gaps_ok: next_gaps_ok
+                                                                                            },
+                                                                                        false ->
+                                                                                            replay_data_regions_loop(
+                                                                                                enc,
+                                                                                                region_domain,
+                                                                                                gap_domain,
+                                                                                                base_address,
+                                                                                                data_bytes,
+                                                                                                regions,
+                                                                                                symbol_pool,
+                                                                                                gaps,
+                                                                                                idx + 1u64,
+                                                                                                end_off,
+                                                                                                next_gap_idx,
+                                                                                                next_gaps_ok
+                                                                                            )
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `validate_placed_data_region_inventory`.
+public machine validate_placed_data_region_inventory(
+    enc: @mutable |de|::DomainDigestEncoder,
+    summary: @PlacedInventorySummary,
+    regions: @[PlacedDataRegionRow],
+    symbol_pool: @[u8],
+    gaps: @[PlacedRegionGapRow],
+    final_data_bytes: @[u8]
+) -> u8 {
+    match summary.byte_count != final_data_bytes.length {
+        true -> INV_ERR_BYTE_COUNT_MISMATCH,
+        false -> {
+            let extent_domain: [u8; 39] = "omega.final-initialized-data.blake3.v1\0";
+            let region_domain: [u8; 41] = "omega.placed-data-region-bytes.blake3.v1\0";
+            let gap_domain: [u8; 38] = "omega.placed-data-gap-bytes.blake3.v1\0";
+            let expected_ext_dig: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], final_data_bytes);
+            match !inv_digest32_eq(summary.extent_digest, expected_ext_dig) {
+                true -> INV_ERR_EXTENT_DIGEST_MISMATCH,
+                false ->
+                    match summary.extent_report_fingerprint != byte_report_fp(final_data_bytes) {
+                        true -> INV_ERR_EXTENT_FP_MISMATCH,
+                        false -> {
+                            let walked: ReplayWalkState = replay_data_regions_loop(
+                                enc,
+                                @region_domain[..],
+                                @gap_domain[..],
+                                summary.base_address,
+                                final_data_bytes,
+                                regions,
+                                symbol_pool,
+                                gaps,
+                                0u64,
+                                0u64,
+                                0u64,
+                                true
+                            );
+                            match walked.status != INV_OK {
+                                true -> walked.status,
+                                false ->
+                                    match !walked.gaps_ok || walked.gap_index != gaps.length {
+                                        true -> INV_ERR_GAP_PARTITION_MISMATCH,
+                                        false -> {
+                                            let ev: InventoryEvidenceResult = compute_data_inventory_evidence(
+                                                enc,
+                                                summary.base_address,
+                                                summary.byte_count,
+                                                summary.extent_digest,
+                                                summary.extent_report_fingerprint,
+                                                regions,
+                                                symbol_pool,
+                                                gaps
+                                            );
+                                            match summary.inventory_report_fingerprint != ev.fingerprint {
+                                                true -> INV_ERR_INVENTORY_FP_MISMATCH,
+                                                false ->
+                                                    match inv_digest32_eq(summary.inventory_digest, ev.digest) {
+                                                        true -> INV_OK,
+                                                        false -> INV_ERR_INVENTORY_DIGEST_MISMATCH
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

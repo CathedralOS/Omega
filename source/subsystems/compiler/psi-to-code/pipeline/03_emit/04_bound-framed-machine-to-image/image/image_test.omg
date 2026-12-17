@@ -6,6 +6,7 @@ use region_extent.omg as re;
 use imports_and_thunks.omg as it;
 use symbol_digest_and_builder.omg as sdb;
 use final_image_exports_and_layout.omg as fel;
+use placed_region_inventories.omg as pri;
 
 public data ImageTestBufs {
     enc: |de|::DomainDigestEncoder;
@@ -1144,4 +1145,254 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
                 }
         }
     }
+}
+
+public machine test_placed_executable_and_data_region_inventories(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    // Symbol pool: "entry" (0..5), "thunk" (5..10), "gdata" (10..15), "slot0" (15..20)
+    let sym_pool: [u8; 20] = "entrythunkgdataslot0";
+    let text_bytes: [u8; 24] = [
+        0x90u8,
+        0x90u8,
+        0x48u8,
+        0x89u8,
+        0xe5u8,
+        0xc3u8,
+        0x90u8,
+        0x90u8,
+        0xffu8,
+        0x25u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0xccu8,
+        0xccu8,
+        0x01u8,
+        0x02u8,
+        0x03u8,
+        0x04u8,
+        0x05u8,
+        0x06u8,
+        0x07u8,
+        0x08u8
+    ];
+
+    mutable fp_dig: [u8; 32];
+    mutable eff_dig: [u8; 32];
+    mutable zero32: [u8; 32];
+    fp_dig[0u64] = 0x11u8;
+    eff_dig[0u64] = 0x22u8;
+
+    // Deliberately unsorted specs: thunk at [8..14), entry at [2..6) -> leading gap [0..2), mid gap [6..8), trailing gap [14..24)
+    let exec_specs: [|pri|::FinalExecutableRegionSpec; 2] = [
+        |pri|::FinalExecutableRegionSpec {
+            origin: |pri|::EXEC_ORIGIN_IMPORT_THUNK,
+            section_offset: 8u64,
+            byte_count: 6u64,
+            symbol_start: 5u64,
+            symbol_len: 5u64,
+            has_footprint: false,
+            footprint_digest: zero32,
+            footprint_report_fingerprint: 0u64,
+            has_entry_effects: false,
+            entry_effects_digest: zero32
+        },
+        |pri|::FinalExecutableRegionSpec {
+            origin: |pri|::EXEC_ORIGIN_COMPILER_FUNCTION,
+            section_offset: 2u64,
+            byte_count: 4u64,
+            symbol_start: 0u64,
+            symbol_len: 5u64,
+            has_footprint: true,
+            footprint_digest: fp_dig,
+            footprint_report_fingerprint: 12345u64,
+            has_entry_effects: true,
+            entry_effects_digest: eff_dig
+        }
+    ];
+    mutable order_scratch: [u64; 4];
+    mutable exec_regions: [|pri|::PlacedExecutableRegionRow; 4];
+    mutable exec_gaps: [|pri|::PlacedRegionGapRow; 4];
+
+    let exec_sum: |pri|::PlacedInventorySummary = |pri|::place_executable_regions(
+        @mutable bufs.enc,
+        0x401000u64,
+        @text_bytes[..],
+        @exec_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable exec_regions[..],
+        @mutable exec_gaps[..]
+    );
+    match exec_sum.status == |pri|::INV_OK && exec_sum.region_count == 2u64 && exec_sum.gap_count == 3u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Sorted order verified: entry first at 0x401002, thunk second at 0x401008
+            require_ok(exec_regions[0u64].section_offset == 2u64 && exec_regions[0u64].address == 0x401002u64);
+            require_ok(exec_regions[1u64].section_offset == 8u64 && exec_regions[1u64].address == 0x401008u64);
+            require_ok(exec_gaps[0u64].section_offset == 0u64 && exec_gaps[0u64].byte_count == 2u64);
+            require_ok(exec_gaps[1u64].section_offset == 6u64 && exec_gaps[1u64].byte_count == 2u64);
+            require_ok(exec_gaps[2u64].section_offset == 14u64 && exec_gaps[2u64].byte_count == 10u64);
+
+            // Positive replay
+            require_ok(|pri|::validate_placed_executable_region_inventory(
+                @mutable bufs.enc,
+                @exec_sum,
+                @exec_regions[0u64..2u64],
+                @sym_pool[..],
+                @exec_gaps[0u64..3u64],
+                @text_bytes[..]
+            ) == |pri|::INV_OK);
+
+            // Footprint sensitivity: flipping footprint_report_fingerprint must change inventory fingerprint
+            mutable exec_regions_fp_flip: [|pri|::PlacedExecutableRegionRow; 2] = [exec_regions[0u64], exec_regions[1u64]];
+            exec_regions_fp_flip[0u64].footprint_report_fingerprint = 99999u64;
+            require_ok(|pri|::validate_placed_executable_region_inventory(
+                @mutable bufs.enc,
+                @exec_sum,
+                @exec_regions_fp_flip[..],
+                @sym_pool[..],
+                @exec_gaps[0u64..3u64],
+                @text_bytes[..]
+            ) == |pri|::INV_ERR_INVENTORY_FP_MISMATCH);
+
+            // Region-before-gap diagnostic precedence: corrupt BOTH gap[0] and region[1].address -> must report REGION_ADDRESS_MISMATCH!
+            mutable bad_gaps: [|pri|::PlacedRegionGapRow; 3] = [exec_gaps[0u64], exec_gaps[1u64], exec_gaps[2u64]];
+            bad_gaps[0u64].byte_count = 1u64;
+            mutable bad_addr_regions: [|pri|::PlacedExecutableRegionRow; 2] = [exec_regions[0u64], exec_regions[1u64]];
+            bad_addr_regions[1u64].address = 0x409999u64;
+            require_ok(|pri|::validate_placed_executable_region_inventory(
+                @mutable bufs.enc,
+                @exec_sum,
+                @bad_addr_regions[..],
+                @sym_pool[..],
+                @bad_gaps[..],
+                @text_bytes[..]
+            ) == |pri|::INV_ERR_REGION_ADDRESS_MISMATCH);
+
+            // With regions intact and gap[0] corrupted -> reports GAP_PARTITION_MISMATCH
+            require_ok(|pri|::validate_placed_executable_region_inventory(
+                @mutable bufs.enc,
+                @exec_sum,
+                @exec_regions[0u64..2u64],
+                @sym_pool[..],
+                @bad_gaps[..],
+                @text_bytes[..]
+            ) == |pri|::INV_ERR_GAP_PARTITION_MISMATCH);
+        }
+    };
+
+    // Initialized data regions: empty canonical inventory + unsorted placement + replay
+    let empty_data_sum: |pri|::PlacedInventorySummary = |pri|::placed_data_region_inventory_empty(@mutable bufs.enc);
+    let empty_data_bytes: [u8; 0] = [];
+    let empty_data_rows: [|pri|::PlacedDataRegionRow; 0] = [];
+    let empty_data_gaps: [|pri|::PlacedRegionGapRow; 0] = [];
+    require_ok(empty_data_sum.status == |pri|::INV_OK && empty_data_sum.byte_count == 0u64);
+    require_ok(|pri|::validate_placed_data_region_inventory(
+        @mutable bufs.enc,
+        @empty_data_sum,
+        @empty_data_rows[..],
+        @sym_pool[..],
+        @empty_data_gaps[..],
+        @empty_data_bytes[..]
+    ) == |pri|::INV_OK);
+
+    let data_bytes: [u8; 16] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8
+    ];
+    let data_specs: [|pri|::FinalDataRegionSpec; 2] = [
+        |pri|::FinalDataRegionSpec {
+            origin: |pri|::DATA_ORIGIN_IMPORT_BINDING_SLOT,
+            section_offset: 8u64,
+            byte_count: 8u64,
+            symbol_start: 15u64,
+            symbol_len: 5u64
+        },
+        |pri|::FinalDataRegionSpec {
+            origin: |pri|::DATA_ORIGIN_COMPILER_DATA,
+            section_offset: 0u64,
+            byte_count: 4u64,
+            symbol_start: 10u64,
+            symbol_len: 5u64
+        }
+    ];
+    mutable data_regions: [|pri|::PlacedDataRegionRow; 4];
+    mutable data_gaps: [|pri|::PlacedRegionGapRow; 4];
+    let data_sum: |pri|::PlacedInventorySummary = |pri|::place_data_regions(
+        @mutable bufs.enc,
+        0x402000u64,
+        @data_bytes[..],
+        @data_specs[..],
+        @sym_pool[..],
+        @mutable order_scratch[..],
+        @mutable data_regions[..],
+        @mutable data_gaps[..]
+    );
+    match data_sum.status == |pri|::INV_OK && data_sum.region_count == 2u64 && data_sum.gap_count == 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(data_regions[0u64].section_offset == 0u64 && data_regions[1u64].section_offset == 8u64);
+            require_ok(data_gaps[0u64].section_offset == 4u64 && data_gaps[0u64].byte_count == 4u64);
+            require_ok(|pri|::validate_placed_data_region_inventory(
+                @mutable bufs.enc,
+                @data_sum,
+                @data_regions[0u64..2u64],
+                @sym_pool[..],
+                @data_gaps[0u64..1u64],
+                @data_bytes[..]
+            ) == |pri|::INV_OK);
+            // Overlapping specs must fail closed
+            let overlap_specs: [|pri|::FinalDataRegionSpec; 2] = [
+                |pri|::FinalDataRegionSpec {
+                    origin: |pri|::DATA_ORIGIN_COMPILER_DATA,
+                    section_offset: 0u64,
+                    byte_count: 6u64,
+                    symbol_start: 10u64,
+                    symbol_len: 5u64
+                },
+                |pri|::FinalDataRegionSpec {
+                    origin: |pri|::DATA_ORIGIN_COMPILER_DATA,
+                    section_offset: 4u64,
+                    byte_count: 4u64,
+                    symbol_start: 15u64,
+                    symbol_len: 5u64
+                }
+            ];
+            let ov_sum: |pri|::PlacedInventorySummary = |pri|::place_data_regions(
+                @mutable bufs.enc,
+                0x402000u64,
+                @data_bytes[..],
+                @overlap_specs[..],
+                @sym_pool[..],
+                @mutable order_scratch[..],
+                @mutable data_regions[..],
+                @mutable data_gaps[..]
+            );
+            require_ok(ov_sum.status == |pri|::INV_ERR_OVERLAP_OR_ORDER);
+        }
+    };
 }
