@@ -1,6 +1,8 @@
 //! The checked source entry identifies the one published parameter that may borrow the host’s BuildPlan.
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::AcceptedTerminalSource;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::{
     FrozenTypedTrees, TypedTrees, machine::Machine, types::TypeReferenceNode,
 };
@@ -38,6 +40,7 @@ impl<T: BuildReceiverSourceContext + ?Sized> BuildReceiverSourceContext for std:
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl BuildReceiverSourceContext for TypedTrees {
     fn build_plan_receiver_symbol(
         &self,
@@ -50,6 +53,7 @@ impl BuildReceiverSourceContext for TypedTrees {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl BuildReceiverSourceContext for FrozenTypedTrees {
     fn build_plan_receiver_symbol(
         &self,
@@ -171,6 +175,7 @@ pub struct CheckedBuildReceiver {
     declaration_identity: String,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn source_receiver(typed: &TypedTrees, machine: &Machine) -> Result<symbols::SymbolHandle, String> {
     let parent = typed.symbols.get(machine.symbol).parent;
     if !parent.is_valid()
@@ -216,6 +221,7 @@ fn source_receiver(typed: &TypedTrees, machine: &Machine) -> Result<symbols::Sym
 /// Validate and construct a [`CheckedBuildReceiver`] from checked module and
 /// source-record metadata via [`BuildReceiverSourceContext`], without reading
 /// `FrozenTypedTrees` directly.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn check_build_receiver(
     module: &TerminalModule,
     entry_id: Option<MachineId>,
@@ -280,6 +286,7 @@ pub fn check_build_receiver(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AcceptedTerminalSource {
     /// Identify the toolchain BuildPlan borrow on this invocation's selected source declaration.
     pub fn build_receiver(

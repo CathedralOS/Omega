@@ -2,14 +2,17 @@
 //! compilation. Source is retained before judgement; another source cannot
 //! be attached to an artifact after the route has decided it.
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::FrozenTypedTrees;
 use checked_program::CheckedProgram;
 use diagnostics::Diagnostic;
+#[cfg(feature = "legacy-typed-trees")]
 use prepared_source::ConstantRead;
 use std::sync::Arc;
 use terminal_check_tables::program::Elaboration;
 
 #[derive(Debug)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct AcceptedTerminalSource {
     source: prepared_source::PreparedTypedTrees,
     closure: Arc<CheckedProgram>,
@@ -22,6 +25,7 @@ pub struct AcceptedTerminalSource {
 
 /// The checked module and entry facts used to review one generic alternative.
 #[derive(Debug)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct GenericCallableForm {
     declaration: symbols::SymbolHandle,
     program: Arc<Elaboration>,
@@ -30,6 +34,7 @@ pub struct GenericCallableForm {
     pub entry_value_parameters: Option<usize>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl GenericCallableForm {
     pub fn declaration(&self) -> symbols::SymbolHandle {
         self.declaration
@@ -46,6 +51,7 @@ impl GenericCallableForm {
 
 /// The fixed services and selected record members in an accepted generic body.
 #[derive(Debug)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct GenericServiceReach {
     pub concrete: Vec<semantic_vocabulary::ServiceId>,
     pub parameters: Vec<u32>,
@@ -53,6 +59,7 @@ pub struct GenericServiceReach {
 }
 
 #[derive(Debug)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct GenericReachMember {
     pub parameter: u32,
     pub declaring_trait: symbols::SymbolHandle,
@@ -61,6 +68,7 @@ pub struct GenericReachMember {
     pub arguments: Vec<String>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl GenericServiceReach {
     fn from_entry(
         program: &Elaboration,
@@ -214,6 +222,7 @@ impl GenericServiceReach {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn canonicalize_direct_parameters(direct: &mut Vec<u32>) {
     if direct.len() > 1 {
         if !direct.is_sorted() {
@@ -239,6 +248,7 @@ fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(Stri
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl GenericCallableForm {
     fn from_checked(
         declaration: symbols::SymbolHandle,
@@ -270,13 +280,18 @@ impl GenericCallableForm {
 pub struct PreparedTerminalPublication {
     kind: terminal_codec::TerminalPublication,
     module: checked_program::CheckedPublicationModule,
+    #[cfg(feature = "legacy-typed-trees")]
     selections: Option<crate::source::selection_publication::PreparedSelections>,
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    selections: Option<semantic_vocabulary::source_selections::SelectionQuestions>,
     provenance: psi_publication_records::TerminalMachineProvenance,
     calling_locations: Vec<(
         terminal_psi::TerminalIdentityIndex,
         psi_publication_records::CallingRelationshipLocation,
     )>,
+    #[cfg(feature = "legacy-typed-trees")]
     companions: crate::build::companions::BuildCompanions,
+    #[cfg(feature = "legacy-typed-trees")]
     source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
 }
 
@@ -345,13 +360,22 @@ impl PreparedTerminalPublication {
             selections: None,
             provenance,
             calling_locations: Vec::new(),
+            #[cfg(feature = "legacy-typed-trees")]
             companions: Default::default(),
+            #[cfg(feature = "legacy-typed-trees")]
             source_records: Vec::new(),
         })
     }
 
     pub fn uses_build_filesystem(&self) -> bool {
-        !self.companions.filesystem.is_empty()
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            !self.companions.filesystem.is_empty()
+        }
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        {
+            false
+        }
     }
 
     /// Attach authenticated source selection questions to this prepared
@@ -361,11 +385,18 @@ impl PreparedTerminalPublication {
         mut self,
         questions: semantic_vocabulary::source_selections::SelectionQuestions,
     ) -> Self {
-        self.selections = Some(crate::source::selection_publication::PreparedSelections {
-            questions,
-            invocation_consent: Vec::new(),
-            captured_entry: None,
-        });
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            self.selections = Some(crate::source::selection_publication::PreparedSelections {
+                questions,
+                invocation_consent: Vec::new(),
+                captured_entry: None,
+            });
+        }
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        {
+            self.selections = Some(questions);
+        }
         self
     }
 
@@ -431,6 +462,7 @@ impl PreparedTerminalPublication {
                 }
             },
         )?;
+        #[cfg(feature = "legacy-typed-trees")]
         let source_selections = self.selections.map(|selections| {
             Arc::new(crate::TerminalSourceSelections::new(
                 program.view(),
@@ -439,27 +471,50 @@ impl PreparedTerminalPublication {
                 selections.captured_entry,
             ))
         });
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let source_selections = self.selections.map(|questions| {
+            Arc::new(crate::TerminalSourceSelections::new(
+                program.view(),
+                questions,
+                Vec::new(),
+                None,
+            ))
+        });
         let provenance = self.provenance;
-        let companions = self.companions;
-        crate::build::bindings::validate_companions(program.view(), &companions).map_err(
-            |reason| {
-                vec![
-                    Diagnostic::error(reason).with_refusal_kind(
+        #[cfg(feature = "legacy-typed-trees")]
+        let (build_bindings, build_requests, build_filesystem) = {
+            let companions = self.companions;
+            crate::build::bindings::validate_companions(program.view(), &companions).map_err(
+                |reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
                         diagnostics::PublicationRefusalKind::BuildCompanionRefused,
-                    ),
-                ]
-            },
-        )?;
-        let build_bindings = crate::TerminalBuildBindings::new(
-            program.view(),
-            companions.bindings,
-            companions.declarations,
-            companions.queries,
-            companions.native_formations,
+                    )]
+                },
+            )?;
+            (
+                crate::TerminalBuildBindings::new(
+                    program.view(),
+                    companions.bindings,
+                    companions.declarations,
+                    companions.queries,
+                    companions.native_formations,
+                ),
+                crate::TerminalBuildRequests::new(program.view(), companions.requests),
+                crate::TerminalBuildFilesystem::new(program.view(), companions.filesystem),
+            )
+        };
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let (build_bindings, build_requests, build_filesystem) = (
+            crate::TerminalBuildBindings::new(
+                program.view(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+            crate::TerminalBuildRequests::new(program.view(), Vec::new()),
+            crate::TerminalBuildFilesystem::new(program.view(), Vec::new()),
         );
-        let build_requests = crate::TerminalBuildRequests::new(program.view(), companions.requests);
-        let build_filesystem =
-            crate::TerminalBuildFilesystem::new(program.view(), companions.filesystem);
         Ok(crate::ProducedTerminalProgram {
             program,
             evidence: Some(Arc::new(evidence)),
@@ -470,6 +525,7 @@ impl PreparedTerminalPublication {
             provenance,
             calling_locations: self.calling_locations,
             exported_data: Vec::new(),
+            #[cfg(feature = "legacy-typed-trees")]
             source_records: self.source_records,
             source_selections,
         })
@@ -529,6 +585,7 @@ impl<T: BoundaryRequirementSourceContext + ?Sized> BoundaryRequirementSourceCont
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl BoundaryRequirementSourceContext for crate::source_state::TypedTrees {
     fn describe_boundary_requirement(
         &self,
@@ -596,6 +653,7 @@ impl BoundaryRequirementSourceContext for crate::source_state::TypedTrees {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl BoundaryRequirementSourceContext for FrozenTypedTrees {
     fn describe_boundary_requirement(
         &self,
@@ -712,6 +770,7 @@ impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AcceptedTerminalSource {
     /// Receive the whole-program judgment of lowering's exact frozen input.
     /// Replacing the terminal program while keeping the original source makes
@@ -1405,6 +1464,7 @@ impl AcceptedTerminalSource {
 
 /// The one public implementation of `package` that a Build backing path
 /// names: a closed implementation of a boundary trait.
+#[cfg(feature = "legacy-typed-trees")]
 fn build_backing<'source>(
     source: &'source FrozenTypedTrees,
     package: semantic_vocabulary::PackageKeyIdentity,
@@ -1444,6 +1504,7 @@ fn build_backing<'source>(
     Ok(selected)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn boundary_requirements_declared_for(
     source: &FrozenTypedTrees,
     elaboration: &terminal_check_tables::program::Elaboration,

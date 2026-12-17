@@ -1,13 +1,17 @@
 //! Authenticate the generated caller and its emitted site before issuing a receipt input.
-use crate::{AcceptedTerminalSource, ProducedTerminalProgram};
+#[cfg(feature = "legacy-typed-trees")]
+use crate::AcceptedTerminalSource;
+use crate::ProducedTerminalProgram;
 use published_source_invocation::issuer::PUBLICATION;
 use published_source_invocation::{
-    PublishedInvocationProgram, PublishedSourceFreeInvocation, PublishedSourceInvocation,
-    SourceFreeInvocationSite, SourceInvocationSite,
+    PublishedInvocationProgram, PublishedSourceFreeInvocation, SourceFreeInvocationSite,
 };
+#[cfg(feature = "legacy-typed-trees")]
+use published_source_invocation::{PublishedSourceInvocation, SourceInvocationSite};
 use semantic_vocabulary::{InvocationSite, MachineId};
 use symbols::SymbolHandle;
 use terminal_psi::TerminalModule;
+#[cfg(feature = "legacy-typed-trees")]
 use typed_trees::source_state;
 
 /// Whether an emitted invocation calls a concrete machine directly or through a
@@ -131,6 +135,7 @@ impl InvocationSiteSourceContext for SideTableInvocationSiteContext {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl InvocationSiteSourceContext for SourceInvocationSite<'_> {
     fn summarize_invocation(
         &self,
@@ -147,6 +152,7 @@ impl ProducedTerminalProgram {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AcceptedTerminalSource {
     pub fn check_invocation<'a>(
         &self,
@@ -310,6 +316,7 @@ pub fn check_invocation_with_summary(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn call_node<'a>(
     site: &'a SourceInvocationSite<'_>,
 ) -> Result<&'a source_state::expression::TableCallExpression, String> {
@@ -344,6 +351,7 @@ fn invocation<'module>(
     Ok(Some(invocation))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn summarize_source_invocation_site(
     site: &SourceInvocationSite<'_>,
     caller_symbol: SymbolHandle,

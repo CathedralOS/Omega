@@ -179,6 +179,7 @@ impl TerminalBuildBindings {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn validate_companion_sites(
     emitted: &mut [(
         semantic_vocabulary::MachineId,
@@ -220,6 +221,7 @@ fn validate_companion_sites(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn validate_companions(
     artifact: TerminalExecutionView<'_>,
     companions: &super::companions::BuildCompanions,
@@ -341,6 +343,7 @@ pub(crate) mod build_provider {
     }
 
     impl ProducedBuildProvider {
+        #[cfg(feature = "legacy-typed-trees")]
         pub(crate) fn new(
             code: Option<std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>>,
             path: String,
