@@ -1,9 +1,9 @@
 // Keep caller spellings in the command arena. A selection names work to
 // plan after the project pair is observed. It grants no source access.
 use {wire}/codec_bytes.omg as wire;
-use {omega_source_text}/source_text.omg as text;
 use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
+use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
 use {package_manager_review_inspect}/source_request.omg as source;
 use {package_manager_transaction_primitives}/planning_selection.omg as planning;
 
@@ -22,9 +22,9 @@ public machine render_argument(
     transition span.offset <= bytes.length && span.length <= bytes.length - span.offset {
         false -> 0,
         true -> {
-            let rendered: |text|::DisplayLiteralResult = |text|::display_literal_bytes(@bytes[span.offset..span.offset + span.length], buffer);
+            let rendered: |rendering|::WriteResult = |rendering|::append_display_literal_bytes(buffer, 0u64, @bytes[span.offset..span.offset + span.length]);
             match rendered.ok {
-                true -> rendered.out_len,
+                true -> rendered.len,
                 false -> 0
             }
         }

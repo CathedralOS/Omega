@@ -2,7 +2,7 @@
 // lock. These results describe current files only. They never authorize a
 // proposal, accept policy, or issue a publication action.
 use driver/driver.omg as package_driver;
-use {omega_source_text}/source_text.omg as text;
+use {source_acquisition_selection}/selection.omg;
 
 public data ReviewState [copy] {
     case MissingBuild;
@@ -29,13 +29,13 @@ public machine inspect(
     transition {
         !has_build && has_lock -> ReviewState::MissingBuildForLock,
         !has_build -> ReviewState::MissingBuild,
-        !|text|::is_valid_utf8_range(declaration, 0, declaration.length) -> ReviewState::InvalidBuildText,
-        has_lock && !|text|::is_valid_utf8_range(lock, 0, lock.length) -> ReviewState::InvalidLockText,
+        !|selection|::is_valid_utf8(declaration) -> ReviewState::InvalidBuildText,
+        has_lock && !|selection|::is_valid_utf8(lock) -> ReviewState::InvalidLockText,
         has_lock && !valid_lock(lock) -> ReviewState::InvalidLock,
         !resume && has_proposal -> ReviewState::PendingReview,
         !resume -> ReviewState::NeedsPlanning,
         !has_proposal -> ReviewState::NoPendingReview,
-        !|text|::is_valid_utf8_range(proposal, 0, proposal.length) -> ReviewState::InvalidProposalText,
+        !|selection|::is_valid_utf8(proposal) -> ReviewState::InvalidProposalText,
         _ -> ReviewState::NeedsProposalValidation
     }
 }
