@@ -872,7 +872,7 @@ pub fn populate_canonical_boundary(
         contract[chunk * 8..(chunk + 1) * 8].copy_from_slice(&hash.to_le_bytes());
     }
     if contract == [0; 32] {
-        contract[0] = 1;
+        return Err("numeric primitive lost its callable contract");
     }
 
     boundary.numeric_intrinsic = Some(meaning);

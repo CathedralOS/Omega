@@ -27,6 +27,7 @@ pub struct PackageNativeBindings<'a> {
 /// Evaluation of the local Build and source-admitted handoffs from Product dependencies.
 #[derive(Clone, Default)]
 pub struct NativeBindingInputs<'a> {
+    pub formations: &'a [crate::declaration_selection::NativeBindingFormation],
     pub evaluation: Option<&'a Arc<NativeBuildEvaluation>>,
     pub packages: &'a [PackageNativeBindings<'a>],
 }

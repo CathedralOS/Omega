@@ -211,7 +211,7 @@ pub(crate) fn publish_stage_with_typing_and_stats(
             &source.parsed.files,
             &source.product,
             review_package,
-        );
+        )?;
         Ok((psi, completed))
     }
 }

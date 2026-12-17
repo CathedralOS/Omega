@@ -29,6 +29,7 @@ impl NativeBuildOutputs {
                 || declaration.source.producer.callable_identity.is_empty()
                 || declaration.source.requirement_path.is_empty()
                 || declaration.requirement_identity.is_empty()
+                || declaration.source.source_occurrence_digest == [0; 32]
                 || declaration.service_declaration == [0; 32]
                 || declaration.requirement.kind() != symbols::SymbolKind::State
                 || declaration.requirement.source().dependency_scope

@@ -277,6 +277,11 @@ pub fn recheck_staged_source_rewrites(
         remapped_native_bindings.push(cloned);
     }
 
+    let mut remapped_formations = source.product.native_bindings.formations.to_vec();
+    for formation in &mut remapped_formations {
+        formation.request = remap_request(&formation.request).map_err(make_err)?;
+        formation.author = remap_source_span(formation.author).map_err(make_err)?;
+    }
     let mut remapped_native_exports: Vec<ExecutedNativeExport> =
         Vec::with_capacity(source.product.policy.native_exports.len());
     for ne in source.product.policy.native_exports {
@@ -304,6 +309,7 @@ pub fn recheck_staged_source_rewrites(
     let mut staged = source;
     staged.parsed = Box::new(reparsed);
     staged.product.root_binding_requests = &remapped_entries;
+    staged.product.native_bindings.formations = &remapped_formations;
     staged.product.policy = ProductPolicyInputs {
         activation_owner: staged.product.policy.activation_owner,
         activation: remapped_activation.as_ref(),

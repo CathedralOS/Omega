@@ -1142,7 +1142,8 @@ pub fn compile_adapted_test_via_side_tables(
             &mut elaboration,
             &entry_contract_inputs,
             address_type,
-        );
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }
     if !prepared_provider_selections.is_empty() {
         let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
@@ -1206,7 +1207,8 @@ pub fn compile_adapted_test_via_side_tables(
         prepared_typed_trees_to_lowered_program::attach_side_table_provider_selections(
             &mut elaboration,
             &provider_inputs,
-        );
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     }
 
     let entry_selection_declarations: Vec<

@@ -40,6 +40,20 @@ pub struct SideTableNativeBindingSelection {
     pub requirement_name: String,
     pub locator: semantic_vocabulary::NativeBindingLocator,
     pub source_span: source_text::SourceSpan,
+    pub(in super::super) origin: NativeBindingOrigin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in super::super) enum NativeBindingOrigin {
+    Local {
+        request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
+        author: source_text::SourceSpan,
+    },
+    Captured {
+        source: crate::declaration_selection::NativeBindingSource,
+        requirement_identity: String,
+        service_declaration: [u8; 32],
+    },
 }
 
 fn resolve_boundary_requirement_in_syntax(
@@ -165,6 +179,10 @@ pub fn collect_native_bindings_from_side_tables(
             requirement_name,
             locator: event.locator.clone(),
             source_span: request.source_span,
+            origin: NativeBindingOrigin::Local {
+                request: std::sync::Arc::clone(&event.request),
+                author: event.selecting_machine,
+            },
         });
     }
     Ok(selections)
@@ -207,12 +225,17 @@ pub fn collect_captured_from_side_tables(
             ]);
         };
         selections.push(SideTableNativeBindingSelection {
-            supplier_package: captured.requirement.source().package_identity,
+            supplier_package: Some(captured.source.producer.package),
             target: intent.target,
             subject,
             requirement_name,
             locator: intent.locator.clone(),
             source_span: source_text::SourceSpan::default(),
+            origin: NativeBindingOrigin::Captured {
+                source: captured.source.clone(),
+                requirement_identity: captured.requirement_identity.clone(),
+                service_declaration: captured.service_declaration,
+            },
         });
     }
     Ok(selections)
