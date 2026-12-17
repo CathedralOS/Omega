@@ -95,6 +95,106 @@ machine unchanged(
     }
 }
 
+// Recover an owned local's initializer only along the checked effect chain.
+// A join with different histories has no predecessor in this table. A borrow
+// creates a capability, but only its uses can change the array contents.
+public machine reaching_initializer(
+    program: @|ir|::LoweredProgram,
+    history: @History,
+    value: u32
+) -> u32 {
+    let load: u64 = value as u64;
+    transition {
+        load == 0 || load > program.insts.length || !unmodified(history, value) -> 0,
+        _ -> {
+            let source: |ir|::LoweredInst = program.insts[load - 1];
+            let local: u64 = source.arg_a as u64;
+            transition {
+                source.op != |ir|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
+                program.locals[local - 1].type_id != source.type_id || program.locals[local - 1].is_param -> 0,
+                _ -> follow(program, history, source, history.latest as u64, load)
+            }
+        }
+    }
+
+    machine follow(
+        program: @|ir|::LoweredProgram,
+        history: @History,
+        source: |ir|::LoweredInst,
+        effect: u64,
+        limit: u64
+    ) -> u32
+        terminates by limit
+    {
+        transition {
+            effect == 0 || effect >= limit || effect > program.insts.length || effect > history.previous.length -> 0,
+            _ -> {
+                let step: |ir|::LoweredInst = program.insts[effect - 1];
+                let local: u64 = step.arg_a as u64;
+                let stored: u64 = step.arg_b as u64;
+                transition {
+                    step.op == |ir|::OP_STORE_LOCAL && (local == 0 || local > program.locals.length || program.locals[local - 1].type_id != step.type_id) -> 0,
+                    step.op == |ir|::OP_STORE_LOCAL && step.arg_a == source.arg_a ->
+                        match stored > 0 && stored < effect && program.insts[stored - 1].type_id == source.type_id {
+                            true -> step.arg_b,
+                            false -> 0
+                        },
+                    step.op == |ir|::OP_STORE_LOCAL || step.op == |ir|::OP_BORROW || (step.op == |ir|::OP_CALL && reads_only(program, step.arg_a)) ->
+                        follow(program, history, source, history.previous[effect - 1] as u64, effect),
+                    _ -> 0
+                }
+            }
+        }
+    }
+}
+
+// Only a complete direct body consisting entirely of reads can preserve
+// the observation across an exclusive call. Unknown targets, other exits,
+// stores and further calls all end the proof.
+machine reads_only(
+    program: @|ir|::LoweredProgram,
+    specialization: u32
+) -> bool {
+    let target: u64 = |ir|::find_machine_by_spec(program, specialization) as u64;
+    transition {
+        target == 0 || target > program.machines.length || target > program.machine_count -> false,
+        _ -> {
+            let callee: |ir|::LoweredMachine = program.machines[target -1];
+            let start: u64 = callee.block_start as u64;
+            transition {
+                callee.block_count != 1 || start >= program.blocks.length || start >= program.block_count || callee.entry_block as u64 != start + 1 -> false,
+                _ -> {
+                    let body: |ir|::LoweredBlock = program.blocks[start];
+                    let first: u64 = body.inst_start as u64;
+                    let count: u64 = body.inst_count as u64;
+                    body.terminator_kind == |ir|::TERM_RETURN && count > 0 && first + count <= program.inst_count && only_reads(program, first, count)
+                }
+            }
+        }
+    }
+
+    machine only_reads(
+        program: @|ir|::LoweredProgram,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            first >= program.insts.length -> false,
+            _ -> {
+                let operation: u8 = program.insts[first].op;
+                transition operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_DEREF || operation == |ir|::OP_FIELD_READ
+                        || operation == |ir|::OP_INDEX_READ {
+                    true -> only_reads(program, first + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 machine same_index(
     program: @|ir|::LoweredProgram,
     left: u32,

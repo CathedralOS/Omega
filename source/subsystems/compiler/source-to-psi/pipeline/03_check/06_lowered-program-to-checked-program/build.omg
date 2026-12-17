@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use check_lowered_test.omg as check_tests;
 use result_proofs_test.omg as result_tests;
 use program_capacity_test.omg as capacity_tests;
+use entry_observations_test.omg as observation_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -25,4 +26,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::run>();
     _ = builder.tests.group::<|result_tests|::ResultProofTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
+    _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();
 }
