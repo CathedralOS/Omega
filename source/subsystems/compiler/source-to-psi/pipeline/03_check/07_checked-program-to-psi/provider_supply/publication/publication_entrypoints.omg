@@ -1,0 +1,31 @@
+use supply_resolution.omg as resolution;
+use validation.omg;
+
+public machine choose_supply(
+    supplies: @[|resolution|::ProviderSupplyCandidate],
+    supply_count: u64
+) -> |resolution|::ChooseSupplyResult {
+    |resolution|::choose_supply(supplies, supply_count)
+}
+
+public machine symbol_equals(
+    left: |validation|::SymbolIdentity,
+    right: |validation|::SymbolIdentity
+) -> bool {
+    |validation|::symbol_equals(left, right)
+}
+
+public machine selection_applies_to_target(
+    selection_target_id: u32,
+    requested_target_id: u32
+) -> bool {
+    |validation|::selection_applies_to_target(selection_target_id, requested_target_id)
+}
+
+public machine binary_search_u32(
+    sorted_values: @[u32],
+    value_count: u64,
+    needle: u32
+) -> bool {
+    |validation|::binary_search_u32(sorted_values, value_count, needle)
+}

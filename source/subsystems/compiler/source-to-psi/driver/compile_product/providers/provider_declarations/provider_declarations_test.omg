@@ -1,5 +1,6 @@
 use provider_form_and_record.omg as form_mod;
 use provider_requests_and_retained.omg as req_mod;
+use provider_declarations_entrypoints.omg as entry;
 
 public trait CompilerDriverProviderDeclarationsTests {
     machine run()
@@ -209,4 +210,19 @@ public machine test_provider_requests_and_retained_rejoin_invariants()
         actual_family_path_id: 0u64
     };
     require_true(|req_mod|::verify_retained_provider_rejoin(unloaded_default, coords_a[0u64..0u64], coords_a[0u64..0u64]) == |req_mod|::REJOIN_SKIPPED_UNLOADED_DEFAULT);
+}
+
+public machine test_provider_declarations_entrypoints_wiring()
+    satisfies CompilerDriverProviderDeclarationsTests::run
+    crashes? Trap
+{
+    mutable slot: |form_mod|::SlotDescriptor;
+    mutable prov: |form_mod|::ProviderRecordDescriptor;
+    let rows: [|form_mod|::ImplementationRowLifetimeInfo; 1] = [|form_mod|::ImplementationRowLifetimeInfo { declaring_trait_symbol_id: 1u64, declaring_trait_has_lifetimes: false }];
+    let form_res: |form_mod|::ProviderFormOutcome = |entry|::validate_provider_form(slot, prov, rows[0u64..0u64]);
+    require_true(form_res.status != |form_mod|::FORM_OK);
+
+    mutable ev: |req_mod|::ExecutedProviderRequestRecord;
+    let req_status: u8 = |entry|::validate_executed_provider_request(ev);
+    require_true(req_status != |req_mod|::REQUEST_OK);
 }

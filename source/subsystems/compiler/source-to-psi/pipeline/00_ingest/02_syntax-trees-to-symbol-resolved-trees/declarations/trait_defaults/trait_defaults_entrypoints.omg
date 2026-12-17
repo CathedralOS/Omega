@@ -1,0 +1,31 @@
+use closure_precheck_and_handles.omg as cph;
+use trait_defaults.omg as td;
+
+public machine plan_conformance_synthesis(
+    has_closure_defaults: bool,
+    sealed_kind: |td|::SealedIntrinsicKind
+) -> |cph|::ConformanceSynthesisPlan {
+    |cph|::plan_conformance_synthesis(has_closure_defaults, sealed_kind)
+}
+
+public machine check_refinement_base_application(
+    has_base_trait: bool,
+    expected_types: u64,
+    actual_types: u64,
+    expected_lifetimes: u64,
+    actual_lifetimes: u64
+) -> |cph|::RefinementPrecheckOutcome {
+    |cph|::check_refinement_base_application(has_base_trait, expected_types, actual_types, expected_lifetimes, actual_lifetimes)
+}
+
+public machine needs_trait_default_synthesis(
+    items: @[|td|::RootItemSynthesisKind]
+) -> bool {
+    |td|::needs_trait_default_synthesis(items)
+}
+
+public machine needs_implementation_param_filter(
+    roles: @[|td|::TypeParamRoleKind]
+) -> bool {
+    |td|::needs_implementation_param_filter(roles)
+}

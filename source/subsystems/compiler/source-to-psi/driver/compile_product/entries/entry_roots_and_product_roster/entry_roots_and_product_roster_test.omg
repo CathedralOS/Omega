@@ -1,5 +1,6 @@
 use entry_roots.omg as roots_mod;
 use product_roster.omg as roster_mod;
+use entry_roots_and_product_roster_entrypoints.omg as entry;
 
 public trait CompilerDriverEntryRootsAndProductRosterTests {
     machine run()
@@ -276,4 +277,18 @@ public machine test_product_roster_roots_policies_frontier_and_inspection()
     require_true(unique_inspection.selected.arena_index == 31u64);
     require_true(ambiguous_inspection.status == |roster_mod|::INSPECTION_AMBIGUOUS);
     require_true(missing_inspection.status == |roster_mod|::INSPECTION_NOT_FOUND);
+}
+
+public machine test_entry_roots_and_product_roster_entrypoints_wiring()
+    satisfies CompilerDriverEntryRootsAndProductRosterTests::run
+    crashes? Trap
+{
+    let sym: |roots_mod|::EntrySymbolKey = |roots_mod|::EntrySymbolKey { arena_index: 3u64, generation: 1u64 };
+    require_true(|entry|::entry_symbol_equals(sym, sym));
+    let inv: |roots_mod|::TestInvocationOutcome = |entry|::verify_test_invocation_at_entry(true, true, |roots_mod|::INVOCATION_VERDICT_REQUIRED);
+    require_true(inv.status == |roots_mod|::INVOCATION_STATUS_OK);
+
+    let cands: [|roster_mod|::InspectionMachineCandidate; 1] = [|roster_mod|::InspectionMachineCandidate { symbol: sym, leaf_name_id: 7u64, is_authored_origin: true, full_path_id: 77u64, in_subject_scope: true }];
+    let insp: |roster_mod|::InspectionRootResult = |entry|::resolve_inspection_root(cands[0u64..1u64], 7u64, 77u64);
+    require_true((insp.status == |roster_mod|::INSPECTION_OK) && (insp.selected.arena_index == 3u64));
 }

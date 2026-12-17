@@ -1,5 +1,6 @@
 use ends.omg as re;
 use default_obligations.omg as defo;
+use references_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -677,4 +678,19 @@ public machine test_dense_id_bitset_and_operation_position_table()
         |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 1u64 }
     );
     require_true(!s_miss.present);
+}
+
+public machine test_references_entrypoints_wiring()
+    satisfies Stage05ReferencesTests::run
+    crashes? Trap
+{
+    let p: |re|::ProgramPoint = |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: 2u64 };
+    require_true(|entry|::point_eq(p, p));
+    require_true(|entry|::should_plan_reference_ends(1u64) && !|entry|::should_plan_reference_ends(0u64));
+
+    mutable op: |defo|::DefaultOpSpec;
+    let segs: [|re|::PathSegment; 1] = [|re|::PathSegment { kind: |re|::SEG_FIELD, value: 0u64 }];
+    mutable out_segs: [|re|::PathSegment; 2];
+    let r: |defo|::ReferentReadOut = |entry|::referent_read_path(op, @segs[0u64..0u64], @mutable out_segs[..]);
+    require_true(!r.matched);
 }

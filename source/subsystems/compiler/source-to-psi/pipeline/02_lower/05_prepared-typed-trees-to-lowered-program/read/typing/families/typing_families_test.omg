@@ -1,5 +1,6 @@
 use declarations.omg as decl;
 use evidence_fields.omg as ef;
+use families_entrypoints.omg as entry;
 
 public data Trap {}
 
@@ -341,4 +342,38 @@ public machine test_collect_index_operators_root_fast_path_and_nested_const_expr
     assert_eq_u64(collected.op_count, 2u64);
     assert_eq_u64(out_ops[0u64], 0u64);
     assert_eq_u64(out_ops[1u64], 2u64);
+}
+
+public machine test_families_entrypoints_wiring()
+    satisfies Stage05TypingFamiliesTests::run
+    crashes? Trap
+{
+    let meta: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 1u64,
+        has_quotient: false,
+        contains_itself_directly: false,
+        tparam_start: 0u64,
+        tparam_len: 1u64,
+        field_start: 0u64,
+        field_len: 1u64
+    };
+    let tparams: [|decl|::DataParamRow; 1] = [|decl|::DataParamRow { symbol: 10u64, kind: |decl|::TPARAM_VALUE }];
+    let fields: [|ef|::DataFieldRow; 1] = [|ef|::DataFieldRow { symbol: 20u64, is_erased: true, names_indexed_data: true, family_record_id: 99u64 }];
+    let fam_meta: |decl|::DataDeclMeta = |decl|::DataDeclMeta {
+        symbol: 2u64,
+        has_quotient: false,
+        contains_itself_directly: true,
+        tparam_start: 0u64,
+        tparam_len: 1u64,
+        field_start: 0u64,
+        field_len: 0u64
+    };
+    match |entry|::is_family(fam_meta, @tparams[..]) && !|entry|::is_family(meta, @tparams[..]) && |entry|::holds_evidence(meta, @tparams[..], @fields[..]) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let hit: |ef|::EvidenceLookup = |entry|::field_evidence_lookup(meta, @tparams[..], @fields[..], 20u64);
+    assert_eq_u64(hit.family_record_id, 99u64);
 }

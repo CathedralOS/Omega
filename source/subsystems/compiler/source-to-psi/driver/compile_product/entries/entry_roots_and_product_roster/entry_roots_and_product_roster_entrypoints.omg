@@ -1,0 +1,31 @@
+use entry_roots.omg as roots_mod;
+use product_roster.omg as roster_mod;
+
+public machine entry_symbol_equals(
+    left: |roots_mod|::EntrySymbolKey,
+    right: |roots_mod|::EntrySymbolKey
+) -> bool
+    reaches none
+{
+    |roots_mod|::entry_symbol_equals(left, right)
+}
+
+public machine verify_test_invocation_at_entry(
+    application_in_source: bool,
+    selected_machine_present: bool,
+    invocation_verdict: u8
+) -> |roots_mod|::TestInvocationOutcome
+    reaches none
+{
+    |roots_mod|::verify_test_invocation_at_entry(application_in_source, selected_machine_present, invocation_verdict)
+}
+
+public machine resolve_inspection_root(
+    machines: @[|roster_mod|::InspectionMachineCandidate],
+    target_leaf_name_id: u64,
+    target_full_path_id: u64
+) -> |roster_mod|::InspectionRootResult
+    reaches none
+{
+    |roster_mod|::resolve_inspection_root(machines, target_leaf_name_id, target_full_path_id)
+}

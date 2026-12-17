@@ -1,5 +1,6 @@
 use collections.omg as col;
 use layout_and_borrows.omg as lb;
+use primitives_entrypoints.omg as entry;
 
 public trait Stage05CallPrimitivesTests {
     machine run()
@@ -321,4 +322,14 @@ public machine test_borrow_factory_resident_placed_ram_and_identity()
 
     id_bf.same_source_and_view_type = false;
     assert_true(|lb|::lower_borrow_factory_call(id_bf).status == |col|::PRIM_ERR_UNSERVED);
+}
+
+public machine test_primitives_entrypoints_wiring()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+{
+    assert_true(|entry|::primitive_is_mutable(|col|::COLL_BORROW_MUT));
+    assert_true(!|entry|::primitive_is_mutable(|col|::COLL_BORROW));
+    assert_true(|entry|::alignment_view_element(|lb|::SHAPE_ELEMENT_VIEW, 7u64, 1u64) == 7u64);
+    assert_true(|entry|::alignment_view_element(|lb|::SHAPE_BYTE_BORROWED_VIEW, 7u64, 1u64) == 1u64);
 }

@@ -1,0 +1,28 @@
+use collections.omg as col;
+use layout_and_borrows.omg as lb;
+
+public machine primitive_expected_arity(
+    primitive: u64
+) -> u64 {
+    |col|::primitive_expected_arity(primitive)
+}
+
+public machine primitive_is_mutable(
+    primitive: u64
+) -> bool {
+    |col|::primitive_is_mutable(primitive)
+}
+
+public machine alignment_view_element(
+    shape_kind: u64,
+    element_storage_row: u64,
+    u8_storage_row: u64
+) -> u64 {
+    |lb|::alignment_view_element(shape_kind, element_storage_row, u8_storage_row)
+}
+
+public machine lower_borrow_factory_call(
+    input: |lb|::BorrowFactoryInput
+) -> |lb|::BorrowFactoryResult {
+    |lb|::lower_borrow_factory_call(input)
+}
