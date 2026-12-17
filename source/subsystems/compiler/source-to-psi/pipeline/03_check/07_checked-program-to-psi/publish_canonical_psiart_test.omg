@@ -2404,6 +2404,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @program,
         @verdict,
         @callable_custody,
+        |canonical_stage07|::CallablePurpose::Inspection,
         1,
         helper_sym,
         @mutable bufs.workspace,
@@ -2417,6 +2418,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @program,
         @verdict,
         @callable_custody,
+        |canonical_stage07|::CallablePurpose::Inspection,
         1,
         main_sym,
         @mutable bufs.workspace,
@@ -2429,6 +2431,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @program,
         @verdict,
         @callable_custody,
+        |canonical_stage07|::CallablePurpose::Inspection,
         1,
         helper_sym,
         @mutable bufs.workspace,
@@ -5225,6 +5228,38 @@ public machine test_boundary_calls_reuse_the_declared_signature(
     require_ok(bufs.workspace.input.struct_op_count == 2 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_BOUNDARY_CALL);
     require_ok(bufs.workspace.input.struct_ops[0].id_a == 1 && bufs.workspace.input.struct_ops[1].id_a == 1);
     require_ok(bufs.workspace.input.arg_count == 2 && bufs.workspace.input.args[1] == bufs.workspace.input.ops[3].result.id);
+
+    // Selecting the same callable by ID preserves its requirements for
+    // inspection. The bytes still cannot supply a runnable application.
+    verdict.checked_machine_count = program.machine_count;
+    let inspected: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_callable(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        |canonical_stage07|::CallablePurpose::Inspection,
+        1,
+        program.machines[0].sym_id,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(inspected.result.ok && inspected.result.written == n && !inspected.closed_module.prep_ok);
+    require_ok(|closed_module|::closed_requires_host_trust(@inspected.closed_module));
+    require_ok(!local_admission(@bufs.out_bytes[..n], @inspected.closed_module.identity, 1, 1));
+    let application: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_checked_callable(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        |canonical_stage07|::CallablePurpose::Application,
+        1,
+        program.machines[0].sym_id,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!application.result.ok && application.result.written == 0 && application.result.error_code == |canonical_stage07|::CANONICAL_PUB_CUSTODY_REFUSED);
 
     // Reborrow a mutable input as shared. A sibling method interleaves
     // the loan with two scalars, returns unit and shares the same service.
