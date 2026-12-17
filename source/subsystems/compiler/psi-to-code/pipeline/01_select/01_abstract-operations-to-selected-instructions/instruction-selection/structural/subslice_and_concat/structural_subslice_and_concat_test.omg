@@ -1,4 +1,5 @@
 use structural_subslice_and_concat.omg as sc;
+use subslice_and_concat_lowering.omg as scl;
 
 public trait StructuralSubsliceAndConcatTests {
     machine run()
@@ -172,4 +173,282 @@ public machine test_byte_and_element_subslice_plans()
         requires_descriptor: false
     };
     assert_true(!|sc|::plan_subslice_create(ovf_stride).valid);
+}
+
+machine default_scl_keys(
+) -> |scl|::ScConstraintKeys {
+    |scl|::ScConstraintKeys {
+        materialize_i64: 1u32,
+        frame_address: 2u32,
+        address_offset: 3u32,
+        byte_view_address: 4u32,
+        add_i64: 5u32,
+        subtract_i64: 6u32,
+        word_binary: 7u32,
+        extend_integer_word: 8u32,
+        store: 9u32,
+        copy_bytes: 10u32,
+        has_copy_bytes: true
+    }
+}
+
+public machine test_subslice_and_byte_concatenation_lowering()
+    satisfies StructuralSubsliceAndConcatTests::run
+    crashes? Trap
+{
+    mutable st: |scl|::ScEmitState = |scl|::ScEmitState {
+        keys: default_scl_keys(),
+        next_vreg: 500u32,
+        inst_len: 0u64,
+        fp_len: 0u64,
+        slot_len: 0u64,
+        ptr_len: 0u64,
+        byte_view_len: 0u64,
+        elem_view_len: 0u64
+    };
+    mutable insts: [|scl|::ScEmittedInst; 64];
+    mutable fps: [|scl|::ScEmittedFootprint; 32];
+    mutable slots: [|scl|::ScLocalSlot; 8];
+    mutable ptrs: [|scl|::ScPlacePointer; 8];
+    mutable bviews: [|scl|::ScByteViewEntry; 8];
+    mutable eviews: [|scl|::ScElementViewEntry; 8];
+
+    // 1. First byte-sequence subslice (place 10 from place 1, no parent view, no descriptor): ExactSub = inst 0.
+    let bs1: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+        operation: 1u64,
+        result_place: 10u64,
+        source_place: 1u64,
+        has_own_root: true,
+        own_root: 1u64,
+        is_element_view: false,
+        source_matches_kind: true,
+        same_element_type: false,
+        has_view_access: true,
+        projected_quals_ok: true,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 0u64,
+        elem_align: 0u64,
+        source_path_is_empty: true,
+        requires_descriptor: false,
+        source_backing_vreg: 40u32,
+        start_vreg: 41u32,
+        end_vreg: 42u32,
+        length_value: 100u64
+    };
+    assert_true(|scl|::emit_subslice_create(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable bviews[..],
+        @mutable eviews[..],
+        bs1
+    ) == |scl|::SC_OK);
+    assert_true(st.inst_len == 1u64 && insts[0u64].kind == |scl|::SCIK_EXACT_SUB_I64);
+    assert_true(st.byte_view_len == 1u64 && bviews[0u64].place == 10u64 && bviews[0u64].backing_pointer == 40u32 && bviews[0u64].root == 1u64);
+
+    // 2. Chained byte-sequence subslice (place 11 from parent place 10) reuses parent backing/root + emits ExactAddI64 + ExactSubI64 (insts 1..2).
+    let bs2: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+        operation: 2u64,
+        result_place: 11u64,
+        source_place: 10u64,
+        has_own_root: false,
+        own_root: 0u64,
+        is_element_view: false,
+        source_matches_kind: true,
+        same_element_type: false,
+        has_view_access: true,
+        projected_quals_ok: true,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 0u64,
+        elem_align: 0u64,
+        source_path_is_empty: true,
+        requires_descriptor: false,
+        source_backing_vreg: 999u32,
+        start_vreg: 43u32,
+        end_vreg: 44u32,
+        length_value: 101u64
+    };
+    assert_true(|scl|::emit_subslice_create(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable bviews[..],
+        @mutable eviews[..],
+        bs2
+    ) == |scl|::SC_OK);
+    assert_true(st.inst_len == 3u64 && insts[1u64].kind == |scl|::SCIK_EXACT_ADD_I64 && insts[2u64].kind == |scl|::SCIK_EXACT_SUB_I64);
+    assert_true(st.byte_view_len == 2u64 && bviews[1u64].backing_pointer == 40u32 && bviews[1u64].root == 1u64 && bviews[1u64].root_length == 100u64);
+
+    // 3. Element-view subslice with stride 16 (12B align 8) + materialized descriptor:
+    //    ShiftLeft(4), ExactSub, BVA, FrameAddr, Store(0), Store(8) = insts 3..8.
+    let ev1: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+        operation: 3u64,
+        result_place: 20u64,
+        source_place: 2u64,
+        has_own_root: false,
+        own_root: 0u64,
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: true,
+        projected_quals_ok: true,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 12u64,
+        elem_align: 8u64,
+        source_path_is_empty: true,
+        requires_descriptor: true,
+        source_backing_vreg: 50u32,
+        start_vreg: 51u32,
+        end_vreg: 52u32,
+        length_value: 200u64
+    };
+    assert_true(|scl|::emit_subslice_create(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable bviews[..],
+        @mutable eviews[..],
+        ev1
+    ) == |scl|::SC_OK);
+    assert_true(st.inst_len == 9u64);
+    assert_true(insts[3u64].kind == |scl|::SCIK_SHIFT_LEFT_I64_IMM && insts[3u64].imm_u8 == 4u8);
+    assert_true(insts[4u64].kind == |scl|::SCIK_EXACT_SUB_I64);
+    assert_true(insts[5u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[6u64].kind == |scl|::SCIK_FRAME_ADDRESS);
+    assert_true(insts[7u64].kind == |scl|::SCIK_STORE && insts[7u64].imm_u32 == 0u32);
+    assert_true(insts[8u64].kind == |scl|::SCIK_STORE && insts[8u64].imm_u32 == 8u32);
+    assert_true(st.elem_view_len == 1u64 && eviews[0u64].element_stride == 16u32);
+    assert_true(st.slot_len == 1u64 && slots[0u64].byte_size == 16u32 && st.ptr_len == 1u64);
+
+    // Negative twin: element subslice without view access returns SC_ERR_CUSTODY; duplicate place returns SC_ERR_INVALID.
+    let no_acc: |scl|::SubsliceLoweringSpec = |scl|::SubsliceLoweringSpec {
+        operation: 4u64,
+        result_place: 21u64,
+        source_place: 2u64,
+        has_own_root: false,
+        own_root: 0u64,
+        is_element_view: true,
+        source_matches_kind: true,
+        same_element_type: true,
+        has_view_access: false,
+        projected_quals_ok: true,
+        has_scalar_result: false,
+        has_quals_or_claims: false,
+        indices_are_u64: true,
+        elem_bytes: 8u64,
+        elem_align: 8u64,
+        source_path_is_empty: true,
+        requires_descriptor: false,
+        source_backing_vreg: 50u32,
+        start_vreg: 51u32,
+        end_vreg: 52u32,
+        length_value: 200u64
+    };
+    assert_true(|scl|::emit_subslice_create(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable bviews[..],
+        @mutable eviews[..],
+        no_acc
+    ) == |scl|::SC_ERR_CUSTODY);
+    assert_true(|scl|::emit_subslice_create(
+        @mutable st,
+        @mutable insts[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @mutable bviews[..],
+        @mutable eviews[..],
+        ev1
+    ) == |scl|::SC_ERR_INVALID);
+
+    // 4. Byte concatenation (`byte_concatenation.rs`): left = active view place 11, right = field payload.
+    //    BVA(left view offset), FrameAddr, AddrOffset(8), CopyBytes(left), BVA(right dst), CopyBytes(right), ExactAdd, Store(0, 8) = insts 9..16.
+    let left_op: |scl|::ConcatOperandSpec = |scl|::ConcatOperandSpec {
+        place: 11u64,
+        is_whole: true,
+        path_is_empty: true,
+        is_bounded_owned: false,
+        geometry_offset: 0u32,
+        field_offset: 0u32,
+        length_is_u64: true,
+        length_vreg: 60u32,
+        length_value: 300u64,
+        field_payload_vreg: 0u32,
+        projected_backing_vreg: 0u32,
+        direct_backing_vreg: 0u32
+    };
+    let right_op: |scl|::ConcatOperandSpec = |scl|::ConcatOperandSpec {
+        place: 30u64,
+        is_whole: false,
+        path_is_empty: false,
+        is_bounded_owned: false,
+        geometry_offset: 0u32,
+        field_offset: 24u32,
+        length_is_u64: true,
+        length_vreg: 61u32,
+        length_value: 301u64,
+        field_payload_vreg: 62u32,
+        projected_backing_vreg: 0u32,
+        direct_backing_vreg: 0u32
+    };
+    let concat_spec: |scl|::ByteConcatLoweringSpec = |scl|::ByteConcatLoweringSpec {
+        operation: 5u64,
+        result_place: 40u64,
+        capacity_valid: true,
+        capacity: 128u32,
+        capacity_obligation: 400u64,
+        accepted_fact: 401u64,
+        left: left_op,
+        right: right_op
+    };
+    let lroots: [|scl|::ScSpanRoot; 1] = [|scl|::ScSpanRoot { root_place: 1u64, length_value: 100u64 }];
+    let rroots: [|scl|::ScSpanRoot; 0] = [];
+    assert_true(|scl|::emit_byte_concatenation_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @bviews[..],
+        concat_spec,
+        @lroots[..],
+        @rroots[..]
+    ) == |scl|::SC_OK);
+    assert_true(st.slot_len == 2u64 && slots[1u64].byte_size == 136u32 && slots[1u64].alignment == 8u32);
+    assert_true(st.ptr_len == 2u64 && ptrs[1u64].place == 40u64);
+    assert_true(st.inst_len == 17u64);
+    assert_true(insts[9u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[10u64].kind == |scl|::SCIK_FRAME_ADDRESS);
+    assert_true(insts[11u64].kind == |scl|::SCIK_ADDRESS_OFFSET && insts[11u64].imm_u32 == 8u32);
+    assert_true(insts[12u64].kind == |scl|::SCIK_COPY_BYTES);
+    assert_true(insts[13u64].kind == |scl|::SCIK_BYTE_VIEW_ADDRESS);
+    assert_true(insts[14u64].kind == |scl|::SCIK_COPY_BYTES);
+    assert_true(insts[15u64].kind == |scl|::SCIK_EXACT_ADD_I64);
+    assert_true(insts[16u64].kind == |scl|::SCIK_STORE && insts[16u64].imm_u32 == 0u32 && insts[16u64].imm_u8 == 8u8);
+    // 5 footprints: ReadSpan(left root 1), WritePlace(40, 8, 128), ReadSpan(right 30, off 24), WritePlace(40, 8, 128), WritePlace(40, 0, 8).
+    assert_true(st.fp_len == 5u64 && fps[2u64].byte_offset == 24u32 && fps[4u64].byte_count == 8u32);
+
+    // Negative twin: duplicate result place 40 fails closed.
+    assert_true(|scl|::emit_byte_concatenation_establish(
+        @mutable st,
+        @mutable insts[..],
+        @mutable fps[..],
+        @mutable slots[..],
+        @mutable ptrs[..],
+        @bviews[..],
+        concat_spec,
+        @lroots[..],
+        @rroots[..]
+    ) == |scl|::SC_ERR_INVALID);
 }
