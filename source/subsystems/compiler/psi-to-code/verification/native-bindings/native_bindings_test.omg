@@ -4,6 +4,7 @@
 
 use bindings.omg as bd;
 use function_field.omg as ff;
+use function_field_provenance.omg as ffp;
 use provenance.omg as prov;
 
 public trait NativeBindingsTests {
@@ -667,4 +668,377 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
         4u32,
         @allowed_views[..]
     ));
+}
+
+public machine test_access_view_field_dense_set_and_domain_supply()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. resolve_access_view_function_field: descriptor offset, fallback region offset, error cases.
+    let view_fields: [|ffp|::AccessViewFieldRow; 5] = [
+        |ffp|::AccessViewFieldRow {
+            schema_field: 10u64,
+            has_read_accessor: true,
+            access_slot_found: true,
+            slot_allows_read: true,
+            has_descriptor_offset: true,
+            descriptor_offset: 16u64,
+            has_region_offset: true,
+            region_offset: 32u64,
+            has_region_length: true,
+            region_length: 8u64,
+            has_descriptor_length: false,
+            descriptor_length: 0u64
+        },
+        |ffp|::AccessViewFieldRow {
+            schema_field: 20u64,
+            has_read_accessor: true,
+            access_slot_found: true,
+            slot_allows_read: true,
+            has_descriptor_offset: false,
+            descriptor_offset: 0u64,
+            has_region_offset: true,
+            region_offset: 24u64,
+            has_region_length: false,
+            region_length: 0u64,
+            has_descriptor_length: true,
+            descriptor_length: 8u64
+        },
+        |ffp|::AccessViewFieldRow {
+            schema_field: 30u64,
+            has_read_accessor: false,
+            access_slot_found: true,
+            slot_allows_read: true,
+            has_descriptor_offset: true,
+            descriptor_offset: 8u64,
+            has_region_offset: false,
+            region_offset: 0u64,
+            has_region_length: true,
+            region_length: 8u64,
+            has_descriptor_length: false,
+            descriptor_length: 0u64
+        },
+        |ffp|::AccessViewFieldRow {
+            schema_field: 40u64,
+            has_read_accessor: true,
+            access_slot_found: true,
+            slot_allows_read: true,
+            has_descriptor_offset: true,
+            descriptor_offset: 8u64,
+            has_region_offset: false,
+            region_offset: 0u64,
+            has_region_length: true,
+            region_length: 4u64,
+            has_descriptor_length: false,
+            descriptor_length: 0u64
+        },
+        |ffp|::AccessViewFieldRow {
+            schema_field: 50u64,
+            has_read_accessor: true,
+            access_slot_found: true,
+            slot_allows_read: true,
+            has_descriptor_offset: true,
+            descriptor_offset: 5000000000u64,
+            has_region_offset: false,
+            region_offset: 0u64,
+            has_region_length: true,
+            region_length: 8u64,
+            has_descriptor_length: false,
+            descriptor_length: 0u64
+        }
+    ];
+    let plans: [|ffp|::AccessViewPlanRow; 7] = [
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 100u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 10u64,
+            view_fields_start: 0u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 101u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 20u64,
+            view_fields_start: 1u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 102u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 30u64,
+            view_fields_start: 2u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 103u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 40u64,
+            view_fields_start: 3u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 104u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 50u64,
+            view_fields_start: 4u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 105u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 10u64,
+            view_fields_start: 0u64,
+            view_fields_len: 1u64
+        },
+        |ffp|::AccessViewPlanRow {
+            carrier_id: 105u64,
+            schema_found: true,
+            schema_owner_matches: true,
+            schema_is_record: true,
+            unique_live_address_field: true,
+            field_identity: 10u64,
+            view_fields_start: 0u64,
+            view_fields_len: 1u64
+        }
+    ];
+    let r_desc: |ffp|::AccessViewFieldOutcome = |ffp|::resolve_access_view_function_field(100u64, 8u64, @plans[..], @view_fields[..]);
+    require_true(r_desc.status == |ffp|::AV_OK && r_desc.byte_offset == 16u32);
+    let r_reg: |ffp|::AccessViewFieldOutcome = |ffp|::resolve_access_view_function_field(101u64, 8u64, @plans[..], @view_fields[..]);
+    require_true(r_reg.status == |ffp|::AV_OK && r_reg.byte_offset == 24u32);
+    require_true(|ffp|::resolve_access_view_function_field(999u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_PLAN_MISSING);
+    require_true(|ffp|::resolve_access_view_function_field(105u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_PLAN_DUPLICATE);
+    require_true(|ffp|::resolve_access_view_function_field(102u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_NOT_READABLE);
+    require_true(|ffp|::resolve_access_view_function_field(103u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_WIDTH_MISMATCH);
+    require_true(|ffp|::resolve_access_view_function_field(104u64, 8u64, @plans[..], @view_fields[..]).status == |ffp|::AV_ERR_OFFSET_MISSING_OR_OVERFLOW);
+
+    // 2. DenseMachineSet inline bitset + sorted overflow insertion & dedup.
+    mutable words: [u64; 2] = [0u64, 0u64];
+    mutable overflow: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable ov_len: u64 = 0u64;
+    let ins1: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 65u64);
+    require_true(ins1.ok && ins1.inserted && ins1.overflow_len == 0u64);
+    ov_len = ins1.overflow_len;
+    let ins1_dup: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 65u64);
+    require_true(ins1_dup.ok && !ins1_dup.inserted);
+    let ins2: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 300u64);
+    require_true(ins2.ok && ins2.inserted && ins2.overflow_len == 1u64);
+    ov_len = ins2.overflow_len;
+    let ins3: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 200u64);
+    require_true(ins3.ok && ins3.inserted && ins3.overflow_len == 2u64);
+    ov_len = ins3.overflow_len;
+    let ins3_dup: |ffp|::DenseSetInsertResult = |ffp|::dense_machine_set_insert(@mutable words[..], @mutable overflow[..], ov_len, 200u64);
+    require_true(ins3_dup.ok && !ins3_dup.inserted && ins3_dup.overflow_len == 2u64);
+    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 65u64));
+    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 200u64));
+    require_true(|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 300u64));
+    require_true(!|ffp|::dense_machine_set_contains(@words[..], @overflow[..], ov_len, 250u64));
+    require_true(overflow[0u64] == 200u64 && overflow[1u64] == 300u64);
+
+    // 3. Qualification and domain-supply helpers.
+    let quals: [|ffp|::ParamQualRow; 2] = [
+        |ffp|::ParamQualRow {
+            domain_id: 77u64,
+            is_root_empty_steps: true,
+            is_projected: false
+        },
+        |ffp|::ParamQualRow {
+            domain_id: 88u64,
+            is_root_empty_steps: false,
+            is_projected: true
+        }
+    ];
+    let p_read: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
+        access: |ffp|::ACCESS_SHARED_BORROW,
+        quals_start: 0u64,
+        quals_len: 2u64
+    };
+    let p_write: |ffp|::ParamSupplyRow = |ffp|::ParamSupplyRow {
+        access: |ffp|::ACCESS_WRITE_ONLY_BORROW,
+        quals_start: 0u64,
+        quals_len: 2u64
+    };
+    require_true(|ffp|::parameter_has_root_qualification(p_read, @quals[..], 77u64));
+    require_true(!|ffp|::parameter_has_root_qualification(p_read, @quals[..], 88u64));
+    require_true(|ffp|::parameter_supplies_domain(p_read, @quals[..], 88u64));
+    require_true(!|ffp|::parameter_supplies_domain(p_write, @quals[..], 77u64));
+    let params_read: [|ffp|::ParamSupplyRow; 1] = [p_read];
+    require_true(|ffp|::machine_supplies_domain(true, @params_read[..], @quals[..], 77u64));
+    require_true(!|ffp|::machine_supplies_domain(false, @params_read[..], @quals[..], 77u64));
+    require_true(|ffp|::boundary_supplies_domain(@params_read[..], @quals[..], 88u64));
+}
+
+public machine test_access_view_table_and_cycle_guarded_domain_graph()
+    satisfies NativeBindingsTests::run
+    crashes? Trap
+{
+    // 1. admits_access_view_table & admits_handoff_entry_route.
+    let good_plans: [|ffp|::LifecycleCarrierPlan; 2] = [
+        |ffp|::LifecycleCarrierPlan {
+            matches_target_profile: true,
+            plan_schema_id: 500u64,
+            matches_carrier_view: false,
+            has_boundary_issuer: true,
+            admits_view_extent: true
+        },
+        |ffp|::LifecycleCarrierPlan {
+            matches_target_profile: false,
+            plan_schema_id: 500u64,
+            matches_carrier_view: true,
+            has_boundary_issuer: false,
+            admits_view_extent: false
+        }
+    ];
+    require_true(|ffp|::admits_access_view_table(true, false, 500u64, @good_plans[..]));
+    require_true(!|ffp|::admits_access_view_table(true, true, 500u64, @good_plans[..]));
+    require_true(!|ffp|::admits_access_view_table(false, false, 500u64, @good_plans[..]));
+    require_true(!|ffp|::admits_access_view_table(true, false, 999u64, @good_plans[..]));
+    require_true(|ffp|::admits_handoff_entry_route(false, true, true));
+    require_true(!|ffp|::admits_handoff_entry_route(true, true, true));
+
+    // 2. Cycle-guarded domain graph:
+    //    Node 0 (carrier 10) -> VIEW_EXTENT dep Node 1 (carrier 20) -> NATIVE_BINDING (admitted).
+    //    Node 2 (carrier 30) <-> Node 3 (carrier 30) cycle -> rejected!
+    //    Node 4 (carrier 40) unsealed -> rejected!
+    //    Node 5 (carrier 50) empty routes + external_entry_supplies=true -> admitted!
+    //    Node 6 (carrier 60) CHECKED_REQUIREMENT route -> rejected!
+    let domains: [|ffp|::DomainNodeRow; 7] = [
+        |ffp|::DomainNodeRow {
+            domain_id: 0u64,
+            carrier_id: 10u64,
+            is_sealed: true,
+            external_entry_supplies: false,
+            routes_start: 0u64,
+            routes_len: 1u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 1u64,
+            carrier_id: 20u64,
+            is_sealed: true,
+            external_entry_supplies: false,
+            routes_start: 1u64,
+            routes_len: 1u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 2u64,
+            carrier_id: 30u64,
+            is_sealed: true,
+            external_entry_supplies: false,
+            routes_start: 2u64,
+            routes_len: 1u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 3u64,
+            carrier_id: 30u64,
+            is_sealed: true,
+            external_entry_supplies: false,
+            routes_start: 3u64,
+            routes_len: 1u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 4u64,
+            carrier_id: 40u64,
+            is_sealed: false,
+            external_entry_supplies: true,
+            routes_start: 0u64,
+            routes_len: 0u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 5u64,
+            carrier_id: 50u64,
+            is_sealed: true,
+            external_entry_supplies: true,
+            routes_start: 0u64,
+            routes_len: 0u64
+        },
+        |ffp|::DomainNodeRow {
+            domain_id: 6u64,
+            carrier_id: 60u64,
+            is_sealed: true,
+            external_entry_supplies: false,
+            routes_start: 4u64,
+            routes_len: 1u64
+        }
+    ];
+    let routes: [|ffp|::DomainRouteEdge; 5] = [
+        |ffp|::DomainRouteEdge {
+            kind: |ffp|::ISSUER_ROUTE_VIEW_EXTENT,
+            authorizes_checked_body: false,
+            native_binding_admitted: false,
+            handoff_boundary_supplies: false,
+            external_entry_supplies: false,
+            wrapper_closure_valid: false,
+            deps_start: 0u64,
+            deps_len: 1u64
+        },
+        |ffp|::DomainRouteEdge {
+            kind: |ffp|::ISSUER_ROUTE_NATIVE_BINDING,
+            authorizes_checked_body: false,
+            native_binding_admitted: true,
+            handoff_boundary_supplies: false,
+            external_entry_supplies: false,
+            wrapper_closure_valid: false,
+            deps_start: 0u64,
+            deps_len: 0u64
+        },
+        |ffp|::DomainRouteEdge {
+            kind: |ffp|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
+            authorizes_checked_body: false,
+            native_binding_admitted: false,
+            handoff_boundary_supplies: false,
+            external_entry_supplies: false,
+            wrapper_closure_valid: false,
+            deps_start: 1u64,
+            deps_len: 1u64
+        },
+        |ffp|::DomainRouteEdge {
+            kind: |ffp|::ISSUER_ROUTE_PARENT_TABLE_PROJECTION,
+            authorizes_checked_body: false,
+            native_binding_admitted: false,
+            handoff_boundary_supplies: false,
+            external_entry_supplies: false,
+            wrapper_closure_valid: false,
+            deps_start: 2u64,
+            deps_len: 1u64
+        },
+        |ffp|::DomainRouteEdge {
+            kind: |ffp|::ISSUER_ROUTE_CHECKED_REQUIREMENT,
+            authorizes_checked_body: false,
+            native_binding_admitted: true,
+            handoff_boundary_supplies: true,
+            external_entry_supplies: true,
+            wrapper_closure_valid: true,
+            deps_start: 0u64,
+            deps_len: 0u64
+        }
+    ];
+    let deps: [|ffp|::DomainDepTarget; 3] = [
+        |ffp|::DomainDepTarget { domain_index: 1u64, expected_carrier: 20u64 },
+        |ffp|::DomainDepTarget { domain_index: 3u64, expected_carrier: 30u64 },
+        |ffp|::DomainDepTarget { domain_index: 2u64, expected_carrier: 30u64 }
+    ];
+    mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+    require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 10u64, @mutable visited[..]));
+    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 99u64, @mutable visited[..]));
+    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 2u64, 30u64, @mutable visited[..]));
+    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 4u64, 40u64, @mutable visited[..]));
+    require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 5u64, 50u64, @mutable visited[..]));
+    require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 6u64, 60u64, @mutable visited[..]));
 }
