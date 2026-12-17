@@ -1,0 +1,71 @@
+// Canonical entrypoint facade for `interpreter_structural_storage`, wiring all
+// 6 direct modules (`aggregate_view_regions`, `original_allocation`,
+// `retained_regions`, `runtime_structural_storage`, `scalar_array_bindings`,
+// and `storage_contents`).
+
+use aggregate_view_regions.omg as ss_avr;
+use original_allocation.omg as ss_oa;
+use retained_regions.omg as ss_rr;
+use runtime_structural_storage.omg as ss_rss;
+use scalar_array_bindings.omg as ss_sab;
+use storage_contents.omg as ss_sc;
+
+public machine ss_aggregate_view_region_fits(
+    view_region: |ss_avr|::AggregateViewRegion,
+    declared_view_size: u64,
+    declared_backing_size: u64
+) -> bool {
+    |ss_avr|::aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size)
+}
+
+public machine ss_owned_allocation_at(
+    rows: @[|ss_oa|::FrameAllocationRow],
+    row_len: u64,
+    target_id: u64,
+    target_len: u64,
+    target_seg0: u64,
+    target_seg1: u64
+) -> |ss_oa|::OriginalAllocationResult
+    requires row_len <= rows.length
+{
+    |ss_oa|::owned_allocation_at(rows, row_len, target_id, target_len, target_seg0, target_seg1)
+}
+
+public machine ss_region_may_retain_field_parent(
+    region: |ss_rr|::RetainedRegion,
+    parent: |ss_rr|::RuntimePlace
+) -> bool
+    requires region.root.len <= 8u64
+    requires region.proj_len <= 8u64
+    requires parent.len <= 8u64
+{
+    |ss_rr|::region_may_retain_field_parent(region, parent)
+}
+
+public machine ss_paths_equal(
+    a_len: u64,
+    a_seg0: u64,
+    a_seg1: u64,
+    b_len: u64,
+    b_seg0: u64,
+    b_seg1: u64
+) -> bool {
+    |ss_rss|::paths_equal(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
+}
+
+public machine ss_bindings_get_live(
+    rows: @[|ss_sab|::BindingRow],
+    state: |ss_sab|::BindingsState,
+    place_id: u64
+) -> |ss_sab|::BindingLookup
+    requires state.row_len <= rows.length
+{
+    |ss_sab|::bindings_get_live(rows, state, place_id)
+}
+
+public machine ss_include_atomic_leaf(
+    lend_atomic_cells: bool,
+    access: u64
+) -> bool {
+    |ss_sc|::include_atomic_leaf(lend_atomic_cells, access)
+}

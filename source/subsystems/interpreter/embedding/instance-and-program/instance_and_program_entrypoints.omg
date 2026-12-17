@@ -1,0 +1,74 @@
+// Canonical entrypoint facade for `interpreter_embedding_instance_and_program`,
+// wiring all 7 direct modules (`call_observations_and_adapters`,
+// `component_binding`, `declarations_and_instance`, `instance_errors`,
+// `program_execution`, `program_facade`, and `storage_observation`).
+
+use call_observations_and_adapters.omg as iap_coa;
+use component_binding.omg as iap_cb;
+use declarations_and_instance.omg as iap_dai;
+use instance_errors.omg as iap_err;
+use program_execution.omg as iap_exec;
+use program_facade.omg as iap_fac;
+use storage_observation.omg as iap_obs;
+
+public machine iap_count_prior_parameters_of_kind(
+    parameter_order: @[u8],
+    argument_position: u64,
+    target_kind: u8
+) -> u64
+    requires argument_position <= parameter_order.length
+{
+    |iap_coa|::count_prior_parameters_of_kind(parameter_order, argument_position, target_kind)
+}
+
+public machine iap_contains_sorted_boundary_id(
+    ids: @[u64],
+    target: u64
+) -> bool {
+    |iap_cb|::contains_sorted_boundary_id(ids, target)
+}
+
+public machine iap_lookup_program_declaration(
+    base_declarations: @[|iap_dai|::DeclarationEntry],
+    base_count: u64,
+    replacement_declarations: @[|iap_dai|::DeclarationEntry],
+    replacement_count: u64,
+    target_id: u64
+) -> |iap_dai|::DeclarationLookupResult
+    requires base_count <= base_declarations.length
+    requires replacement_count <= replacement_declarations.length
+{
+    |iap_dai|::lookup_program_declaration(base_declarations, base_count, replacement_declarations, replacement_count, target_id)
+}
+
+public machine iap_binding_rejection_for_boundary(
+    kind: u8,
+    boundary_id: u64
+) -> |iap_err|::BindingRejectionRecord {
+    |iap_err|::binding_rejection_for_boundary(kind, boundary_id)
+}
+
+public machine iap_admit_runtime_supply_request(
+    check: |iap_exec|::RuntimeSupplyRequestCheck
+) -> u32 {
+    |iap_exec|::admit_runtime_supply_request(check)
+}
+
+public machine iap_program_has_provider(
+    candidates: @[|iap_fac|::ProviderCandidateEntry],
+    count: u64,
+    boundary_id: u64
+) -> bool {
+    |iap_fac|::program_has_provider(candidates, count, boundary_id)
+}
+
+public machine iap_admit_observation_root(
+    instance_closed: bool,
+    root_kind: u32,
+    execution_result_kind: u32,
+    has_unparked_host_call: bool,
+    borrowed_indices: @[u32],
+    argument_index: u32
+) -> |iap_obs|::ObservationRootAdmitResult {
+    |iap_obs|::admit_observation_root(instance_closed, root_kind, execution_result_kind, has_unparked_host_call, borrowed_indices, argument_index)
+}

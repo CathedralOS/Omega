@@ -9,6 +9,7 @@ use write.omg as wr;
 use field_index_store.omg as fis;
 use equality.omg as eq;
 use predicate.omg as pred;
+use byte_sequences_entrypoints.omg as bs_ep;
 
 public trait InterpreterByteSequencesTests {
     machine run()
@@ -319,4 +320,57 @@ public machine test_field_index_store_equality_and_predicates()
     let rep_one: [u8; 1] = [99u8];
     let shrink_fail: |st|::StorageCopyResult = |st|::storage_replace_into(low_ledger, 4u64, @rep_one[..], 1u64, @mutable keep_buf[..]);
     assert_true(shrink_fail.status != |st|::BS_OK && shrink_fail.new_len == 4u64 && keep_buf[0u64] == 11u8);
+}
+
+public machine test_wired_all_byte_sequences_entrypoints()
+    satisfies InterpreterByteSequencesTests::run
+    crashes? Trap
+{
+    // 1. byte_sequences
+    let vm: |bs|::ByteSequenceViewMeta = |bs|::ByteSequenceViewMeta {
+        backing_id: 1u64,
+        has_namespace: false,
+        exposure_namespace: 0u64,
+        backing_len: 16u64,
+        window_start: 2u64,
+        window_end: 10u64,
+        ref_count: 1u64,
+        has_descriptor_home: false,
+        home_identity: 0u64,
+        home_type: 0u64,
+        has_original_array: false,
+        array_offset: 0u64,
+        array_len: 0u64
+    };
+    assert_true(|bs_ep|::bs_view_len(vm) == 8u64);
+
+    // 2. equality + predicate
+    let a: [u8; 3] = [65u8, 66u8, 67u8];
+    let b: [u8; 3] = [65u8, 66u8, 68u8];
+    assert_true(|bs_ep|::bs_sequences_equal(@a[..], 3u64, @a[..], 3u64));
+    assert_true(!|bs_ep|::bs_sequences_equal(@a[..], 3u64, @b[..], 3u64));
+    assert_true(|bs_ep|::bs_bytes_are_valid_utf8(@a[..], 3u64));
+    let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8];
+    assert_true(!|bs_ep|::bs_bytes_are_valid_utf8(@bad_utf8[..], 2u64));
+
+    // 3. field_index_store + field_store
+    let fbuf: |fis|::StructuralByteFieldBuffer = |bs_ep|::bs_field_buffer_new(1u64, 2u64, true, 32u64, true);
+    assert_true(fbuf.capacity_bytes == 32u64 && fbuf.is_writable);
+    let rcap: |fs|::ReadableFieldResult = |bs_ep|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_OWNED, 16u64);
+    assert_true(rcap.ok);
+    assert_true(!|bs_ep|::bs_readable_field_capacity(|fs|::CARRIER_BOUNDED_VIEW, 99u64, 16u64).ok);
+
+    // 4. read + storage + write
+    let cells: [|rd|::ScalarByteCell; 2] = [
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 65u64 },
+        |rd|::ScalarByteCell { is_unsigned_u8: true, value: 66u64 }
+    ];
+    assert_true(|bs_ep|::bs_validate_cells_window(@cells[..], 0u64, 2u64));
+    assert_true(!|bs_ep|::bs_validate_cells_window(@cells[..], 0u64, 3u64));
+    let led: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 4u64, peak_bytes: 4u64, limit_bytes: 16u64 };
+    let gr: |st|::BudgetOpResult = |bs_ep|::bs_budget_grow(led, 4u64);
+    assert_true(gr.status == |st|::BS_OK && gr.ledger.live_bytes == 8u64);
+    assert_true(|bs_ep|::bs_budget_grow(led, 32u64).status != |st|::BS_OK);
+    assert_true(|bs_ep|::bs_write_width_for_bits(true, false, 32u64) == 4u64);
+    assert_true(|bs_ep|::bs_write_width_for_bits(false, false, 32u64) == 0u64);
 }

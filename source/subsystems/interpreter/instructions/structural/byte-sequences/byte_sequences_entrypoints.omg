@@ -1,0 +1,77 @@
+// Canonical entrypoint facade for `interpreter_byte_sequences`, wiring all 8
+// direct modules (`byte_sequences`, `equality`, `field_index_store`,
+// `field_store`, `predicate`, `read`, `storage`, and `write`).
+
+use byte_sequences.omg as bs_core;
+use equality.omg as bs_eq;
+use field_index_store.omg as bs_fis;
+use field_store.omg as bs_fs;
+use predicate.omg as bs_pred;
+use read.omg as bs_rd;
+use storage.omg as bs_st;
+use write.omg as bs_wr;
+
+public machine bs_view_len(
+    view: |bs_core|::ByteSequenceViewMeta
+) -> u64 {
+    |bs_core|::view_len(view)
+}
+
+public machine bs_sequences_equal(
+    left_bytes: @[u8],
+    left_length: u64,
+    right_bytes: @[u8],
+    right_length: u64
+) -> bool {
+    |bs_eq|::byte_sequences_are_equal(left_bytes, left_length, right_bytes, right_length)
+}
+
+public machine bs_field_buffer_new(
+    parent_place_id: u64,
+    field_id: u64,
+    has_capacity: bool,
+    capacity_bytes: u64,
+    is_writable: bool
+) -> |bs_fis|::StructuralByteFieldBuffer {
+    |bs_fis|::structural_byte_field_buffer_new(parent_place_id, field_id, has_capacity, capacity_bytes, is_writable)
+}
+
+public machine bs_readable_field_capacity(
+    carrier_kind: u64,
+    carrier_access: u64,
+    capacity: u64
+) -> |bs_fs|::ReadableFieldResult {
+    |bs_fs|::readable_byte_field_capacity(carrier_kind, carrier_access, capacity)
+}
+
+public machine bs_bytes_are_valid_utf8(
+    bytes: @[u8],
+    byte_length: u64
+) -> bool {
+    |bs_pred|::bytes_are_valid_utf8(bytes, byte_length)
+}
+
+public machine bs_validate_cells_window(
+    cells: @[|bs_rd|::ScalarByteCell],
+    start: u64,
+    end: u64
+) -> bool {
+    |bs_rd|::validate_cells_window(cells, start, end)
+}
+
+public machine bs_budget_grow(
+    ledger: |bs_st|::BudgetLedger,
+    delta: u64
+) -> |bs_st|::BudgetOpResult {
+    |bs_st|::budget_grow(ledger, delta)
+}
+
+public machine bs_write_width_for_bits(
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> u64
+    ensures result <= 8u64
+{
+    |bs_wr|::write_width_for_bits(is_unsigned, is_address, bits)
+}

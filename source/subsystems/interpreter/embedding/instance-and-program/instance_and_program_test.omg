@@ -5,6 +5,7 @@ use program_execution.omg as pexec;
 use instance_errors.omg as ierr;
 use program_facade.omg as pfac;
 use component_binding.omg as cbind;
+use instance_and_program_entrypoints.omg as iap_ep;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -1572,4 +1573,63 @@ public machine test_program_execution_trust_context_scalar_inputs_and_field_rema
     require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, true) == |pexec|::FIELD_ERR_BOOLEAN_FIELD_INVALID);
     require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_SCALAR_FIELD_INVALID, false) == |pexec|::FIELD_ERR_SCALAR_FIELD_INVALID);
     require_true(|pexec|::remap_start_execution_field_error(|pexec|::FIELD_ERR_OTHER, true) == |pexec|::FIELD_ERR_OTHER);
+}
+
+public machine test_wired_all_instance_and_program_entrypoints()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+{
+    // 1. call_observations_and_adapters + component_binding
+    let order: [u8; 4] = [1u8, 2u8, 1u8, 2u8];
+    require_true(|iap_ep|::iap_count_prior_parameters_of_kind(@order[..], 3u64, 1u8) == 2u64);
+    let ids: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|iap_ep|::iap_contains_sorted_boundary_id(@ids[..], 20u64));
+    require_true(!|iap_ep|::iap_contains_sorted_boundary_id(@ids[..], 25u64));
+
+    // 2. declarations_and_instance + instance_errors
+    let base: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 1u64 }];
+    let repl: [|dai|::DeclarationEntry; 1] = [|dai|::DeclarationEntry { declaration_id: 5u64, payload_revision: 2u64 }];
+    let hit: |dai|::DeclarationLookupResult = |iap_ep|::iap_lookup_program_declaration(@base[..], 1u64, @repl[..], 1u64, 5u64);
+    require_true(hit.payload_revision == 2u64);
+    let rej: |ierr|::BindingRejectionRecord = |iap_ep|::iap_binding_rejection_for_boundary(|ierr|::BIND_REJ_UNKNOWN_IMPORT, 77u64);
+    require_true(rej.kind == |ierr|::BIND_REJ_UNKNOWN_IMPORT && rej.has_boundary && rej.boundary_id == 77u64);
+
+    // 3. program_execution + program_facade + storage_observation
+    let ok_sup: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_target_machines: true,
+        target_machines_identity_matches: true,
+        has_x86_flags: false,
+        target_accepts_x86_64: true,
+        has_memory_ordering: false,
+        target_accepts_memory_ordering: true,
+        has_native_code_layouts: false,
+        layouts_accept_program_and_target: true,
+        all_layout_machines_exist: true
+    };
+    let bad_sup: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+        has_installation: true,
+        installation_identity_matches: false,
+        has_target_machines: true,
+        target_machines_identity_matches: true,
+        has_x86_flags: false,
+        target_accepts_x86_64: true,
+        has_memory_ordering: false,
+        target_accepts_memory_ordering: true,
+        has_native_code_layouts: false,
+        layouts_accept_program_and_target: true,
+        all_layout_machines_exist: true
+    };
+    require_true(|iap_ep|::iap_admit_runtime_supply_request(ok_sup) == |pexec|::EXEC_OK);
+    require_true(|iap_ep|::iap_admit_runtime_supply_request(bad_sup) != |pexec|::EXEC_OK);
+    let cands: [|pfac|::ProviderCandidateEntry; 2] = [
+        |pfac|::ProviderCandidateEntry { boundary_id: 3u64 },
+        |pfac|::ProviderCandidateEntry { boundary_id: 9u64 }
+    ];
+    require_true(|iap_ep|::iap_program_has_provider(@cands[..], 2u64, 9u64));
+    require_true(!|iap_ep|::iap_program_has_provider(@cands[..], 2u64, 4u64));
+    let empty_idx: [u32; 0] = [];
+    let closed_obs: |sobs|::ObservationRootAdmitResult = |iap_ep|::iap_admit_observation_root(true, 0u32, 0u32, false, @empty_idx[..], 0u32);
+    require_true(closed_obs.status == |sobs|::OBS_ERR_CLOSED);
 }
