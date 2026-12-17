@@ -1,0 +1,102 @@
+// Package facade wiring all sibling Stage 05 `read/invocations/calling_and_operators` modules.
+use calling.omg as cl;
+use source_operators.omg as sop;
+
+// calling.omg
+
+public machine select_calling_purpose(
+    nominated: bool,
+    self_purpose: u64
+) -> u64 {
+    |cl|::select_calling_purpose(nominated, self_purpose)
+}
+
+public machine require_complete_boundary_parent_contracts(
+    required: @[|cl|::CompletedAppCoord],
+    completed: @[|cl|::CompletedAppCoord]
+) -> u64 {
+    |cl|::require_complete_boundary_parent_contracts(required, completed)
+}
+
+public machine match_unique_calling_instance(
+    instance_identities: @[u64],
+    owner_identity: u64
+) -> |cl|::InstanceMatchResult {
+    |cl|::match_unique_calling_instance(instance_identities, owner_identity)
+}
+
+public machine record_calling_instance(
+    rows: @mutable [|cl|::CallingInstanceRow],
+    count: u64,
+    incoming: |cl|::CallingInstanceRow
+) -> |cl|::RecordInstanceResult
+    requires count <= rows.length
+{
+    |cl|::record_calling_instance(rows, count, incoming)
+}
+
+public machine admit_entry_nominations(
+    nominations: @[|cl|::EntryNominationInput],
+    admitted_instances: @[|cl|::CallingInstanceRow],
+    instance_count: u64,
+    seen_targets: @mutable [u64],
+    entries: @mutable [|cl|::EntryContractRow],
+    entry_count: u64
+) -> |cl|::EntryAdmitResult
+    requires instance_count <= admitted_instances.length
+    requires entry_count <= entries.length
+{
+    |cl|::admit_entry_nominations(nominations, admitted_instances, instance_count, seen_targets, entries, entry_count)
+}
+
+// source_operators.omg
+
+public machine collect_vacuous_or_nodes(
+    nodes: @[|sop|::DisjExprNode],
+    root: u64,
+    work: @mutable [u64],
+    out_ors: @mutable [u64]
+) -> u64
+    ensures result <= out_ors.length
+{
+    |sop|::collect_vacuous_or_nodes(nodes, root, work, out_ors)
+}
+
+public machine check_structural_operand_agreement(
+    input: |sop|::OperandAgreementInput
+) -> u64 {
+    |sop|::check_structural_operand_agreement(input)
+}
+
+public machine check_qualified_indexed_operator(
+    is_indexed: bool,
+    known_intrinsic: bool,
+    has_collection_operand: bool,
+    resolved_count: u64,
+    any_operand_qualified: bool,
+    has_scoped_meaning: bool
+) -> |sop|::CompleteOpDecision {
+    |sop|::check_qualified_indexed_operator(is_indexed, known_intrinsic, has_collection_operand, resolved_count, any_operand_qualified, has_scoped_meaning)
+}
+
+public machine complete_operator_decision(
+    expr_valid: bool,
+    node_kind: u64,
+    owner_valid: bool,
+    suffixed: bool,
+    known_intrinsic: bool,
+    core_int_policy_builtin: bool,
+    has_builtin_spelled_meaning: bool,
+    selections: @[|sop|::AuthoredSelectionRow]
+) -> |sop|::CompleteOpDecision {
+    |sop|::complete_operator_decision(
+        expr_valid,
+        node_kind,
+        owner_valid,
+        suffixed,
+        known_intrinsic,
+        core_int_policy_builtin,
+        has_builtin_spelled_meaning,
+        selections
+    )
+}

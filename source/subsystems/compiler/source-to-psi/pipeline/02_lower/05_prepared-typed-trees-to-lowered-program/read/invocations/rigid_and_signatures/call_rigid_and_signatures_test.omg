@@ -1,4 +1,5 @@
 use rigid.omg as r;
+use rigid_and_signatures_entrypoints.omg as ep;
 use signatures.omg as s;
 
 public trait Stage05CallRigidAndSignaturesTests {
@@ -462,6 +463,75 @@ public machine test_const_array_extent_agreement()
         1u64
     );
     match param_ok && lit_ok && !lit_bad {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_wired_all_rigid_and_signatures_entrypoints()
+    satisfies Stage05CallRigidAndSignaturesTests::run
+    crashes? Trap
+{
+    // rigid.omg through facade
+    let raw: |r|::RawCallSite = |r|::RawCallSite {
+        form: |r|::call_form_expression(),
+        target_symbol: 10u64,
+        static_machine_parameter: 0u64,
+        authored_machine_application: 77u64,
+        authored_arg_count: 1u64,
+        authored_arg_hash: 123u64,
+        runtime_arg_count: 1u64,
+        has_selection: true,
+        has_binding: false,
+        has_runtime_call: true,
+        has_build_selection: false,
+        has_quotient_op: false,
+        has_private_layout_op: false,
+        has_installed_interrupt_op: false,
+        is_static_interrupt_install: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        has_static_req_dispatch: false,
+        has_req_application: false,
+        has_exact_coercion: false,
+        has_reflected_field_origin: false,
+        has_evidence_arguments: false,
+        receiver_valid: false,
+        receiver_symbol: 0u64,
+        receiver_has_root_or_path: false
+    };
+    let inv: |r|::StaticInvocation = |ep|::normalize_static_invocation(raw);
+
+    // signatures.omg through facade
+    let vis_ok_in: |s|::VisibilityInput = |s|::VisibilityInput {
+        is_public: true,
+        has_selection: false,
+        selection_exposure: |s|::exposure_internal(),
+        caller_has_file: true,
+        caller_origin: 1u64,
+        caller_pkg: 1u64,
+        callee_has_file: true,
+        callee_origin: 1u64,
+        callee_pkg: 1u64
+    };
+    let vis_bad_in: |s|::VisibilityInput = |s|::VisibilityInput {
+        is_public: false,
+        has_selection: false,
+        selection_exposure: |s|::exposure_internal(),
+        caller_has_file: true,
+        caller_origin: 1u64,
+        caller_pkg: 1u64,
+        callee_has_file: true,
+        callee_origin: 2u64,
+        callee_pkg: 2u64
+    };
+    let r1: |s|::Region = |s|::Region { kind: |s|::region_param(), id: 3u64 };
+    let r2: |s|::Region = |s|::Region { kind: |s|::region_param(), id: 4u64 };
+    let ok: bool = inv.target == 10u64 && |ep|::check_visible_declaration(vis_ok_in) == |s|::vis_ok() && |ep|::check_visible_declaration(vis_bad_in) == |s|::vis_violation_cross_package()
+        && |ep|::region_eq(r1, r1) && !|ep|::region_eq(r1, r2);
+    match ok {
         true -> {},
         false -> {
             crash Trap;

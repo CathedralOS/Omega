@@ -1,4 +1,5 @@
 use statements.omg as stmts;
+use statements_and_transitions_entrypoints.omg as ep;
 use transitions.omg as trans;
 
 public trait Stage05StatementsAndTransitionsTests {
@@ -270,4 +271,21 @@ public machine test_reference_capture_inferred_field_lifetimes()
     assert_true(!|stmts|::reference_capture_matches_referent(true, other_carrier, actual_instantiated));
     assert_true(!|stmts|::reference_capture_matches_referent(true, other_arity, actual_instantiated));
     assert_true(!|stmts|::reference_capture_matches_referent(true, no_borrow, no_borrow));
+}
+
+public machine test_wired_all_statements_and_transitions_entrypoints()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+{
+    // statements.omg through facade
+    assert_true(|ep|::check_whole_replacement(false, false, false) == |stmts|::STMT_OK);
+    assert_true(|ep|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
+    assert_true(|ep|::classify_write_refusal(false, |stmts|::BORROW_SHARED) == |stmts|::STMT_REF_ACCESS_VIOLATION);
+
+    // transitions.omg through facade
+    assert_true(|ep|::validate_transition_header(false, 0u64) == |trans|::TRANS_OK);
+    assert_true(|ep|::validate_transition_header(false, 1u64) == |trans|::TRANS_UNSERVED);
+    assert_true(|ep|::validate_transition_header(true, 0u64) == |trans|::TRANS_FOREIGN);
+    assert_true(|ep|::pattern_names_case(true, true, false));
+    assert_true(!|ep|::pattern_names_case(true, true, true));
 }
