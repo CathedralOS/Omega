@@ -1,6 +1,7 @@
 use copy_removal.omg as cr;
 use redundant_extension.omg as re;
 use copied_call_operand.omg as cco;
+use copy_and_extension_rewrites_entrypoints.omg as entry;
 
 public data TestBufs {
     copy_insts: [|cr|::SelectedInstruction; 4];
@@ -791,4 +792,17 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
     require_true(rw == |cco|::CALL_FOLD_OK);
     require_true(bufs.operands[2u64].virtual_register == 0u32);
     require_true(bufs.operands[3u64].virtual_register == 2u32);
+}
+
+public machine test_wired_all_copy_and_extension_rewrites_entrypoints(
+    _bufs: @mutable TestBufs
+)
+    satisfies CopyAndExtensionTests::run
+    crashes? Trap
+{
+    require_true(|entry|::copy_and_extension_copied_call_result_roster(|cco|::SEM_COPY_I64, |cco|::SEM_CALL_SCALAR) == |cco|::ROSTER_SCALAR);
+    let lr: |cr|::LowerRegResult = |entry|::copy_and_extension_lower_register(5u32, 2u32);
+    require_true(lr.ok && lr.value == 4u32);
+    let ef: |re|::ExtensionForm = |entry|::copy_and_extension_of_kind(2u8);
+    require_true(ef.form == |re|::EXT_FORM_ZERO && ef.width == 8u8);
 }

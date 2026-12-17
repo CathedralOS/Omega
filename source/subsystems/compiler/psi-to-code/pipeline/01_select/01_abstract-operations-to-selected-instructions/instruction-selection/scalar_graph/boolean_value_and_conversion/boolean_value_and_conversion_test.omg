@@ -1,6 +1,9 @@
 use boolean_value_and_conversion.omg as bvc;
 use boolean_ieee_and_conversion_lowering.omg as bl;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as aps;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use boolean_value_and_conversion_entrypoints.omg as entry;
 
 public trait BooleanValueAndConversionTests {
     machine run()
@@ -489,4 +492,21 @@ public machine test_ieee_float_compare_and_integer_conversion_lowering()
         work_count: 0u64
     };
     assert_true(|bl|::emit_integer_conversion(@mutable st, @mutable insts[..], @mutable defs[..], @mutable pending_ops[..], @alias_states[..], bad_widen).status == |bl|::BVC_ERR_UNSUPPORTED_SHAPE);
+}
+
+public machine test_wired_all_boolean_value_and_conversion_entrypoints()
+    satisfies BooleanValueAndConversionTests::run
+    crashes? Trap
+{
+    mutable ty_a: |aps|::ScalarTypeDesc;
+    ty_a.tag = |bvc|::SCALAR_INT;
+    ty_a.bits = 64u64;
+    assert_true(|entry|::boolean_value_and_conversion_scalar_desc_eq(ty_a, ty_a));
+
+    let sg: |bvc|::SignednessResult = |entry|::boolean_value_and_conversion_comparison_signedness(|bvc|::SCALAR_BOOL, false, true, |bvc|::PRED_EQUAL);
+    assert_true(sg.ok && !sg.signed);
+
+    mutable op: |ir|::AbstractOperationEntry;
+    mutable prog: |selected|::SelectedInstructionProgram;
+    assert_true(|entry|::boolean_value_and_conversion_select_comparison(@op, 1u64, @mutable prog) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
 }

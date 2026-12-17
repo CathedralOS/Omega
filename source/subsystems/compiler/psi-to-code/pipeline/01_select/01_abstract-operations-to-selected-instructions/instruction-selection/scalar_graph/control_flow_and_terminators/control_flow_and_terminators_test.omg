@@ -1,6 +1,7 @@
 use control_flow_and_terminators.omg as cft;
 use branch_plan.omg as bp;
 use control_flow_lowering.omg as cfl;
+use control_flow_and_terminators_entrypoints.omg as entry;
 
 public trait ControlFlowAndTerminatorsTests {
     machine run()
@@ -784,4 +785,19 @@ public machine test_terminators_edge_bindings_and_storage_projection_lowering()
     };
     let r_pr: |cfl|::StorageProjectionRes = |cfl|::project_block_storage(@mutable st, @mutable insts[..], proj);
     assert_true(r_pr.status == |cfl|::CF_OK && r_pr.transport_kind == |cfl|::STRUCT_TRANSPORT_ADDRESS_REG && st.inst_len == 14u64);
+}
+
+public machine test_wired_all_control_flow_and_terminators_entrypoints()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    let use_sum: |bp|::ValueUseSummary = |entry|::control_flow_and_terminators_empty_value_use_summary();
+    assert_true(use_sum.instruction_state == |bp|::INST_USE_NONE && use_sum.terminator_state == |bp|::TERM_USE_NONE);
+
+    let fp: |cft|::FloatBranchPred = |entry|::control_flow_and_terminators_lower_float_branch_predicate(|cft|::ARCH_AARCH64, |cft|::FLOAT_CMP_EQ);
+    assert_true(fp.ok && fp.predicate == |cft|::BPRED_EQUAL && !fp.flip_invert);
+
+    mutable defs: [|cfl|::CfScalarDef; 1];
+    let resolved: |cfl|::CfResolvedScalar = |entry|::control_flow_and_terminators_resolve_cf_scalar(@mutable defs[..], 0u64, 1u64);
+    assert_true(!resolved.found);
 }

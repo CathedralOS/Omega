@@ -1,0 +1,26 @@
+// Canonical facade entrypoints for the control_flow_and_terminators package.
+// Wires all 3 sibling modules (branch_plan, control_flow_and_terminators, control_flow_lowering).
+
+use branch_plan.omg as bp;
+use control_flow_and_terminators.omg as cft;
+use control_flow_lowering.omg as cfl;
+
+public machine control_flow_and_terminators_empty_value_use_summary(
+) -> |bp|::ValueUseSummary {
+    |bp|::empty_value_use_summary()
+}
+
+public machine control_flow_and_terminators_lower_float_branch_predicate(
+    arch: u64,
+    float_cmp: u64
+) -> |cft|::FloatBranchPred {
+    |cft|::lower_float_branch_predicate(arch, float_cmp)
+}
+
+public machine control_flow_and_terminators_resolve_cf_scalar(
+    defs: @mutable [|cfl|::CfScalarDef],
+    def_len: u64,
+    target: u64
+) -> |cfl|::CfResolvedScalar {
+    |cfl|::resolve_cf_scalar(defs, def_len, target)
+}
