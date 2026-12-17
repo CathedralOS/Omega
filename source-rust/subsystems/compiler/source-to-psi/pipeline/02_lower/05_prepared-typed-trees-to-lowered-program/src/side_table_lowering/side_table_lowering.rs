@@ -20,7 +20,9 @@ mod context;
 mod contracts;
 mod declarations;
 mod native_services;
-pub use native_services::{attach_native_services, native_service_surface};
+pub use native_services::{
+    NativeServiceInput, attach_native_services, native_calling_policy, native_service_surface,
+};
 #[path = "indexed/indexed.rs"]
 mod indexed;
 mod structural_laws;
@@ -185,6 +187,7 @@ fn ensure_side_table_extent_structural_type(
 pub fn populate_side_table_proof_scope(
     elaboration: &mut Elaboration,
     policy_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
 ) {
     use proof_applications::{ProofApplicationCall, ProofApplicationMachine, ProofCallMachine};
     use semantic_vocabulary::compiler_evaluation::{
@@ -230,9 +233,18 @@ pub fn populate_side_table_proof_scope(
             .text(saved.callable)
             .unwrap_or("side_table_machine")
             .to_owned();
+        let custody = sources
+            .and_then(|sources| {
+                let span = elaboration.names.get(machine.id)?.declared?;
+                sources.get(span.source_id)?.package_identity
+            })
+            .map_or(
+                policy_custody,
+                semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
+            );
         let evaluation = Ok(CompilerEvaluationDeclaration {
             name,
-            custody: policy_custody,
+            custody,
             effects: CompilerEvaluationEffects {
                 services: Vec::new(),
                 may_suspend: saved.published_may_suspend,
@@ -444,7 +456,7 @@ pub fn attach_side_table_program_entry_contracts(
     let first_custody = entries[0].custody;
     let has_any_policy = entries.iter().any(|entry| entry.policy_machine.is_some());
     if has_any_policy {
-        populate_side_table_proof_scope(elaboration, first_custody);
+        populate_side_table_proof_scope(elaboration, first_custody, None);
     }
 
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();

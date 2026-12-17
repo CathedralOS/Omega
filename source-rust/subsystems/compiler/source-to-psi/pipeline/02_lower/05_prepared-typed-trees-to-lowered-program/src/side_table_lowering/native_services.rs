@@ -159,12 +159,89 @@ pub fn native_service_surface(
     Ok(surface)
 }
 
+pub struct NativeServiceInput<'source> {
+    pub surface: ServiceSurface,
+    pub selected: Vec<&'source str>,
+    pub policy: Option<symbol_resolved_trees::side_table::SymbolId>,
+    pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+}
+
+/// Resolve the policy through the argument's declaration, including imported aliases.
+/// A declared policy that cannot supply its plan must never regain the default ABI.
+pub fn native_calling_policy(
+    syntax: &SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    definition: &syntax_trees::item::TraitDefinition,
+) -> Result<Option<symbol_resolved_trees::side_table::SymbolId>, &'static str> {
+    use syntax_trees::item::{ConformanceMember, Item};
+    let mut selected = None;
+    for &parent in syntax
+        .type_references
+        .type_reference_handles(definition.parents)
+    {
+        let TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } = syntax.type_references.type_reference(parent)
+        else {
+            continue;
+        };
+        if base_name.as_str(syntax).rsplit("::").next() != Some("Calling") {
+            continue;
+        }
+        let &[argument] = syntax.type_references.type_reference_handles(*arguments) else {
+            return Err("native Calling requires exactly one policy");
+        };
+        let owner = resolved
+            .type_symbol(dense_index, argument)
+            .ok_or("native Calling lost its resolved policy")?;
+        let conformance = syntax
+            .root_item_handles()
+            .iter()
+            .find_map(|&handle| {
+                let Item::Conformance(conformance) = syntax.root_item(handle) else {
+                    return None;
+                };
+                (resolved.item_symbol(dense_index, handle) == Some(owner)).then_some(conformance)
+            })
+            .ok_or("native Calling needs a concrete policy conformance")?;
+        if conformance.trait_name.as_str(syntax).rsplit("::").next() != Some("CallingPolicy") {
+            return Err("native Calling requires a CallingPolicy conformance");
+        }
+        let [ConformanceMember::Machine(machine)] =
+            syntax.items.conformance_members(conformance.members)
+        else {
+            return Err("native Calling requires one plan machine");
+        };
+        if machine.name.as_str(syntax) != "plan" || selected.is_some() {
+            return Err("native Calling requires a unique plan machine");
+        }
+        selected = Some(
+            resolved
+                .conformance_member_symbol(owner.raw(), 0)
+                .ok_or("native Calling lost its plan declaration")?,
+        );
+    }
+    Ok(selected)
+}
+
 pub fn attach_native_services(
     elaboration: &mut Elaboration,
-    surfaces: &[(ServiceSurface, Vec<&str>)],
+    surfaces: &[NativeServiceInput<'_>],
+    roots: &[(u32, semantic_vocabulary::MachineId)],
+    sources: &source_symbol_table::source_inputs::SourceMap,
 ) -> Result<(), &'static str> {
     if surfaces.is_empty() {
         return Ok(());
+    }
+    if surfaces.iter().any(|service| service.policy.is_some()) {
+        super::populate_side_table_proof_scope(
+            elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            Some(sources),
+        );
     }
     let module = &mut elaboration.module;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
@@ -184,6 +261,7 @@ pub fn attach_native_services(
     let mut updated_schemas = false;
     let mut updated_calling = false;
 
+    let mut policy_signatures = vec![Vec::new(); surfaces.len()];
     for boundary_index in 0..boundary_count {
         let (
             boundary_id,
@@ -235,16 +313,14 @@ pub fn attach_native_services(
             )
         };
 
-        let mut matching = surfaces
-            .iter()
-            .filter(|(surface, selected)| {
-                surface.identity_text(surface.trait_name) == owner_name
-                    && selected.contains(&method_name.as_str())
-            })
-            .map(|(surface, _)| surface);
-        let Some(surface) = matching.next() else {
+        let mut matching = surfaces.iter().enumerate().filter(|(_, service)| {
+            service.surface.identity_text(service.surface.trait_name) == owner_name
+                && service.selected.contains(&method_name.as_str())
+        });
+        let Some((service_index, service)) = matching.next() else {
             continue;
         };
+        let surface = &service.surface;
         if matching.next().is_some() {
             return Err("native requirement has competing receivers");
         }
@@ -306,6 +382,9 @@ pub fn attach_native_services(
             &owner_name,
             std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
         );
+        if service.policy.is_some() {
+            policy_signatures[service_index].push(abi_id);
+        }
         if !module
             .interfaces
             .calling_abi_signatures
@@ -385,7 +464,7 @@ pub fn attach_native_services(
                         declaring_application: service_identity,
                         operands: Vec::new(),
                         formals: Vec::new(),
-                        default_eligible: true,
+                        default_eligible: service.policy.is_none(),
                         physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),
                         storage: Ok(CallingAbiStorage {
                             parameters: abi_parameters,
@@ -422,6 +501,42 @@ pub fn attach_native_services(
         }
     }
 
+    for (service, mut signatures) in surfaces.iter().zip(policy_signatures) {
+        let Some(symbol) = service.policy else {
+            continue;
+        };
+        if signatures.is_empty() {
+            continue;
+        }
+        let &(_, machine) = roots
+            .iter()
+            .find(|(root, _)| *root == symbol.raw())
+            .ok_or("native Calling lost its lowered plan machine")?;
+        let policy = terminal_psi::TargetMachineCallable::Machine(machine);
+        let policy_declaration = module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .callable_declaration(policy)
+            .ok_or("native Calling lost its plan proof declaration")?;
+        let owner = service.surface.identity_text(service.surface.trait_name);
+        let declaring_application = identities.intern(owner);
+        signatures.sort_unstable();
+        signatures.dedup();
+        module
+            .interfaces
+            .calling_policy_requests
+            .push(terminal_psi::CallingPolicyRequest {
+                declaration: Ok(declaring_application),
+                display_name: owner.to_owned(),
+                instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                    declaring_application,
+                    policy_declaration: Ok(policy_declaration),
+                    policy: Ok(policy),
+                    signatures: Ok(signatures),
+                }]),
+            });
+    }
     if updated_services {
         module
             .interfaces
