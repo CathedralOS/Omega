@@ -45,6 +45,20 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine result(declaration: i32, index: i32, item: OmegaValueMatchArm, slot: i32, outer: i32) {
         self.match_arm_cases[index] = slot - self.parser.data_items[declaration].first_case;
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> result_tail(declaration, index, item, outer, prev_tail)
+            _ -> result_plain(declaration, index, item, outer)
+        }
+    }
+    machine result_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        self.value_tail_expr = item.value;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.value_tail_expr = prev_tail;
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> return 0 }
+    }
+    machine result_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.pattern_scope = outer;
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> return 0 }
@@ -56,6 +70,19 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         }
     }
     machine otherwise() {
+        let prev_tail: i32 = self.value_tail_expr;
+        transition prev_tail == expression {
+            true -> otherwise_tail(prev_tail)
+            _ -> otherwise_plain()
+        }
+    }
+    machine otherwise_tail(prev_tail: i32) {
+        self.value_tail_expr = row.payload1;
+        let ok: i32 = self.check_value(source, owner, state, before, row.payload1, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> done() _ -> return 0 }
+    }
+    machine otherwise_plain() {
         transition self.check_value(source, owner, state, before, row.payload1, expected) {
             1 -> done()
             _ -> return 0
@@ -104,14 +131,15 @@ machine OmegaScalarCompiler::check_case_arm_body(@mutable self, source: @[u8], o
     let outer: OmegaBranchFact = self.value_guard;
     let outer_first: i32 = self.first_operand_fact;
     let outer_count: i32 = self.operand_fact_count;
+    let is_tail: i32 = self.value_tail_expr == expression;
     let ok: i32 = self.check_case_arm_statements(source, owner, state, base, expression, expected, row,
-        self.stable_predicate(state, outer.condition));
+        self.stable_predicate(state, outer.condition), is_tail);
     self.restore_branch_scope(outer, outer_first, outer_count);
     return ok;
 }
 
 machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[u8], owner: i32, state: i32,
-    base: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, initial_stable: i32) -> i32 {
+    base: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, initial_stable: i32, is_tail: i32) -> i32 {
     transition true { true -> next(row.payload0 + 1, initial_stable) }
     machine next(index: i32, stable: i32) {
         transition index < row.payload1 - 1 {
@@ -127,6 +155,7 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
             OmegaStatementKind::Call -> call_stmt(index, stable)
             OmegaStatementKind::UnitExpression -> check_statement_value(index, self.retain_statement_fact(state, stable, item.item_index), item.item_index, 2)
             OmegaStatementKind::Discard -> discard_stmt(index, stable, item.item_index)
+            OmegaStatementKind::Transition -> nested(index, stable, item.item_index)
             OmegaStatementKind::MatchTest -> match_test(index, stable, item.item_index)
             OmegaStatementKind::MatchOtherwise -> next(index + 1, stable)
             OmegaStatementKind::MatchEnd -> next(index + 1, stable)
@@ -134,6 +163,91 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
             OmegaStatementKind::ArmResult -> arm_result(index, stable, item.item_index)
             _ -> unsupported()
         }
+    }
+    // A tail-position CaseArmBody may terminate with a subjectless or subjectful
+    // transition run ending immediately before its closing empty ArmResult.
+    // Non-tail CaseArmBody expressions cannot emit a direct machine return.
+    machine nested(index: i32, stable: i32, item: i32) {
+        let first_off: i32 = index - base;
+        let trans: OmegaTransitionStatementSyntax = self.parser.transition_statements[item];
+        transition (is_tail == 1) && (row.payload2 < 0) && (expected == self.state_types[state]) {
+            true -> nested_run_end(stable, first_off,
+                self.next_transition_offset(state, first_off), trans.has_subject, trans.subject, trans.start)
+            _ -> unsupported()
+        }
+    }
+    machine nested_run_end(stable: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition base + cursor < row.payload1 - 1 {
+            true -> nested_run_row(stable, first_off, cursor, has_subject, subject, anchor,
+                self.parser.statements[base + cursor])
+            _ -> nested_run_at_end(stable, first_off, cursor, has_subject, subject, anchor)
+        }
+    }
+    machine nested_run_row(stable: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> nested_run_same(stable, first_off, cursor,
+                has_subject, subject, anchor, self.parser.transition_statements[next_stmt.item_index])
+            _ -> unsupported()
+        }
+    }
+    machine nested_run_same(stable: i32, first_off: i32, cursor: i32,
+        has_subject: i32, subject: i32, anchor: i32, next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> nested_run_end(stable, first_off,
+                self.next_transition_offset(state, cursor), has_subject, subject, anchor)
+            _ -> unsupported()
+        }
+    }
+    machine nested_run_at_end(stable: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition base + run_end == row.payload1 - 1 {
+            true -> nested_dispatch(stable, first_off, run_end, has_subject, subject, anchor)
+            _ -> unsupported()
+        }
+    }
+    machine nested_dispatch(stable: i32, first_off: i32, run_end: i32,
+        has_subject: i32, subject: i32, anchor: i32) {
+        transition has_subject {
+            0 -> nested_subjectless(first_off, run_end, anchor)
+            1 -> nested_subjectful(stable, first_off, run_end, subject, anchor)
+            _ -> unsupported()
+        }
+    }
+    machine nested_subjectless(first_off: i32, run_end: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let outer_first: i32 = self.first_operand_fact;
+        let outer_count: i32 = self.operand_fact_count;
+        let prev_tail: i32 = self.value_tail_expr;
+        self.value_tail_expr = -1;
+        self.expire_volatile_facts(state);
+        let covered: i32 = self.check_predicate_arms(source, owner, state, first_off, run_end, outer_count);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer, outer_first, outer_count);
+        transition covered {
+            1 -> done()
+            0 -> nested_incomplete(anchor)
+            _ -> return 0
+        }
+    }
+    machine nested_subjectful(stable: i32, first_off: i32, run_end: i32, subject: i32, anchor: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let outer_first: i32 = self.first_operand_fact;
+        let outer_count: i32 = self.operand_fact_count;
+        let prev_tail: i32 = self.value_tail_expr;
+        self.value_tail_expr = -1;
+        let ok: i32 = self.check_nested_subject_transition(source, owner, state, first_off, run_end, subject, stable, anchor);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer, outer_first, outer_count);
+        transition ok {
+            1 -> done()
+            _ -> return 0
+        }
+    }
+    machine nested_incomplete(anchor: i32) {
+        self.record_incomplete(4, anchor);
+        return 0;
     }
     machine local(index: i32, stable: i32, slot: i32, item: OmegaLocalDataStatementSyntax) {
         transition item.role {
@@ -229,7 +343,17 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         }
     }
     machine arm_result_value(index: i32, next_stable: i32, expr: i32, arm_expected: i32) {
-        transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, arm_expected)) }
+        transition (is_tail == 1) && (self.case_arm_result_exits(row.payload0, index) == 1) {
+            true -> arm_result_tail(index, next_stable, expr, arm_expected)
+            _ -> advance(index, next_stable, self.check_value(source, owner, state, index - base, expr, arm_expected))
+        }
+    }
+    machine arm_result_tail(index: i32, next_stable: i32, expr: i32, arm_expected: i32) {
+        let prev_tail: i32 = self.value_tail_expr;
+        self.value_tail_expr = expr;
+        let ok: i32 = self.check_value(source, owner, state, index - base, expr, arm_expected);
+        self.value_tail_expr = prev_tail;
+        transition true { true -> advance(index, next_stable, ok) }
     }
     machine arm_result_empty(index: i32, stable: i32, arm_expected: i32) {
         transition (index > row.payload0 + 1) &&
@@ -257,6 +381,19 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
         }
     }
     machine final_value() {
+        transition is_tail {
+            1 -> final_value_tail()
+            _ -> final_value_plain()
+        }
+    }
+    machine final_value_tail() {
+        let prev_tail: i32 = self.value_tail_expr;
+        self.value_tail_expr = row.payload2;
+        let ok: i32 = self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected);
+        self.value_tail_expr = prev_tail;
+        transition ok { 1 -> done() _ -> return 0 }
+    }
+    machine final_value_plain() {
         transition self.check_value(source, owner, state, row.payload1 - 1 - base, row.payload2, expected) {
             1 -> done()
             _ -> return 0
@@ -278,6 +415,42 @@ machine OmegaScalarCompiler::check_case_arm_statements(@mutable self, source: @[
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
     machine reject_missing() { self.record_reject(-1, 4, row.payload3); return 0; }
     machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}
+
+machine OmegaScalarCompiler::case_arm_result_exits(
+    @mutable self, arm_start: i32, statement: i32
+) -> i32 {
+    transition true { true -> step(self.enclosing_match_edges[statement]) }
+    machine step(edge: i32) {
+        transition edge > 0 {
+            true -> check_test(edge - 1)
+            _ -> neg(edge)
+        }
+    }
+    machine neg(edge: i32) {
+        transition edge < 0 {
+            true -> check_test(-1 - edge)
+            _ -> return 1
+        }
+    }
+    machine check_test(test: i32) {
+        transition test > arm_start {
+            true -> check_end(test, self.parser.match_ends[test])
+            _ -> return 1
+        }
+    }
+    machine check_end(test: i32, end: i32) {
+        transition end > test {
+            true -> end_kind(test, self.parser.statements[end].kind)
+            _ -> return 0
+        }
+    }
+    machine end_kind(test: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::ArmJoin -> step(self.enclosing_match_edges[test])
+            _ -> return 0
+        }
+    }
 }
 
 machine OmegaScalarCompiler::is_arm_join_stmt(@mutable self, index: i32) -> i32 {

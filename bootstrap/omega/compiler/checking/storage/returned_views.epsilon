@@ -171,7 +171,11 @@ machine OmegaScalarCompiler::check_result_value(@mutable self, source: @[u8], ow
         _ -> ordinary(floor)
     }
     machine result(floor: i32) {
-        transition self.check_owned_value(source, owner, state, before, expression, expected, 1) {
+        let prev_tail: i32 = self.value_tail_expr;
+        self.value_tail_expr = expression;
+        let ok: i32 = self.check_owned_value(source, owner, state, before, expression, expected, 1);
+        self.value_tail_expr = prev_tail;
+        transition ok {
             1 -> backing(floor)
             _ -> return 0
         }

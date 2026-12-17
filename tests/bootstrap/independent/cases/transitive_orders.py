@@ -24856,6 +24856,318 @@ def sibling_arm_isolation_and_impure_short_circuit_cases():
     )
 
 
+def record_consts_and_case_arm_transitions_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, _ = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.index(needle)
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[-arena_len:]
+        src_start = arena.index(src)
+        return (name, pkt, (status, src_start + idx))
+
+    pos_src = rb"""
+const BASE_TAG: u32 = 5u32;
+
+data Pair [copy] {
+    a: u32;
+    b: u32;
+}
+
+data Bounded [copy] requires x <= 10u32 {
+    x: u32;
+}
+
+data Envelope [copy] {
+    pair: Pair;
+    bounded: Bounded;
+    tag: u32;
+    label: [u8; 4];
+    nums: [u32; 2];
+}
+
+data Kind [copy] {
+    case None;
+    case Leaf(val: u32);
+    case Node(left: Pair, offset: u32);
+}
+
+const DEFAULT_PAIR: Pair = Pair { a: 3u32, b: 4u32 };
+const ALIAS_PAIR: Pair = DEFAULT_PAIR;
+const PARTIAL_PAIR: Pair = Pair { a: 9u32, .. };
+const VALID_BOUNDED: Bounded = Bounded { x: 10u32 };
+const FULL_ENV: Envelope = Envelope {
+    pair: ALIAS_PAIR,
+    bounded: VALID_BOUNDED,
+    tag: BASE_TAG + 2u32,
+    label: "abcd",
+    nums: [11u32, 13u32]
+};
+const KIND_NONE: Kind = Kind::None;
+const KIND_LEAF: Kind = Kind::Leaf { val: 19u32 };
+const KIND_NODE: Kind = Kind::Node { left: DEFAULT_PAIR, offset: 6u32 };
+
+machine sum_pair(p: Pair) -> u32
+    requires p.a <= 100u32 && p.b <= 100u32
+{
+    p.a + p.b
+}
+machine echo_env() -> Envelope { FULL_ENV }
+
+machine eval_kind_tail(window: @[u64], k: Kind, flag: bool) -> u64 {
+    transition window.length >= 2u64 {
+        false -> 0u64,
+        true -> {
+            let first: u64 = window[0u64];
+            match k {
+                Kind::Node { left, offset } -> {
+                    let base: u64 = (left.a as u64) + (left.b as u64) + (offset as u64);
+                    transition flag && first > 0u64 && first <= 100u64 {
+                        true -> visit(window, 2u64, base + first),
+                        false -> base
+                    }
+                },
+                Kind::Leaf { val } -> {
+                    let v: u64 = val as u64;
+                    transition {
+                        v >= 10u64 -> visit(window, 2u64, v + 1u64),
+                        _ -> v
+                    }
+                },
+                Kind::None -> 1u64
+            }
+        }
+    }
+
+    machine visit(w: @[u64], cursor: u64, acc: u64) -> u64
+        requires 2u64 <= cursor && cursor <= w.length
+        terminates by w.length - cursor
+    {
+        transition cursor < w.length {
+            false -> acc,
+            true -> {
+                let step: u64 = w[cursor];
+                match step < 100u64 && acc < 1000u64 {
+                    true -> visit(w, cursor + 1u64, acc + step),
+                    false -> acc
+                }
+            }
+        }
+    }
+}
+
+machine nested_match_tail(flag: bool, k: Kind) -> u64 {
+    match flag {
+        true ->
+            match k {
+                Kind::Leaf { val } -> {
+                    let doubled: u64 = (val as u64) + (val as u64);
+                    transition doubled > 20u64 {
+                        true -> finish(doubled),
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            },
+        false -> 0u64
+    }
+
+    machine finish(v: u64) -> u64 { v }
+}
+
+machine main() -> u8 {
+    let env: Envelope = echo_env();
+    let part: Pair = PARTIAL_PAIR;
+    let ap: Pair = ALIAS_PAIR;
+    let s1: u32 = match ap.a <= 100u32 && ap.b <= 100u32 { true -> sum_pair(ap), false -> 0u32 };
+    let win: [u64; 3] = [10u64, 20u64, 5u64];
+    let r_node: u64 = eval_kind_tail(@win[..], KIND_NODE, true);
+    let r_leaf: u64 = eval_kind_tail(@win[..], KIND_LEAF, false);
+    let r_none: u64 = eval_kind_tail(@win[..], KIND_NONE, true);
+    let r_nested: u64 = nested_match_tail(true, KIND_LEAF);
+    match s1 == 7u32 && part.a == 9u32 && part.b == 0u32 &&
+        env.pair.a == 3u32 && env.pair.b == 4u32 &&
+        env.bounded.x == 10u32 && env.tag == 7u32 &&
+        env.label[0u64] == 97u8 && env.label[3u64] == 100u8 &&
+        env.nums[0u64] == 11u32 && env.nums[1u64] == 13u32 &&
+        r_node == 28u64 && r_leaf == 25u64 && r_none == 1u64 && r_nested == 38u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    types_unit = rb"""
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public const NO_SYMBOL_KEY: SymbolKey = SymbolKey {
+    arena_index: 0u32,
+    generation: 7u32
+};
+"""
+
+    main_unit = rb"""
+use types.omg as demand_types;
+
+const CALL_KIND_GENERAL: u8 = 2u8;
+
+data PlannedCallKey [copy] {
+    program_kind: u8;
+    requester_symbol: |demand_types|::SymbolKey;
+    target_symbol: |demand_types|::SymbolKey;
+    argument_fingerprint: u64;
+}
+
+const EMPTY_PLANNED_CALL: PlannedCallKey = PlannedCallKey {
+    program_kind: CALL_KIND_GENERAL,
+    requester_symbol: |demand_types|::NO_SYMBOL_KEY,
+    target_symbol: |demand_types|::NO_SYMBOL_KEY,
+    argument_fingerprint: 9u64
+};
+
+machine main() -> u8 {
+    let key: PlannedCallKey = EMPTY_PLANNED_CALL;
+    match key.program_kind == 2u8 && key.requester_symbol.arena_index == 0u32 &&
+        key.requester_symbol.generation == 7u32 && key.target_symbol.generation == 7u32 &&
+        key.argument_fingerprint == 9u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    multi_pkt, _, _, _ = encode(
+        [("app", 1)],
+        [],
+        [(0, types_unit), (0, main_unit)],
+        1,
+        b"main",
+        paths=["types.omg", "main.omg"],
+    )
+
+    neg_cases = [
+        neg_case(
+            "record-const-missing-field-rejected",
+            b"data Pair [copy] { a: u32; b: u32; }\n"
+            b"const BAD: Pair = Pair { a: 1u32 };\n"
+            b"machine main() -> u8 { let _p: Pair = BAD; 42u8 }",
+            1,
+            b"Pair { a: 1u32 }",
+        ),
+        neg_case(
+            "record-const-unknown-field-rejected",
+            b"data Pair [copy] { a: u32; b: u32; }\n"
+            b"const BAD: Pair = Pair { a: 1u32, c: 2u32 };\n"
+            b"machine main() -> u8 { let _p: Pair = BAD; 42u8 }",
+            1,
+            b"c: 2u32",
+        ),
+        neg_case(
+            "record-const-duplicate-field-rejected",
+            b"data Pair [copy] { a: u32; b: u32; }\n"
+            b"const BAD: Pair = Pair { a: 1u32, a: 2u32 };\n"
+            b"machine main() -> u8 { let _p: Pair = BAD; 42u8 }",
+            1,
+            b"a: 2u32",
+        ),
+        neg_case(
+            "record-const-wrong-type-rejected",
+            b"data Pair [copy] { a: u32; b: u32; }\n"
+            b"data Other [copy] { a: u32; b: u32; }\n"
+            b"const BAD: Pair = Other { a: 1u32, b: 2u32 };\n"
+            b"machine main() -> u8 { let _p: Pair = BAD; 42u8 }",
+            1,
+            b"Other { a: 1u32",
+        ),
+        neg_case(
+            "record-const-field-bound-violation-rejected",
+            b"data Bounded [copy] requires x <= 10u32 { x: u32; }\n"
+            b"const BAD: Bounded = Bounded { x: 11u32 };\n"
+            b"machine main() -> u8 { let _b: Bounded = BAD; 42u8 }",
+            1,
+            b"const BAD:",
+        ),
+        neg_case(
+            "record-const-cycle-rejected",
+            b"data Pair [copy] { a: u32; b: u32; }\n"
+            b"const A: Pair = B;\n"
+            b"const B: Pair = A;\n"
+            b"machine main() -> u8 { let _p: Pair = A; 42u8 }",
+            1,
+            b"A: Pair = B",
+        ),
+        neg_case(
+            "record-const-affine-refused",
+            b"data Aff { x: u32; }\n"
+            b"const BAD: Aff = Aff { x: 1u32 };\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"const BAD:",
+        ),
+        neg_case(
+            "case-arm-transition-in-let-init-refused",
+            b"data K [copy] { case A; case B; }\n"
+            b"machine bad(k: K, flag: bool) -> u64 {\n"
+            b"    let v: u64 = match k {\n"
+            b"        K::A -> {\n"
+            b"            transition flag { true -> 1u64, false -> 2u64 }\n"
+            b"        },\n"
+            b"        K::B -> 3u64\n"
+            b"    };\n"
+            b"    v\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"{\n            transition flag",
+        ),
+        neg_case(
+            "case-arm-transition-non-exhaustive-rejected",
+            b"data K [copy] { case A; case B; }\n"
+            b"machine bad(k: K, flag: bool) -> u64 {\n"
+            b"    match k {\n"
+            b"        K::A -> {\n"
+            b"            transition flag { true -> 1u64 }\n"
+            b"        },\n"
+            b"        K::B -> 3u64\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            1,
+            b"-> 1u64",
+        ),
+        neg_case(
+            "case-arm-transition-unproved-requires-refused",
+            b"data K [copy] { case A(x: u64); case B; }\n"
+            b"machine bad(k: K, flag: bool) -> u64 {\n"
+            b"    match k {\n"
+            b"        K::A { x } -> {\n"
+            b"            transition flag {\n"
+            b"                true -> step(x),\n"
+            b"                false -> 0u64\n"
+            b"            }\n"
+            b"        },\n"
+            b"        K::B -> 0u64\n"
+            b"    }\n"
+            b"    machine step(v: u64) -> u64 requires v < 10u64 { v }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }",
+            2,
+            b"step(x)",
+        ),
+    ]
+
+    return (
+        [
+            ("record-consts-and-case-arm-transitions",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("cross-unit-record-const-composition", multi_pkt, 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -25243,6 +25555,9 @@ if __name__ == "__main__":
     si_pr125_pos, si_pr125_neg = sibling_arm_isolation_and_impure_short_circuit_cases()
     programs.extend(si_pr125_pos)
     refusals.extend(si_pr125_neg)
+    rc_pr126_pos, rc_pr126_neg = record_consts_and_case_arm_transitions_cases()
+    programs.extend(rc_pr126_pos)
+    refusals.extend(rc_pr126_neg)
     run_cases(__doc__, programs, refusals)
 
 

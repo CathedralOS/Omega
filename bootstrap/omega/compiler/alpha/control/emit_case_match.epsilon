@@ -64,6 +64,7 @@ machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpress
             OmegaStatementKind::Call -> advance(base, index, self.emit_checked_statement_call(index))
             OmegaStatementKind::UnitExpression -> advance(base, index, self.emit_value(stmt.item_index))
             OmegaStatementKind::Discard -> advance(base, index, self.emit_value(stmt.item_index))
+            OmegaStatementKind::Transition -> nested(base, index)
             OmegaStatementKind::MatchTest -> advance(base, index, self.emit_boolean_test(index, stmt.item_index))
             OmegaStatementKind::MatchOtherwise -> advance(base, index, self.emit_boolean_alternative(stmt.item_index))
             OmegaStatementKind::MatchEnd -> advance(base, index, self.tape.define_label(self.match_joins[stmt.item_index]))
@@ -71,6 +72,42 @@ machine OmegaScalarCompiler::emit_case_arm_body(@mutable self, row: OmegaExpress
             OmegaStatementKind::ArmResult -> arm_value(base, index, stmt.item_index)
             _ -> return 0
         }
+    }
+    machine nested(base: i32, index: i32) {
+        let first_off: i32 = index - base;
+        let trans: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[self.parser.statements[index].item_index];
+        transition true {
+            true -> nested_end(base, first_off,
+                self.next_transition_offset(self.emit_current_state, first_off),
+                trans.has_subject, trans.subject)
+        }
+    }
+    machine nested_end(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32) {
+        transition base + cursor < row.payload1 - 1 {
+            true -> nested_kind(base, first_off, cursor, has_subject, subject,
+                self.parser.statements[base + cursor])
+            _ -> nested_emit(first_off, cursor)
+        }
+    }
+    machine nested_kind(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32,
+        next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> nested_same(base, first_off, cursor, has_subject, subject,
+                self.parser.transition_statements[next_stmt.item_index])
+            _ -> nested_emit(first_off, cursor)
+        }
+    }
+    machine nested_same(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32,
+        next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> nested_end(base, first_off,
+                self.next_transition_offset(self.emit_current_state, cursor), has_subject, subject)
+            _ -> nested_emit(first_off, cursor)
+        }
+    }
+    machine nested_emit(first_off: i32, run_end: i32) {
+        return self.emit_dynamic_transition(self.emit_current_state, first_off, run_end);
     }
     machine store(base: i32, index: i32, assign: OmegaAssignmentStatementSyntax) {
         transition true { true -> advance(base, index, self.emit_checked_store(assign.target, assign.value)) }

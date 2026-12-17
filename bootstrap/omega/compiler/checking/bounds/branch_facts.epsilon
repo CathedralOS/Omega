@@ -658,15 +658,29 @@ machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, con
 
 machine OmegaScalarCompiler::check_match_value(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
-    value: i32, expected: i32, condition: i32, truth: i32
+    value: i32, expected: i32, condition: i32, truth: i32, parent_expr: i32
 ) -> i32 {
     let outer: OmegaBranchFact = self.value_guard;
     let first: i32 = self.first_operand_fact;
     let count: i32 = self.operand_fact_count;
+    let prev_tail: i32 = self.value_tail_expr;
     self.enter_branch_outcome(state_index, condition, truth, self.pure_call_or_value(value));
-    let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
-    self.restore_branch_scope(outer, first, count);
-    return checked;
+    transition prev_tail == parent_expr {
+        true -> tail_arm(outer, first, count, prev_tail)
+        _ -> plain_arm(outer, first, count)
+    }
+    machine tail_arm(outer: OmegaBranchFact, first: i32, count: i32, prev_tail: i32) {
+        self.value_tail_expr = value;
+        let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
+        self.value_tail_expr = prev_tail;
+        self.restore_branch_scope(outer, first, count);
+        return checked;
+    }
+    machine plain_arm(outer: OmegaBranchFact, first: i32, count: i32) {
+        let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
+        self.restore_branch_scope(outer, first, count);
+        return checked;
+    }
 }
 
 machine OmegaScalarCompiler::active_branch_facts_stable(@mutable self, state: i32) -> i32 {
