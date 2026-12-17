@@ -1,10 +1,13 @@
 // Unit & parity tests for `source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/`.
 
 use admit_foreign_call.omg as afc;
+use return_transport.omg as rt;
 
 public data ForeignCallTestBufs {
     fixup: |afc|::Fixup;
     template: |afc|::Template;
+    func: |rt|::SelectedFunctionContracts;
+    block: |rt|::SelectedBlock;
 }
 
 public trait ForeignCallsTests {
@@ -61,8 +64,7 @@ machine fill32(
                 d[i] = v;
                 go(d, v, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -314,4 +316,737 @@ public machine test_admit_foreign_call_precedence_and_template(
     let code: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
     require_true(|afc|::template_init(@mutable bufs.template, kind_ok, 5u32, @views[..], eff, @code[..], @bufs.fixup));
     require_true(bufs.template.operand_view_count == 2u64 && bufs.template.byte_len == 5u64 && bufs.template.fixup.callback_count == 1u64);
+}
+
+machine reset_rt_bufs(
+    bufs: @mutable ForeignCallTestBufs
+) {
+    let empty_func: |rt|::SelectedFunctionContracts;
+    let empty_block: |rt|::SelectedBlock;
+    bufs.func = empty_func;
+    bufs.block = empty_block;
+}
+
+public machine test_return_transport_resolve_direct_structural_indirect_and_exit(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    // 1. ExternalCompletion (HostedExitProcess) positive & negative twins.
+    reset_rt_bufs(bufs);
+
+    bufs.block.instruction_count = 1u64;
+    bufs.block.instructions[0u64].id = 10u32;
+    bufs.block.instructions[0u64].kind = |rt|::KIND_FOREIGN_CALL;
+    bufs.block.terminator_kind = |rt|::TERMINATOR_HOSTED_EXIT_PROCESS;
+    bufs.block.terminator_completion_edge = 42u32;
+    bufs.block.terminator_instruction.kind = |rt|::KIND_CRASH;
+    bufs.block.terminator_instruction.provenance.edge_count = 1u64;
+    bufs.block.terminator_instruction.provenance.edges[0u64] = 42u32;
+
+    mutable rec_exit: |rt|::SelectedNormalizedForeignCall;
+    rec_exit.instruction = 10u32;
+    rec_exit.invocation_site_kind = |rt|::INVOCATION_SITE_EXTERNAL_COMPLETION;
+    rec_exit.invocation_site_edge = 42u32;
+    rec_exit.result_kind = |rt|::RESULT_KIND_UNIT;
+
+    let res_exit: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_exit);
+    require_true(res_exit.valid && res_exit.call_position == 0u64 && !res_exit.has_restore_position && res_exit.normalization_position == 1u64
+        && res_exit.result_register_count == 0u64);
+
+    // Negative twin: terminator with unexpected operation provenance fails closed.
+    bufs.block.terminator_instruction.provenance.operation_count = 1u64;
+    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_exit).valid);
+    bufs.block.terminator_instruction.provenance.operation_count = 0u64;
+
+    // 2. Direct scalar return + CopyI64 + RestoreFloatingControl + post-restore CopyI64.
+    reset_rt_bufs(bufs);
+    bufs.func.virtual_register_count = 3u64;
+    bufs.func.virtual_registers[0u64] = |rt|::VirtualRegister {
+        id: 0u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 5u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 100u32,
+            source_value: 7u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    bufs.func.virtual_registers[1u64] = |rt|::VirtualRegister {
+        id: 1u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 5u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 101u32,
+            source_value: 7u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    bufs.func.virtual_registers[2u64] = |rt|::VirtualRegister {
+        id: 2u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 5u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 103u32,
+            source_value: 7u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+
+    bufs.block.instruction_count = 4u64;
+    // [0] call producing v0
+    bufs.block.instructions[0u64].id = 100u32;
+    bufs.block.instructions[0u64].kind = |rt|::KIND_FOREIGN_CALL;
+    bufs.block.instructions[0u64].operand_count = 1u64;
+    bufs.block.instructions[0u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [1] CopyI64 v0 -> v1
+    bufs.block.instructions[1u64].id = 101u32;
+    bufs.block.instructions[1u64].kind = |rt|::KIND_COPY_I64;
+    bufs.block.instructions[1u64].operand_count = 2u64;
+    bufs.block.instructions[1u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[1u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[1u64].provenance.value_count = 1u64;
+    bufs.block.instructions[1u64].provenance.values[0u64] = 7u32;
+    // [2] RestoreFloatingControl
+    bufs.block.instructions[2u64].id = 102u32;
+    bufs.block.instructions[2u64].kind = |rt|::KIND_RESTORE_FLOATING_CONTROL;
+    bufs.block.instructions[2u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 9u32,
+        register: 0u32
+    };
+    bufs.block.instructions[2u64].provenance.operation_count = 1u64;
+    bufs.block.instructions[2u64].provenance.operations[0u64] = 9u32;
+    // [3] CopyI64 v1 -> v2
+    bufs.block.instructions[3u64].id = 103u32;
+    bufs.block.instructions[3u64].kind = |rt|::KIND_COPY_I64;
+    bufs.block.instructions[3u64].operand_count = 2u64;
+    bufs.block.instructions[3u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[3u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 2u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[3u64].provenance.value_count = 1u64;
+    bufs.block.instructions[3u64].provenance.values[0u64] = 7u32;
+
+    mutable rec_direct: |rt|::SelectedNormalizedForeignCall;
+    rec_direct.instruction = 100u32;
+    rec_direct.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec_direct.invocation_site_operation = 9u32;
+    rec_direct.result_kind = |rt|::RESULT_KIND_SCALAR;
+    rec_direct.scalar_source_value = 7u32;
+    rec_direct.scalar_type = |rt|::SCALAR_TYPE_I64;
+    rec_direct.requires_floating_control_preservation = true;
+
+    let res_direct: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_direct);
+    require_true(res_direct.valid && res_direct.call_position == 0u64 && res_direct.has_restore_position && res_direct.restore_position == 2u64
+        && res_direct.normalization_position == 4u64 && res_direct.result_register_count == 1u64 && res_direct.result_registers[0u64] == 2u32);
+
+    // Negative twin: wrong restore slot operation fails closed.
+    bufs.block.instructions[2u64].slot.operation = 10u32;
+    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_direct).valid);
+
+    // 3. Structural two-register return + duplicate-register negative twin.
+    reset_rt_bufs(bufs);
+    bufs.func.virtual_register_count = 2u64;
+    bufs.func.virtual_registers[0u64] = |rt|::VirtualRegister {
+        id: 0u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_ABI_TRANSPORT,
+            instruction: 200u32,
+            source_value: 0u32,
+            place: 13u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    bufs.func.virtual_registers[1u64] = |rt|::VirtualRegister {
+        id: 1u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_ABI_TRANSPORT,
+            instruction: 200u32,
+            source_value: 0u32,
+            place: 13u32,
+            byte_offset: 8u32,
+            operand: 0u32
+        }
+    };
+    bufs.block.instruction_count = 1u64;
+    bufs.block.instructions[0u64].id = 200u32;
+    bufs.block.instructions[0u64].kind = |rt|::KIND_FOREIGN_CALL;
+    bufs.block.instructions[0u64].operand_count = 2u64;
+    bufs.block.instructions[0u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[0u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    mutable rec_struct: |rt|::SelectedNormalizedForeignCall;
+    rec_struct.instruction = 200u32;
+    rec_struct.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec_struct.invocation_site_operation = 11u32;
+    rec_struct.result_kind = |rt|::RESULT_KIND_STRUCTURAL;
+    rec_struct.structural_place = 13u32;
+    rec_struct.has_result_placement = true;
+    rec_struct.result_placement.location_count = 2u64;
+    rec_struct.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: 0u32 };
+    rec_struct.result_placement.locations[1u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: 8u32 };
+
+    let res_struct: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_struct);
+    require_true(res_struct.valid && res_struct.result_register_count == 2u64 && res_struct.result_registers[0u64] == 0u32 && res_struct.result_registers[1u64] == 1u32);
+
+    // Negative twin: duplicate register across two structural locations fails closed.
+    bufs.block.instructions[0u64].operands[1u64].virtual_register = 0u32;
+    rec_struct.result_placement.locations[1u64].value_byte_offset = 0u32;
+    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_struct).valid);
+
+    // 4. Indirect scalar destination chain + post-call FrameAddress + Load64.
+    reset_rt_bufs(bufs);
+    bufs.func.local_storage_slot_count = 1u64;
+    bufs.func.local_storage_slots[0u64] = |rt|::LocalStorageSlot {
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 15u32,
+        register: 0u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    bufs.func.virtual_register_count = 4u64;
+    // v0: pre-call FrameAddress
+    bufs.func.virtual_registers[0u64] = |rt|::VirtualRegister {
+        id: 0u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_SCALAR_ABI_ADDRESS,
+            instruction: 300u32,
+            source_value: 21u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v1: copied pointer
+    bufs.func.virtual_registers[1u64] = |rt|::VirtualRegister {
+        id: 1u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_NONE,
+            instruction: 0u32,
+            source_value: 0u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v2: post-call FrameAddress
+    bufs.func.virtual_registers[2u64] = |rt|::VirtualRegister {
+        id: 2u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_SCALAR_ABI_ADDRESS,
+            instruction: 303u32,
+            source_value: 21u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v3: loaded scalar result
+    bufs.func.virtual_registers[3u64] = |rt|::VirtualRegister {
+        id: 3u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 1u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 304u32,
+            source_value: 21u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+
+    bufs.block.instruction_count = 5u64;
+    // [0] FrameAddress(BoundaryResult(15)) -> v0
+    bufs.block.instructions[0u64].id = 300u32;
+    bufs.block.instructions[0u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    bufs.block.instructions[0u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 15u32,
+        register: 0u32
+    };
+    bufs.block.instructions[0u64].operand_count = 1u64;
+    bufs.block.instructions[0u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[0u64].provenance.operation_count = 1u64;
+    bufs.block.instructions[0u64].provenance.operations[0u64] = 15u32;
+    bufs.block.instructions[0u64].provenance.value_count = 1u64;
+    bufs.block.instructions[0u64].provenance.values[0u64] = 21u32;
+    // [1] CopyI64 v0 -> v1
+    bufs.block.instructions[1u64].id = 301u32;
+    bufs.block.instructions[1u64].kind = |rt|::KIND_COPY_I64;
+    bufs.block.instructions[1u64].operand_count = 2u64;
+    bufs.block.instructions[1u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[1u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [2] ForeignCall using v1 as indirect destination
+    bufs.block.instructions[2u64].id = 302u32;
+    bufs.block.instructions[2u64].kind = |rt|::KIND_FOREIGN_CALL;
+    bufs.block.instructions[2u64].operand_count = 1u64;
+    bufs.block.instructions[2u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [3] post-call FrameAddress(BoundaryResult(15)) -> v2
+    bufs.block.instructions[3u64].id = 303u32;
+    bufs.block.instructions[3u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    bufs.block.instructions[3u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 15u32,
+        register: 0u32
+    };
+    bufs.block.instructions[3u64].operand_count = 1u64;
+    bufs.block.instructions[3u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 2u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[3u64].provenance.operation_count = 1u64;
+    bufs.block.instructions[3u64].provenance.operations[0u64] = 15u32;
+    bufs.block.instructions[3u64].provenance.value_count = 1u64;
+    bufs.block.instructions[3u64].provenance.values[0u64] = 21u32;
+    // [4] Load64 [v2] -> v3
+    bufs.block.instructions[4u64].id = 304u32;
+    bufs.block.instructions[4u64].kind = |rt|::KIND_LOAD64;
+    bufs.block.instructions[4u64].operand_count = 2u64;
+    bufs.block.instructions[4u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 2u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[4u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 3u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[4u64].provenance.operation_count = 1u64;
+    bufs.block.instructions[4u64].provenance.operations[0u64] = 15u32;
+    bufs.block.instructions[4u64].provenance.value_count = 1u64;
+    bufs.block.instructions[4u64].provenance.values[0u64] = 21u32;
+
+    mutable rec_ind: |rt|::SelectedNormalizedForeignCall;
+    rec_ind.instruction = 302u32;
+    rec_ind.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec_ind.invocation_site_operation = 15u32;
+    rec_ind.result_kind = |rt|::RESULT_KIND_SCALAR;
+    rec_ind.scalar_source_value = 21u32;
+    rec_ind.scalar_type = |rt|::SCALAR_TYPE_I64;
+    rec_ind.scalar_byte_size = 8u64;
+    rec_ind.scalar_alignment = 8u64;
+    rec_ind.has_result_placement = true;
+    rec_ind.result_placement.byte_size = 8u64;
+    rec_ind.result_placement.alignment = 8u64;
+    rec_ind.result_placement.is_complete_scalar_result = true;
+    rec_ind.result_placement.location_count = 1u64;
+    rec_ind.result_placement.locations[0u64] = |rt|::ValueLocation { kind: |rt|::LOCATION_INDIRECT, value_byte_offset: 0u32 };
+
+    let res_ind: |rt|::ReturnTransport = |rt|::resolve(@bufs.func, @bufs.block, @rec_ind);
+    require_true(res_ind.valid && res_ind.call_position == 2u64 && res_ind.normalization_position == 5u64 && res_ind.result_register_count == 1u64
+        && res_ind.result_registers[0u64] == 3u32);
+
+    // Negative twin: wrong post-call load width fails closed.
+    bufs.block.instructions[4u64].kind = |rt|::KIND_LOAD32;
+    require_true(!|rt|::resolve(@bufs.func, @bufs.block, @rec_ind).valid);
+}
+
+public machine test_return_transport_save_position_private_transport_and_reloads(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    let empty_func: |rt|::SelectedFunctionContracts;
+    let empty_block: |rt|::SelectedBlock;
+    bufs.func = empty_func;
+    bufs.block = empty_block;
+
+    // Word spill slot for v0 (8B, align 8).
+    bufs.func.local_storage_slot_count = 1u64;
+    bufs.func.local_storage_slots[0u64] = |rt|::LocalStorageSlot {
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 0u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+
+    bufs.func.virtual_register_count = 5u64;
+    // v0: EntryParameter source_value 77
+    bufs.func.virtual_registers[0u64] = |rt|::VirtualRegister {
+        id: 0u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 3u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_ENTRY_PARAMETER,
+            instruction: 0u32,
+            source_value: 77u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v1: scratch def for Store64
+    bufs.func.virtual_registers[1u64] = |rt|::VirtualRegister {
+        id: 1u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 3u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_SCRATCH,
+            instruction: 401u32,
+            source_value: 0u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 1u32
+        }
+    };
+    // v2: reloaded from Load64Frame (restates EntryParameter -> InstructionResult(77))
+    bufs.func.virtual_registers[2u64] = |rt|::VirtualRegister {
+        id: 2u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 3u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 402u32,
+            source_value: 77u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v3: SpillAddress from FrameAddress
+    bufs.func.virtual_registers[3u64] = |rt|::VirtualRegister {
+        id: 3u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 3u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_SPILL_ADDRESS,
+            instruction: 403u32,
+            source_value: 0u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    // v4: Load64 from SpillAddress
+    bufs.func.virtual_registers[4u64] = |rt|::VirtualRegister {
+        id: 4u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 3u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_INSTRUCTION_RESULT,
+            instruction: 404u32,
+            source_value: 77u32,
+            place: 0u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+
+    mutable rows: |rt|::SpillRows;
+    rows.has_word = true;
+    rows.word.key = 88u32;
+    rows.word.operand_count = 1u64;
+    rows.word.operands[0u64] = |rt|::ConstraintOperand {
+        operand: 0u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    bufs.block.instruction_count = 6u64;
+    // [0] SaveFloatingControl
+    bufs.block.instructions[0u64].id = 400u32;
+    bufs.block.instructions[0u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
+    bufs.block.instructions[0u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 33u32,
+        register: 0u32
+    };
+    bufs.block.instructions[0u64].provenance.operation_count = 1u64;
+    bufs.block.instructions[0u64].provenance.operations[0u64] = 33u32;
+    // [1] Store64 v0 -> spill(v0)
+    bufs.block.instructions[1u64].id = 401u32;
+    bufs.block.instructions[1u64].kind = |rt|::KIND_STORE64;
+    bufs.block.instructions[1u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 0u32
+    };
+    bufs.block.instructions[1u64].operand_count = 2u64;
+    bufs.block.instructions[1u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[1u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 1u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [2] Load64Frame spill(v0) -> v2
+    bufs.block.instructions[2u64].id = 402u32;
+    bufs.block.instructions[2u64].kind = |rt|::KIND_LOAD64_FRAME;
+    bufs.block.instructions[2u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 0u32
+    };
+    bufs.block.instructions[2u64].constraint = 88u32;
+    bufs.block.instructions[2u64].operand_count = 1u64;
+    bufs.block.instructions[2u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 2u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [3] FrameAddress spill(v0) -> v3
+    bufs.block.instructions[3u64].id = 403u32;
+    bufs.block.instructions[3u64].kind = |rt|::KIND_FRAME_ADDRESS;
+    bufs.block.instructions[3u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 0u32
+    };
+    bufs.block.instructions[3u64].operand_count = 1u64;
+    bufs.block.instructions[3u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 3u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [4] Load64 [v3] -> v4
+    bufs.block.instructions[4u64].id = 404u32;
+    bufs.block.instructions[4u64].kind = |rt|::KIND_LOAD64;
+    bufs.block.instructions[4u64].operand_count = 2u64;
+    bufs.block.instructions[4u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 3u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    bufs.block.instructions[4u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 4u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    // [5] ForeignCall
+    bufs.block.instructions[5u64].id = 405u32;
+    bufs.block.instructions[5u64].kind = |rt|::KIND_FOREIGN_CALL;
+
+    mutable rec: |rt|::SelectedNormalizedForeignCall;
+    rec.instruction = 405u32;
+    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec.invocation_site_operation = 33u32;
+
+    let saved: |rt|::LookupU64 = |rt|::save_position(@bufs.func, @bufs.block, @rec, 5u64, @rows);
+    require_true(saved.found && saved.value == 0u64);
+    require_true(|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 77u32, |rt|::SCALAR_TYPE_I64));
+    require_true(!|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 78u32, |rt|::SCALAR_TYPE_I64));
+
+    // Negative twin: recording a memory access on the spill reload invalidates private_transport & save_position.
+    bufs.func.memory_access_count = 1u64;
+    bufs.func.memory_access_instructions[0u64] = 402u32;
+    require_true(!|rt|::reloads_argument(@bufs.func, @bufs.block, 2u64, @rows, 77u32, |rt|::SCALAR_TYPE_I64));
+    require_true(!|rt|::save_position(@bufs.func, @bufs.block, @rec, 5u64, @rows).found);
+
+    // Direct restates_spill edge checks: StructuralParameter -> StructuralObservation(byte_offset=0) vs non-zero offset.
+    let orig_sp: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_STRUCTURAL_PARAMETER,
+        instruction: 0u32,
+        source_value: 0u32,
+        place: 9u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    let orig_so0: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_STRUCTURAL_OBSERVATION,
+        instruction: 1u32,
+        source_value: 0u32,
+        place: 9u32,
+        byte_offset: 0u32,
+        operand: 0u32
+    };
+    let orig_so8: |rt|::VirtualRegisterOrigin = |rt|::VirtualRegisterOrigin {
+        kind: |rt|::ORIGIN_STRUCTURAL_OBSERVATION,
+        instruction: 1u32,
+        source_value: 0u32,
+        place: 9u32,
+        byte_offset: 8u32,
+        operand: 0u32
+    };
+    require_true(|rt|::restates_spill(orig_sp, orig_so0));
+    require_true(!|rt|::restates_spill(orig_sp, orig_so8));
 }
