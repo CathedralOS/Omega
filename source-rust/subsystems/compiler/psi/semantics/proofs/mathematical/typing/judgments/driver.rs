@@ -81,11 +81,9 @@ pub(super) fn try_infer_trivial_leaf(
             let stored = context.bindings[position];
             (arena.required_bindings(stored) == Some(0)).then_some(stored)
         }
-        Term::TwoZero | Term::TwoOne => Some(arena.insert(Term::Two)),
-        Term::Two => Some(arena.insert(Term::Sort(Sort::Type(crate::term::Level::Constant(0))))),
-        Term::Empty => {
-            Some(arena.insert(Term::Sort(Sort::Strict(crate::term::Level::Constant(0)))))
-        }
+        Term::TwoZero | Term::TwoOne => Some(arena.insert_two()),
+        Term::Two => Some(arena.insert_type_zero()),
+        Term::Empty => Some(arena.insert_strict_zero()),
         _ => None,
     }
 }
@@ -444,11 +442,8 @@ fn drive_loop<'a>(
                     scrutinee,
                 }) => {
                     value.require_checked();
-                    let zero = arena.insert(Term::TwoZero);
-                    let zero_type = arena.insert(Term::Apply {
-                        function: motive,
-                        argument: zero,
-                    });
+                    let zero = arena.insert_two_zero();
+                    let zero_type = arena.insert_apply(motive, zero);
                     pending.push(Pending::CaseZero {
                         motive,
                         one_branch,
@@ -467,11 +462,8 @@ fn drive_loop<'a>(
                     scrutinee,
                 }) => {
                     value.require_checked();
-                    let one = arena.insert(Term::TwoOne);
-                    let one_type = arena.insert(Term::Apply {
-                        function: motive,
-                        argument: one,
-                    });
+                    let one = arena.insert_two_one();
+                    let one_type = arena.insert_apply(motive, one);
                     pending.push(Pending::ReturnApplication {
                         function: motive,
                         argument: scrutinee,
@@ -485,8 +477,7 @@ fn drive_loop<'a>(
                 }
                 Some(Pending::ReturnApplication { function, argument }) => {
                     value.require_checked();
-                    value =
-                        JudgmentValue::Inferred(arena.insert(Term::Apply { function, argument }));
+                    value = JudgmentValue::Inferred(arena.insert_apply(function, argument));
                 }
                 Some(Pending::IdentityEndpoint {
                     elimination,
@@ -508,14 +499,8 @@ fn drive_loop<'a>(
                     proof,
                 }) => {
                     value.require_checked();
-                    let at_endpoint = arena.insert(Term::Apply {
-                        function: motive,
-                        argument: endpoint,
-                    });
-                    value = JudgmentValue::Inferred(arena.insert(Term::Apply {
-                        function: at_endpoint,
-                        argument: proof,
-                    }));
+                    let at_endpoint = arena.insert_apply(motive, endpoint);
+                    value = JudgmentValue::Inferred(arena.insert_apply(at_endpoint, proof));
                 }
                 Some(Pending::Compared(conclusion)) => {
                     let equal = value.require_converted();

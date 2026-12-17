@@ -205,7 +205,7 @@ impl Remapping<'_> {
         match (self, arena.node(term)) {
             (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
-                Ok(arena.insert(Term::Variable(index)))
+                Ok(arena.insert_variable(index))
             }
             (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
                 std::cmp::Ordering::Equal => {
@@ -224,7 +224,7 @@ impl Remapping<'_> {
                 }
                 std::cmp::Ordering::Greater => {
                     let index = index - 1;
-                    Ok(arena.insert(Term::Variable(index)))
+                    Ok(arena.insert_variable(index))
                 }
                 std::cmp::Ordering::Less => Ok(term),
             },
@@ -240,7 +240,7 @@ impl Remapping<'_> {
                         Ok(shift(arena, argument, 0, scope))
                     }
                 } else {
-                    Ok(arena.insert(Term::Variable(*index - count)))
+                    Ok(arena.insert_variable(*index - count))
                 }
             }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
@@ -290,7 +290,7 @@ impl Remapping<'_> {
         match (self, arena.node(term)) {
             (Self::Shift { amount }, Term::Variable(index)) if *index >= scope => {
                 let index = index.checked_add(amount).expect("variable shift overflow");
-                Ok(arena.insert(Term::Variable(index)))
+                Ok(arena.insert_variable(index))
             }
             (Self::Substitute { argument }, Term::Variable(index)) => match index.cmp(&scope) {
                 std::cmp::Ordering::Equal => {
@@ -310,7 +310,7 @@ impl Remapping<'_> {
                 }
                 std::cmp::Ordering::Greater => {
                     let index = index - 1;
-                    Ok(arena.insert(Term::Variable(index)))
+                    Ok(arena.insert_variable(index))
                 }
                 std::cmp::Ordering::Less => Ok(term),
             },
@@ -326,7 +326,7 @@ impl Remapping<'_> {
                         Ok(shift(arena, argument, 0, scope))
                     }
                 } else {
-                    Ok(arena.insert(Term::Variable(*index - count)))
+                    Ok(arena.insert_variable(*index - count))
                 }
             }
             (Self::Levels { arguments }, Term::Sort(sort)) => {
@@ -636,7 +636,7 @@ fn remap(
         let mut shifted_arg = [None; 8];
         return operation.leaf_small(arena, root, scope, &mut shifted_arg);
     }
-    if let Some((first, second, second_binders)) = binary_children(root_node) {
+    let binary_root = if let Some((first, second, second_binders)) = binary_children(root_node) {
         let first_scope = scope;
         let second_scope = operation.child_scope(scope, second_binders);
         let first_preserved = operation.preserves(arena, first, first_scope);
@@ -664,49 +664,53 @@ fn remap(
             return Ok(rebuild_binary_if_changed(arena, root, c0, c1)
                 .expect("binary root matched binary_children"));
         }
-    }
-    let root_slots = root_node.subterms();
-    let root_count = root_slots.len();
-    // Depth-1 fast path: when every immediate child of `root` is preserved or a
-    // leaf (for example `Id(ty, v1, v0)`), remap directly without initializing
-    // stack worklist buffers.
-    let mut all_shallow = true;
-    for i in 0..root_count {
-        let child = root_slots.handle(i);
-        let child_scope = operation.child_scope(scope, root_slots.binders(i));
-        if !operation.preserves(arena, child, child_scope) && !arena.node(child).is_leaf() {
-            all_shallow = false;
-            break;
-        }
-    }
-    if all_shallow {
-        #[cfg(test)]
-        REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
-        let mut shifted_arg = [None; 8];
-        let mut children = [root; MAX_SUBTERMS];
-        let mut changed = false;
-        for (i, slot) in children.iter_mut().enumerate().take(root_count) {
+        Some((first, second, second_scope, first_preserved))
+    } else {
+        let root_slots = root_node.subterms();
+        let root_count = root_slots.len();
+        // Depth-1 fast path: when every immediate child of `root` is preserved or a
+        // leaf (for example `Id(ty, v1, v0)`), remap directly without initializing
+        // stack worklist buffers.
+        let mut all_shallow = true;
+        for i in 0..root_count {
             let child = root_slots.handle(i);
             let child_scope = operation.child_scope(scope, root_slots.binders(i));
-            let mapped = if operation.preserves(arena, child, child_scope) {
-                child
-            } else {
-                #[cfg(test)]
-                REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
-                operation.leaf_small(arena, child, child_scope, &mut shifted_arg)?
-            };
-            if mapped != child {
-                changed = true;
+            if !operation.preserves(arena, child, child_scope) && !arena.node(child).is_leaf() {
+                all_shallow = false;
+                break;
             }
-            *slot = mapped;
         }
-        return Ok(if changed {
-            let rebuilt = arena.node(root).with_children(&children[..root_count]);
-            arena.insert(rebuilt)
-        } else {
-            root
-        });
-    }
+        if all_shallow {
+            #[cfg(test)]
+            REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+            let mut shifted_arg = [None; 8];
+            let mut children = [root; MAX_SUBTERMS];
+            let mut changed = false;
+            for (i, slot) in children.iter_mut().enumerate().take(root_count) {
+                let child = root_slots.handle(i);
+                let child_scope = operation.child_scope(scope, root_slots.binders(i));
+                let mapped = if operation.preserves(arena, child, child_scope) {
+                    child
+                } else {
+                    #[cfg(test)]
+                    REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
+                    operation.leaf_small(arena, child, child_scope, &mut shifted_arg)?
+                };
+                if mapped != child {
+                    changed = true;
+                }
+                *slot = mapped;
+            }
+            return Ok(if changed {
+                let rebuilt = arena.node(root).with_children(&children[..root_count]);
+                arena.insert(rebuilt)
+            } else {
+                root
+            });
+        }
+        None
+    };
+
     // Small-tree fast path: stay in L1 stack buffers without acquiring the
     // thread-local pool. Spills cleanly to `PooledScratch` when the DAG grows
     // past the inline stack bounds.
@@ -721,12 +725,29 @@ fn remap(
     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
     pending[0] = Work::Finish { term: root, scope };
     let mut pending_len = 1usize;
-    for i in (0..root_count).rev() {
-        pending[pending_len] = Work::Enter {
-            term: root_slots.handle(i),
-            scope: operation.child_scope(scope, root_slots.binders(i)),
+    if let Some((first, second, second_scope, first_preserved)) = binary_root {
+        pending[1] = Work::Enter {
+            term: second,
+            scope: second_scope,
         };
-        pending_len += 1;
+        pending_len = 2;
+        if first_preserved {
+            values[0] = first;
+            values_len = 1;
+        } else {
+            pending[2] = Work::Enter { term: first, scope };
+            pending_len = 3;
+        }
+    } else {
+        let root_slots = arena.node(root).subterms();
+        let root_count = root_slots.len();
+        for i in (0..root_count).rev() {
+            pending[pending_len] = Work::Enter {
+                term: root_slots.handle(i),
+                scope: operation.child_scope(scope, root_slots.binders(i)),
+            };
+            pending_len += 1;
+        }
     }
 
     while pending_len > 0 {
@@ -859,36 +880,87 @@ fn remap(
                 }
             }
             Work::Finish { term, scope } => {
-                let result = if let Some(rebuilt) = {
-                    if binary_children(arena.node(term)).is_some() {
+                let result = match *arena.node(term) {
+                    Term::Apply { function, argument } => {
                         values_len -= 2;
                         let c0 = values[values_len];
                         let c1 = values[values_len + 1];
-                        rebuild_binary_if_changed(arena, term, c0, c1)
-                    } else {
-                        None
-                    }
-                } {
-                    rebuilt
-                } else {
-                    let node = arena.node(term);
-                    let slots = node.subterms();
-                    let count = slots.len();
-                    let mut children = [term; MAX_SUBTERMS];
-                    let mut changed = false;
-                    for index in (0..count).rev() {
-                        values_len -= 1;
-                        let new = values[values_len];
-                        if new != slots.handle(index) {
-                            changed = true;
+                        if c0 == function && c1 == argument {
+                            term
+                        } else {
+                            arena.insert_apply(c0, c1)
                         }
-                        children[index] = new;
                     }
-                    if changed {
-                        let rebuilt = node.with_children(&children[..count]);
-                        arena.insert(rebuilt)
-                    } else {
-                        term
+                    Term::Pi { domain, codomain } => {
+                        values_len -= 2;
+                        let c0 = values[values_len];
+                        let c1 = values[values_len + 1];
+                        if c0 == domain && c1 == codomain {
+                            term
+                        } else {
+                            arena.insert_pi(c0, c1)
+                        }
+                    }
+                    Term::Lambda { domain, body } => {
+                        values_len -= 2;
+                        let c0 = values[values_len];
+                        let c1 = values[values_len + 1];
+                        if c0 == domain && c1 == body {
+                            term
+                        } else {
+                            arena.insert_lambda(c0, c1)
+                        }
+                    }
+                    Term::Refl { ty, value } => {
+                        values_len -= 2;
+                        let c0 = values[values_len];
+                        let c1 = values[values_len + 1];
+                        if c0 == ty && c1 == value {
+                            term
+                        } else {
+                            arena.insert_refl(c0, c1)
+                        }
+                    }
+                    Term::Sigma { domain, codomain } => {
+                        values_len -= 2;
+                        let c0 = values[values_len];
+                        let c1 = values[values_len + 1];
+                        if c0 == domain && c1 == codomain {
+                            term
+                        } else {
+                            arena.insert_sigma(c0, c1)
+                        }
+                    }
+                    Term::Pair { first, second } => {
+                        values_len -= 2;
+                        let c0 = values[values_len];
+                        let c1 = values[values_len + 1];
+                        if c0 == first && c1 == second {
+                            term
+                        } else {
+                            arena.insert_pair(c0, c1)
+                        }
+                    }
+                    _ => {
+                        let node = arena.node(term);
+                        let slots = node.subterms();
+                        let count = slots.len();
+                        let mut children = [term; MAX_SUBTERMS];
+                        let mut changed = false;
+                        for index in (0..count).rev() {
+                            values_len -= 1;
+                            let new = values[values_len];
+                            if new != slots.handle(index) {
+                                changed = true;
+                            }
+                            children[index] = new;
+                        }
+                        if changed {
+                            let rebuilt = node.with_children(&children[..count]);
+                            arena.insert(rebuilt)
+                        } else {
+                            term
+                        }
                     }
                 };
                 if seen_len < SMALL_REMAP_SEEN_CAP {
@@ -977,29 +1049,80 @@ fn remap_with_scratch_loop(
                 }
             }
             Work::Finish { term, scope } => {
-                let result = if binary_children(arena.node(term)).is_some() {
-                    let c1 = scratch.values.pop().expect("second child result");
-                    let c0 = scratch.values.pop().expect("first child result");
-                    rebuild_binary_if_changed(arena, term, c0, c1)
-                        .expect("binary node matched binary_children")
-                } else {
-                    let node = arena.node(term);
-                    let slots = node.subterms();
-                    let count = slots.len();
-                    let mut children = [term; MAX_SUBTERMS];
-                    let mut changed = false;
-                    for index in (0..count).rev() {
-                        let new = scratch.values.pop().expect("one result per child slot");
-                        if new != slots.handle(index) {
-                            changed = true;
+                let result = match *arena.node(term) {
+                    Term::Apply { function, argument } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == function && c1 == argument {
+                            term
+                        } else {
+                            arena.insert_apply(c0, c1)
                         }
-                        children[index] = new;
                     }
-                    if changed {
-                        let rebuilt = node.with_children(&children[..count]);
-                        arena.insert(rebuilt)
-                    } else {
-                        term
+                    Term::Pi { domain, codomain } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == domain && c1 == codomain {
+                            term
+                        } else {
+                            arena.insert_pi(c0, c1)
+                        }
+                    }
+                    Term::Lambda { domain, body } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == domain && c1 == body {
+                            term
+                        } else {
+                            arena.insert_lambda(c0, c1)
+                        }
+                    }
+                    Term::Refl { ty, value } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == ty && c1 == value {
+                            term
+                        } else {
+                            arena.insert_refl(c0, c1)
+                        }
+                    }
+                    Term::Sigma { domain, codomain } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == domain && c1 == codomain {
+                            term
+                        } else {
+                            arena.insert_sigma(c0, c1)
+                        }
+                    }
+                    Term::Pair { first, second } => {
+                        let c1 = scratch.values.pop().expect("second child result");
+                        let c0 = scratch.values.pop().expect("first child result");
+                        if c0 == first && c1 == second {
+                            term
+                        } else {
+                            arena.insert_pair(c0, c1)
+                        }
+                    }
+                    _ => {
+                        let node = arena.node(term);
+                        let slots = node.subterms();
+                        let count = slots.len();
+                        let mut children = [term; MAX_SUBTERMS];
+                        let mut changed = false;
+                        for index in (0..count).rev() {
+                            let new = scratch.values.pop().expect("one result per child slot");
+                            if new != slots.handle(index) {
+                                changed = true;
+                            }
+                            children[index] = new;
+                        }
+                        if changed {
+                            let rebuilt = node.with_children(&children[..count]);
+                            arena.insert(rebuilt)
+                        } else {
+                            term
+                        }
                     }
                 };
                 scratch.put(term, scope, result);
