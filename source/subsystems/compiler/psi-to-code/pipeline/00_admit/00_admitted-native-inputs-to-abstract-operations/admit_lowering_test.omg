@@ -1,3 +1,4 @@
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
 use {admit_calling_policy_plans}/calling_policies.omg as s0_cpp;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
@@ -744,4 +745,161 @@ public machine test_wired_all_stage00_admit_subpackages()
     require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_FUSED, false, false) == |s0_ts|::COMPOSITION_VALID);
     require_ok(|ae|::stage00_validate_composition_mode_and_component(|s0_ts|::COMPOSITION_MODE_INDEPENDENT, false, false) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT);
     require_ok(|ae|::stage00_validate_composition_mode_and_component(99u64, true, true) == |s0_ts|::COMPOSITION_REFUSE_INDEPENDENT_MISMATCH);
+}
+
+public data Stage00PipelineTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    abstract_program: |abstract_ir|::AbstractOperationProgram;
+}
+
+public data Stage00PipelineTestFn = machine(bufs: @mutable Stage00PipelineTestBufs) crashes? Trap;
+
+public machine with_stage00_pipeline_bufs<const Test: Stage00PipelineTestFn>()
+    crashes? Trap
+{
+    mutable bufs: Stage00PipelineTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait AdmitPipelineBridgeTests {
+    machine run(
+        bufs: @mutable Stage00PipelineTestBufs
+    )
+        crashes? Trap;
+}
+
+machine seed_stage00_pipeline_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |abstract_ir|::AdmittedEntryCustodyInput {
+            custody_kind: |s0_pe|::CUSTODY_TOOLCHAIN,
+            custody_package_id: 0u32,
+            trait_has_package: false,
+            trait_package_id: 0u32,
+            slot_has_boundary_schema: true,
+            slot_boundary_schema_id: 10u32,
+            trait_name_id: 10u32,
+            boundary_kind: |s0_ts|::BOUNDARY_KIND_MACHINE,
+            execution_kind: |s0_ts|::EXECUTION_KIND_PROVIDER,
+            semantic_declaration_hash: 111u64,
+            machine_identity_hash: 222u64,
+            callable_identity_hash: 333u64
+        },
+        policy: |abstract_ir|::AdmittedCallingPolicyInput {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64,
+            declared_default_eligible: true,
+            abi_identifier: 7u64,
+            declaring_application_identifier: 100u64,
+            owner_application_identifier: 100u64,
+            has_owner_filter: false,
+            binding_kind: |s0_cpp|::BINDING_IMPORT,
+            entry_control: |s0_cpp|::CTRL_CALL_RETURN,
+            syscall_immediate: 0u32,
+            settled_count: 1u64,
+            settled_abi_0: 7u64,
+            settled_target_0: (target_arch as u64) + 1u64,
+            settled_owner_0: 100u64,
+            settled_app_0: 501u64,
+            settled_abi_1: 0u64,
+            settled_target_1: 0u64,
+            settled_owner_1: 0u64,
+            settled_app_1: 0u64,
+            policy_instance_count: 0u64,
+            policy_declaring_app_0: 0u64
+        }
+    };
+    input.bindings.count = 0;
+    input.arguments.count = 0;
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 2u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 1u64,
+        result_kind: |s0_msl|::MACHINE_RESULT_SCALAR,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 1u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 2u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 2u64,
+        terminator_return_kind: |s0_msl|::MACHINE_RESULT_SCALAR,
+        true_target_block: 0u64,
+        false_target_block: 0u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
+        edge_structural_arg_count: 0u64
+    };
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 8u64,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_operation: 2,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        right_value_id: 1u64,
+        overflow_policy: 0u8,
+        obligation: 0,
+        ..
+    };
+}
+
+public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
+    bufs: @mutable Stage00PipelineTestBufs
+)
+    satisfies AdmitPipelineBridgeTests::run
+    crashes? Trap
+{
+    // 1. Positive end-to-end Stage 00 admission through the parent facade.
+    seed_stage00_pipeline_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let ok_status: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(ok_status == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.function_count == 1u64);
+    require_ok(bufs.abstract_program.block_count == 1u64);
+    require_ok(bufs.abstract_program.operation_count == 2u64);
+
+    // 2. Negative twin: missing entry machine fails closed.
+    bufs.input_program.entry_machine_id = 0u64;
+    let missing_entry: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(missing_entry == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
+    require_ok(!bufs.abstract_program.admitted);
+
+    // 3. Negative twin: unsupported target architecture fails closed.
+    seed_stage00_pipeline_input(@mutable bufs.input_program, 250u8);
+    let bad_arch: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad_arch == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
+    require_ok(!bufs.abstract_program.admitted);
+
+    // 4. Negative twin: duplicate function machine ID fails closed.
+    seed_stage00_pipeline_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.function_count = 2u64;
+    bufs.input_program.functions[1u64] = bufs.input_program.functions[0u64];
+    let dup_fn: u32 = |ae|::stage00_admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(dup_fn == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    require_ok(!bufs.abstract_program.admitted);
 }
