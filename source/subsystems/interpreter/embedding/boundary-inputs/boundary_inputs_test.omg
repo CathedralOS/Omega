@@ -2006,3 +2006,231 @@ public machine test_original_residence_batch_responses_roots_and_loan_attachment
     let missing_buf_args: [u64; 1] = [0u64];
     require_true(|orig|::validate_original_loan_buffer_attachments(@loan_reqs[..], @missing_buf_args[..], @mutable attached[..]).status == |orig|::RESIDENCE_ERR_MALFORMED);
 }
+
+public machine test_case_membership_active_qualifications_and_storage_owners()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. Mirrors Rust test `reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases`.
+    let discs: [|cmha|::CaseDiscriminatorCheck; 4] = [
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u64,
+            stored_case_id: 2u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 2u64,
+            stored_case_id: 2u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 1u64,
+            stored_case_id: 2u64,
+            stored_case_is_declared: true
+        },
+        |cmha|::CaseDiscriminatorCheck {
+            expected_case_id: 2u64,
+            stored_case_id: 2u64,
+            stored_case_is_declared: true
+        }
+    ];
+    mutable rows: [|cmha|::ProjectedQualificationRow; 4] = [
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 1u64,
+            discriminator_start: 0u64,
+            discriminator_count: 1u64
+        },
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 2u64,
+            discriminator_start: 1u64,
+            discriminator_count: 1u64
+        },
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 3u64,
+            discriminator_start: 2u64,
+            discriminator_count: 1u64
+        },
+        |cmha|::ProjectedQualificationRow {
+            domain_id: 4u64,
+            discriminator_start: 3u64,
+            discriminator_count: 1u64
+        }
+    ];
+    let filtered: |cmha|::ActiveQualificationFilterResult = |cmha|::filter_active_projected_qualifications(@mutable rows[..], 4u64, @discs[..]);
+    require_true(filtered.status == |cmha|::CASE_PROJ_ACTIVE && filtered.kept_count == 2u64);
+    require_true(rows[0u64].domain_id == 2u64 && rows[1u64].domain_id == 4u64);
+
+    // Negative twin: missing stored case discriminator fails closed.
+    let missing_disc: [|cmha|::CaseDiscriminatorCheck; 1] = [|cmha|::CaseDiscriminatorCheck { expected_case_id: 1u64, stored_case_id: 0u64, stored_case_is_declared: false }];
+    mutable one_row: [|cmha|::ProjectedQualificationRow; 1] = [|cmha|::ProjectedQualificationRow { domain_id: 1u64, discriminator_start: 0u64, discriminator_count: 1u64 }];
+    require_true(|cmha|::filter_active_projected_qualifications(@mutable one_row[..], 1u64, @missing_disc[..]).status == |cmha|::CASE_PROJ_ERR_MISSING_DISCRIMINATOR);
+
+    // 2. live_reference_storage_owner & actual_storage_type_from_owner.
+    let ref_cands: [|cmha|::ReferenceStorageOwnerCandidate; 3] = [
+        // Inactive projection is ignored.
+        |cmha|::ReferenceStorageOwnerCandidate {
+            projection_active: false,
+            access: |cmha|::ATOM_ACCESS_SHARED_BORROW,
+            projection_resolved: true,
+            candidate_opaque_identity: 50u64,
+            target_starts_with_candidate_path: true,
+            candidate_path_length: 0u64,
+            has_placed: true,
+            has_byte_region: false,
+            has_aggregate_view: false,
+            has_encoded_primitive_loan: false,
+            projection_matches_candidate: false,
+            actual_storage_type_id: 999u64
+        },
+        // Longer enclosing path (length 3).
+        |cmha|::ReferenceStorageOwnerCandidate {
+            projection_active: true,
+            access: |cmha|::ATOM_ACCESS_SHARED_BORROW,
+            projection_resolved: true,
+            candidate_opaque_identity: 50u64,
+            target_starts_with_candidate_path: true,
+            candidate_path_length: 3u64,
+            has_placed: false,
+            has_byte_region: false,
+            has_aggregate_view: false,
+            has_encoded_primitive_loan: false,
+            projection_matches_candidate: true,
+            actual_storage_type_id: 42u64
+        },
+        // Shorter enclosing path (length 1) wins!
+        |cmha|::ReferenceStorageOwnerCandidate {
+            projection_active: true,
+            access: |cmha|::ATOM_ACCESS_MUTABLE_BORROW,
+            projection_resolved: true,
+            candidate_opaque_identity: 50u64,
+            target_starts_with_candidate_path: true,
+            candidate_path_length: 1u64,
+            has_placed: false,
+            has_byte_region: false,
+            has_aggregate_view: false,
+            has_encoded_primitive_loan: false,
+            projection_matches_candidate: true,
+            actual_storage_type_id: 42u64
+        }
+    ];
+    let sel_ok: |cmha|::ReferenceOwnerSelection = |cmha|::select_live_reference_storage_owner(@ref_cands[..], 50u64);
+    require_true(sel_ok.status == |cmha|::CASE_OWNER_OK && sel_ok.found && sel_ok.selected_index == 2u64 && sel_ok.actual_storage_type_id == 42u64);
+    // Negative twin: byte_region on covering reference candidate fails closed with whole-backing error.
+    mutable bad_backing: [|cmha|::ReferenceStorageOwnerCandidate; 3] = ref_cands;
+    bad_backing[2u64].has_byte_region = true;
+    require_true(|cmha|::select_live_reference_storage_owner(@bad_backing[..], 50u64).status == |cmha|::CASE_OWNER_ERR_WHOLE_BACKING_REQUIRED);
+
+    // Direct owner consensus vs fallback to reference owner vs activation fast path.
+    let no_direct: [|cmha|::DirectStorageOwnerCandidate; 1] = [|cmha|::DirectStorageOwnerCandidate { opaque_identity: 99u64, target_starts_with_owner_path: true, actual_storage_type_id: 7u64 }];
+    let from_ref: |cmha|::ActualStorageTypeResult = |cmha|::resolve_actual_storage_type_from_owners(false, 0u64, @no_direct[..], @ref_cands[..], 50u64);
+    require_true(from_ref.status == |cmha|::CASE_OWNER_OK && from_ref.storage_type_id == 42u64);
+    let from_act: |cmha|::ActualStorageTypeResult = |cmha|::resolve_actual_storage_type_from_owners(true, 88u64, @no_direct[..], @ref_cands[..], 50u64);
+    require_true(from_act.status == |cmha|::CASE_OWNER_OK && from_act.storage_type_id == 88u64);
+    let conflicting_direct: [|cmha|::DirectStorageOwnerCandidate; 2] = [
+        |cmha|::DirectStorageOwnerCandidate {
+            opaque_identity: 50u64,
+            target_starts_with_owner_path: true,
+            actual_storage_type_id: 42u64
+        },
+        |cmha|::DirectStorageOwnerCandidate {
+            opaque_identity: 50u64,
+            target_starts_with_owner_path: true,
+            actual_storage_type_id: 43u64
+        }
+    ];
+    require_true(|cmha|::resolve_actual_storage_type_from_owners(false, 0u64, @conflicting_direct[..], @ref_cands[..], 50u64).status == |cmha|::CASE_OWNER_ERR_TYPE_CONFLICT);
+}
+
+public machine test_case_payload_projection_active_fields_and_observe_case()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. case_payload_projection: Referent -> Case -> Field -> FixedIndex passes.
+    let valid_steps: [|cmha|::CasePayloadPathStep; 4] = [
+        |cmha|::CasePayloadPathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_REFERENT,
+            projection_resolved: true,
+            is_sum_type: false,
+            active_case_present: false,
+            active_case_type_matches: false,
+            active_case_id: 0u64,
+            expected_case_id: 0u64,
+            case_declared: false,
+            is_record_or_mixed_shape: false,
+            field_found: false,
+            field_is_erased: false,
+            field_is_structural: false,
+            is_fixed_array: false,
+            fixed_index: 0u64,
+            declared_array_length: 0u64
+        },
+        |cmha|::CasePayloadPathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_CASE,
+            projection_resolved: true,
+            is_sum_type: true,
+            active_case_present: true,
+            active_case_type_matches: true,
+            active_case_id: 3u64,
+            expected_case_id: 3u64,
+            case_declared: true,
+            is_record_or_mixed_shape: false,
+            field_found: false,
+            field_is_erased: false,
+            field_is_structural: false,
+            is_fixed_array: false,
+            fixed_index: 0u64,
+            declared_array_length: 0u64
+        },
+        |cmha|::CasePayloadPathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_FIELD,
+            projection_resolved: true,
+            is_sum_type: false,
+            active_case_present: false,
+            active_case_type_matches: false,
+            active_case_id: 0u64,
+            expected_case_id: 0u64,
+            case_declared: false,
+            is_record_or_mixed_shape: false,
+            field_found: true,
+            field_is_erased: false,
+            field_is_structural: true,
+            is_fixed_array: false,
+            fixed_index: 0u64,
+            declared_array_length: 0u64
+        },
+        |cmha|::CasePayloadPathStep {
+            segment_kind: |cmha|::SEGMENT_KIND_FIXED_INDEX,
+            projection_resolved: true,
+            is_sum_type: false,
+            active_case_present: false,
+            active_case_type_matches: false,
+            active_case_id: 0u64,
+            expected_case_id: 0u64,
+            case_declared: false,
+            is_record_or_mixed_shape: false,
+            field_found: false,
+            field_is_erased: false,
+            field_is_structural: false,
+            is_fixed_array: true,
+            fixed_index: 2u64,
+            declared_array_length: 4u64
+        }
+    ];
+    require_true(|cmha|::validate_case_payload_projection_steps(@valid_steps[..]) == |cmha|::PAYLOAD_PROJ_OK);
+    // Negative twin: path with no Case segment fails with PAYLOAD_PROJ_ERR_NO_CASE_SEEN.
+    require_true(|cmha|::validate_case_payload_projection_steps(@valid_steps[..1u64]) == |cmha|::PAYLOAD_PROJ_ERR_NO_CASE_SEEN);
+    // Negative twin: trailing dangling Case segment fails with PAYLOAD_PROJ_ERR_DANGLING_CASE.
+    require_true(|cmha|::validate_case_payload_projection_steps(@valid_steps[..2u64]) == |cmha|::PAYLOAD_PROJ_ERR_DANGLING_CASE);
+
+    // 2. active_field_declarations & observe_structural_case.
+    let case_ns: |cmha|::ActiveFieldDeclOutcome = |cmha|::validate_active_field_declarations(true, true, false, true, true, 5u64, 5u64, true);
+    require_true(case_ns.status == |cmha|::CASE_OWNER_OK && case_ns.field_namespace == |cmha|::FIELD_NS_CASE_PAYLOAD);
+    let member_ns: |cmha|::ActiveFieldDeclOutcome = |cmha|::validate_active_field_declarations(false, false, true, false, false, 0u64, 0u64, false);
+    require_true(member_ns.status == |cmha|::CASE_OWNER_OK && member_ns.field_namespace == |cmha|::FIELD_NS_MEMBER);
+    require_true(|cmha|::validate_active_field_declarations(true, true, false, true, true, 4u64, 5u64, true).status == |cmha|::CASE_OWNER_ERR_MALFORMED);
+
+    let obs_ok: |cmha|::ObserveCaseOutcome = |cmha|::observe_structural_case_value(true, true, true, true, 9u64);
+    require_true(obs_ok.status == |cmha|::CASE_OWNER_OK && obs_ok.case_id == 9u64);
+    require_true(|cmha|::observe_structural_case_value(false, true, true, true, 9u64).status == |cmha|::CASE_OWNER_ERR_PLACE_MISSING);
+    require_true(|cmha|::observe_structural_case_value(true, true, true, false, 9u64).status == |cmha|::CASE_OWNER_ERR_MALFORMED);
+}
