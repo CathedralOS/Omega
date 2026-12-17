@@ -3,9 +3,12 @@
 // Shared across Stage 05 (writer) and Stage 06/07 (immutable readers) via the
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
-// Match the Stage 04 specialization table. The bundled numeric conversion
-// library alone has 175 machines, before the importing entry is lowered.
-public const MAX_LOWERED_MACHINES: u64 = 256u64;
+// Keep dense machine IDs and flat reader slices across bounded pages.
+// Derive the active page from machine_count so direct producers and index
+// rebuilds share the same cursor. Keep the page count a power of two.
+public const MACHINE_PAGE_ROWS: u64 = 64u64;
+public const MAX_MACHINE_PAGES: u64 = 8u64;
+public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
 // Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
 const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
 const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
@@ -1200,8 +1203,27 @@ public machine rebuild_machine_spec_index(
         true -> raw_count,
         false -> MAX_LOWERED_MACHINES
     };
-    reindex(program, 0u64, limit);
+    reindex_pages(program, 0u64, limit);
     program.machine_spec_indexed_count = limit as u32;
+
+    machine reindex_pages(
+        program: @mutable LoweredProgram,
+        first: u64,
+        limit: u64
+    )
+        requires first <= limit && limit <= MAX_LOWERED_MACHINES
+        terminates by limit - first
+    {
+        transition {
+            first == limit -> {},
+            limit - first <= MACHINE_PAGE_ROWS -> reindex(program, first, limit),
+            _ -> {
+                let end: u64 = first + MACHINE_PAGE_ROWS;
+                reindex(program, first, end);
+                reindex_pages(program, end, limit)
+            }
+        }
+    }
 
     machine reindex(
         program: @mutable LoweredProgram,
@@ -1267,7 +1289,8 @@ public machine append_machine(
     row: LoweredMachine
 ) -> u32 {
     let slot: u64 = program.machine_count as u64;
-    transition slot < MAX_LOWERED_MACHINES {
+    let page: u64 = slot / MACHINE_PAGE_ROWS;
+    transition page < MAX_MACHINE_PAGES && slot < program.machines.length {
         false -> {
             record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.sym_id);
             MACHINE_NONE

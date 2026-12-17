@@ -1,6 +1,10 @@
 // read/clauses/rankings.rs. Validate the selected ranking and its inputs
 // before emitting the machine. The subject list and the fixed-bound list
 // are distinct even when their elements have the same type.
+use read/proofs/numeric_policy.omg as spelling_bytes;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -32,7 +36,10 @@ public machine progress(
                 derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
                 ..
             },
-        declaration.ranking_subjects.count != 1 || declaration.ranking_range.arena_index != 0 -> |lpir|::MachineProgress { .. },
+        // Stage 06 reads rank_local as a decreasing scalar or collection length.
+        // IncreasingTo measures distance to its argument, never the cursor itself.
+        declaration.ranking_subjects.count != 1 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 ->
+            |lpir|::MachineProgress { .. },
         _ -> {
             let subject: Operand = operand(tables, typed, declaration.ranking_subjects.start.arena_index as u64);
             let id: u64 = subject.handle.arena_index as u64;
@@ -59,7 +66,76 @@ public machine progress(
     }
 }
 
+// The standalone driver supplies the same bundled Nat views as the Rust
+// pipeline. Selected files must use their authenticated declaration. Never
+// reinterpret a selected, ambiguous or stale declaration as a built-in.
+machine standalone_view(
+    source: @[u8],
+    qualified: bool,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    path: |rel|::PageHandleSpan
+) -> u32 {
+    let first: u64 = path.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        resolved.has_file_selection || generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
+            0,
+        _ -> {
+            let head: |ids|::Identifier = tables.expressions.path_members[first - 1];
+            let leaf: |ids|::Identifier = tables.expressions.path_members[first];
+            transition head.source_gen == generation && leaf.source_gen == generation {
+                false -> 0,
+                true -> {
+                    mutable scratch: |ids|::IdentifierTextArena;
+                    scratch.owned_len = tables.expressions.path_text.owned_len;
+                    scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                    let joined: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, @tables.expressions.path_members[first - 1..first + 1]);
+                    let span: |rel|::SyntaxSpan = joined.source_span.span;
+                    let start: u64 = joined.owned_start;
+                    let length: u64 = joined.owned_len;
+                    transition {
+                        joined.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+                            supplied(@source[span.start..span.end], qualified, resolved, owner),
+                        joined.kind == |ids|::IDENT_KIND_OWNED && start <= scratch.owned_len && scratch.owned_len <= scratch.owned_bytes.length && length <= scratch.owned_len - start ->
+                            supplied(@scratch.owned_bytes[start..start + length], qualified, resolved, owner),
+                        _ -> 0
+                    }
+                }
+            }
+        }
+    }
+
+    machine supplied(
+        spelling: @[u8],
+        qualified: bool,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> u32 {
+        let name: u32 = |rside|::lookup_name_id(@resolved.names, spelling);
+        transition {
+            name == 0 || |rside|::lexical_candidate(resolved, owner, name, |rside|::NS_VALUE) != |rside|::SYMBOL_NONE -> 0,
+            qualified && spelling.length > 7 && |spelling_bytes|::policy_bytes_eq(@spelling[..7], "|nat|::") -> natural(@spelling[7..]),
+            _ -> natural(spelling)
+        }
+    }
+
+    machine natural(
+        path: @[u8]
+    ) -> u32 {
+        let supply: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(|core_files|::BF_CORE_NAT, path);
+        match supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
+            true -> |catalog|::ranking_view_from_canonical_path(path),
+            false -> |catalog|::RANKING_VIEW_NULL
+        }
+    }
+}
+
 public machine refusal(
+    source: @[u8],
+    implicit: bool,
+    qualified: bool,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -74,7 +150,15 @@ public machine refusal(
             let generation: u32 = tables.text.sources[0].generation;
             let bounds: |rel|::PageHandle = rank.rank_range;
             let written: bool = declaration.ranking_view.count != 0;
-            let view: u32 = match rank.view {
+            let selected: |rside|::RankingViewSelection = match implicit && written && (rank.view in |rside|::RankingViewSelection::Unresolved)
+                    && (resolved.ranking_views[owner - 1] in |rside|::RankingViewSelection::Unresolved) {
+                true ->
+                    |rside|::RankingViewSelection::Builtin {
+                        view_id: standalone_view(source, qualified, tables, resolved, owner as u32, declaration.ranking_view)
+                    },
+                false -> rank.view
+            };
+            let view: u32 = match selected {
                 |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, resolved.ranking_views[owner - 1], symbol),
                 |rside|::RankingViewSelection::Builtin { view_id } -> view_id,
                 |rside|::RankingViewSelection::CanonicalDefault { view_id } -> view_id,
@@ -96,7 +180,7 @@ public machine refusal(
                     let kind: u8 = |tside|::type_kind(@typed.pool, subject.ty);
                     transition {
                         subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                        !admits(@typed.pool, subject.ty, kind, rank.view, view, written, bounds.arena_index != 0) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        !admits(@typed.pool, subject.ty, kind, selected, view, written, bounds.arena_index != 0) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                         _ -> {
                             let error: u8 = check_input(tables, typed, prepared, subject.handle, subject.ty, true);
                             transition error == |lpir|::LOWER_REFUSAL_NONE {
@@ -360,17 +444,19 @@ machine inspect(
                                 referent: true,
                                 ..
                             },
-                        |exprs|::ExpressionNode::Unary { expression } ->
+                        |exprs|::ExpressionNode::Unary { expression } -> {
+                            let operand_handle: |rel|::PageHandle = expression.operand;
                             match expression.operator {
                                 |exprs|::UnaryOperator::Dereference ->
                                     Step {
                                         children: 1,
-                                        first: Pending { handle: expression.operand, expected: ty },
+                                        first: Pending { handle: operand_handle, expected: ty },
                                         referent: true,
                                         ..
                                     },
                                 _ -> unsupported
-                            },
+                            }
+                        },
                         _ -> Step { .. }
                     }
             }

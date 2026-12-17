@@ -1,3 +1,4 @@
+use read/proofs/ranking_inputs.omg;
 use read/proofs/callable_bounds.omg;
 use service_ceilings.omg;
 use read/typing/instance_types.omg;
@@ -1704,6 +1705,26 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("apply witness", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, apply_sym, @mutable program);
             require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+
+            // An applied callback refers to an earlier, closed tuple. The
+            // same reference cannot stand for a type or an absent instance.
+            let tuple: [u32; 2] = [witness_sym, witness_sym];
+            let pair_name: u32 = |rside|::intern_name(@mutable resolved.names, "pair");
+            let pair: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, pair_name, true, 2, 14, 18);
+            require_ok(pair > 0 && (pair as u64) <= resolved.type_parameters.length);
+            resolved.type_parameters[(pair - 1) as u64] = make_span(1, 2);
+            set_sym_type(@mutable typed, pair, fn_ty);
+            |pside|::set_sym_flag_bits(@mutable prepared, pair, |pside|::SYM_FLAG_TEMPLATE_VALIDATED | |pside|::SYM_FLAG_COPYABLE);
+            let pair_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, pair, 2, false, 2, @tuple[..]);
+            let applied: [u32; 1] = [|pside|::callback_argument(pair_spec)];
+            let outer: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 0, false, 3, @applied[..]);
+            require_ok(pair_spec != 0 && outer > 0 && (outer as u64) <= |pside|::MAX_SPECS);
+            let outer_slot: u64 = (outer - 1) as u64;
+            require_ok(!|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
+            resolved.generic_binders[apply_slot] = |rside|::GenericBinders { plain_types: false, .. };
+            require_ok(|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
+            prepared.specs.count = pair_spec - 1;
+            require_ok(!|lowerer|::closed_instance(@resolved, @typed, @prepared, apply_sym as u64, outer_slot));
         }
     };
 }
@@ -4535,4 +4556,53 @@ public machine test_callable_bound_needs_the_declared_subject()
     mutable other: |ids|::Identifier = formal;
     other.source_span.span = |rel|::SyntaxSpan { start: 6, end: 11 };
     require_ok(|callable_bounds|::bound(source, @tables, other, 3, false, 32) in |lpir|::CallableBound::Absent);
+}
+
+public machine test_standalone_ranking_requires_current_unshadowed_catalog_path()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "scan");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    let source: @[u8] = "Nat::BoundedDistance";
+    let view_name: u32 = |rside|::intern_name(@mutable resolved.names, source);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.path_members[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 3 },.. });
+    tables.expressions.path_members[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 5, end: 20 },.. });
+    tables.expressions.path_count = 2;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+    tables.expressions.count = 2;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.expression_handles[1] = make_handle(1);
+    tables.expressions.handle_count = 2;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    let declaration: |machines|::Machine = |machines|::Machine {
+        ranking_view: make_span(0, 2),
+        ranking_subjects: make_span(0, 2),
+        ..
+    };
+    require_ok(owner > 0 && owner as u64 <= typed.ranking_expression_custody.length);
+    typed.ranking_expression_custody[(owner - 1) as u64] = |tside|::RankingExpressionCustody {
+        subjects: declaration.ranking_subjects,
+        view: |rside|::RankingViewSelection::Unresolved,
+        ..
+    };
+    require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_NONE);
+    require_ok(|ranking_inputs|::refusal(source, false, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    tables.expressions.path_members[1].source_gen = 2;
+    require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    tables.expressions.path_members[1].source_gen = 1;
+    let shadow: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, view_name, true, 1, 0, 20);
+    require_ok(shadow != 0);
+    require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }

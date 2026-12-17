@@ -159,28 +159,36 @@ public machine bound(
                 _ -> {
                     let subject_node: |expressions|::ExpressionNode = tables.expressions.nodes[subject];
                     let endpoint_node: |expressions|::ExpressionNode = tables.expressions.nodes[endpoint];
-                    match (subject_node, endpoint_node) {
-                        (|expressions|::ExpressionNode::Name { name, members, application }, |expressions|::ExpressionNode::Integer { value,.. }) -> {
-                            let landing: |literals|::LandedIntegerType = value.landing.landed_type;
-                            transition {
-                                members.count != 1 || |expressions|::has_application(application) || application.member.arena_index != 0 ->
-                                    |ir|::CallableBound::Absent,
-                                name.source_gen != generation || !matches(source, name, match output { true -> "result", false -> @source[start..end] }) ->
-                                    |ir|::CallableBound::Absent,
-                                value.negative || value.is_large || value.magnitude > |bits|::bit_width_mask_u64(width) || (strict && value.magnitude == 0) ->
-                                    |ir|::CallableBound::Absent,
-                                value.has_landing && (landing.kind != |literals|::LANDED_FIXED || landing.carrier.sign != |integers|::SIGN_UNSIGNED || landing.carrier.width != width) ->
-                                    |ir|::CallableBound::Absent,
-                                _ -> {
-                                    let maximum: u64 = match strict {
-                                        true -> value.magnitude -| 1,
-                                        false -> value.magnitude
-                                    };
-                                    match output {
-                                        true -> |ir|::CallableBound::Output { maximum: maximum },
-                                        false -> |ir|::CallableBound::Input { maximum: maximum }
+                    transition subject_node {
+                        |expressions|::ExpressionNode::Name { name, members, application } -> {
+                            let expected: @[u8] = match output {
+                                true -> "result",
+                                false -> @source[start..end]
+                            };
+                            let valid: bool = members.count == 1 && !|expressions|::has_application(application) && application.member.arena_index == 0
+                                && name.source_gen == generation && matches(source, name, expected);
+                            transition endpoint_node {
+                                |expressions|::ExpressionNode::Integer { value,.. } -> {
+                                    let landing: |literals|::LandedIntegerType = value.landing.landed_type;
+                                    transition {
+                                        !valid -> |ir|::CallableBound::Absent,
+                                        value.negative || value.is_large || value.magnitude > |bits|::bit_width_mask_u64(width) || (strict && value.magnitude == 0) ->
+                                            |ir|::CallableBound::Absent,
+                                        value.has_landing && (landing.kind != |literals|::LANDED_FIXED || landing.carrier.sign != |integers|::SIGN_UNSIGNED || landing.carrier.width != width) ->
+                                            |ir|::CallableBound::Absent,
+                                        _ -> {
+                                            let maximum: u64 = match strict {
+                                                true -> value.magnitude -| 1,
+                                                false -> value.magnitude
+                                            };
+                                            match output {
+                                                true -> |ir|::CallableBound::Output { maximum: maximum },
+                                                false -> |ir|::CallableBound::Input { maximum: maximum }
+                                            }
+                                        }
                                     }
-                                }
+                                },
+                                _ -> |ir|::CallableBound::Absent
                             }
                         },
                         _ -> |ir|::CallableBound::Absent
