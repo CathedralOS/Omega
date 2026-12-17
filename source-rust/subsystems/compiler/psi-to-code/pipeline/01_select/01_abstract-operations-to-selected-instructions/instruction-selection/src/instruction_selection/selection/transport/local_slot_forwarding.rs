@@ -878,7 +878,7 @@ pub(super) fn forward_local_slot_loads(
         let entry_idx = ctx.cfg.entry_idx;
         let child_count = ctx.cfg.dom_children(block_idx).len();
         for child_pos in 0..child_count {
-            let child_idx = ctx.cfg.dom_children(block_idx)[child_pos];
+            let child_idx = ctx.cfg.dom_children(block_idx)[child_pos] as usize;
             let child_block_id = ctx.function.blocks[child_idx].id;
             let child_stored = if can_propagate
                 && !stored.is_empty()

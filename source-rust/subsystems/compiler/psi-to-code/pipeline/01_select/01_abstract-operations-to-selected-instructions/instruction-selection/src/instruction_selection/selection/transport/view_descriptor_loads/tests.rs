@@ -3136,7 +3136,7 @@ fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
     assert_eq!(acyclic_cfg.preds(1), &[0]);
     assert_eq!(acyclic_cfg.edge_pred_counts, vec![0, 2]);
     assert_eq!(acyclic_cfg.dom_children(0), &[1]);
-    assert_eq!(acyclic_cfg.dom_children(1), &[] as &[usize]);
+    assert_eq!(acyclic_cfg.dom_children(1), &[] as &[u32]);
     assert_eq!(super::entry_block_without_predecessors(&acyclic), Some(0));
 
     // Add a backedge from B1 -> B0 so entry now has a predecessor and a loop.
