@@ -11,8 +11,8 @@ use {stage07_publication_build_companions}/protocol_classification.omg as s7_pbc
 use {stage07_publication_package_review}/package_review.omg as s7_ppr;
 use {stage07_publication_provider_supply}/validation.omg as s7_pps;
 use {stage07_publication_selection_questions}/declarations.omg as s7_psq;
-use {stage07_selection_publication}/selection_publication.omg as s7_sp;
 use {stage07_selection_declarations}/selection_declarations.omg as s7_sd;
+use {stage07_selection_publication}/selection_publication.omg as s7_sp;
 use {stage07_selection_questions}/selection_questions.omg as s7_sq;
 use {stage07_source}/selections.omg as s7_src;
 use {stage07_source_selections}/source_publication.omg as s7_ss;
@@ -22,6 +22,10 @@ public const STAGE07_OK: u64 = 0u64;
 public const STAGE07_ERR_CUSTODY: u64 = 1u64;
 public const STAGE07_ERR_PORTABLE_CUSTODY: u64 = 2u64;
 public const STAGE07_ERR_SOURCE_CUSTODY: u64 = 3u64;
+public const STAGE07_ERR_PRODUCTION_AND_CONSENT: u64 = 4u64;
+public const STAGE07_ERR_REVIEW_AND_PROTOCOL: u64 = 5u64;
+public const STAGE07_ERR_SUPPLY_AND_QUESTIONS: u64 = 6u64;
+public const STAGE07_ERR_SOURCE_SELECTIONS: u64 = 7u64;
 
 public data Stage07PublicationEnvelopeResult [copy] {
     status: u64;
@@ -31,119 +35,265 @@ public data Stage07PublicationEnvelopeResult [copy] {
     retained_count: u64;
 }
 
-public machine validate_stage07_publication_envelope(
+public data Stage07PublicationSpec [copy] {
+    custody_lo: u64;
+    custody_hi: u64;
+    artifact_custody_lo: u64;
+    artifact_custody_hi: u64;
+    requested_target_id: u32;
+    accepted_symbol_index: u64;
+    has_invocation_consent: bool;
+    provider_symbol_index: u32;
+    binding_action: u32;
+    publication_symbol_index: u32;
+    source_is_build_scope: bool;
+    selection_decl_generation: u64;
+    right_call_site: u64;
+    consent_question_id: u32;
+    symbol_row_generation: u32;
+}
+
+public machine default_stage07_publication_spec(
     custody_lo: u64,
     custody_hi: u64,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64,
     requested_target_id: u32
+) -> Stage07PublicationSpec {
+    Stage07PublicationSpec {
+        custody_lo: custody_lo,
+        custody_hi: custody_hi,
+        artifact_custody_lo: artifact_custody_lo,
+        artifact_custody_hi: artifact_custody_hi,
+        requested_target_id: requested_target_id,
+        accepted_symbol_index: 1u64,
+        has_invocation_consent: true,
+        provider_symbol_index: 1u32,
+        binding_action: |s7_pbc|::BINDING_ACTION_BIND_NATIVE,
+        publication_symbol_index: 1u32,
+        source_is_build_scope: true,
+        selection_decl_generation: 1u64,
+        right_call_site: 2u64,
+        consent_question_id: 7u32,
+        symbol_row_generation: 1u32
+    }
+}
+
+machine check_empty_checked_receiver(
+) -> bool {
+    let recv: |s7_brecv|::CheckedBuildReceiver = |s7_brecv|::empty_checked_receiver();
+    recv.invocation_scope_id == 0u64 && recv.machine_id == 0u64 && recv.receiver_position == 0u64
+}
+
+machine check_phase1_production_and_consent(
+    spec: Stage07PublicationSpec
+) -> bool {
+    let ok_ap: bool = |s7_ap|::symbol_key_equals(
+        |s7_ap|::SymbolKey { arena_index: 1u64, generation: 1u64 },
+        |s7_ap|::SymbolKey { arena_index: spec.accepted_symbol_index, generation: 1u64 }
+    );
+    let ok_recv: bool = check_empty_checked_receiver();
+    let ok_consent: bool = |s7_bcust|::check_invocation_source_consent(
+        true,
+        |s7_bcust|::TerminalProductionCustody { has_invocation_consent: spec.has_invocation_consent }
+    ) == |s7_bcust|::CUSTODY_OK;
+    ok_ap && ok_recv && ok_consent
+}
+
+machine check_empty_review_inventory(
+) -> bool {
+    let inv: |s7_pr|::ReviewInventoryTable = |s7_pr|::review_inventory_empty();
+    inv.entry_count == 0u64 && !inv.use_slots
+}
+
+machine check_normalized_review_roots(
+) -> bool {
+    let provider_bodies: [u32; 1] = [20u32];
+    mutable roots_out: [u32; 2] = [0u32, 0u32];
+    let count: u64 = |s7_ppr|::normalize_review_roots(true, 10u32, @provider_bodies[..], @mutable roots_out[..]);
+    count == 2u64 && roots_out[0u64] == 10u32 && roots_out[1u64] == 20u32
+}
+
+machine check_phase2_review_and_protocol(
+    spec: Stage07PublicationSpec
+) -> bool {
+    let ok_pr: bool = check_empty_review_inventory();
+    let ok_ps: bool = |s7_ps|::symbol_key_equals(
+        |s7_ps|::SymbolKey { arena_index: 1u32, generation: 1u32 },
+        |s7_ps|::SymbolKey { arena_index: spec.provider_symbol_index, generation: 1u32 }
+    );
+    let ok_pbc: bool = |s7_pbc|::verify_native_action_agreement(spec.binding_action, |s7_pbc|::BUILD_OP_NATIVE_BINDING) == |s7_pbc|::COMPANION_OK;
+    let ok_ppr: bool = check_normalized_review_roots();
+    ok_pr && ok_ps && ok_pbc && ok_ppr
+}
+
+machine check_written_declaration_invalid_origin(
+) -> bool {
+    let empty_nodes: [|s7_sp|::SymbolOriginNode; 0] = [];
+    let res: |s7_sp|::WrittenDeclResult = |s7_sp|::written_declaration(@empty_nodes[..], 0u32, 0u8);
+    res.error == |s7_sp|::SP_ERR_INVALID_ORIGIN && res.symbol_index == 0u32
+}
+
+machine check_phase3_supply_and_questions(
+    spec: Stage07PublicationSpec
+) -> bool {
+    let ok_pps: bool = |s7_pps|::symbol_equals(
+        |s7_pps|::SymbolIdentity { arena_index: 1u32, generation: 1u32 },
+        |s7_pps|::SymbolIdentity { arena_index: spec.publication_symbol_index, generation: 1u32 }
+    );
+    let ok_psq: bool = |s7_psq|::resolve_selection_purpose(spec.source_is_build_scope, false, 0u64, false, 0u64) == |s7_psq|::PURPOSE_BUILD;
+    let ok_sp: bool = check_written_declaration_invalid_origin();
+    ok_pps && ok_psq && ok_sp
+}
+
+machine check_phase4_source_selections(
+    spec: Stage07PublicationSpec
+) -> bool {
+    let ok_sd: bool = |s7_sd|::symbol_is_valid(|s7_sd|::SymbolHandle { arena_index: 1u64, generation: spec.selection_decl_generation });
+    let ok_sq: bool = |s7_sq|::call_site_less_than(0u64, 1u64, 0u64, spec.right_call_site);
+    let consent_questions: [u32; 1] = [7u32];
+    let ok_ss: bool = |s7_ss|::allows_selection_question(spec.custody_lo, spec.artifact_custody_lo, @consent_questions[..], spec.consent_question_id);
+    let ok_ssr: bool = |s7_ssr|::symbol_handle_is_valid(|s7_ssr|::SymbolHandleKey { arena_index: 1u32, generation: spec.symbol_row_generation });
+    ok_sd && ok_sq && ok_ss && ok_ssr
+}
+
+machine retain_empty_callable_bindings_count(
+) -> u64 {
+    let empty_openings: [|s7_pc|::PackageOpeningRow; 0] = [];
+    let empty_wrefs: [|s7_pc|::WitnessRefRow; 0] = [];
+    let empty_projs: [|s7_pc|::PackageProjectionRow; 0] = [];
+    let empty_repacks: [|s7_pc|::PackageRepackRow; 0] = [];
+    let empty_rfields: [|s7_pc|::RepackFieldRow; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_mentions: [|s7_pc|::TypeMentionRow; 0] = [];
+    mutable empty_owners: [|s7_pc|::WitnessOwnerPair; 0] = [];
+    mutable empty_cscratch: [|s7_pc|::RepackFieldRow; 0] = [];
+    mutable empty_out_bindings: [|s7_pc|::RetainedCallableBinding; 0] = [];
+    let retain_sum: |s7_pc|::RetainBindingsSummary = |s7_pc|::retain_bindings(
+        @empty_openings[..],
+        0u64,
+        @empty_wrefs[..],
+        @empty_projs[..],
+        0u64,
+        @empty_repacks[..],
+        0u64,
+        @empty_rfields[..],
+        @empty_u64[..],
+        @empty_mentions[..],
+        0u64,
+        @mutable empty_owners[..],
+        @mutable empty_cscratch[..],
+        @mutable empty_out_bindings[..]
+    );
+    retain_sum.binding_count
+}
+
+public machine admit_stage07_publication_closure(
+    spec: Stage07PublicationSpec
 ) -> Stage07PublicationEnvelopeResult {
-    let owner_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: custody_lo, hi: custody_hi };
-    let artifact_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: artifact_custody_lo, hi: artifact_custody_hi };
+    let owner_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: spec.custody_lo, hi: spec.custody_hi };
+    let artifact_custody: |s7_bb|::CustodyIdentity = |s7_bb|::CustodyIdentity { lo: spec.artifact_custody_lo, hi: spec.artifact_custody_hi };
     let custody_ok: bool = |s7_bb|::custody_matches(owner_custody, artifact_custody);
     transition !custody_ok {
-        true -> {
+        true ->
             Stage07PublicationEnvelopeResult {
                 status: STAGE07_ERR_CUSTODY,
                 custody_matched: false,
                 native_action_valid: false,
                 target_matches: false,
                 retained_count: 0u64
-            }
-        },
+            },
         false -> {
             let portable_custody: |s7_pb|::ProducedProgramCustody = |s7_pb|::ProducedProgramCustody {
-                artifact_custody_identity: artifact_custody_lo,
+                artifact_custody_identity: spec.artifact_custody_lo,
                 has_source_selections: true,
-                selections_custody_identity: custody_lo,
+                selections_custody_identity: spec.custody_lo,
                 has_evidence_seals: false
             };
             let portable_status: u32 = |s7_pb|::verify_portable_publication_custody(portable_custody);
             transition portable_status != 0u32 {
-                true -> {
+                true ->
                     Stage07PublicationEnvelopeResult {
                         status: STAGE07_ERR_PORTABLE_CUSTODY,
                         custody_matched: true,
                         native_action_valid: false,
                         target_matches: false,
                         retained_count: 0u64
-                    }
-                },
+                    },
                 false -> {
                     let sel_meta: |s7_src|::SelectionMetadata = |s7_src|::SelectionMetadata {
-                        custody_lo: custody_lo,
-                        custody_hi: custody_hi,
+                        custody_lo: spec.custody_lo,
+                        custody_hi: spec.custody_hi,
                         has_captured_entry: false,
                         captured_entry: 0u64
                     };
-                    let src_ok: bool = |s7_src|::custody_matches(sel_meta, artifact_custody_lo, artifact_custody_hi);
+                    let src_ok: bool = |s7_src|::custody_matches(sel_meta, spec.artifact_custody_lo, spec.artifact_custody_hi);
                     transition !src_ok {
-                        true -> {
+                        true ->
                             Stage07PublicationEnvelopeResult {
                                 status: STAGE07_ERR_SOURCE_CUSTODY,
                                 custody_matched: true,
                                 native_action_valid: false,
                                 target_matches: false,
                                 retained_count: 0u64
-                            }
-                        },
+                            },
                         false -> {
-                            let ap_sym: |s7_ap|::SymbolKey = |s7_ap|::SymbolKey { arena_index: 1u64, generation: 1u64 };
-                            _ = |s7_ap|::symbol_key_equals(ap_sym, ap_sym);
                             let native_action_ok: bool = |s7_bc|::validate_native_binding_action(0u64, true, false);
-                            _ = |s7_brecv|::empty_checked_receiver();
-                            _ = |s7_bcust|::check_invocation_source_consent(false, |s7_bcust|::TerminalProductionCustody { has_invocation_consent: true });
-                            let empty_openings: [|s7_pc|::PackageOpeningRow; 0] = [];
-                            let empty_wrefs: [|s7_pc|::WitnessRefRow; 0] = [];
-                            let empty_projs: [|s7_pc|::PackageProjectionRow; 0] = [];
-                            let empty_repacks: [|s7_pc|::PackageRepackRow; 0] = [];
-                            let empty_rfields: [|s7_pc|::RepackFieldRow; 0] = [];
-                            let empty_u64: [u64; 0] = [];
-                            let empty_mentions: [|s7_pc|::TypeMentionRow; 0] = [];
-                            mutable empty_owners: [|s7_pc|::WitnessOwnerPair; 0] = [];
-                            mutable empty_cscratch: [|s7_pc|::RepackFieldRow; 0] = [];
-                            mutable empty_out_bindings: [|s7_pc|::RetainedCallableBinding; 0] = [];
-                            let retain_sum: |s7_pc|::RetainBindingsSummary = |s7_pc|::retain_bindings(
-                                @empty_openings[..],
-                                0u64,
-                                @empty_wrefs[..],
-                                @empty_projs[..],
-                                0u64,
-                                @empty_repacks[..],
-                                0u64,
-                                @empty_rfields[..],
-                                @empty_u64[..],
-                                @empty_mentions[..],
-                                0u64,
-                                @mutable empty_owners[..],
-                                @mutable empty_cscratch[..],
-                                @mutable empty_out_bindings[..]
-                            );
-                            _ = |s7_pr|::review_inventory_empty();
-                            let ps_sym: |s7_ps|::SymbolKey = |s7_ps|::SymbolKey { arena_index: 1u32, generation: 1u32 };
-                            _ = |s7_ps|::symbol_key_equals(ps_sym, ps_sym);
-                            _ = |s7_pbc|::verify_native_action_agreement(0u32, 0u32);
-                            let empty_u32: [u32; 0] = [];
-                            mutable empty_roots_out: [u32; 0] = [];
-                            _ = |s7_ppr|::normalize_review_roots(false, 0u32, @empty_u32[..], @mutable empty_roots_out[..]);
-                            let pps_sym: |s7_pps|::SymbolIdentity = |s7_pps|::SymbolIdentity { arena_index: 1u32, generation: 1u32 };
-                            _ = |s7_pps|::symbol_equals(pps_sym, pps_sym);
-                            let target_ok: bool = |s7_pps|::selection_applies_to_target(requested_target_id, requested_target_id);
-                            _ = |s7_psq|::resolve_selection_purpose(false, false, 0u64, false, 0u64);
-                            let empty_nodes: [|s7_sp|::SymbolOriginNode; 0] = [];
-                            _ = |s7_sp|::written_declaration(@empty_nodes[..], 0u32, 0u8);
-                            let sd_sym: |s7_sd|::SymbolHandle = |s7_sd|::SymbolHandle { arena_index: 1u64, generation: 1u64 };
-                            _ = |s7_sd|::symbol_is_valid(sd_sym);
-                            _ = |s7_sq|::call_site_less_than(0u64, 1u64, 0u64, 2u64);
-                            _ = |s7_ss|::allows_selection_question(custody_lo, artifact_custody_lo, @empty_u32[..], 0u32);
-                            let ssr_sym: |s7_ssr|::SymbolHandleKey = |s7_ssr|::SymbolHandleKey { arena_index: 1u32, generation: 1u32 };
-                            _ = |s7_ssr|::symbol_handle_is_valid(ssr_sym);
-                            Stage07PublicationEnvelopeResult {
-                                status: STAGE07_OK,
-                                custody_matched: true,
-                                native_action_valid: native_action_ok,
-                                target_matches: target_ok,
-                                retained_count: retain_sum.binding_count
+                            let target_ok: bool = |s7_pps|::selection_applies_to_target(spec.requested_target_id, spec.requested_target_id);
+                            let retained_count: u64 = retain_empty_callable_bindings_count();
+                            transition !check_phase1_production_and_consent(spec) {
+                                true ->
+                                    Stage07PublicationEnvelopeResult {
+                                        status: STAGE07_ERR_PRODUCTION_AND_CONSENT,
+                                        custody_matched: true,
+                                        native_action_valid: native_action_ok,
+                                        target_matches: target_ok,
+                                        retained_count: retained_count
+                                    },
+                                false -> {
+                                    transition !check_phase2_review_and_protocol(spec) {
+                                        true ->
+                                            Stage07PublicationEnvelopeResult {
+                                                status: STAGE07_ERR_REVIEW_AND_PROTOCOL,
+                                                custody_matched: true,
+                                                native_action_valid: native_action_ok,
+                                                target_matches: target_ok,
+                                                retained_count: retained_count
+                                            },
+                                        false -> {
+                                            transition !check_phase3_supply_and_questions(spec) {
+                                                true ->
+                                                    Stage07PublicationEnvelopeResult {
+                                                        status: STAGE07_ERR_SUPPLY_AND_QUESTIONS,
+                                                        custody_matched: true,
+                                                        native_action_valid: native_action_ok,
+                                                        target_matches: target_ok,
+                                                        retained_count: retained_count
+                                                    },
+                                                false -> {
+                                                    transition !check_phase4_source_selections(spec) {
+                                                        true ->
+                                                            Stage07PublicationEnvelopeResult {
+                                                                status: STAGE07_ERR_SOURCE_SELECTIONS,
+                                                                custody_matched: true,
+                                                                native_action_valid: native_action_ok,
+                                                                target_matches: target_ok,
+                                                                retained_count: retained_count
+                                                            },
+                                                        false ->
+                                                            Stage07PublicationEnvelopeResult {
+                                                                status: STAGE07_OK,
+                                                                custody_matched: true,
+                                                                native_action_valid: native_action_ok,
+                                                                target_matches: target_ok,
+                                                                retained_count: retained_count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -151,6 +301,16 @@ public machine validate_stage07_publication_envelope(
             }
         }
     }
+}
+
+public machine validate_stage07_publication_envelope(
+    custody_lo: u64,
+    custody_hi: u64,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    requested_target_id: u32
+) -> Stage07PublicationEnvelopeResult {
+    admit_stage07_publication_closure(default_stage07_publication_spec(custody_lo, custody_hi, artifact_custody_lo, artifact_custody_hi, requested_target_id))
 }
 
 public machine stage07_checked_program_to_psi_ready(
