@@ -6,66 +6,121 @@ use super::{Cost, MAX_TRIALS, Problem, View, interferes, overlap};
 const CONSTRAINT_INTERFERES: u8 = 0;
 const CONSTRAINT_EARLY_SOURCE_WRITES: u8 = 1;
 const CONSTRAINT_EARLY_TARGET_WRITES: u8 = 2;
+const UNOWNED_U32: u32 = u32::MAX;
+
+/// Flat compressed-sparse-row `u32` adjacency/group table (two allocations total).
+struct FlatCsr {
+    offsets: Vec<u32>,
+    entries: Vec<u32>,
+}
+
+impl FlatCsr {
+    #[inline]
+    fn row(&self, index: usize) -> &[u32] {
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        &self.entries[start..end]
+    }
+
+    #[inline]
+    fn row_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    fn from_undirected_edges(count: usize, edges: &[(usize, usize)]) -> Self {
+        let mut offsets = vec![0u32; count + 1];
+        for &(left, right) in edges {
+            offsets[left + 1] += 1;
+            offsets[right + 1] += 1;
+        }
+        let mut running = 0u32;
+        for slot in 0..count {
+            let deg = offsets[slot + 1];
+            offsets[slot + 1] = running;
+            running += deg;
+        }
+        let mut entries = vec![0u32; running as usize];
+        for &(left, right) in edges {
+            let lpos = offsets[left + 1] as usize;
+            entries[lpos] = right as u32;
+            offsets[left + 1] += 1;
+            let rpos = offsets[right + 1] as usize;
+            entries[rpos] = left as u32;
+            offsets[right + 1] += 1;
+        }
+        Self { offsets, entries }
+    }
+}
+
+/// Flat row-major view symmetry matrix (zero allocations when disabled).
+struct SymmetryTable {
+    stride: usize,
+    data: Vec<bool>,
+}
+
+impl SymmetryTable {
+    #[inline]
+    fn get(&self, left: usize, right: usize) -> bool {
+        !self.data.is_empty() && self.data[left * self.stride + right]
+    }
+}
 
 /// Flat directed CSR of interference and early-clobber constraints built once
 /// per `certify` call so singleton propagation visits only neighbors of fixed
 /// variables instead of rescanning every edge on every fixpoint round.
 struct PropagationGraph {
-    self_interference: Vec<usize>,
-    self_early: Vec<usize>,
-    offsets: Vec<usize>,
-    edges: Vec<(usize, u8)>,
+    self_interference: Vec<u32>,
+    self_early: Vec<u32>,
+    offsets: Vec<u32>,
+    edges: Vec<(u32, u8)>,
 }
 
 impl PropagationGraph {
     fn new(problem: &Problem, count: usize) -> Self {
         let mut self_interference = Vec::new();
         let mut self_early = Vec::new();
-        let mut counts = vec![0usize; count];
+        let mut offsets = vec![0u32; count + 1];
         for &(left, right) in &problem.interference {
             if left == right {
-                self_interference.push(left);
+                self_interference.push(left as u32);
             } else {
-                counts[left] += 1;
-                counts[right] += 1;
+                offsets[left + 1] += 1;
+                offsets[right + 1] += 1;
             }
         }
         for &(left, right) in &problem.early {
             if left == right {
-                self_early.push(left);
+                self_early.push(left as u32);
             } else {
-                counts[left] += 1;
-                counts[right] += 1;
+                offsets[left + 1] += 1;
+                offsets[right + 1] += 1;
             }
         }
-        let mut offsets = Vec::with_capacity(count + 1);
-        let mut cursors = Vec::with_capacity(count);
-        let mut running = 0usize;
-        offsets.push(0);
-        for &degree in &counts {
-            cursors.push(running);
+        let mut running = 0u32;
+        for slot in 0..count {
+            let degree = offsets[slot + 1];
+            offsets[slot + 1] = running;
             running += degree;
-            offsets.push(running);
         }
-        let mut edges = vec![(0usize, 0u8); running];
+        let mut edges = vec![(0u32, 0u8); running as usize];
         for &(left, right) in &problem.interference {
             if left != right {
-                let left_pos = cursors[left];
-                edges[left_pos] = (right, CONSTRAINT_INTERFERES);
-                cursors[left] = left_pos + 1;
-                let right_pos = cursors[right];
-                edges[right_pos] = (left, CONSTRAINT_INTERFERES);
-                cursors[right] = right_pos + 1;
+                let left_pos = offsets[left + 1] as usize;
+                edges[left_pos] = (right as u32, CONSTRAINT_INTERFERES);
+                offsets[left + 1] += 1;
+                let right_pos = offsets[right + 1] as usize;
+                edges[right_pos] = (left as u32, CONSTRAINT_INTERFERES);
+                offsets[right + 1] += 1;
             }
         }
         for &(left, right) in &problem.early {
             if left != right {
-                let left_pos = cursors[left];
-                edges[left_pos] = (right, CONSTRAINT_EARLY_SOURCE_WRITES);
-                cursors[left] = left_pos + 1;
-                let right_pos = cursors[right];
-                edges[right_pos] = (left, CONSTRAINT_EARLY_TARGET_WRITES);
-                cursors[right] = right_pos + 1;
+                let left_pos = offsets[left + 1] as usize;
+                edges[left_pos] = (right as u32, CONSTRAINT_EARLY_SOURCE_WRITES);
+                offsets[left + 1] += 1;
+                let right_pos = offsets[right + 1] as usize;
+                edges[right_pos] = (left as u32, CONSTRAINT_EARLY_TARGET_WRITES);
+                offsets[right + 1] += 1;
             }
         }
         Self {
@@ -78,15 +133,16 @@ impl PropagationGraph {
 
     fn prune_self_loops(&self, problem: &Problem, lists: &mut Lists) -> bool {
         if let Some(&vertex) = self.self_interference.first() {
-            lists[vertex].clear();
+            lists[vertex as usize].clear();
             return false;
         }
         for &vertex in &self.self_early {
-            lists[vertex].retain(|&candidate| {
+            let idx = vertex as usize;
+            lists[idx].retain(|&candidate| {
                 let view = &problem.views[candidate];
                 !overlap(&view.read, &view.write)
             });
-            if lists[vertex].is_empty() {
+            if lists[idx].is_empty() {
                 return false;
             }
         }
@@ -97,7 +153,7 @@ impl PropagationGraph {
         &self,
         problem: &Problem,
         lists: &mut Lists,
-        queue: &mut VecDeque<usize>,
+        queue: &mut VecDeque<u32>,
         processed: &mut [bool],
     ) -> bool {
         processed.fill(false);
@@ -108,17 +164,19 @@ impl PropagationGraph {
             }
             if choices.len() == 1 {
                 processed[vertex] = true;
-                queue.push_back(vertex);
+                queue.push_back(vertex as u32);
             }
         }
-        while let Some(source) = queue.pop_front() {
+        while let Some(source_u32) = queue.pop_front() {
+            let source = source_u32 as usize;
             if lists[source].is_empty() {
                 return false;
             }
             let fixed = &problem.views[lists[source][0]];
-            for &(target, constraint_kind) in
-                &self.edges[self.offsets[source]..self.offsets[source + 1]]
-            {
+            let start = self.offsets[source] as usize;
+            let end = self.offsets[source + 1] as usize;
+            for &(target_u32, constraint_kind) in &self.edges[start..end] {
+                let target = target_u32 as usize;
                 lists[target].retain(|&candidate| {
                     let other = &problem.views[candidate];
                     match constraint_kind {
@@ -132,7 +190,7 @@ impl PropagationGraph {
                 }
                 if lists[target].len() == 1 && !processed[target] {
                     processed[target] = true;
-                    queue.push_back(target);
+                    queue.push_back(target_u32);
                 }
             }
         }
@@ -151,12 +209,12 @@ pub(super) struct Answer {
 struct Search<'problem> {
     problem: &'problem Problem,
     propagation: PropagationGraph,
-    prop_queue: VecDeque<usize>,
+    prop_queue: VecDeque<u32>,
     prop_processed: Vec<bool>,
-    neighbors: Vec<Vec<usize>>,
-    cliques: Vec<Vec<usize>>,
-    incidence: Vec<Vec<usize>>,
-    symmetry: Vec<Vec<bool>>,
+    neighbors: FlatCsr,
+    cliques: FlatCsr,
+    incidence: FlatCsr,
+    symmetry: SymmetryTable,
     best: Cost,
     homes: Vec<usize>,
     nodes: usize,
@@ -164,40 +222,120 @@ struct Search<'problem> {
 
 type Lists = Vec<Vec<usize>>;
 
+fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) -> FlatCsr {
+    let mut degrees = vec![0u32; count];
+    for &(left, right) in &problem.interference {
+        degrees[left] += 1;
+        degrees[right] += 1;
+    }
+    let mut sep_early: Vec<(u32, u32)> = Vec::new();
+    for &(definition, used) in &problem.early {
+        if separates_marks(problem, lists, definition, used) {
+            sep_early.push((definition as u32, used as u32));
+            degrees[definition] += 1;
+            degrees[used] += 1;
+        }
+    }
+    let mut raw_offsets = vec![0u32; count + 1];
+    let mut running = 0u32;
+    for slot in 0..count {
+        raw_offsets[slot + 1] = running;
+        running += degrees[slot];
+    }
+    let mut raw_entries = vec![0u32; running as usize];
+    for &(left, right) in &problem.interference {
+        let lp = raw_offsets[left + 1] as usize;
+        raw_entries[lp] = right as u32;
+        raw_offsets[left + 1] += 1;
+        let rp = raw_offsets[right + 1] as usize;
+        raw_entries[rp] = left as u32;
+        raw_offsets[right + 1] += 1;
+    }
+    for &(definition, used) in &sep_early {
+        let dp = raw_offsets[definition as usize + 1] as usize;
+        raw_entries[dp] = used;
+        raw_offsets[definition as usize + 1] += 1;
+        let up = raw_offsets[used as usize + 1] as usize;
+        raw_entries[up] = definition;
+        raw_offsets[used as usize + 1] += 1;
+    }
+    // Sort and deduplicate each bucket in place, compacting into dense CSR.
+    let mut offsets = Vec::with_capacity(count + 1);
+    offsets.push(0u32);
+    let mut write = 0usize;
+    for slot in 0..count {
+        let start = raw_offsets[slot] as usize;
+        let end = raw_offsets[slot + 1] as usize;
+        let bucket = &mut raw_entries[start..end];
+        if bucket.len() > 1 {
+            bucket.sort_unstable();
+        }
+        let mut prev = u32::MAX;
+        for pos in start..end {
+            let val = raw_entries[pos];
+            if val != prev {
+                raw_entries[write] = val;
+                write += 1;
+                prev = val;
+            }
+        }
+        offsets.push(write as u32);
+    }
+    raw_entries.truncate(write);
+    FlatCsr {
+        offsets,
+        entries: raw_entries,
+    }
+}
+
 // Greedy clique generation only affects tightness. Every member must be
 // adjacent to every preceding member, even on nonchordal input.
-fn cliques(neighbors: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut result = Vec::new();
-    for (vertex, adjacent) in neighbors.iter().enumerate() {
-        let mut clique = vec![vertex];
-        let mut candidates = adjacent.clone();
-        candidates.sort_by_key(|&peer| std::cmp::Reverse(neighbors[peer].len()));
-        for peer in candidates {
+fn cliques(neighbors: &FlatCsr) -> FlatCsr {
+    let count = neighbors.row_count();
+    let mut raw_cliques: Vec<Vec<u32>> = Vec::with_capacity(count);
+    let mut candidates: Vec<u32> = Vec::new();
+    for vertex in 0..count {
+        let adjacent = neighbors.row(vertex);
+        let mut clique = vec![vertex as u32];
+        candidates.clear();
+        candidates.extend_from_slice(adjacent);
+        candidates.sort_by_key(|&peer| std::cmp::Reverse(neighbors.row(peer as usize).len()));
+        for &peer in &candidates {
+            let peer_row = neighbors.row(peer as usize);
             if clique
                 .iter()
-                .all(|member| neighbors[peer].binary_search(member).is_ok())
+                .all(|member| peer_row.binary_search(member).is_ok())
             {
                 clique.push(peer);
             }
         }
         clique.sort_unstable();
-        result.push(clique);
+        raw_cliques.push(clique);
     }
-    result.sort_unstable();
-    result.dedup();
-    result
+    raw_cliques.sort_unstable();
+    raw_cliques.dedup();
+    let total: usize = raw_cliques.iter().map(Vec::len).sum();
+    let mut offsets = Vec::with_capacity(raw_cliques.len() + 1);
+    let mut entries = Vec::with_capacity(total);
+    offsets.push(0u32);
+    for clique in &raw_cliques {
+        entries.extend_from_slice(clique);
+        offsets.push(entries.len() as u32);
+    }
+    FlatCsr { offsets, entries }
 }
 
 // Each clique can only use each view once. Charge the minimum number of
 // new marked units for a nonfree choice. A maximum matching on free
 // choices bounds how many members can avoid that charge. Interfering
 // members' writes are disjoint, so these charges cannot double count.
-fn augment(member: usize, free: &[Vec<usize>], owners: &mut [usize], seen: &mut [bool]) -> bool {
-    for &color in &free[member] {
+fn augment(member: u32, free: &FlatCsr, owners: &mut [u32], seen: &mut [bool]) -> bool {
+    for &color_u32 in free.row(member as usize) {
+        let color = color_u32 as usize;
         if std::mem::replace(&mut seen[color], true) {
             continue;
         }
-        if owners[color] == usize::MAX || augment(owners[color], free, owners, seen) {
+        if owners[color] == UNOWNED_U32 || augment(owners[color], free, owners, seen) {
             owners[color] = member;
             return true;
         }
@@ -205,7 +343,7 @@ fn augment(member: usize, free: &[Vec<usize>], owners: &mut [usize], seen: &mut 
     false
 }
 
-fn saved_bound(problem: &Problem, lists: &Lists, cliques: &[Vec<usize>]) -> (usize, Vec<u16>) {
+fn saved_bound(problem: &Problem, lists: &Lists, cliques: &FlatCsr) -> (usize, Vec<u16>) {
     let mut forced = Vec::new();
     for choices in lists {
         for &unit in &problem.views[choices[0]].saved {
@@ -239,24 +377,30 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &[Vec<usize>]) -> (usi
     else {
         return (forced.len(), forced);
     };
-    let free = lists
-        .iter()
-        .map(|choices| {
-            choices
-                .iter()
-                .copied()
-                .filter(|&view| costs[view] == 0)
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let mut free_offsets = Vec::with_capacity(lists.len() + 1);
+    let mut free_entries = Vec::new();
+    free_offsets.push(0u32);
+    for choices in lists {
+        for &view in choices {
+            if costs[view] == 0 {
+                free_entries.push(view as u32);
+            }
+        }
+        free_offsets.push(free_entries.len() as u32);
+    }
+    let free = FlatCsr {
+        offsets: free_offsets,
+        entries: free_entries,
+    };
     let mut extra = 0;
-    let mut owners = vec![usize::MAX; costs.len()];
+    let mut owners = vec![UNOWNED_U32; costs.len()];
     let mut seen = vec![false; costs.len()];
-    for clique in cliques {
+    for clique_idx in 0..cliques.row_count() {
+        let clique = cliques.row(clique_idx);
         if clique.len() * price <= extra {
             continue;
         }
-        owners.fill(usize::MAX);
+        owners.fill(UNOWNED_U32);
         let mut missing = 0;
         for &member in clique {
             seen.fill(false);
@@ -271,12 +415,13 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &[Vec<usize>]) -> (usi
 // spanning forest. Missing rows (including duplicate edges) cost zero in
 // this relaxation only. They are always charged by the final scorer.
 fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
+    let count = lists.len();
     let mut floor = 0;
     let mut costs = lists
         .iter()
         .map(|row| vec![0; row.len()])
         .collect::<Vec<_>>();
-    let mut neighbors = vec![Vec::new(); lists.len()];
+    let mut active_pairs: Vec<(usize, usize)> = Vec::new();
     for &(left, right) in &problem.copies {
         if left == right {
             continue;
@@ -291,26 +436,29 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
                 costs[target][index] += usize::from(view != lists[source][0]);
             }
         } else if lists[left].iter().any(|view| lists[right].contains(view)) {
-            neighbors[left].push(right);
-            neighbors[right].push(left);
+            active_pairs.push((left, right));
         } else {
             floor += 1;
         }
     }
-    let mut order = Vec::new();
-    let mut parent = vec![usize::MAX; lists.len()];
-    for root in 0..lists.len() {
-        if parent[root] != usize::MAX {
+    let neighbors = FlatCsr::from_undirected_edges(count, &active_pairs);
+    let mut order: Vec<u32> = Vec::with_capacity(count);
+    let mut parent = vec![UNOWNED_U32; count];
+    let mut stack: Vec<u32> = Vec::new();
+    for root in 0..count {
+        if parent[root] != UNOWNED_U32 {
             continue;
         }
-        parent[root] = root;
-        let mut stack = vec![root];
-        while let Some(vertex) = stack.pop() {
-            order.push(vertex);
-            for &peer in &neighbors[vertex] {
-                if parent[peer] == usize::MAX {
-                    parent[peer] = vertex;
-                    stack.push(peer);
+        let root_u32 = root as u32;
+        parent[root] = root_u32;
+        stack.push(root_u32);
+        while let Some(vertex_u32) = stack.pop() {
+            order.push(vertex_u32);
+            for &peer_u32 in neighbors.row(vertex_u32 as usize) {
+                let peer = peer_u32 as usize;
+                if parent[peer] == UNOWNED_U32 {
+                    parent[peer] = vertex_u32;
+                    stack.push(peer_u32);
                 }
             }
         }
@@ -330,9 +478,10 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
             })
             .collect::<Vec<_>>()
     };
-    let mut incoming = vec![Vec::new(); lists.len()];
-    for &child in order.iter().rev() {
-        let above = parent[child];
+    let mut incoming = vec![Vec::new(); count];
+    for &child_u32 in order.iter().rev() {
+        let child = child_u32 as usize;
+        let above = parent[child] as usize;
         if above == child {
             floor += costs[child].iter().min().unwrap();
         } else {
@@ -344,8 +493,9 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
     }
     // Send the complement back down, subtracting the child's own message
     // first. Each row now contains full conditional tree costs.
-    for child in order {
-        let above = parent[child];
+    for child_u32 in order {
+        let child = child_u32 as usize;
+        let above = parent[child] as usize;
         if child == above {
             continue;
         }
@@ -371,7 +521,7 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
 // Restrict an interchangeable palette to a canonical prefix. A permutation
 // of these marked views preserves every list, hard relation and copy cost.
 // With disjoint equal-size marks the incumbent bounds the prefix length.
-fn restrict_palette(problem: &Problem, lists: &mut Lists, symmetry: &[Vec<bool>], budget: usize) {
+fn restrict_palette(problem: &Problem, lists: &mut Lists, symmetry: &SymmetryTable, budget: usize) {
     let mut palette = lists
         .iter()
         .flatten()
@@ -388,7 +538,7 @@ fn restrict_palette(problem: &Problem, lists: &mut Lists, symmetry: &[Vec<bool>]
             .iter()
             .any(|row| row.contains(&left) != row.contains(&first))
             || palette[..offset].iter().any(|&right| {
-                !symmetry[left][right]
+                !symmetry.get(left, right)
                     || overlap(&problem.views[left].saved, &problem.views[right].saved)
             })
         {
@@ -437,7 +587,7 @@ fn equivalent<'view>(
         })
 }
 
-fn symmetry(problem: &Problem) -> Vec<Vec<bool>> {
+fn symmetry(problem: &Problem) -> SymmetryTable {
     let mut palette = problem
         .domains
         .iter()
@@ -446,10 +596,14 @@ fn symmetry(problem: &Problem) -> Vec<Vec<bool>> {
         .collect::<Vec<_>>();
     palette.sort_unstable();
     palette.dedup();
-    let mut table = vec![vec![false; problem.views.len()]; problem.views.len()];
+    let stride = problem.views.len();
     if palette.len() > 128 {
-        return table;
+        return SymmetryTable {
+            stride,
+            data: Vec::new(),
+        };
     }
+    let mut data = vec![false; stride * stride];
     for (offset, &left) in palette.iter().enumerate() {
         for &right in &palette[..offset] {
             let others = palette
@@ -458,11 +612,11 @@ fn symmetry(problem: &Problem) -> Vec<Vec<bool>> {
                 .filter(|&index| index != left && index != right)
                 .map(|index| &problem.views[index]);
             let interchangeable = equivalent(&problem.views[left], &problem.views[right], others);
-            table[left][right] = interchangeable;
-            table[right][left] = interchangeable;
+            data[left * stride + right] = interchangeable;
+            data[right * stride + left] = interchangeable;
         }
     }
-    table
+    SymmetryTable { stride, data }
 }
 
 impl Search<'_> {
@@ -511,13 +665,17 @@ impl Search<'_> {
             .enumerate()
             .filter(|(_, row)| row.len() > 1)
             .min_by_key(|(index, row)| {
-                let votes = self.incidence[*index]
+                let votes = self
+                    .incidence
+                    .row(*index)
                     .iter()
-                    .filter(|&&peer| lists[peer].len() > 1)
+                    .filter(|&&peer| lists[peer as usize].len() > 1)
                     .count();
-                let degree = self.neighbors[*index]
+                let degree = self
+                    .neighbors
+                    .row(*index)
                     .iter()
-                    .filter(|&&peer| lists[peer].len() > 1)
+                    .filter(|&&peer| lists[peer as usize].len() > 1)
                     .count();
                 (
                     votes == 0 && penalties[*index].iter().all(|&cost| cost == 0),
@@ -538,9 +696,11 @@ impl Search<'_> {
         };
         let mut order = choices.iter().copied().enumerate().collect::<Vec<_>>();
         order.sort_by_key(|&(offset, view)| {
-            let support = self.incidence[index]
+            let support = self
+                .incidence
+                .row(index)
                 .iter()
-                .filter(|&&other| lists[other].contains(&view))
+                .filter(|&&other| lists[other as usize].contains(&view))
                 .count();
             (
                 self.problem.views[view].saved.len(),
@@ -555,7 +715,7 @@ impl Search<'_> {
                 break;
             }
             if tried.iter().any(|&previous: &usize| {
-                self.symmetry[view][previous]
+                self.symmetry.get(view, previous)
                     && lists
                         .iter()
                         .all(|row| row.contains(&view) == row.contains(&previous))
@@ -616,26 +776,8 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
         propagation.prune_self_loops(problem, &mut lists)
             && propagation.propagate(problem, &mut lists, &mut prop_queue, &mut prop_processed)
     );
-    let mut neighbors = vec![Vec::new(); count];
-    let mut incidence = vec![Vec::new(); count];
-    for &(left, right) in &problem.interference {
-        neighbors[left].push(right);
-        neighbors[right].push(left);
-    }
-    for &(definition, used) in &problem.early {
-        if separates_marks(problem, &lists, definition, used) {
-            neighbors[definition].push(used);
-            neighbors[used].push(definition);
-        }
-    }
-    for row in &mut neighbors {
-        row.sort_unstable();
-        row.dedup();
-    }
-    for &(left, right) in &problem.copies {
-        incidence[left].push(right);
-        incidence[right].push(left);
-    }
+    let neighbors = build_sorted_dedup_neighbors(problem, &lists, count);
+    let incidence = FlatCsr::from_undirected_edges(count, &problem.copies);
     let cliques = cliques(&neighbors);
     let saved = saved_bound(problem, &lists, &cliques).0;
     let broken = copy_costs(problem, &lists).0;
