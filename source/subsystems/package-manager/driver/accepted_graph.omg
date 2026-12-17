@@ -2103,3 +2103,611 @@ public machine verify_resume_refresh_keys(
         }
     }
 }
+
+public data RootGitEdge [copy] {
+    purpose_is_product: bool;
+    has_alias: bool;
+    alias: |views|::FieldSpan;
+    repository: |views|::FieldSpan;
+    revision: |views|::FieldSpan;
+    selection_named: bool;
+    selection_package: |views|::FieldSpan;
+}
+
+public data RootGitEdgesOutcome [copy] {
+    status: UpdateSelectionStatus;
+    edge_count: u64;
+    pool_used: u64;
+    capacity_exceeded: bool;
+}
+
+data PoolWriteResult [copy] {
+    ok: bool;
+    capacity_exceeded: bool;
+    span: |views|::FieldSpan;
+    next_used: u64;
+}
+
+data ParsedEdgeRequestSpans [copy] {
+    valid: bool;
+    is_git: bool;
+    repository: TextSpan;
+    revision: TextSpan;
+    selection_named: bool;
+    selection_package: TextSpan;
+    has_alias: bool;
+    alias: TextSpan;
+}
+
+machine decode_quoted_into_pool_loop(
+    section: @[u8],
+    position: u64,
+    end_offset: u64,
+    pool: @mutable [u8],
+    pool_used: u64,
+    remaining_steps: u64
+) -> PoolWriteResult
+    requires position <= end_offset && end_offset <= section.length
+    requires pool_used <= pool.length
+    terminates by remaining_steps
+{
+    transition position < end_offset {
+        false -> PoolWriteResult {
+                ok: true,
+                capacity_exceeded: false,
+                span: empty_field_span(),
+                next_used: pool_used
+            },
+        true -> {
+            transition remaining_steps > 0u64 {
+                false -> PoolWriteResult {
+                        ok: false,
+                        capacity_exceeded: false,
+                        span: empty_field_span(),
+                        next_used: pool_used
+                    },
+                true -> {
+                    let step: DecodedByteStep = decode_quoted_step(section, position, end_offset);
+                    let next_pos: u64 = step.next_position;
+                    transition !step.ok || next_pos <= position || next_pos > end_offset {
+                        true -> PoolWriteResult {
+                                ok: false,
+                                capacity_exceeded: false,
+                                span: empty_field_span(),
+                                next_used: pool_used
+                            },
+                        false -> {
+                            transition pool_used < pool.length {
+                                false -> PoolWriteResult {
+                                        ok: false,
+                                        capacity_exceeded: true,
+                                        span: empty_field_span(),
+                                        next_used: pool_used
+                                    },
+                                true -> {
+                                    pool[pool_used] = step.byte_value;
+                                    decode_quoted_into_pool_loop(section, next_pos, end_offset, pool, pool_used + 1u64, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_span_into_pool(
+    section: @[u8],
+    token: TextSpan,
+    pool: @mutable [u8],
+    pool_used: u64
+) -> PoolWriteResult
+    requires pool_used <= pool.length
+{
+    let inner_start: u64 = token.start;
+    let inner_length: u64 = token.length;
+    transition token.valid && inner_start <= section.length && inner_length <= section.length - inner_start && section.length <= MAXIMUM_CLOSURE_BYTES {
+        false -> PoolWriteResult {
+                ok: false,
+                capacity_exceeded: false,
+                span: empty_field_span(),
+                next_used: pool_used
+            },
+        true -> {
+            let written: PoolWriteResult = decode_quoted_into_pool_loop(section, inner_start, inner_start + inner_length, pool, pool_used, inner_length);
+            transition !written.ok || written.next_used < pool_used {
+                true -> written,
+                false ->
+                    PoolWriteResult {
+                        ok: true,
+                        capacity_exceeded: false,
+                        span: |views|::FieldSpan { offset: pool_used, length: written.next_used - pool_used },
+                        next_used: written.next_used
+                    }
+            }
+        }
+    }
+}
+
+machine invalid_edge_request_spans(
+) -> ParsedEdgeRequestSpans {
+    ParsedEdgeRequestSpans {
+        valid: false,
+        is_git: false,
+        repository: empty_text_span(),
+        revision: empty_text_span(),
+        selection_named: false,
+        selection_package: empty_text_span(),
+        has_alias: false,
+        alias: empty_text_span()
+    }
+}
+
+machine read_line_single_quoted_token(
+    section: @[u8],
+    line: TextSpan,
+    prefix: @[u8]
+) -> TextSpan {
+    let line_start: u64 = line.start;
+    let line_length: u64 = line.length;
+    transition line.valid && prefix.length >= 1u64 && line_start <= section.length && line_length <= section.length - line_start && line_length > prefix.length
+            && line_length <= MAXIMUM_CLOSURE_BYTES {
+        false -> empty_text_span(),
+        true -> {
+            let line_slice: @[u8] = @section[line_start..line_start + line_length];
+            transition starts_with_bytes(line_slice, prefix) {
+                false -> empty_text_span(),
+                true -> {
+                    mutable token_cursor: LineCursor = LineCursor { position: prefix.length - 1u64 };
+                    let token: TextSpan = read_quoted_token(line_slice, @mutable token_cursor);
+                    transition token.valid && token_cursor.position == line_slice.length && token.start <= MAXIMUM_CLOSURE_BYTES && line_start <= MAXIMUM_CLOSURE_BYTES {
+                        false -> empty_text_span(),
+                        true -> TextSpan {
+                                valid: true,
+                                start: line_start + token.start,
+                                length: token.length
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_edge_request_spans(
+    section: @[u8],
+    cursor: @mutable LineCursor
+) -> ParsedEdgeRequestSpans {
+    let req_line: TextSpan = read_line_span(section, cursor);
+    let req_start: u64 = req_line.start;
+    let req_length: u64 = req_line.length;
+    transition !req_line.valid || req_start > section.length || req_length > section.length - req_start || req_length > MAXIMUM_CLOSURE_BYTES {
+        true -> invalid_edge_request_spans(),
+        false -> {
+            let req_slice: @[u8] = @section[req_start..req_start + req_length];
+            transition starts_with_bytes(req_slice, "request git ") {
+                false -> {
+                    transition starts_with_bytes(req_slice, "request bundled ") || starts_with_bytes(req_slice, "request path ") {
+                        false -> invalid_edge_request_spans(),
+                        true -> {
+                            let alias_line: TextSpan = read_line_span(section, cursor);
+                            let alias_start: u64 = alias_line.start;
+                            let alias_length: u64 = alias_line.length;
+                            transition alias_line.valid && alias_start <= section.length && alias_length <= section.length - alias_start && starts_with_bytes(
+                                    @section[alias_start..alias_start + alias_length],
+                                    "alias "
+                                ) {
+                                false -> invalid_edge_request_spans(),
+                                true ->
+                                    ParsedEdgeRequestSpans {
+                                        valid: true,
+                                        is_git: false,
+                                        repository: empty_text_span(),
+                                        revision: empty_text_span(),
+                                        selection_named: false,
+                                        selection_package: empty_text_span(),
+                                        has_alias: false,
+                                        alias: empty_text_span()
+                                    }
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    mutable token_cursor: LineCursor = LineCursor { position: 11u64 };
+                    let repo_rel: TextSpan = read_quoted_token(req_slice, @mutable token_cursor);
+                    let rev_rel: TextSpan = read_quoted_token(req_slice, @mutable token_cursor);
+                    transition !repo_rel.valid || !rev_rel.valid || token_cursor.position != req_slice.length || req_start > MAXIMUM_CLOSURE_BYTES
+                            || repo_rel.start > MAXIMUM_CLOSURE_BYTES || rev_rel.start > MAXIMUM_CLOSURE_BYTES {
+                        true -> invalid_edge_request_spans(),
+                        false -> {
+                            let repo_abs: TextSpan = TextSpan {
+                                valid: true,
+                                start: req_start + repo_rel.start,
+                                length: repo_rel.length
+                            };
+                            let rev_abs: TextSpan = TextSpan {
+                                valid: true,
+                                start: req_start + rev_rel.start,
+                                length: rev_rel.length
+                            };
+                            let sel_line: TextSpan = read_line_span(section, cursor);
+                            let sel_start: u64 = sel_line.start;
+                            let sel_length: u64 = sel_line.length;
+                            transition !sel_line.valid || sel_start > section.length || sel_length > section.length - sel_start {
+                                true -> invalid_edge_request_spans(),
+                                false -> {
+                                    let sel_slice: @[u8] = @section[sel_start..sel_start + sel_length];
+                                    let sel_is_root: bool = |review_render|::bytes_eq(sel_slice, "selection root");
+                                    let sel_pkg_abs: TextSpan = match sel_is_root {
+                                        true -> empty_text_span(),
+                                        false -> read_line_single_quoted_token(section, sel_line, "selection named ")
+                                    };
+                                    transition !sel_is_root && !sel_pkg_abs.valid {
+                                        true -> invalid_edge_request_spans(),
+                                        false -> {
+                                            let alias_line: TextSpan = read_line_span(section, cursor);
+                                            let alias_start: u64 = alias_line.start;
+                                            let alias_length: u64 = alias_line.length;
+                                            transition !alias_line.valid || alias_start > section.length || alias_length > section.length - alias_start {
+                                                true -> invalid_edge_request_spans(),
+                                                false -> {
+                                                    let alias_slice: @[u8] = @section[alias_start..alias_start + alias_length];
+                                                    let alias_is_none: bool = |review_render|::bytes_eq(alias_slice, "alias none");
+                                                    let alias_abs: TextSpan = match alias_is_none {
+                                                        true -> empty_text_span(),
+                                                        false -> read_line_single_quoted_token(section, alias_line, "alias named ")
+                                                    };
+                                                    transition !alias_is_none && !alias_abs.valid {
+                                                        true -> invalid_edge_request_spans(),
+                                                        false ->
+                                                            ParsedEdgeRequestSpans {
+                                                                valid: true,
+                                                                is_git: true,
+                                                                repository: repo_abs,
+                                                                revision: rev_abs,
+                                                                selection_named: !sel_is_root,
+                                                                selection_package: sel_pkg_abs,
+                                                                has_alias: !alias_is_none,
+                                                                alias: alias_abs
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_root_git_edges_loop(
+    section: @[u8],
+    cursor: @mutable LineCursor,
+    remaining_edges: u64,
+    root_key: PackageKeySpan,
+    target_lineage_start: u64,
+    target_lineage_length: u64,
+    decoded_pool: @mutable [u8],
+    pool_used: u64,
+    edges_out: @mutable [RootGitEdge],
+    edge_count: u64
+) -> RootGitEdgesOutcome
+    requires pool_used <= decoded_pool.length
+    requires edge_count <= edges_out.length
+    terminates by remaining_edges
+{
+    transition remaining_edges == 0u64 {
+        true ->
+            match edge_count == 0u64 {
+                true ->
+                    RootGitEdgesOutcome {
+                        status: UpdateSelectionStatus::RevisionNeedsRootGitDependency,
+                        edge_count: 0u64,
+                        pool_used: pool_used,
+                        capacity_exceeded: false
+                    },
+                false -> RootGitEdgesOutcome {
+                        status: UpdateSelectionStatus::Selected,
+                        edge_count: edge_count,
+                        pool_used: pool_used,
+                        capacity_exceeded: false
+                    }
+            },
+        false -> {
+            transition !expect_exact_line(section, cursor, "edge") || !expect_exact_line(section, cursor, "requester") {
+                true ->
+                    RootGitEdgesOutcome {
+                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                        edge_count: 0u64,
+                        pool_used: pool_used,
+                        capacity_exceeded: false
+                    },
+                false -> {
+                    let requester_outcome: KeyScanOutcome = read_key_lines(section, cursor);
+                    transition !requester_outcome.valid {
+                        true ->
+                            RootGitEdgesOutcome {
+                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                edge_count: 0u64,
+                                pool_used: pool_used,
+                                capacity_exceeded: false
+                            },
+                        false -> {
+                            let purpose_line: TextSpan = read_line_span(section, cursor);
+                            let purpose_start: u64 = purpose_line.start;
+                            let purpose_length: u64 = purpose_line.length;
+                            let ordinal_line: TextSpan = read_line_span(section, cursor);
+                            let parsed_req: ParsedEdgeRequestSpans = parse_edge_request_spans(section, cursor);
+                            let resolved_alias_line: TextSpan = read_line_span(section, cursor);
+                            let selected_header_ok: bool = expect_exact_line(section, cursor, "selected");
+                            let selected_outcome: KeyScanOutcome = read_source_block(section, cursor);
+                            transition !purpose_line.valid || purpose_start > section.length || purpose_length > section.length - purpose_start
+                                    || !ordinal_line.valid || !parsed_req.valid || !resolved_alias_line.valid || !selected_header_ok || !selected_outcome.valid {
+                                true ->
+                                    RootGitEdgesOutcome {
+                                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                        edge_count: 0u64,
+                                        pool_used: pool_used,
+                                        capacity_exceeded: false
+                                    },
+                                false -> {
+                                    let purpose_slice: @[u8] = @section[purpose_start..purpose_start + purpose_length];
+                                    let is_product: bool = |review_render|::bytes_eq(purpose_slice, "purpose \"product\"");
+                                    let is_build: bool = |review_render|::bytes_eq(purpose_slice, "purpose \"build\"");
+                                    transition !is_product && !is_build {
+                                        true ->
+                                            RootGitEdgesOutcome {
+                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                edge_count: 0u64,
+                                                pool_used: pool_used,
+                                                capacity_exceeded: false
+                                            },
+                                        false -> {
+                                            let matches_edge: bool = parsed_req.is_git && package_keys_equal(section, requester_outcome.key, root_key)
+                                                && slices_equal_at(
+                                                section,
+                                                selected_outcome.key.lineage_start,
+                                                selected_outcome.key.lineage_length,
+                                                target_lineage_start,
+                                                target_lineage_length
+                                            );
+                                            transition !matches_edge {
+                                                true ->
+                                                    collect_root_git_edges_loop(
+                                                        section,
+                                                        cursor,
+                                                        remaining_edges - 1u64,
+                                                        root_key,
+                                                        target_lineage_start,
+                                                        target_lineage_length,
+                                                        decoded_pool,
+                                                        pool_used,
+                                                        edges_out,
+                                                        edge_count
+                                                    ),
+                                                false -> {
+                                                    transition edge_count < edges_out.length {
+                                                        false ->
+                                                            RootGitEdgesOutcome {
+                                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                edge_count: edge_count,
+                                                                pool_used: pool_used,
+                                                                capacity_exceeded: true
+                                                            },
+                                                        true -> {
+                                                            let repo_res: PoolWriteResult = decode_span_into_pool(
+                                                                section,
+                                                                parsed_req.repository,
+                                                                decoded_pool,
+                                                                pool_used
+                                                            );
+                                                            transition !repo_res.ok || repo_res.next_used > decoded_pool.length {
+                                                                true ->
+                                                                    RootGitEdgesOutcome {
+                                                                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                        edge_count: edge_count,
+                                                                        pool_used: pool_used,
+                                                                        capacity_exceeded: repo_res.capacity_exceeded
+                                                                    },
+                                                                false -> {
+                                                                    let rev_res: PoolWriteResult = decode_span_into_pool(
+                                                                        section,
+                                                                        parsed_req.revision,
+                                                                        decoded_pool,
+                                                                        repo_res.next_used
+                                                                    );
+                                                                    transition !rev_res.ok || rev_res.next_used > decoded_pool.length {
+                                                                        true ->
+                                                                            RootGitEdgesOutcome {
+                                                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                                edge_count: edge_count,
+                                                                                pool_used: pool_used,
+                                                                                capacity_exceeded: rev_res.capacity_exceeded
+                                                                            },
+                                                                        false -> {
+                                                                            let sel_res: PoolWriteResult = match parsed_req.selection_named {
+                                                                                false ->
+                                                                                    PoolWriteResult {
+                                                                                        ok: true,
+                                                                                        capacity_exceeded: false,
+                                                                                        span: empty_field_span(),
+                                                                                        next_used: rev_res.next_used
+                                                                                    },
+                                                                                true ->
+                                                                                    decode_span_into_pool(
+                                                                                        section,
+                                                                                        parsed_req.selection_package,
+                                                                                        decoded_pool,
+                                                                                        rev_res.next_used
+                                                                                    )
+                                                                            };
+                                                                            transition !sel_res.ok || sel_res.next_used > decoded_pool.length {
+                                                                                true ->
+                                                                                    RootGitEdgesOutcome {
+                                                                                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                                        edge_count: edge_count,
+                                                                                        pool_used: pool_used,
+                                                                                        capacity_exceeded: sel_res.capacity_exceeded
+                                                                                    },
+                                                                                false -> {
+                                                                                    let alias_res: PoolWriteResult = match parsed_req.has_alias {
+                                                                                        false ->
+                                                                                            PoolWriteResult {
+                                                                                                ok: true,
+                                                                                                capacity_exceeded: false,
+                                                                                                span: empty_field_span(),
+                                                                                                next_used: sel_res.next_used
+                                                                                            },
+                                                                                        true ->
+                                                                                            decode_span_into_pool(
+                                                                                                section,
+                                                                                                parsed_req.alias,
+                                                                                                decoded_pool,
+                                                                                                sel_res.next_used
+                                                                                            )
+                                                                                    };
+                                                                                    transition !alias_res.ok || alias_res.next_used > decoded_pool.length {
+                                                                                        true ->
+                                                                                            RootGitEdgesOutcome {
+                                                                                                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                                                                                                edge_count: edge_count,
+                                                                                                pool_used: pool_used,
+                                                                                                capacity_exceeded: alias_res.capacity_exceeded
+                                                                                            },
+                                                                                        false -> {
+                                                                                            edges_out[edge_count] = RootGitEdge {
+                                                                                                purpose_is_product: is_product,
+                                                                                                has_alias: parsed_req.has_alias,
+                                                                                                alias: alias_res.span,
+                                                                                                repository: repo_res.span,
+                                                                                                revision: rev_res.span,
+                                                                                                selection_named: parsed_req.selection_named,
+                                                                                                selection_package: sel_res.span
+                                                                                            };
+                                                                                            collect_root_git_edges_loop(
+                                                                                                section,
+                                                                                                cursor,
+                                                                                                remaining_edges - 1u64,
+                                                                                                root_key,
+                                                                                                target_lineage_start,
+                                                                                                target_lineage_length,
+                                                                                                decoded_pool,
+                                                                                                alias_res.next_used,
+                                                                                                edges_out,
+                                                                                                edge_count + 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `transaction/planning.rs::update` lines 66-112:
+// extracts every root-authored Git dependency edge sharing the single selected
+// package's source lineage so `--to <rev>` can rewrite them in lockstep.
+public machine extract_root_git_edges_for_selected_update(
+    lock_bytes: @[u8],
+    selection_span: |views|::FieldSpan,
+    argument_bytes: @[u8],
+    decoded_pool: @mutable [u8],
+    edges_out: @mutable [RootGitEdge]
+) -> RootGitEdgesOutcome {
+    let closure_span: TextSpan = extract_first_source_closure(lock_bytes);
+    let closure_start: u64 = closure_span.start;
+    let closure_length: u64 = closure_span.length;
+    transition closure_span.valid && closure_start <= lock_bytes.length && closure_length <= lock_bytes.length - closure_start {
+        false -> RootGitEdgesOutcome {
+                status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                edge_count: 0u64,
+                pool_used: 0u64,
+                capacity_exceeded: false
+            },
+        true -> {
+            let section: @[u8] = @lock_bytes[closure_start..closure_start + closure_length];
+            let header: ClosureHeader = parse_closure_header(section, true);
+            transition !header.valid {
+                true -> RootGitEdgesOutcome {
+                        status: UpdateSelectionStatus::InvalidAcceptedGraph,
+                        edge_count: 0u64,
+                        pool_used: 0u64,
+                        capacity_exceeded: false
+                    },
+                false -> {
+                    let single_position: [|views|::FieldSpan; 1] = [selection_span];
+                    mutable selected_bits: [u64; 64];
+                    mutable first_selected_key: PackageKeySpan = empty_package_key();
+                    let selected: UpdateSelectionOutcome = select_arguments_loop(
+                        section,
+                        @header,
+                        @single_position[..],
+                        1u64,
+                        argument_bytes,
+                        0u64,
+                        @mutable selected_bits,
+                        0u64,
+                        @mutable first_selected_key
+                    );
+                    transition selected.status {
+                        UpdateSelectionStatus::Selected -> {
+                            transition selected.selected_count != 1u64 {
+                                true ->
+                                    RootGitEdgesOutcome {
+                                        status: UpdateSelectionStatus::RevisionNeedsOneSelection,
+                                        edge_count: 0u64,
+                                        pool_used: 0u64,
+                                        capacity_exceeded: false
+                                    },
+                                false -> {
+                                    mutable edge_cursor: LineCursor = LineCursor { position: header.edges_start };
+                                    collect_root_git_edges_loop(
+                                        section,
+                                        @mutable edge_cursor,
+                                        header.edge_count,
+                                        header.root_key,
+                                        first_selected_key.lineage_start,
+                                        first_selected_key.lineage_length,
+                                        decoded_pool,
+                                        0u64,
+                                        edges_out,
+                                        0u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> RootGitEdgesOutcome {
+                                status: selected.status,
+                                edge_count: 0u64,
+                                pool_used: 0u64,
+                                capacity_exceeded: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
