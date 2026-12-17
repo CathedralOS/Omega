@@ -6,10 +6,15 @@ use super::{build_vreg_source_value_table, extract_selected_exact_instruction};
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
 };
+use operation_evidence::provenance::ValueDefinitionSite;
 use selected_instructions::{SelectedInstructionPlan, VirtualRegisterOrigin};
-use semantic_vocabulary::{ClosedScalarType, MachineId, ObligationId, OperationId, ValueId};
+use semantic_vocabulary::{
+    ClosedScalarType, IntegerCarrier, MachineId, ObligationId, OperationId, ScalarType, ValueId,
+};
 
 type VerifiedSite = (MachineId, OperationId, ObligationId, [u8; 32]);
+
+type SelectedRead = (ValueId, Option<(ScalarType, ValueDefinitionSite)>);
 
 fn widening(row: &LegalizedScalarInstruction) -> Option<(ValueId, ValueId, ClosedScalarType)> {
     let LegalizedScalarInstructionKind::IntegerWiden {
@@ -104,6 +109,33 @@ pub(super) fn collect(
         )
         .collect();
     definitions.sort_unstable_by_key(|row| row.0);
+    // An inlined use can refer to a different caller register. The local
+    // register table cannot establish that register's source.
+    let local = plan
+        .contracts
+        .inlined_callees()
+        .binary_search_by_key(&machine, |row| row.callee)
+        .is_err();
+    verified_aliases(
+        machine,
+        function.instructions(),
+        single_edge,
+        evidence,
+        &definitions,
+        &uses,
+        local,
+    )
+}
+
+fn verified_aliases<'a>(
+    machine: MachineId,
+    instructions: impl Iterator<Item = &'a LegalizedScalarInstruction>,
+    single_edge: &[(MachineId, ValueId, ValueId)],
+    evidence: &[VerifiedSite],
+    definitions: &[(ValueId, ClosedScalarType, ValueDefinitionSite)],
+    uses: &[SelectedRead],
+    local: bool,
+) -> Vec<(MachineId, ValueId, ValueId)> {
     let definition = |value| {
         let start = definitions.partition_point(|row| row.0 < value);
         let &(found, scalar, site) = definitions.get(start)?;
@@ -126,26 +158,26 @@ pub(super) fn collect(
     };
 
     let mut aliases = Vec::new();
-    for (result, operand, source) in function.instructions().filter_map(widening) {
-        if definition(operand).is_none_or(|(ty, _)| ty != source) {
+    for row in instructions {
+        if let Some((result, operand, source)) = widening(row) {
+            if definition(operand).is_none_or(|(ty, _)| ty != source) {
+                continue;
+            }
+            // A policy removal can pass a captured value through a single
+            // successor parameter. Follow at most that one parallel binding.
+            let incoming = single_edge
+                .binary_search_by_key(&operand, |row| row.1)
+                .ok()
+                .map(|position| single_edge[position].2);
+            for origin in [Some(operand), incoming].into_iter().flatten() {
+                if present(origin, source) {
+                    aliases.push((machine, result, origin));
+                }
+            }
             continue;
         }
-        // A policy removal can pass a captured value through a single
-        // successor parameter. Follow at most that one parallel binding.
-        let incoming = single_edge
-            .binary_search_by_key(&operand, |row| row.1)
-            .ok()
-            .map(|position| single_edge[position].2);
-        for origin in [Some(operand), incoming].into_iter().flatten() {
-            if present(origin, source) {
-                aliases.push((machine, result, origin));
-            }
-        }
-    }
-    // Replacing an input with the result of a narrowing cast is legal only
-    // with the checked cast at this very site. An unchecked mask or a
-    // representation view is not evidence of an unchanged integer.
-    for row in function.instructions() {
+        // Only the checked exact conversion at this site proves that
+        // either register can stand for the same mathematical integer.
         let LegalizedScalarInstructionKind::IntegerExactCast {
             operand,
             source_type,
@@ -169,9 +201,18 @@ pub(super) fn collect(
                 .is_ok()
             && definition(operand)
                 .is_some_and(|(ty, _)| ty == ClosedScalarType::Integer(source_type))
-            && present(result.value, result.scalar_type)
+            && definition(result.value) == Some((result.scalar_type, result.definition_site))
         {
-            aliases.push((machine, operand, result.value));
+            if present(result.value, result.scalar_type) {
+                aliases.push((machine, operand, result.value));
+            }
+            if local
+                && source_type.carrier() == IntegerCarrier::Fixed
+                && target.carrier() == IntegerCarrier::Fixed
+                && present(operand, ClosedScalarType::Integer(source_type))
+            {
+                aliases.push((machine, result.value, operand));
+            }
         }
     }
     aliases
@@ -181,7 +222,8 @@ pub(super) fn collect(
 mod tests {
     use super::*;
     use legalized_operations::LegalizedValueDefinition;
-    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use operation_evidence::provenance::EffectLink;
+    use optimization_core::AcceptedObligationFactIdentity;
     use semantic_vocabulary::{BlockId, ClosedIntegerType, IntegerSign, OperationId};
 
     #[test]
@@ -225,5 +267,84 @@ mod tests {
             assert_eq!(conversion(wide, integer(sign, 128)), None);
         }
         assert_eq!(conversion(integer(Signed, 32), integer(Unsigned, 64)), None);
+    }
+
+    #[test]
+    fn elided_exact_cast_requires_its_seal_and_its_actual_typed_input() {
+        let machine = MachineId::new(1).unwrap();
+        let operation = OperationId::new(5).unwrap();
+        let obligation = ObligationId::new(6).unwrap();
+        let operand = ValueId::new(5).unwrap();
+        let result = ValueId::new(6).unwrap();
+        let source_type = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let source = ClosedScalarType::Integer(source_type);
+        let target =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let input_site = ValueDefinitionSite::FunctionParameter(0);
+        let result_site = ValueDefinitionSite::Node {
+            block: BlockId::new(1).unwrap(),
+            node: 0,
+        };
+        let cast = LegalizedScalarInstruction {
+            operation,
+            result: Some(LegalizedValueDefinition {
+                value: result,
+                scalar_type: target,
+                definition_site: result_site,
+            }),
+            kind: LegalizedScalarInstructionKind::IntegerExactCast {
+                operand,
+                source_type,
+                obligation,
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            },
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: Vec::new(),
+        };
+        let seal = (machine, operation, obligation, [1; 32]);
+        let input = (operand, Some((source.as_checking(), input_site)));
+        let output = (result, Some((target.as_checking(), result_site)));
+        let definitions = [(operand, source, input_site), (result, target, result_site)];
+        let aliases = |seals: &[VerifiedSite], reads: &[SelectedRead], local| {
+            verified_aliases(
+                machine,
+                std::iter::once(&cast),
+                &[],
+                seals,
+                &definitions,
+                reads,
+                local,
+            )
+        };
+        assert_eq!(
+            aliases(&[seal], &[input], true),
+            [(machine, result, operand)]
+        );
+        assert_eq!(
+            aliases(&[seal], &[output], true),
+            [(machine, operand, result)]
+        );
+        assert!(aliases(&[], &[input], true).is_empty());
+        assert!(aliases(&[seal], &[], true).is_empty());
+        assert!(aliases(&[seal], &[input], false).is_empty());
+        for wrong in [
+            (MachineId::new(2).unwrap(), operation, obligation, seal.3),
+            (machine, OperationId::new(7).unwrap(), obligation, seal.3),
+            (machine, operation, ObligationId::new(7).unwrap(), seal.3),
+            (machine, operation, obligation, [2; 32]),
+        ] {
+            assert!(aliases(&[wrong], &[input], true).is_empty());
+        }
+        for wrong in [
+            None,
+            Some((target.as_checking(), input_site)),
+            Some((source.as_checking(), result_site)),
+        ] {
+            assert!(aliases(&[seal], &[input, (operand, wrong)], true).is_empty());
+        }
     }
 }

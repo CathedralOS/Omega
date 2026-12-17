@@ -1,6 +1,5 @@
-//! Immutable extents of borrowed byte views. Selection can keep the entry
-//! length in a register across a loop even if the loop writes individual
-//! bytes. This does not apply to a writable slot holding a descriptor.
+//! Selection can keep a borrowed slice's length in a register across writes
+//! to individual elements. This does not apply to a writable descriptor slot.
 
 use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
@@ -13,7 +12,7 @@ use selected_instructions::{
 use semantic_vocabulary::{
     ClosedScalarType, IntegerSign, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
 };
-use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape, TerminalModule};
+use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 
 pub(super) fn observed_length(
     instruction: &LegalizedScalarInstruction,
@@ -152,6 +151,24 @@ fn hoisted_length(
     Some((place, result))
 }
 
+/// On canonical slices, the parameter carries the borrow and the shape
+/// carries no access. Only use this after `fixed_shape` has checked that
+/// parameter against the lowered contract and descriptor type.
+fn matching_length(
+    shape: &StructuralTypeShape,
+    instruction: &LegalizedScalarInstruction,
+) -> Option<(PlaceId, ValueId)> {
+    let elements = match shape {
+        StructuralTypeShape::ByteSequence(carrier) if carrier.is_shared_readable_view() => false,
+        StructuralTypeShape::ElementView {
+            access: None | Some(StructuralAccess::SharedBorrow),
+            ..
+        } => true,
+        _ => return None,
+    };
+    observed_length(instruction, elements)
+}
+
 /// The only extra identities here are immutable length words that were
 /// actually hoisted. Use the first legal observation of each word as its
 /// name in the audit. The entry load itself dominates every use.
@@ -180,18 +197,8 @@ pub(super) fn collect_hoisted(
         let Some(shape) = fixed_shape(module, contract, place) else {
             continue;
         };
-        let elements = match shape {
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: Some(StructuralAccess::SharedBorrow),
-            }) => false,
-            StructuralTypeShape::ElementView {
-                access: Some(StructuralAccess::SharedBorrow),
-                ..
-            } => true,
-            _ => continue,
-        };
         let mut names = function.instructions().filter_map(|row| {
-            let (source, value) = observed_length(row, elements)?;
+            let (source, value) = matching_length(shape, row)?;
             (source == place).then_some(value)
         });
         let Some(first) = names.next() else { continue };
@@ -209,47 +216,78 @@ mod tests {
     use super::*;
     use legalized_operations::LegalizedValueDefinition;
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
-    use semantic_vocabulary::{BlockId, ClosedIntegerType, OperationId};
-    use terminal_psi::{StructuralArgument, StructuralPathSegment};
+    use semantic_vocabulary::{BlockId, ClosedIntegerType, OperationId, StructuralTypeId};
+    use terminal_psi::{ByteSequenceCarrier, StructuralArgument, StructuralPathSegment};
 
     #[test]
-    fn only_a_shared_whole_byte_length_is_an_entry_extent() {
+    fn only_shared_observations_of_the_same_whole_view_are_entry_extents() {
         let place = PlaceId::new(1).unwrap();
         let value = ValueId::new(3).unwrap();
-        let observe = |path, access, length_byte_offset, bits| {
-            observed_length(
-                &LegalizedScalarInstruction {
-                    operation: OperationId::new(1).unwrap(),
-                    result: Some(LegalizedValueDefinition {
-                        value,
-                        scalar_type: ClosedScalarType::Integer(
-                            ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
-                        ),
-                        definition_site: ValueDefinitionSite::Node {
-                            block: BlockId::new(1).unwrap(),
-                            node: 0,
-                        },
-                    }),
-                    kind: LegalizedScalarInstructionKind::ByteSequenceLength {
-                        source: StructuralArgument {
-                            place,
-                            path,
-                            access,
-                        },
-                        indices: Vec::new(),
-                        length_byte_offset,
-                    },
-                    work: Vec::new(),
-                    effect: EffectLink {
-                        input: 0,
-                        output: 0,
-                    },
-                    ownership: Vec::new(),
+        let length = |path, access, length_byte_offset, bits| LegalizedScalarInstruction {
+            operation: OperationId::new(1).unwrap(),
+            result: Some(LegalizedValueDefinition {
+                value,
+                scalar_type: ClosedScalarType::Integer(
+                    ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+                ),
+                definition_site: ValueDefinitionSite::Node {
+                    block: BlockId::new(1).unwrap(),
+                    node: 0,
                 },
-                false,
-            )
+            }),
+            kind: LegalizedScalarInstructionKind::ByteSequenceLength {
+                source: StructuralArgument {
+                    place,
+                    path,
+                    access,
+                },
+                indices: Vec::new(),
+                length_byte_offset,
+            },
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 0,
+                output: 0,
+            },
+            ownership: Vec::new(),
         };
         let shared = StructuralAccess::SharedBorrow;
+        let bytes = |access| {
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access })
+        };
+        let elements = |access| StructuralTypeShape::ElementView {
+            element: StructuralTypeId::new(1).unwrap(),
+            access,
+        };
+        let byte_length = length(vec![], shared, 8, 64);
+        let mut element_length = byte_length.clone();
+        element_length.kind = LegalizedScalarInstructionKind::ElementViewLength {
+            source: StructuralArgument {
+                place,
+                path: Vec::new(),
+                access: shared,
+            },
+            indices: Vec::new(),
+            length_byte_offset: 8,
+        };
+        for access in [None, Some(shared)] {
+            assert_eq!(
+                matching_length(&bytes(access), &byte_length),
+                Some((place, value))
+            );
+            assert_eq!(
+                matching_length(&elements(access), &element_length),
+                Some((place, value))
+            );
+            assert_eq!(matching_length(&bytes(access), &element_length), None);
+            assert_eq!(matching_length(&elements(access), &byte_length), None);
+        }
+        let mutable = Some(StructuralAccess::MutableBorrow);
+        assert_eq!(matching_length(&bytes(mutable), &byte_length), None);
+        assert_eq!(matching_length(&elements(mutable), &element_length), None);
+        let observe = |path, access, offset, bits| {
+            matching_length(&bytes(None), &length(path, access, offset, bits))
+        };
         assert_eq!(observe(vec![], shared, 8, 64), Some((place, value)));
         assert_eq!(
             observe(vec![StructuralPathSegment::Referent], shared, 8, 64),
