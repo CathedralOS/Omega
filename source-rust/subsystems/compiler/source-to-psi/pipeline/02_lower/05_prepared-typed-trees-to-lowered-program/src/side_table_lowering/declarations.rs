@@ -25,7 +25,7 @@ pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
     entry_specialization: Option<SpecId>,
     extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
     seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
@@ -314,7 +314,17 @@ pub(crate) fn lower_declarations_and_signatures(
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
         }
+        let is_exit_primitive = boundary_name == "ProcessExitPrimitive"
+            && context
+                .resolved
+                .core_exit_primitive_sources
+                .contains(&machine_decl.name.source_span().source_id);
         let boundary_id = context.register_boundary(symbol_id, None, boundary_name, signature);
+        if is_exit_primitive && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+            boundary.completion = terminal_psi::BoundaryCompletion::External(
+                semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            );
+        }
         if machine_decl.terminates_guarantee
             && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
         {
@@ -335,6 +345,16 @@ pub(crate) fn lower_declarations_and_signatures(
             continue;
         }
         let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        // The Build and its Product can import distinct instances of the
+        // same declaration. A textual method reference only seeds boundaries
+        // in the entry scope, preserving the nominal types of that instance.
+        let build_sources = &context.resolved.build_sources;
+        if primary_source_id.is_some_and(|primary| {
+            build_sources.contains(&primary)
+                != build_sources.contains(&trait_def.name.source_span().source_id)
+        }) {
+            continue;
+        }
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
         let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
@@ -366,7 +386,12 @@ pub(crate) fn lower_declarations_and_signatures(
             let is_intrinsic_build_binding_protocol = trait_name == "BuildBindingOperations"
                 && matches!(
                     method_name.as_str(),
-                    "prepare" | "bind" | "bind_description" | "describe_service"
+                    "prepare"
+                        | "bind"
+                        | "bind_description"
+                        | "describe_service"
+                        | "describe_field"
+                        | "describe_parameter"
                 );
             if is_imported_trait
                 && description.is_none()
@@ -405,6 +430,18 @@ pub(crate) fn lower_declarations_and_signatures(
                 request,
                 description,
             );
+            if trait_name == "ProcessExit"
+                && method_name == "exit_process"
+                && context
+                    .resolved
+                    .core_exit_sources
+                    .contains(&trait_def.name.source_span().source_id)
+                && let Some(boundary) = boundary.and_then(|id| context.boundaries.rows.get_mut(id))
+            {
+                boundary.completion = terminal_psi::BoundaryCompletion::External(
+                    semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                );
+            }
             if (request.is_some() || description.is_some()) && boundary.is_none() {
                 return Err(refuse(
                     bootstrap_machine,
@@ -454,6 +491,12 @@ pub(crate) fn lower_declarations_and_signatures(
             };
             if let Some(reachable) = reachable_sources
                 && !reachable.contains(&source)
+            {
+                continue;
+            }
+            if reachable_info
+                .as_ref()
+                .is_some_and(|info| info.inactive_specs.get(spec_slot) == Some(&true))
             {
                 continue;
             }
@@ -744,13 +787,13 @@ fn plan_specialized_provider_conformance_members(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
     machine_sources: &[(u32, MachineSource)],
-    provider_conformance_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
 ) -> Checked<()> {
     if provider_conformance_symbols.is_empty() || context.specialized_boundary_methods.is_empty() {
         return Ok(());
     }
     let specialized_boundaries = context.specialized_boundary_methods.clone();
-    for &conformance_symbol in provider_conformance_symbols {
+    for &(conformance_symbol, _) in provider_conformance_symbols {
         let Some(conformance_item) = context.item_for_symbol(conformance_symbol) else {
             continue;
         };
@@ -1290,7 +1333,23 @@ fn plan_machine_states(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+fn parameter_carrier(context: &SideTableContext<'_>, concrete_type_id: TypeId) -> TypeId {
+    // A direct mutable slice parameter carries borrow access on the
+    // parameter itself rather than inside the slice type (canonical
+    // `ElementView { access: None }` / `BorrowedView { access: None }`),
+    // matching `terminal_semantics::view_descriptor_parameter` and
+    // native `target-lowering` ABI expectations.
+    if context.slice_reference_access(concrete_type_id)
+        == Some(language_core::ReferenceAccess::Mutable)
+        && let Some(ref_row) = context.typed.type_pool.row(concrete_type_id)
+        && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
+    {
+        inner_slice_id
+    } else {
+        concrete_type_id
+    }
+}
+
 fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -1375,20 +1434,7 @@ fn lower_machine_signature_inner(
                 raw_type_id,
                 &spec_type_args,
             );
-            // A direct mutable slice parameter carries borrow access on the
-            // parameter itself rather than inside the slice type (canonical
-            // `ElementView { access: None }` / `BorrowedView { access: None }`),
-            // matching `terminal_semantics::view_descriptor_parameter` and
-            // native `target-lowering` ABI expectations.
-            let parameter_type_id = if context.slice_reference_access(concrete_type_id)
-                == Some(language_core::ReferenceAccess::Mutable)
-                && let Some(ref_row) = context.typed.type_pool.row(concrete_type_id)
-                && let Some(inner_slice_id) = TypeId::new(ref_row.data_first)
-            {
-                inner_slice_id
-            } else {
-                concrete_type_id
-            };
+            let parameter_type_id = parameter_carrier(context, concrete_type_id);
             let Some(mut value_type) = context.lower_type_for_reference(
                 machine_id,
                 param.type_reference,
@@ -1958,6 +2004,7 @@ fn data_references_any_symbol(
 /// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
 /// lowered into the user module.
 struct ReachableProgramInfo {
+    inactive_specs: Vec<bool>,
     sources: Vec<MachineSource>,
     symbols: Vec<u32>,
     names: Vec<String>,
@@ -2044,7 +2091,7 @@ fn collect_reachable_machine_sources(
     primary_source_id: Option<source_text::SourceId>,
     all_sources: &[(u32, MachineSource)],
     extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
     seed_primary_file: bool,
 ) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
@@ -2111,8 +2158,16 @@ fn collect_reachable_machine_sources(
             worklist.push(extra_source);
         }
     }
-    // Seed all member machines of Build-selected provider conformances.
-    for &conformance_symbol in provider_conformance_symbols {
+    // Explicit providers are roots. A dependency default enters the worklist
+    // when its service is used, including from another provider.
+    let mut default_items = Vec::new();
+    for &(conformance_symbol, explicit) in provider_conformance_symbols {
+        if !explicit {
+            if let Some(item) = context.item_for_symbol(conformance_symbol) {
+                default_items.push(item);
+            }
+            continue;
+        }
         if let Some(item_handle) = context.item_for_symbol(conformance_symbol)
             && matches!(context.syntax.items.item(item_handle), Item::Conformance(_))
         {
@@ -2173,6 +2228,7 @@ fn collect_reachable_machine_sources(
 
     if reachable.is_empty() {
         return ReachableProgramInfo {
+            inactive_specs: Vec::new(),
             sources: all_sources.iter().map(|&(_, src)| src).collect(),
             symbols: Vec::new(),
             names: Vec::new(),
@@ -2189,10 +2245,55 @@ fn collect_reachable_machine_sources(
         }
     };
 
+    let count = if default_items.is_empty() {
+        0
+    } else {
+        context.prepared.specialization_count()
+    };
+    let mut visited = vec![false; count];
+    let mut inactive_specs = vec![false; count];
+    let mut edges = vec![Vec::new(); count];
+    if count > 0 {
+        for call in &context.prepared.closed_calls {
+            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
+                call.target
+            {
+                let next = spec_id.zero_based_index();
+                edges[call.caller_spec.zero_based_index()].push(next);
+                inactive_specs[next] = true;
+            }
+        }
+    }
     while let Some(source) = worklist.pop() {
         let Some(machine_decl) = context.machine_decl(source) else {
             continue;
         };
+        // Only follow concrete dispatch edges from a live application. In
+        // particular, a shared generic helper may have other specializations
+        // for defaults selected by entirely different target packages.
+        if !inactive_specs.is_empty() {
+            let mut pending = Vec::new();
+            for (slot, spec) in context.prepared.specs.iter().enumerate() {
+                if (spec.type_args.is_empty() || Some(SpecId::from_zero_based(slot)) == entry_spec)
+                    && context.machine_source_for_symbol(spec.declaration_symbol_id) == Some(source)
+                {
+                    pending.push(slot);
+                }
+            }
+            while let Some(slot) = pending.pop() {
+                if std::mem::replace(&mut visited[slot], true) {
+                    continue;
+                }
+                inactive_specs[slot] = false;
+                for &next in &edges[slot] {
+                    pending.push(next);
+                    let symbol = context.prepared.specs[next].declaration_symbol_id;
+                    if let Some(target) = context.machine_source_for_symbol(symbol) {
+                        enqueue(target, &mut reachable, &mut worklist);
+                    }
+                }
+            }
+        }
         // Any static callback machine passed as an FNV-1a tag in a specialization of this
         // reachable machine (e.g. `scalar_bound::<inspect>`, `compact_length_field::<Measure, Write>`)
         // is reachable from this machine.
@@ -2304,9 +2405,18 @@ fn collect_reachable_machine_sources(
                         && let Some(ref alias) = conformance.alias
                     {
                         let qual = alias.as_str(context.syntax);
-                        referenced_qualified
-                            .iter()
-                            .any(|(q, m)| q == qual && m == cand_name)
+                        let service = conformance
+                            .trait_name
+                            .as_str(context.syntax)
+                            .rsplit("::")
+                            .next();
+                        (default_items.contains(&conformance_item)
+                            && referenced_qualified.iter().any(|(owner, member)| {
+                                owner.rsplit("::").next() == service && member == cand_name
+                            }))
+                            || referenced_qualified
+                                .iter()
+                                .any(|(q, m)| q == qual && m == cand_name)
                     } else {
                         false
                     }
@@ -2330,6 +2440,7 @@ fn collect_reachable_machine_sources(
     }
 
     ReachableProgramInfo {
+        inactive_specs,
         sources: reachable,
         symbols: all_symbols,
         names: all_names,
@@ -3084,7 +3195,7 @@ fn machine_has_uninstantiated_generic_param(
     false
 }
 
-fn register_boundary_trait_method(
+pub(super) fn register_boundary_trait_method(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
     trait_name: &str,
@@ -3114,7 +3225,7 @@ fn register_boundary_trait_method(
         let Ok(Some(mut value_type)) = context.lower_type_for_reference(
             bootstrap_machine,
             param.type_reference,
-            raw_ty,
+            parameter_carrier(context, raw_ty),
             type_args,
         ) else {
             return None;
@@ -3141,11 +3252,7 @@ fn register_boundary_trait_method(
                     context.syntax.type_references.type_reference(*referee),
                     syntax_trees::types::TypeReferenceNode::Slice { .. }
                 );
-                if !is_slice || *access != language_core::ReferenceAccess::Shared {
-                    (Some(*access), is_slice)
-                } else {
-                    (None, false)
-                }
+                (Some(*access), is_slice)
             } else {
                 (context.reference_access(raw_ty), false)
             };
@@ -3249,6 +3356,29 @@ fn register_boundary_trait_method(
     };
     if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
         boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
+        if type_args.is_empty() && request.is_none() && description.is_none() {
+            let signature = context.syntax.items.state_signature(sig_handle);
+            let parameters = context
+                .syntax
+                .items
+                .state_parameters(signature.parameters)
+                .iter()
+                .map(|&handle| context.syntax.items.state_parameter(handle))
+                .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
+                .map(|parameter| {
+                    super::native_services::declared_type(context.syntax, parameter.type_reference)
+                })
+                .collect::<Result<Vec<_>, _>>();
+            let result = ret_ref
+                .is_valid()
+                .then(|| super::native_services::declared_type(context.syntax, ret_ref))
+                .transpose();
+            if let (Ok(parameters), Ok(result)) = (parameters, result) {
+                boundary
+                    .declaration
+                    .set_declared_types(parameters, result.unwrap_or_else(|| "unit".to_owned()));
+            }
+        }
         if terminates_guarantee {
             boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
                 premises: Vec::new(),

@@ -559,6 +559,49 @@ mod tests {
     }
 
     #[test]
+    fn bubble_sort_admits_the_system_build_native_bindings() {
+        let root = repo_root();
+        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+        let output = TemporaryDirectory::create("system-native-bindings", false).unwrap();
+        let target = TargetProfile::WindowsX64;
+        let product = package_manager::project::open_product(
+            &root.join("samples/programs/algorithms/bubble_sort/build.omg"),
+            target,
+            true,
+            output.path(),
+            None,
+        )
+        .expect("execute the application and bundled system Builds");
+        let stage = product.product_stage(&[target]).unwrap();
+        let checked = stage
+            .check_targets(&[target], None, &mut Default::default())
+            .expect("check the application with the selected system providers");
+        let program = checked.into_native_program(target).unwrap();
+        let module = program.semantic_module();
+        let bindings = &program
+            .native_realization_proposal()
+            .providers()
+            .native_bindings;
+        assert!(!bindings.rows.is_empty(), "system must supply native calls");
+        for row in &bindings.rows {
+            native_binding_admission::CheckedNativeBinding::admit(row, bindings, module, target)
+                .expect("admit the system Build receipt and complete checked service declaration");
+        }
+
+        // Changing only the declared signature must invalidate the same receipt.
+        let mut altered = bindings.rows[0].clone();
+        let schema = std::sync::Arc::make_mut(&mut altered.schema);
+        std::sync::Arc::make_mut(&mut schema.declaration).methods[0].declared_type_signature[0] ^=
+            1;
+        assert!(
+            native_binding_admission::CheckedNativeBinding::admit(
+                &altered, bindings, module, target
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn standalone_product_check_and_publish_route_through_side_tables_and_refuse_invalid_contract()
     {
         let target = TargetProfile::host();

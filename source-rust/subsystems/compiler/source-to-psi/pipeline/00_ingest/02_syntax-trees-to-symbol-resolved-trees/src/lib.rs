@@ -31,3 +31,5 @@ impl ResolutionRequest {
 mod side_table;
 
 pub use side_table::{MemberTypes, resolve_member_types, resolve_to_side_table};
+
+pub use side_table::index_product_declarations;

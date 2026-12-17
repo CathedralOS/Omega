@@ -28,6 +28,7 @@ fn canonicalize_unsafe_service_identities<Atom: Copy>(identities: &mut Vec<(Stri
 #[derive(Default)]
 struct ExtractedBuildCompanions {
     bindings: Vec<crate::TerminalBuildBindingCall>,
+    native_formations: Vec<crate::declaration_selection::NativeBindingFormation>,
     declarations: Vec<Arc<crate::declaration_selection::ProductDeclarationRequest>>,
     queries: Vec<crate::TerminalBuildQueryCall>,
     filesystem: Vec<crate::TerminalBuildFilesystemCall>,
@@ -105,7 +106,23 @@ fn extract_build_companions(
     use semantic_vocabulary::InvocationSite;
     use terminal_check_tables::program::LoweredBuildSelection;
 
+    use crate::build::shape::{NativeLocatorShapes, collect_shape};
+    use crate::declaration_selection::{BuildOperation, BuildSelectionRequest};
+    use terminal_check_tables::program::LoweredNativeLocator;
     let mut companions = ExtractedBuildCompanions::default();
+    let mut shapes = None;
+    let mut shape = |id| {
+        if shapes.is_none() {
+            shapes =
+                Some(NativeLocatorShapes::new(&elaboration.module).map_err(|error| vec![error])?);
+        }
+        collect_shape(
+            &elaboration.module,
+            id,
+            shapes.as_mut().expect("initialized above"),
+        )
+        .map_err(|error| vec![error])
+    };
     let refuse = |detail: String| {
         vec![
             Diagnostic::error(detail)
@@ -177,6 +194,8 @@ fn extract_build_companions(
                         .ok_or_else(|| {
                             refuse("a Build selection call carries no designated operands".into())
                         })?;
+                    let mut selecting_machine = None;
+                    let mut operand = None;
                     let request = match &lowered.selection {
                         LoweredBuildSelection::Description {
                             operation,
@@ -242,6 +261,65 @@ fn extract_build_companions(
                             });
                             continue;
                         }
+                        LoweredBuildSelection::Declaration {
+                            source_span,
+                            operation,
+                            operands,
+                            selecting_machine: author,
+                            locator,
+                        } => {
+                            let request =
+                                Arc::new(crate::declaration_selection::ProductDeclarationRequest {
+                                    source_span: *source_span,
+                                    operation: *operation,
+                                    operands: operands
+                                        .iter()
+                                        .map(crate::build::operands::publish)
+                                        .collect::<Result<Box<[_]>, _>>()
+                                        .map_err(&refuse)?,
+                                });
+                            request.validate_shape().map_err(&refuse)?;
+                            selecting_machine = Some(*author);
+                            match (operation, method, locator) {
+                                (
+                                    BuildOperation::ProviderSelection,
+                                    "prepare" | "select_provider",
+                                    None,
+                                )
+                                | (BuildOperation::NativeBinding, "prepare", Some(_)) => {}
+                                (BuildOperation::NativeBinding, "bind_native", Some(kind)) => {
+                                    let [parameter] = decl.structural_parameters.as_slice() else {
+                                        return Err(refuse(
+                                            "native binding needs exactly one structural locator"
+                                                .into(),
+                                        ));
+                                    };
+                                    if parameter.access != terminal_psi::StructuralAccess::Owned {
+                                        return Err(refuse(
+                                            "native binding needs an owned locator".into(),
+                                        ));
+                                    }
+                                    operand = Some(crate::TerminalBuildBindingOperand::NativeLocator(crate::TerminalBuildNativeLocator {
+                                        structural_type: parameter.structural_type,
+                                        kind: match kind {
+                                            LoweredNativeLocator::ForeignBinding(widths) => crate::TerminalBuildNativeLocatorKind::ForeignBinding { widths: *widths },
+                                            LoweredNativeLocator::FunctionFieldBinding => crate::TerminalBuildNativeLocatorKind::FunctionFieldBinding,
+                                        },
+                                        shape: shape(parameter.structural_type)?,
+                                    }));
+                                }
+                                _ => {
+                                    return Err(refuse(
+                                        "Build boundary disagrees with its designated declaration"
+                                            .into(),
+                                    ));
+                                }
+                            }
+                            if method == "prepare" {
+                                companions.declarations.push(Arc::clone(&request));
+                            }
+                            BuildSelectionRequest::Declaration(request)
+                        }
                         LoweredBuildSelection::Entry {
                             source_span,
                             slot,
@@ -299,8 +377,8 @@ fn extract_build_companions(
                         site,
                         action,
                         request,
-                        selecting_machine: None,
-                        operand: None,
+                        selecting_machine,
+                        operand,
                         static_environment: None,
                     });
                 }
@@ -482,6 +560,86 @@ impl PreparedTerminalPublication {
         })
     }
 
+    /// Seal native formation metadata to the checked call before its Build
+    /// activation runs. Source numbers are invocation-local, so use the
+    /// package-relative author and the precise occurrence for its digest.
+    pub fn with_build_sources(
+        mut self,
+        files: &crate::source_inputs::SourceMap,
+        entry: source_text::SourceSpan,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        use crate::declaration_selection::{
+            BuildOperation, BuildSelectionRequest, NativeBindingFormation,
+        };
+        let refused = || {
+            vec![
+                Diagnostic::error("native formation lost its checked Build author")
+                    .with_refusal_kind(diagnostics::PublicationRefusalKind::BuildCompanionRefused),
+            ]
+        };
+        for call in &self.companions.bindings {
+            if call.action != crate::TerminalBuildBindingOperation::BindNative {
+                continue;
+            }
+            let BuildSelectionRequest::Declaration(request) = &call.request else {
+                return Err(refused());
+            };
+            let author = call.selecting_machine.ok_or_else(refused)?;
+            let occurrence = request.source_span;
+            let source = files.file_at(author).ok_or_else(refused)?;
+            if request.operation != BuildOperation::NativeBinding
+                || author.source_id != occurrence.source_id
+                || !files.source_is_selected(author.source_id)
+                || !files.same_package(author, entry)
+                || source.dependency_scope != source_provenance::DependencyScope::Build
+                || source
+                    .source
+                    .get(occurrence.span.start..occurrence.span.end)
+                    .is_none()
+            {
+                return Err(refused());
+            }
+            let name = source
+                .source
+                .get(author.span.start..author.span.end)
+                .ok_or_else(refused)?;
+            let declaration_path = format!(
+                "{}::{name}",
+                source.logical_filename().map_err(|_| refused())?
+            );
+            let callable_identity = format!("{declaration_path}@{}", author.span.start);
+            let digest = files.content_digest(author.source_id).ok_or_else(refused)?;
+            let mut bytes = Vec::from(b"omega-native-binding-occurrence-v1");
+            bytes.extend_from_slice(&digest);
+            bytes.extend_from_slice(&(occurrence.span.start as u64).to_le_bytes());
+            bytes.extend_from_slice(&(occurrence.span.end as u64).to_le_bytes());
+            bytes.extend_from_slice(callable_identity.as_bytes());
+            let formation = NativeBindingFormation {
+                request: request.clone(),
+                author,
+                author_package: source.package_identity,
+                root_scope: files.same_package(author, entry),
+                callable_identity,
+                declaration_path,
+                source_occurrence_digest: source_provenance::source_content_digest(&bytes),
+                resolution_stratum: source.resolution_stratum,
+            };
+            if let Some(previous) = self
+                .companions
+                .native_formations
+                .iter()
+                .find(|row| row.request == *request)
+            {
+                if previous != &formation {
+                    return Err(refused());
+                }
+            } else {
+                self.companions.native_formations.push(formation);
+            }
+        }
+        Ok(self)
+    }
+
     pub fn uses_build_filesystem(&self) -> bool {
         !self.companions.filesystem.is_empty()
     }
@@ -577,7 +735,7 @@ impl PreparedTerminalPublication {
                 companions.bindings,
                 companions.declarations,
                 companions.queries,
-                Vec::new(),
+                companions.native_formations,
             ),
             crate::TerminalBuildRequests::new(program.view(), self.build_requests),
             crate::TerminalBuildFilesystem::new(program.view(), companions.filesystem),

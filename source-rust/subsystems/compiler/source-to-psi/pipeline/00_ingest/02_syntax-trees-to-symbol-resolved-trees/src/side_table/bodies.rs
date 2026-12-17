@@ -168,7 +168,7 @@ pub(crate) fn resolve_all_bodies(
     }
 }
 
-fn resolve_item_body(
+pub(super) fn resolve_item_body(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
     symbols: &mut SideTableSymbolIndex,
@@ -1992,6 +1992,15 @@ fn resolve_static_machine_argument(
             namespace_mask | NS_CONFORMANCE,
         ) {
             QualifiedNameLookup::Resolved { symbol, .. } => {
+                if let Some(last) = argument.path.last()
+                    && symbols
+                        .record(symbol)
+                        .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
+                {
+                    sink.side_table
+                        .static_conformances
+                        .push((last.source_span(), symbol));
+                }
                 if let [name] = argument.path.as_ref()
                     && name.as_str(ast).starts_with('|')
                     && symbols

@@ -175,63 +175,43 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
         .assemble(None, &Default::default(), &mut timings, &mut catalogue)
         .expect("the ordinary Build source and real toolchain prelude");
     let sources = Arc::clone(&assembled.parsed.files);
-    let interval = assembled
+    assert!(
+        sources
+            .files()
+            .any(|file| file.origin == SourceOrigin::Toolchain
+                && source_admission::source_identity::is_build_prelude_path(&file.path))
+    );
+    let judgment = assembled
         .build_stage_source()
         .unwrap()
-        .prepare(
-            &Default::default(),
-            "linux_x86_64",
-            None,
-            source_compiler::BuildSourceCheck {
-                providers: &Default::default(),
-                check_entry_file: true,
-            },
-        )
-        .expect("exact declared requirement calls reach typed preparation");
-    let typed = interval.program.as_ref();
-    let unresolved: Vec<_> = typed
-        .deferred_refusals
-        .iter()
-        .filter(|row| {
-            row.request == source_compiler::representations::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget
-                && sources.file_at(row.source_span).is_some_and(|file| {
-                    file.path == root || (file.origin == SourceOrigin::Toolchain
-                        && source_admission::source_identity::is_build_prelude_path(&file.path))
-                })
-        })
-        .map(|row| {
-            (
-                typed.symbols.display_path(row.declaration, "::"),
-                sources.file_at(row.source_span).map(|file| &file.path),
-                row.source_span,
-                &row.detail,
-            )
-        })
-        .collect();
-    assert!(
-        unresolved.is_empty(),
-        "Build calls retain their declarations: {unresolved:?}"
-    );
+        .compile_side_table_with_timings(&mut timings)
+        .expect("the installed Build calls must resolve, check and publish");
+    let produced = &judgment.invocation.produced;
+    let module = produced.view().module();
     let mut occurrences = Vec::new();
-    for (target_symbol, request) in typed.build_selection_call_entries() {
-        let request = request.expect("a captured Build call keeps its real selection request");
+    for call in produced
+        .build_bindings()
+        .calls_for(produced.view())
+        .unwrap()
+        .iter()
+    {
         let source_compiler::representations::declaration_selection::BuildSelectionRequest::Entry(
             binding,
-        ) = request
+        ) = &call.request
         else {
             continue;
         };
-        let (owner, signature) = typed
-            .trait_machine_signature(target_symbol)
-            .expect("the protocol call retains its exact requirement declaration");
-        let owner_source = typed
-            .symbols
-            .symbol_source_span(owner.symbol)
-            .and_then(|span| sources.file_at(span))
-            .expect("the requirement retains its real toolchain source");
-        assert_eq!(owner_source.path, Path::new("<build-prelude>"));
-        assert_eq!(owner_source.origin, SourceOrigin::Toolchain);
-        assert_eq!(signature.symbol, target_symbol);
+        let requirement = module.boundary_machine(call.site.boundary).unwrap();
+        let expected = match call.action {
+            source_compiler::publication::TerminalBuildBindingOperation::Prepare => {
+                "BuildBindingOperations::prepare"
+            }
+            source_compiler::publication::TerminalBuildBindingOperation::Bind => {
+                "BuildBindingOperations::bind"
+            }
+            _ => panic!("entry request published on a foreign Build operation"),
+        };
+        assert_eq!(module.identities.text(requirement.identity), Some(expected));
         let authored = sources
             .file_at(binding.source_span)
             .expect("the Build request retains its authored source");
@@ -430,15 +410,7 @@ machine build(builder: @mutable BuildPlan) {
             assert_eq!(import.target.to_string(), "{scores}/value.omg as scores");
             assert_eq!(import.span.start, 4);
             let authored = source_text::SourceSpan::new(import.source, import.span);
-            let Err(errors) = source.prepare(
-                &Default::default(),
-                "linux_x86_64",
-                None,
-                source_compiler::BuildSourceCheck {
-                    providers: &Default::default(),
-                    check_entry_file: true,
-                },
-            ) else {
+            let Err(errors) = source.prepare_side_table(&mut timings) else {
                 panic!("a conditional wait admitted an unbound Build import");
             };
             assert_eq!(errors.len(), 1);
@@ -454,15 +426,7 @@ machine build(builder: @mutable BuildPlan) {
                 source.pending_imports
             );
             source
-                .prepare(
-                    &Default::default(),
-                    "linux_x86_64",
-                    None,
-                    source_compiler::BuildSourceCheck {
-                        providers: &Default::default(),
-                        check_entry_file: true,
-                    },
-                )
+                .prepare_side_table(&mut timings)
                 .expect("local Build code and deferred Product operands both prepare");
         }
     }

@@ -10,7 +10,7 @@ use record_storage::{RecordLimits, RecordReader, RecordWriter};
 use source_compiler::CoreArtifactBackend;
 
 const LANE: &str = "handoff";
-const KEY: &[u8] = b"omega-admitted-handoff-v1";
+const KEY: &[u8] = b"omega-admitted-handoff-v3";
 const PAYLOAD: &[u8] = b"omega-admitted-handoff-payload-v1";
 
 pub(super) struct Entry<'store> {

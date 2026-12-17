@@ -11,6 +11,7 @@ mod bindings;
 mod entries;
 mod judge_product_roster;
 mod member_identities;
+mod package_selections;
 pub(crate) mod policy;
 mod product_members;
 mod providers;
@@ -163,12 +164,30 @@ pub fn prepare_product_from_side_tables(
         inputs.policy.declared,
         inputs.policy.executed,
     )?;
+    let defaults = inputs
+        .default_provider_selections
+        .iter()
+        .filter(|choice| {
+            choice.target.is_none_or(|target| {
+                inputs.realization_targets.is_empty()
+                    || inputs
+                        .realization_targets
+                        .contains(&target.canonical_name())
+            }) && choice.subject.declarations().any(|subject| {
+                sources.selected_files().any(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                        && file.path == subject.source().path
+                })
+            })
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     let default_providers = rejoin_provider_defaults_from_side_tables(
         syntax,
         dense_index,
         resolved,
         sources,
-        inputs.default_provider_selections,
+        &defaults,
     )?;
     let native_supplies = inputs.native_bindings.resolve_from_side_tables(
         syntax,
@@ -916,7 +935,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     fallback_targets.sort_unstable();
     fallback_targets.dedup();
 
-    let mut provider_conformance_symbols: Vec<u32> = Vec::new();
+    let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedSideTableProviderSelection> = Vec::new();
     for selection in prepared_product
         .providers
@@ -952,8 +971,12 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
             continue;
         };
         let conf_sym = selection.provider.symbol.raw();
-        if !provider_conformance_symbols.contains(&conf_sym) {
-            provider_conformance_symbols.push(conf_sym);
+        if !provider_conformance_symbols
+            .iter()
+            .any(|&(symbol, _)| symbol == conf_sym)
+        {
+            provider_conformance_symbols
+                .push((conf_sym, prepared_product.providers.contains(selection)));
         }
         let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
         let provider_name = conformance
@@ -1055,14 +1078,46 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
                 address_type,
             )
             .map_err(|refusal| {
-                vec![Diagnostic::error(format!(
+                let diagnostic = Diagnostic::error(format!(
                     "side-table lowering refused ({:?} at {:?}: {})",
                     refusal.reason, refusal.site, refusal.detail
-                ))]
+                ));
+                vec![match refusal.source_span {
+                    Some(span) => diagnostic.with_source_span(span),
+                    None => diagnostic,
+                }]
             })
         })?;
     stats.record_lowered_elaboration(&elaboration);
 
+    if !prepared_product.native_supplies.is_empty() {
+        let mut surfaces = Vec::new();
+        for &handle in typed.ast.root_item_handles() {
+            let syntax_trees::item::Item::Trait(definition) = typed.ast.root_item(handle) else {
+                continue;
+            };
+            let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+                continue;
+            };
+            let selected = prepared_product
+                .native_supplies
+                .iter()
+                .filter(|supply| supply.selection.subject == symbol)
+                .map(|supply| supply.selection.requirement_name.as_str())
+                .collect::<Vec<_>>();
+            if !selected.is_empty() {
+                let surface = prepared_typed_trees_to_lowered_program::side_table_lowering::native_service_surface(
+                    &typed.ast, definition,
+                ).map_err(|reason|vec![Diagnostic::error(reason)])?;
+                surfaces.push((surface, selected));
+            }
+        }
+        prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
+            &mut elaboration,
+            &surfaces,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    }
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
         .iter()
         .map(|entry| {
@@ -1457,13 +1512,17 @@ fn collect_supplied_provider_declarations(
 }
 
 fn boundary_matches_requirement_identity(label: &str, requirement_identity: &str) -> bool {
-    label == requirement_identity
-        || label
-            .rsplit_once("::")
-            .is_some_and(|(_, tail)| tail == requirement_identity)
-        || requirement_identity
-            .rsplit_once("::")
-            .is_some_and(|(_, tail)| label.ends_with(&format!("::{tail}")))
+    if label == requirement_identity {
+        return true;
+    }
+    if let Some((owner_path, method)) = requirement_identity.rsplit_once("::") {
+        let owner = owner_path.rsplit("::").next().unwrap_or(owner_path);
+        if !owner.is_empty() && !method.is_empty() {
+            return label == format!("{owner}::{method}")
+                || label.ends_with(&format!("::{owner}::{method}"));
+        }
+    }
+    false
 }
 
 fn boundary_matches_provider_slot(label: &str, slot_path: &str) -> bool {
@@ -1471,6 +1530,8 @@ fn boundary_matches_provider_slot(label: &str, slot_path: &str) -> bool {
     label.starts_with(&format!("{slot_path}::"))
         || label.starts_with(&format!("{slot_leaf}::"))
         || label.contains(&format!("::{slot_leaf}::"))
+        || label.contains(&format!("path\\({slot_leaf}::"))
+        || label.contains(&format!("path\\\\({slot_leaf}::"))
 }
 
 impl CompletedProductSource {

@@ -443,10 +443,39 @@ pub enum LoweredBuildSelection {
         implementation: String,
         delegated: bool,
     },
+    Declaration {
+        operation: language_core::build_operations::BuildOperation,
+        source_span: source_text::SourceSpan,
+        operands: std::sync::Arc<[LoweredBuildOperand]>,
+        selecting_machine: source_text::SourceSpan,
+        locator: Option<LoweredNativeLocator>,
+    },
     DescribeService {
         source_span: source_text::SourceSpan,
         service_path: String,
     },
+}
+
+/// A named Build operand retains each authored component and the application
+/// at the component where it was written. It has no syntax-table handles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredBuildOperand {
+    pub path: Box<[(String, source_text::SourceSpan)]>,
+    pub application: Option<Box<LoweredBuildApplication>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredBuildApplication {
+    pub lifetimes: Box<[(String, source_text::SourceSpan)]>,
+    pub arguments: Box<[LoweredBuildOperand]>,
+    pub member: Option<LoweredBuildOperand>,
+}
+
+/// Authenticated core locator application, before erasing source types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoweredNativeLocator {
+    ForeignBinding([u64; 3]),
+    FunctionFieldBinding,
 }
 
 /// Exact lowered boundary operation site paired with its Build selection payload.

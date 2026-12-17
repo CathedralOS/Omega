@@ -1809,6 +1809,7 @@ dependencies = [
  "language-core",
  "native-artifact",
  "native-behavior-exclusions",
+ "native-binding-admission",
  "native-intrinsics",
  "numeric-literals",
  "numerics",

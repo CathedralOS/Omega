@@ -124,6 +124,7 @@ pub type RuntimePolicyDecision =
 
 /// The opened Product and the exact Build and package graph that admitted it.
 pub struct PlannedProduct {
+    query_authors: Option<Arc<SourceMap>>,
     file_imports: source_compiler::FileImportAdvisories,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
     pub(crate) supplied_build_libraries: Arc<[SuppliedBuildLibrary]>,
@@ -326,15 +327,14 @@ impl PlannedProduct {
             );
             return Ok(saved);
         }
-        let declarations: source_compiler::PackageHandoffDeclarations = {
-            let _ = (&stage, &build.native_formations, &timings);
-            source_compiler::PackageHandoffDeclarations {
-                providers: Vec::new(),
-                native: Vec::new(),
-                intents: Vec::new(),
-                deferred_services: Vec::new(),
-            }
-        };
+        let declarations = source_compiler::PackageHandoffDeclarations::capture(
+            &stage.source(),
+            &build.native_formations,
+            self.query_authors
+                .as_deref()
+                .ok_or_else(|| refusal("dependency Build lost its selection authors".into()))?,
+            timings,
+        )?;
         let handoff = handoff
             .with_retained_provider_selections(
                 declarations.providers,
@@ -1017,6 +1017,7 @@ impl PlanningSource {
             .1;
         self.file_imports.observe_product(&source.parsed);
         Ok(PlannedProduct {
+            query_authors: self.query_authors,
             file_imports: self.file_imports,
             declaration_usage: self.declaration_usage,
             supplied_build_libraries: self.supplied_libraries,
