@@ -15,6 +15,5 @@ machine build(
     _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "capture_and_syscalls" }));
     _ = builder.tests.group::<|bptest|::BoundedProcessTests::run>();
-    let host_tests: TestGroup = builder.tests.group::<|bptest|::BoundedProcessHostTests::run>();
-    Build::select_provider::<|sys_time|::TimeHost, |bptest|::DeterministicTestTimeHost>(builder, linux_x86_64, host_tests);
+    _ = builder.tests.group::<|bptest|::BoundedProcessHostTests::run>();
 }

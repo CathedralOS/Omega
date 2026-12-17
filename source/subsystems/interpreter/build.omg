@@ -74,6 +74,5 @@ machine build(
     _ = builder.tests.group::<|etest|::EngineTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|computed|::CallableDispatchTests::run, |etest|::with_engine_bufs>();
     _ = builder.tests.group::<|request_tests|::RecordRequestTests::run, |etest|::with_engine_bufs>();
-    let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
-    TestGroup::tag(dispatch_tests, "psisync");
+    _ = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
 }
