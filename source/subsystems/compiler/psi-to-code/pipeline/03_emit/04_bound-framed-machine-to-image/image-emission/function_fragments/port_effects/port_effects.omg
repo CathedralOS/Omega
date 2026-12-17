@@ -438,11 +438,11 @@ public machine validate_and_place_port_effects(
                                                     match origins.length <= 1u64 {
                                                         true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
                                                         false ->
-                                                            match ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                            match ordinals_strictly_increasing_loop(@out_effects[..], origins.length, 1u64) {
                                                                 true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
                                                                 false -> {
                                                                     sort_effects_heapsort(out_effects, origins.length);
-                                                                    match !ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                                    match !ordinals_strictly_increasing_loop(@out_effects[..], origins.length, 1u64) {
                                                                         true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
                                                                         false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
                                                                     }
