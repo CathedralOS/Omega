@@ -3798,3 +3798,296 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         }
     }
 }
+
+public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable code_buf: [u8; 4096];
+    mutable dummy_tape: |tape|::Tape;
+
+    // 1. Live simultaneous 2-way owned (20-byte struct) + borrowed pointer +
+    // borrowed scalar descriptor swap on eval_alpha_tape.
+    check_simultaneous_bindings_swap(@mutable code_buf[..]);
+
+    // 2. Live direct (5B) and indirect (20B caller-isolated + sret) structural
+    // call argument and return staging on eval_alpha_tape.
+    check_structural_call_and_return_staging(@mutable code_buf[..]);
+
+    // 3. Fail-closed negative twins (10 cases).
+    let escalation_borrowed: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: |operations|::ALPHA_BIND_BORROWED, dst_slot_ptr_reg: 16u8, src_ptr_reg: 17u8, byte_size: 0u64, dst_requires_mutable: true, src_is_readonly: true, src_is_scalar_descriptor: false, scalar_width_bytes: 0u8, scalar_signed: false }];
+    let escalation_scalar: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: |operations|::ALPHA_BIND_BORROWED_SCALAR, dst_slot_ptr_reg: 16u8, src_ptr_reg: 17u8, byte_size: 0u64, dst_requires_mutable: true, src_is_readonly: true, src_is_scalar_descriptor: true, scalar_width_bytes: 4u8, scalar_signed: true }];
+    let invalid_kind: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: 3u8, dst_slot_ptr_reg: 16u8, src_ptr_reg: 17u8, byte_size: 8u64, dst_requires_mutable: false, src_is_readonly: false, src_is_scalar_descriptor: false, scalar_width_bytes: 0u8, scalar_signed: false }];
+    let invalid_scalar_width: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: |operations|::ALPHA_BIND_BORROWED_SCALAR, dst_slot_ptr_reg: 16u8, src_ptr_reg: 17u8, byte_size: 0u64, dst_requires_mutable: false, src_is_readonly: false, src_is_scalar_descriptor: false, scalar_width_bytes: 3u8, scalar_signed: false }];
+    let two_owned_16b: [|operations|::AlphaStructuralBinding; 2] = [
+        |operations|::AlphaStructuralBinding {
+            binding_kind: |operations|::ALPHA_BIND_OWNED,
+            dst_slot_ptr_reg: 16u8,
+            src_ptr_reg: 17u8,
+            byte_size: 16u64,
+            dst_requires_mutable: false,
+            src_is_readonly: false,
+            src_is_scalar_descriptor: false,
+            scalar_width_bytes: 0u8,
+            scalar_signed: false
+        },
+        |operations|::AlphaStructuralBinding {
+            binding_kind: |operations|::ALPHA_BIND_OWNED,
+            dst_slot_ptr_reg: 17u8,
+            src_ptr_reg: 16u8,
+            byte_size: 16u64,
+            dst_requires_mutable: false,
+            src_is_readonly: false,
+            src_is_scalar_descriptor: false,
+            scalar_width_bytes: 0u8,
+            scalar_signed: false
+        }
+    ];
+    let valid_borrowed: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: |operations|::ALPHA_BIND_BORROWED, dst_slot_ptr_reg: 16u8, src_ptr_reg: 17u8, byte_size: 0u64, dst_requires_mutable: false, src_is_readonly: true, src_is_scalar_descriptor: false, scalar_width_bytes: 0u8, scalar_signed: false }];
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @escalation_borrowed[..], 0u8, 25u8, 64u64));
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @escalation_scalar[..], 0u8, 25u8, 64u64));
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @invalid_kind[..], 0u8, 25u8, 64u64));
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @invalid_scalar_width[..], 0u8, 25u8, 64u64));
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @two_owned_16b[..], 0u8, 25u8, 24u64));
+    require_true(!|operations|::emit_structural_bindings(@mutable dummy_tape, @mutable code_buf[..], @valid_borrowed[..], 224u8, 25u8, 64u64));
+    require_true(!|operations|::emit_structural_arg_stage(@mutable dummy_tape, @mutable code_buf[..], 16u8, 9u64, 17u8, 18u8, false));
+    require_true(!|operations|::emit_structural_arg_stage(@mutable dummy_tape, @mutable code_buf[..], 16u8, 16u64, 17u8, 32u8, true));
+    require_true(!|operations|::emit_structural_return(@mutable dummy_tape, @mutable code_buf[..], 16u8, 9u64, 18u8, false));
+    require_true(!|operations|::emit_structural_return(@mutable dummy_tape, @mutable code_buf[..], 16u8, 16u64, 32u8, true));
+
+    machine check_simultaneous_bindings_swap(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_swap_prog(@mutable tape_state, code_buf);
+        let code_len: u64 = tape_state.length;
+        transition code_len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                // Verify owned_a now holds owned_b's original value (2000, 200, 20)
+                // and owned_b holds owned_a's original value (1000, 100, 10):
+                // owned_a[0]*10 + owned_a[16] + owned_b[0] + owned_b[16] == 20000 + 20 + 1000 + 10 == 21030
+                // (distinct from unswapped 12030 and verifies the 4-byte tail at +16).
+                let owned_outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 0u8);
+                require_true(owned_outcome.ok && owned_outcome.value == 21030u64);
+                // Verify ptr_slot_a*10 + ptr_slot_b == 64*10 + 32 == 672 (distinct from 384).
+                let ptr_outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
+                require_true(ptr_outcome.ok && ptr_outcome.value == 672u64);
+                let scalar_outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
+                // -321i64 as u64 == 18446744073709551295u64
+                require_true(scalar_outcome.ok && scalar_outcome.value == 18446744073709551295u64);
+            }
+        }
+
+        machine emit_swap_prog(
+            tape_state: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            // Layout in 512B VM memory:
+            //   owned_a @ 32 (20 bytes): { w0: u64 = 1000, w1: u64 = 100, tail: u32 = 10 }
+            //   owned_b @ 64 (20 bytes): { w0: u64 = 2000, w1: u64 = 200, tail: u32 = 20 }
+            //   ptr_slot_a @ 96 (8 bytes): initially holds 32
+            //   ptr_slot_b @ 104 (8 bytes): initially holds 64
+            //   raw_i16 @ 120 (2 bytes): -321 (0xFEBF = 65215)
+            //   scalar_desc_a @ 128 (16 bytes): { addr, codec }
+            //   scalar_desc_b @ 144 (16 bytes): { addr, codec } forwarded from scalar_desc_a
+            //   owned_scratch @ 256 (64 bytes, enough for 2 * align8(20) = 48 bytes)
+            |tape|::immediate(tape_state, out, 16u8, 32u64);
+            |tape|::immediate(tape_state, out, 17u8, 64u64);
+            |tape|::immediate(tape_state, out, 18u8, 96u64);
+            |tape|::immediate(tape_state, out, 19u8, 104u64);
+            |tape|::immediate(tape_state, out, 20u8, 120u64);
+            |tape|::immediate(tape_state, out, 21u8, 128u64);
+            |tape|::immediate(tape_state, out, 22u8, 144u64);
+            |tape|::immediate(tape_state, out, 25u8, 256u64);
+
+            // Populate owned_a = (1000, 100, 10) and owned_b = (2000, 200, 20).
+            |tape|::immediate(tape_state, out, 23u8, 1000u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 0u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 100u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 8u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 10u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 16u8, 16u64, 23u8, 4u8));
+
+            |tape|::immediate(tape_state, out, 23u8, 2000u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 17u8, 0u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 200u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 17u8, 8u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 20u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 17u8, 16u64, 23u8, 4u8));
+
+            // Populate raw_i16 = -321 (65215 LE 2 bytes).
+            |tape|::immediate(tape_state, out, 23u8, 65215u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 20u8, 0u64, 23u8, 2u8));
+
+            // Simultaneous swap:
+            //   owned_a <-> owned_b (20B each, cycle-safe through scratch @ R25)
+            //   ptr_slot_a <- R17 (64), ptr_slot_b <- R16 (32)
+            //   scalar_desc_a <- raw_i16 (signed 2-byte scalar)
+            let swap_bindings: [|operations|::AlphaStructuralBinding; 5] = [
+                |operations|::AlphaStructuralBinding {
+                    binding_kind: |operations|::ALPHA_BIND_OWNED,
+                    dst_slot_ptr_reg: 16u8,
+                    src_ptr_reg: 17u8,
+                    byte_size: 20u64,
+                    dst_requires_mutable: false,
+                    src_is_readonly: false,
+                    src_is_scalar_descriptor: false,
+                    scalar_width_bytes: 0u8,
+                    scalar_signed: false
+                },
+                |operations|::AlphaStructuralBinding {
+                    binding_kind: |operations|::ALPHA_BIND_OWNED,
+                    dst_slot_ptr_reg: 17u8,
+                    src_ptr_reg: 16u8,
+                    byte_size: 20u64,
+                    dst_requires_mutable: false,
+                    src_is_readonly: false,
+                    src_is_scalar_descriptor: false,
+                    scalar_width_bytes: 0u8,
+                    scalar_signed: false
+                },
+                |operations|::AlphaStructuralBinding {
+                    binding_kind: |operations|::ALPHA_BIND_BORROWED,
+                    dst_slot_ptr_reg: 18u8,
+                    src_ptr_reg: 17u8,
+                    byte_size: 0u64,
+                    dst_requires_mutable: true,
+                    src_is_readonly: false,
+                    src_is_scalar_descriptor: false,
+                    scalar_width_bytes: 0u8,
+                    scalar_signed: false
+                },
+                |operations|::AlphaStructuralBinding {
+                    binding_kind: |operations|::ALPHA_BIND_BORROWED,
+                    dst_slot_ptr_reg: 19u8,
+                    src_ptr_reg: 16u8,
+                    byte_size: 0u64,
+                    dst_requires_mutable: false,
+                    src_is_readonly: true,
+                    src_is_scalar_descriptor: false,
+                    scalar_width_bytes: 0u8,
+                    scalar_signed: false
+                },
+                |operations|::AlphaStructuralBinding {
+                    binding_kind: |operations|::ALPHA_BIND_BORROWED_SCALAR,
+                    dst_slot_ptr_reg: 21u8,
+                    src_ptr_reg: 20u8,
+                    byte_size: 0u64,
+                    dst_requires_mutable: true,
+                    src_is_readonly: false,
+                    src_is_scalar_descriptor: false,
+                    scalar_width_bytes: 2u8,
+                    scalar_signed: true
+                }
+            ];
+            require_true(|operations|::emit_structural_bindings(tape_state, out, @swap_bindings[..], 4u8, 25u8, 64u64));
+
+            // Forward scalar_desc_a -> scalar_desc_b as an existing descriptor.
+            let forward_desc: [|operations|::AlphaStructuralBinding; 1] = [|operations|::AlphaStructuralBinding { binding_kind: |operations|::ALPHA_BIND_BORROWED_SCALAR, dst_slot_ptr_reg: 22u8, src_ptr_reg: 21u8, byte_size: 0u64, dst_requires_mutable: false, src_is_readonly: true, src_is_scalar_descriptor: true, scalar_width_bytes: 0u8, scalar_signed: false }];
+            require_true(|operations|::emit_structural_bindings(tape_state, out, @forward_desc[..], 0u8, 25u8, 64u64));
+
+            // Asymmetric check: owned_a[0]*10 + owned_a[16] + owned_b[0] + owned_b[16] == 21030.
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 0u64, 8u8, false, 0u8));
+            |tape|::immediate(tape_state, out, 24u8, 10u64);
+            |tape|::pair(tape_state, out, |tape|::MUL, 0u8, 24u8);
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 16u8, 16u64, 4u8, false, 24u8));
+            |tape|::pair(tape_state, out, |tape|::ADD, 0u8, 24u8);
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 0u64, 8u8, false, 24u8));
+            |tape|::pair(tape_state, out, |tape|::ADD, 0u8, 24u8);
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 17u8, 16u64, 4u8, false, 24u8));
+            |tape|::pair(tape_state, out, |tape|::ADD, 0u8, 24u8);
+
+            // Asymmetric pointer check: ptr_slot_a*10 + ptr_slot_b == 64*10 + 32 == 672.
+            |tape|::pair(tape_state, out, |tape|::LOAD, 28u8, 18u8);
+            |tape|::immediate(tape_state, out, 24u8, 10u64);
+            |tape|::pair(tape_state, out, |tape|::MUL, 28u8, 24u8);
+            |tape|::pair(tape_state, out, |tape|::LOAD, 24u8, 19u8);
+            |tape|::pair(tape_state, out, |tape|::ADD, 28u8, 24u8);
+
+            // Load encoded signed i16 through forwarded scalar_desc_b into R29.
+            require_true(|operations|::emit_load_encoded_scalar(tape_state, out, 22u8, 29u8));
+
+            |tape|::byte(tape_state, out, |tape|::HALT);
+            |tape|::byte(tape_state, out, 0u8);
+        }
+    }
+
+    machine check_structural_call_and_return_staging(
+        code_buf: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        mutable tape_state: |tape|::Tape;
+        tape_state.writing = true;
+        emit_call_stage_prog(@mutable tape_state, code_buf);
+        let code_len: u64 = tape_state.length;
+        transition code_len <= code_buf.length {
+            false -> require_true(false),
+            true -> {
+                // Direct 5B arg staged into R18 and direct return into R0 (saved to R25):
+                // 0x05_0403_0201 = 21542142465.
+                let direct_arg: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 18u8);
+                require_true(direct_arg.ok && direct_arg.value == 21542142465u64);
+                let direct_ret: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 25u8);
+                require_true(direct_ret.ok && direct_ret.value == 21542142465u64);
+                // Indirect sret return puts sret pointer (addr 160) in R0, and
+                // caller-isolated copy + sret fields sum to 555 + 777 == 1332 in R26,
+                // while original caller struct stayed isolated (999) in R27.
+                let sret_ptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 0u8);
+                require_true(sret_ptr.ok && sret_ptr.value == 160u64);
+                let sret_sum: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 26u8);
+                require_true(sret_sum.ok && sret_sum.value == 1332u64);
+                let caller_orig: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
+                require_true(caller_orig.ok && caller_orig.value == 999u64);
+            }
+        }
+
+        machine emit_call_stage_prog(
+            tape_state: @mutable |tape|::Tape,
+            out: @mutable [u8]
+        )
+            crashes? Trap
+        {
+            // Direct 5B struct at addr 32: [0x01, 0x02, 0x03, 0x04, 0x05].
+            let five_bytes: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+            |tape|::immediate(tape_state, out, 16u8, 32u64);
+            require_true(|operations|::emit_store_byte_literal(tape_state, out, 16u8, @five_bytes[..]));
+            // Stage direct 5B arg into R18, and verify direct return into R0 (saved to R25).
+            require_true(|operations|::emit_structural_arg_stage(tape_state, out, 16u8, 5u64, 18u8, 0u8, false));
+            require_true(|operations|::emit_structural_return(tape_state, out, 16u8, 5u64, 0u8, false));
+            |tape|::pair(tape_state, out, |tape|::MOV, 25u8, 0u8);
+
+            // Indirect 16B struct at addr 64: { a = 999, b = 777 }.
+            |tape|::immediate(tape_state, out, 19u8, 64u64);
+            |tape|::immediate(tape_state, out, 23u8, 999u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 19u8, 0u64, 23u8, 8u8));
+            |tape|::immediate(tape_state, out, 23u8, 777u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 19u8, 8u64, 23u8, 8u8));
+
+            // Stage indirect arg into caller_copy @ 128 -> R21.
+            |tape|::immediate(tape_state, out, 20u8, 128u64);
+            require_true(|operations|::emit_structural_arg_stage(tape_state, out, 19u8, 16u64, 21u8, 20u8, true));
+            // Simulate callee mutating its copy's first field to 555 (caller at 64 must stay 999!).
+            |tape|::immediate(tape_state, out, 23u8, 555u64);
+            require_true(|operations|::emit_structural_scalar_field_store(tape_state, out, 21u8, 0u64, 23u8, 8u8));
+            // Return callee's mutated 16B struct indirectly into sret @ 160 -> R0 == 160.
+            |tape|::immediate(tape_state, out, 22u8, 160u64);
+            require_true(|operations|::emit_structural_return(tape_state, out, 21u8, 16u64, 22u8, true));
+
+            // Read back sret[0] + sret[8] into R26 (555 + 777 = 1332) and caller[0] into R27 (999).
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 0u8, 0u64, 8u8, false, 26u8));
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 0u8, 8u64, 8u8, false, 24u8));
+            |tape|::pair(tape_state, out, |tape|::ADD, 26u8, 24u8);
+            require_true(|operations|::emit_structural_scalar_field_read(tape_state, out, 19u8, 0u64, 8u8, false, 27u8));
+
+            |tape|::byte(tape_state, out, |tape|::HALT);
+            |tape|::byte(tape_state, out, 0u8);
+        }
+    }
+}

@@ -3389,3 +3389,474 @@ public machine emit_element_view_subslice(
         }
     }
 }
+
+// =========================================================================
+// Alpha structural block parameter bindings (`#19956`, `#19974`) and
+// direct/indirect structural call argument & return staging (`#19964`).
+// =========================================================================
+
+public const ALPHA_BIND_OWNED: u8 = 0u8;
+public const ALPHA_BIND_BORROWED: u8 = 1u8;
+public const ALPHA_BIND_BORROWED_SCALAR: u8 = 2u8;
+public const ALPHA_FIRST_STAGING_REG: u8 = 32u8;
+
+public data AlphaStructuralBinding [copy] {
+    binding_kind: u8;
+    dst_slot_ptr_reg: u8;
+    src_ptr_reg: u8;
+    byte_size: u64;
+    dst_requires_mutable: bool;
+    src_is_readonly: bool;
+    src_is_scalar_descriptor: bool;
+    scalar_width_bytes: u8;
+    scalar_signed: bool;
+}
+
+data BindingValidationSummary [copy] {
+    ok: bool;
+    owned_count: u64;
+    required_scratch_bytes: u64;
+    required_staging_regs: u64;
+}
+
+machine word_aligned_bytes(
+    byte_size: u64
+) -> u64
+    requires byte_size <= 18446744073709551608u64
+{
+    let words: u64 = (byte_size + 7u64) / 8u64;
+    words * 8u64
+}
+
+machine validate_structural_bindings_loop(
+    bindings: @[AlphaStructuralBinding],
+    cursor: u64,
+    owned_count: u64,
+    scratch_bytes: u64,
+    staging_regs: u64
+) -> BindingValidationSummary
+    requires cursor <= bindings.length
+    requires owned_count <= 2u64
+    requires staging_regs <= 256u64
+    terminates by bindings.length - cursor
+{
+    transition cursor == bindings.length {
+        true -> BindingValidationSummary {
+                ok: true,
+                owned_count: owned_count,
+                required_scratch_bytes: scratch_bytes,
+                required_staging_regs: staging_regs
+            },
+        false -> {
+            let binding: AlphaStructuralBinding = bindings[cursor];
+            transition binding.dst_slot_ptr_reg >= 32u8 || binding.src_ptr_reg >= 32u8 {
+                true -> BindingValidationSummary {
+                        ok: false,
+                        owned_count: 0u64,
+                        required_scratch_bytes: 0u64,
+                        required_staging_regs: 0u64
+                    },
+                false -> {
+                    transition {
+                        binding.binding_kind == ALPHA_BIND_OWNED -> {
+                            let next_owned: u64 = match owned_count < 2u64 {
+                                true -> owned_count + 1u64,
+                                false -> 2u64
+                            };
+                            transition binding.byte_size == 0u64 {
+                                true -> validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes, staging_regs),
+                                false -> {
+                                    transition binding.byte_size > 18446744073709551608u64 {
+                                        true ->
+                                            BindingValidationSummary {
+                                                ok: false,
+                                                owned_count: 0u64,
+                                                required_scratch_bytes: 0u64,
+                                                required_staging_regs: 0u64
+                                            },
+                                        false -> {
+                                            let aligned: u64 = word_aligned_bytes(binding.byte_size);
+                                            transition aligned > 18446744073709551615u64 - scratch_bytes {
+                                                true ->
+                                                    BindingValidationSummary {
+                                                        ok: false,
+                                                        owned_count: 0u64,
+                                                        required_scratch_bytes: 0u64,
+                                                        required_staging_regs: 0u64
+                                                    },
+                                                false ->
+                                                    validate_structural_bindings_loop(
+                                                        bindings,
+                                                        cursor + 1u64,
+                                                        next_owned,
+                                                        scratch_bytes + aligned,
+                                                        staging_regs
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        binding.binding_kind == ALPHA_BIND_BORROWED -> {
+                            transition (binding.dst_requires_mutable && binding.src_is_readonly) || staging_regs >= 256u64 {
+                                true -> BindingValidationSummary {
+                                        ok: false,
+                                        owned_count: 0u64,
+                                        required_scratch_bytes: 0u64,
+                                        required_staging_regs: 0u64
+                                    },
+                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_regs + 1u64)
+                            }
+                        },
+                        binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
+                            let scalar_invalid: bool = !binding.src_is_scalar_descriptor && atomic_width_bits(binding.scalar_width_bytes) == 0u16;
+                            transition (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_regs > 254u64 {
+                                true -> BindingValidationSummary {
+                                        ok: false,
+                                        owned_count: 0u64,
+                                        required_scratch_bytes: 0u64,
+                                        required_staging_regs: 0u64
+                                    },
+                                false -> validate_structural_bindings_loop(bindings, cursor + 1u64, owned_count, scratch_bytes, staging_regs + 2u64)
+                            }
+                        },
+                        _ -> BindingValidationSummary {
+                                ok: false,
+                                owned_count: 0u64,
+                                required_scratch_bytes: 0u64,
+                                required_staging_regs: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_stage_borrowed_bindings_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    bindings: @[AlphaStructuralBinding],
+    cursor: u64,
+    next_staging: u64
+) -> bool
+    requires cursor <= bindings.length
+    terminates by bindings.length - cursor
+{
+    transition cursor == bindings.length {
+        true -> true,
+        false -> {
+            let binding: AlphaStructuralBinding = bindings[cursor];
+            transition {
+                binding.binding_kind == ALPHA_BIND_BORROWED -> {
+                    transition next_staging >= 256u64 {
+                        true -> false,
+                        false -> {
+                            let stage_reg: u8 = next_staging as u8;
+                            |tape|::pair(t, out, |tape|::MOV, stage_reg, binding.src_ptr_reg);
+                            emit_stage_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging + 1u64)
+                        }
+                    }
+                },
+                binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
+                    transition next_staging > 254u64 {
+                        true -> false,
+                        false -> {
+                            let stage_addr: u8 = next_staging as u8;
+                            let stage_codec: u8 = (next_staging + 1u64) as u8;
+                            match binding.src_is_scalar_descriptor {
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 11u8, binding.src_ptr_reg);
+                                    |tape|::pair(t, out, |tape|::LOAD, stage_addr, 11u8);
+                                    |tape|::immediate(t, out, 4u8, 8u64);
+                                    |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                                    |tape|::pair(t, out, |tape|::LOAD, stage_codec, 11u8);
+                                },
+                                false -> {
+                                    let codec_word: u64 = encode_scalar_storage_codec(binding.scalar_width_bytes, binding.scalar_signed);
+                                    |tape|::pair(t, out, |tape|::MOV, stage_addr, binding.src_ptr_reg);
+                                    |tape|::immediate(t, out, stage_codec, codec_word);
+                                }
+                            };
+                            emit_stage_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging + 2u64)
+                        }
+                    }
+                },
+                _ -> emit_stage_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging)
+            }
+        }
+    }
+}
+
+machine emit_single_owned_binding_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    bindings: @[AlphaStructuralBinding],
+    cursor: u64
+) -> bool
+    requires cursor <= bindings.length
+    terminates by bindings.length - cursor
+{
+    transition cursor == bindings.length {
+        true -> true,
+        false -> {
+            let binding: AlphaStructuralBinding = bindings[cursor];
+            transition binding.binding_kind == ALPHA_BIND_OWNED {
+                false -> emit_single_owned_binding_loop(t, out, bindings, cursor + 1u64),
+                true -> {
+                    match binding.byte_size > 0u64 && binding.dst_slot_ptr_reg != binding.src_ptr_reg {
+                        true -> emit_copy_ptr_bytes(t, out, binding.dst_slot_ptr_reg, binding.src_ptr_reg, binding.byte_size),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_owned_scratch_pass_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    bindings: @[AlphaStructuralBinding],
+    cursor: u64,
+    scratch_ptr_reg: u8,
+    scratch_cursor: u64,
+    scratch_capacity: u64,
+    copy_into_scratch: bool
+) -> bool
+    requires cursor <= bindings.length
+    requires scratch_ptr_reg < 32u8
+    requires scratch_cursor <= scratch_capacity
+    terminates by bindings.length - cursor
+{
+    transition cursor == bindings.length {
+        true -> true,
+        false -> {
+            let binding: AlphaStructuralBinding = bindings[cursor];
+            transition binding.binding_kind != ALPHA_BIND_OWNED || binding.byte_size == 0u64 {
+                true -> emit_owned_scratch_pass_loop(t, out, bindings, cursor + 1u64, scratch_ptr_reg, scratch_cursor, scratch_capacity, copy_into_scratch),
+                false -> {
+                    transition binding.byte_size > 18446744073709551608u64 {
+                        true -> false,
+                        false -> {
+                            let aligned: u64 = word_aligned_bytes(binding.byte_size);
+                            transition aligned > scratch_capacity - scratch_cursor {
+                                true -> false,
+                                false -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 14u8, scratch_ptr_reg);
+                                    match scratch_cursor != 0u64 {
+                                        true -> {
+                                            |tape|::immediate(t, out, 3u8, scratch_cursor);
+                                            |tape|::pair(t, out, |tape|::ADD, 14u8, 3u8);
+                                        },
+                                        false -> {}
+                                    };
+                                    let copied: bool = match copy_into_scratch {
+                                        true -> emit_copy_ptr_bytes(t, out, 14u8, binding.src_ptr_reg, binding.byte_size),
+                                        false -> emit_copy_ptr_bytes(t, out, binding.dst_slot_ptr_reg, 14u8, binding.byte_size)
+                                    };
+                                    transition !copied {
+                                        true -> false,
+                                        false ->
+                                            emit_owned_scratch_pass_loop(
+                                                t,
+                                                out,
+                                                bindings,
+                                                cursor + 1u64,
+                                                scratch_ptr_reg,
+                                                scratch_cursor + aligned,
+                                                scratch_capacity,
+                                                copy_into_scratch
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_commit_borrowed_bindings_loop(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    bindings: @[AlphaStructuralBinding],
+    cursor: u64,
+    next_staging: u64
+) -> bool
+    requires cursor <= bindings.length
+    terminates by bindings.length - cursor
+{
+    transition cursor == bindings.length {
+        true -> true,
+        false -> {
+            let binding: AlphaStructuralBinding = bindings[cursor];
+            transition {
+                binding.binding_kind == ALPHA_BIND_BORROWED -> {
+                    transition next_staging >= 256u64 {
+                        true -> false,
+                        false -> {
+                            let stage_reg: u8 = next_staging as u8;
+                            |tape|::pair(t, out, |tape|::STORE, binding.dst_slot_ptr_reg, stage_reg);
+                            emit_commit_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging + 1u64)
+                        }
+                    }
+                },
+                binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
+                    transition next_staging > 254u64 {
+                        true -> false,
+                        false -> {
+                            let stage_addr: u8 = next_staging as u8;
+                            let stage_codec: u8 = (next_staging + 1u64) as u8;
+                            |tape|::pair(t, out, |tape|::MOV, 11u8, binding.dst_slot_ptr_reg);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, stage_addr);
+                            |tape|::immediate(t, out, 4u8, 8u64);
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, stage_codec);
+                            emit_commit_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging + 2u64)
+                        }
+                    }
+                },
+                _ -> emit_commit_borrowed_bindings_loop(t, out, bindings, cursor + 1u64, next_staging)
+            }
+        }
+    }
+}
+
+// Mirrors `#19956` / `#19974` `emit_structural_bindings`: stages all borrowed
+// pointers and borrowed scalar `{ addr, codec }` descriptors into the high
+// Alpha register bank (`R32 + staging_offset..`), refuses any `SharedBorrow` ->
+// mutable escalation fail-closed, executes single owned copies directly or
+// stages 2+ owned copies cycle-safely through `scratch_ptr_reg` (`scratch_byte_capacity`),
+// and finally commits all staged borrowed descriptors.
+// Clobbers `R3..R6`, `R11`, `R12`, `R14`, and `R(32 + staging_offset)..`.
+public machine emit_structural_bindings(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    bindings: @[AlphaStructuralBinding],
+    staging_offset: u8,
+    scratch_ptr_reg: u8,
+    scratch_byte_capacity: u64
+) -> bool {
+    transition bindings.length == 0u64 {
+        true -> true,
+        false -> {
+            let summary: BindingValidationSummary = validate_structural_bindings_loop(bindings, 0u64, 0u64, 0u64, 0u64);
+            let start_staging: u64 = (ALPHA_FIRST_STAGING_REG as u64) + (staging_offset as u64);
+            let staging_fits: bool = start_staging <= 256u64 && summary.required_staging_regs <= 256u64 - start_staging;
+            let scratch_fits: bool = summary.owned_count < 2u64 || (scratch_ptr_reg < 32u8 && summary.required_scratch_bytes <= scratch_byte_capacity);
+            transition !summary.ok || !staging_fits || !scratch_fits {
+                true -> false,
+                false -> {
+                    match emit_stage_borrowed_bindings_loop(t, out, bindings, 0u64, start_staging) {
+                        false -> false,
+                        true -> {
+                            let owned_ok: bool = match {
+                                summary.owned_count == 0u64 -> true,
+                                summary.owned_count == 1u64 -> emit_single_owned_binding_loop(t, out, bindings, 0u64),
+                                _ ->
+                                    match emit_owned_scratch_pass_loop(t, out, bindings, 0u64, scratch_ptr_reg, 0u64, scratch_byte_capacity, true) {
+                                        false -> false,
+                                        true -> emit_owned_scratch_pass_loop(t, out, bindings, 0u64, scratch_ptr_reg, 0u64, scratch_byte_capacity, false)
+                                    }
+                            };
+                            match owned_ok {
+                                false -> false,
+                                true -> emit_commit_borrowed_bindings_loop(t, out, bindings, 0u64, start_staging)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19964` owned structural call argument staging:
+// - direct (`!is_indirect`, `byte_size <= 8`): packs 0..=8 little-endian bytes
+//   from `src_ptr_reg` into `dst_reg` (`R16..R23`).
+// - indirect (`is_indirect`): copies `byte_size` bytes from `src_ptr_reg` into
+//   caller-owned `caller_copy_ptr_reg` for caller isolation and passes
+//   `caller_copy_ptr_reg` in `dst_reg`.
+public machine emit_structural_arg_stage(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_ptr_reg: u8,
+    byte_size: u64,
+    dst_reg: u8,
+    caller_copy_ptr_reg: u8,
+    is_indirect: bool
+) -> bool {
+    transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition is_indirect {
+                false -> {
+                    transition byte_size > 8u64 {
+                        true -> false,
+                        false -> emit_load_packed_bytes(t, out, src_ptr_reg, byte_size as u8, dst_reg)
+                    }
+                },
+                true -> {
+                    transition caller_copy_ptr_reg >= 32u8 {
+                        true -> false,
+                        false -> {
+                            match emit_copy_ptr_bytes(t, out, caller_copy_ptr_reg, src_ptr_reg, byte_size) {
+                                false -> false,
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, dst_reg, caller_copy_ptr_reg);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19964` structural function return lowering:
+// - direct (`!is_indirect`, `byte_size <= 8`): packs 0..=8 little-endian bytes
+//   from `src_ptr_reg` into `R0`.
+// - indirect (`is_indirect`): copies `byte_size` bytes from `src_ptr_reg` into
+//   callee-saved `sret_ptr_reg` and returns `sret_ptr_reg` in `R0`.
+public machine emit_structural_return(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_ptr_reg: u8,
+    byte_size: u64,
+    sret_ptr_reg: u8,
+    is_indirect: bool
+) -> bool {
+    transition src_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition is_indirect {
+                false -> {
+                    transition byte_size > 8u64 {
+                        true -> false,
+                        false -> emit_load_packed_bytes(t, out, src_ptr_reg, byte_size as u8, 0u8)
+                    }
+                },
+                true -> {
+                    transition sret_ptr_reg >= 32u8 {
+                        true -> false,
+                        false -> {
+                            match emit_copy_ptr_bytes(t, out, sret_ptr_reg, src_ptr_reg, byte_size) {
+                                false -> false,
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 0u8, sret_ptr_reg);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
