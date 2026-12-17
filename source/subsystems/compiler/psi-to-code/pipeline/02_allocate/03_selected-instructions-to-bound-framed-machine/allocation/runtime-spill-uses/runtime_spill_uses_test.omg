@@ -1,3 +1,4 @@
+use call_boundary.omg as cb;
 use runtime_spill_uses.omg as u;
 use dominance.omg as dom;
 use snapshot_and_case_payload.omg as scp;
@@ -1390,4 +1391,281 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         1u64
     );
     require_ok(bad_indirect_p128_1op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+}
+
+public machine test_call_boundary_reachability_and_retention()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    require_ok(|cb|::is_call_or_heavy_clobber(true, false, 0u64));
+    require_ok(|cb|::is_call_or_heavy_clobber(false, true, 0u64));
+    require_ok(|cb|::is_call_or_heavy_clobber(false, false, 4u64));
+    require_ok(!|cb|::is_call_or_heavy_clobber(false, false, 3u64));
+    require_ok(|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, true));
+    require_ok(!|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, false));
+    require_ok(!|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_OTHER, |cb|::CB_INST_LOAD64_FRAME, true));
+
+    // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (clobber at inst 1)} -> B3 (join, post-clobber).
+    let block_has_clobber: [bool; 4] = [false, false, true, false];
+    let first_clobber: [u32; 4] = [
+        |cb|::CB_NO_CLOBBER,
+        |cb|::CB_NO_CLOBBER,
+        1u32,
+        |cb|::CB_NO_CLOBBER
+    ];
+    let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    mutable call_free: [bool; 4] = [false, false, false, false];
+    mutable via_clobber: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    require_ok(|cb|::compute_call_boundary_reachability(
+        4u64,
+        0u64,
+        false,
+        @block_has_clobber[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @mutable call_free[..],
+        @mutable via_clobber[..],
+        @mutable queue[..]
+    ));
+    // B1 and B2 are entered call-free; B3 is reachable both via B1 (call-free) and via B2 (clobber).
+    require_ok(!call_free[0u64] && call_free[1u64] && call_free[2u64] && call_free[3u64]);
+    require_ok(!via_clobber[0u64] && !via_clobber[1u64] && !via_clobber[2u64] && via_clobber[3u64]);
+
+    // Uses: B1 has 1 unpinned use (site 0) + end_of_block; B2 has pre-clobber site 1 (inst 0) & post-clobber site 2 (inst 2); B3 has site 3.
+    let sites: [|cb|::UnpinnedUseSite; 4] = [
+        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
+        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
+        |cb|::UnpinnedUseSite { inst_idx: 2u32, can_retain: true },
+        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true }
+    ];
+    let summaries: [|cb|::BlockUseSummary; 4] = [
+        |cb|::BlockUseSummary {
+            has_any_use: false,
+            has_max_inst_use: false,
+            max_inst_use_pos: 0u32,
+            end_of_block: false,
+            can_retain_end_use: false,
+            unpinned_start: 0u64,
+            unpinned_len: 0u64
+        },
+        |cb|::BlockUseSummary {
+            has_any_use: true,
+            has_max_inst_use: true,
+            max_inst_use_pos: 0u32,
+            end_of_block: true,
+            can_retain_end_use: true,
+            unpinned_start: 0u64,
+            unpinned_len: 1u64
+        },
+        |cb|::BlockUseSummary {
+            has_any_use: true,
+            has_max_inst_use: true,
+            max_inst_use_pos: 2u32,
+            end_of_block: false,
+            can_retain_end_use: false,
+            unpinned_start: 1u64,
+            unpinned_len: 2u64
+        },
+        |cb|::BlockUseSummary {
+            has_any_use: true,
+            has_max_inst_use: true,
+            max_inst_use_pos: 0u32,
+            end_of_block: false,
+            can_retain_end_use: false,
+            unpinned_start: 3u64,
+            unpinned_len: 1u64
+        }
+    ];
+    require_ok(|cb|::any_post_clobber_use(4u64, 0u64, false, 0u32, false, @first_clobber[..], @call_free[..], @via_clobber[..], @summaries[..]));
+
+    mutable site_ret: [bool; 4] = [false, false, false, false];
+    mutable end_ret: [bool; 4] = [false, false, false, false];
+    let plan: |cb|::RetentionPlanSummary = |cb|::plan_call_boundary_retentions(
+        4u64,
+        0u64,
+        0u32,
+        false,
+        0u32,
+        false,
+        5u64,
+        @first_clobber[..],
+        @block_has_clobber[..],
+        @call_free[..],
+        @via_clobber[..],
+        @summaries[..],
+        @sites[..],
+        @mutable site_ret[..],
+        @mutable end_ret[..]
+    );
+    // B1 site 0 & end_of_block retained; B2 pre-clobber site 1 retained; B2 post-clobber site 2 & B3 site 3 remain reloaded.
+    require_ok(plan.ok && plan.retained_site_count == 2u64 && plan.retained_end_count == 1u64 && plan.remaining_sites == 2u64);
+    require_ok(site_ret[0u64] && site_ret[1u64] && !site_ret[2u64] && !site_ret[3u64]);
+    require_ok(!end_ret[0u64] && end_ret[1u64] && !end_ret[2u64] && !end_ret[3u64]);
+}
+
+public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // CFG (5 blocks):
+    // B0 (def, idom of B3) -> B1, B2 -> B3 (loop header) <-> B4 (latch)
+    // Preds: B0:[], B1:[0], B2:[0], B3:[1,2,4], B4:[3]
+    // Latches: B3:[4]
+    let pred_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 5u64, 6u64];
+    let pred_targets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 4u64, 3u64];
+    let latch_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 1u64, 1u64];
+    let latch_sources: [u64; 1] = [4u64];
+    // Dominance matrix (5x5): B0 dominates all; each block dominates itself; B3 dominates B4.
+    let dom: [bool; 25] = [
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true
+    ];
+    let no_clobber: [bool; 5] = [false, false, false, false, false];
+    let clobber_b2: [bool; 5] = [false, false, true, false, false];
+
+    mutable depths: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable seen: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable walk_st: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable members: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    require_ok(|cb|::compute_natural_loop_depths(
+        5u64,
+        @latch_offsets[..],
+        @latch_sources[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable depths[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    require_ok(depths[0u64] == 0u32 && depths[1u64] == 0u32 && depths[2u64] == 0u32 && depths[3u64] == 1u32 && depths[4u64] == 1u32);
+
+    let loop_col: |cb|::LoopCollectOutcome = |cb|::collect_call_free_natural_loop(
+        3u64,
+        5u64,
+        0u64,
+        @no_clobber[..],
+        @dom[..],
+        @latch_offsets[..],
+        @latch_sources[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @mutable seen[..],
+        99u32,
+        @mutable stack[..],
+        @mutable members[..]
+    );
+    require_ok(loop_col.valid && loop_col.member_count == 2u64 && members[0u64] == 3u64 && members[1u64] == 4u64);
+
+    // Multi-predecessor header B3 selects idom = B0 when intermediate paths B1, B2 are call-free.
+    let ph_ok: |cb|::PreheaderOutcome = |cb|::select_call_free_loop_preheader(
+        3u64,
+        5u64,
+        0u64,
+        @no_clobber[..],
+        @dom[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @depths[..],
+        @seen[..],
+        99u32,
+        @mutable walk_st[..],
+        1u32,
+        @mutable stack[..]
+    );
+    require_ok(ph_ok.found && ph_ok.preheader_block == 0u64);
+
+    // Intermediate clobber on B2 blocks idom hoisting.
+    let ph_bad: |cb|::PreheaderOutcome = |cb|::select_call_free_loop_preheader(
+        3u64,
+        5u64,
+        0u64,
+        @clobber_b2[..],
+        @dom[..],
+        @pred_offsets[..],
+        @pred_targets[..],
+        @depths[..],
+        @seen[..],
+        99u32,
+        @mutable walk_st[..],
+        2u32,
+        @mutable stack[..]
+    );
+    require_ok(!ph_bad.found);
+
+    // Disjoint loop claiming: outer candidate {3, 4} (preheader 0) claimed, inner {4} (preheader 3) skipped.
+    let cands: [|cb|::CandidateLoopSpan; 2] = [
+        |cb|::CandidateLoopSpan {
+            preheader_block: 0u64,
+            members_start: 0u64,
+            members_len: 2u64
+        },
+        |cb|::CandidateLoopSpan {
+            preheader_block: 3u64,
+            members_start: 1u64,
+            members_len: 1u64
+        }
+    ];
+    let pool: [u64; 2] = [3u64, 4u64];
+    mutable claimed: [bool; 5] = [false, false, false, false, false];
+    mutable has_unpinned: [bool; 5] = [false, false, false, true, true];
+    mutable end_of_block: [bool; 5] = [false, false, false, false, false];
+    let can_ret_end: [bool; 5] = [false, false, false, true, true];
+    mutable accepted: [bool; 2] = [false, false];
+    let acc_count: u64 = |cb|::claim_disjoint_hoisted_loops(
+        5u64,
+        @cands[..],
+        @pool[..],
+        @mutable claimed[..],
+        @mutable has_unpinned[..],
+        @mutable end_of_block[..],
+        @can_ret_end[..],
+        @mutable accepted[..]
+    );
+    require_ok(acc_count == 1u64 && accepted[0u64] && !accepted[1u64]);
+    require_ok(end_of_block[0u64] && !has_unpinned[3u64] && !has_unpinned[4u64]);
 }
