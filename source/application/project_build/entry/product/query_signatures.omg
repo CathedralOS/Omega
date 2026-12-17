@@ -301,8 +301,7 @@ public machine prepare(
             let at: u64 = product.symbol_decl_index[slot] as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             transition {
-                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= typed.boundary_owner.length ->
-                    false,
+                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length -> false,
                 product.symbol_kind[index] != |symbols|::KIND_STATE || product.type_parameters[index].count != 0 || product.generic_binders[index].lifetimes != 0 ->
                     false,
                 at >= (parameters.used as u64) || at >= parameters.items.length || |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER) != selected ->
@@ -313,8 +312,11 @@ public machine prepare(
                     let entry: u64 = product.symbol_decl_index[index] as u64;
                     let header: u32 = typed.sym_types[index];
                     transition {
-                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || typed.boundary_owner[index] != owner ->
-                            false,
+                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
+                        // Reflection needs the exact declared requirement. The typed
+                        // boundary_owner table selects executable calls and can omit
+                        // a checked signature, for example one with a stack clause.
+                        |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[index], |symbols|::KIND_STATE) != requirement -> false,
                         product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
                             false,
                         product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) ->
