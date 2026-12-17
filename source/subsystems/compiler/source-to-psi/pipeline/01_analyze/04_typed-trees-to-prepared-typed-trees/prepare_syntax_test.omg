@@ -1779,6 +1779,26 @@ public machine test_layout_query_requires_one_closed_type()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    typed.static_types[0] = carrier;
+    let align_name: u32 = |rside|::intern_name(@mutable resolved.names, "align_of");
+    resolved.expr_syms[1] = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_BUILTIN_FUNCTION,
+        |rside|::ROOT_SYMBOL,
+        align_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, |rside|::ROOT_SYMBOL, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    match prepared.calls[1].target {
+        |pside|::CallTarget::Layout { type_argument, alignment } -> require_ok(type_argument == 1 && alignment),
+        _ -> require_ok(false)
+    }
 }
 
 public machine test_const_callable_param_and_machine_static_arg()

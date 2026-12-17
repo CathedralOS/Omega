@@ -7,6 +7,14 @@ checks forwarded extents. [Calls and places](lower/calls_and_places)
 handles arguments and reads. Links marked Mark 3 document the original
 algorithm for comparison.
 
+## Layout queries
+
+For a [prepared layout query](../../01_analyze/04_typed-trees-to-prepared-typed-trees/README.md#layout-queries),
+lowering substitutes the type at the selected static argument index and
+emits `OP_SIZE_OF` or `OP_ALIGN_OF`. A missing type stops lowering.
+The [checker](../../03_check/06_lowered-program-to-checked-program/README.md#layout-queries)
+derives the range from the resulting type.
+
 ## Recursive calls
 
 [Ranking inputs](read/proofs/ranking_inputs.omg) retain the termination opt-out and the
