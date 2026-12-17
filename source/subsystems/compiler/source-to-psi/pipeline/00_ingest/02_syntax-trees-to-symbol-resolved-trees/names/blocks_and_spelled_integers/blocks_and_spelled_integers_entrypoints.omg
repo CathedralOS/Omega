@@ -1,0 +1,25 @@
+// Canonical package entrypoint facade for names/blocks_and_spelled_integers.
+// Wires block_scope_routing and spelled_integer_carriers through one package boundary.
+
+use block_scope_routing.omg as block_routing;
+use spelled_integer_carriers.omg as spelled_integers;
+
+public machine blocks_spelled_visible_prefix_count(
+    enclosing_statement_ordinal: u32,
+    block_statement_ordinal: u32
+) -> u32 {
+    |block_routing|::visible_prefix_count_in_block(enclosing_statement_ordinal, block_statement_ordinal)
+}
+
+public machine blocks_spelled_encode_carrier_key(
+    is_signed: bool,
+    bit_width: u32
+) -> u32 {
+    |spelled_integers|::encode_carrier_key(is_signed, bit_width)
+}
+
+public machine blocks_spelled_classify_integer_name(
+    name_bytes: @[u8]
+) -> |spelled_integers|::SpelledIntegerMatch {
+    |spelled_integers|::classify_spelled_integer_name(name_bytes)
+}

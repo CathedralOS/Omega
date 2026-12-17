@@ -1,5 +1,6 @@
 use block_scope_routing.omg;
 use spelled_integer_carriers.omg;
+use blocks_and_spelled_integers_entrypoints.omg as entrypoints;
 
 public trait Stage02BlocksAndSpelledIntegersTests {
     machine run()
@@ -181,4 +182,22 @@ public machine test_block_scope_visible_prefix_windows()
 {
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 0u32), 3u32);
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 2u32), 5u32);
+}
+
+public machine test_wired_all_blocks_and_spelled_integers_entrypoints()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+{
+    assert_equal_u32(|entrypoints|::blocks_spelled_visible_prefix_count(3u32, 2u32), 5u32);
+    let k_u64: u32 = |entrypoints|::blocks_spelled_encode_carrier_key(false, 64u32);
+    let k_i64: u32 = |entrypoints|::blocks_spelled_encode_carrier_key(true, 64u32);
+    match k_u64 != k_i64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let name_u64: [u8; 3] = [117u8, 54u8, 52u8];
+    let m: |spelled_integer_carriers|::SpelledIntegerMatch = |entrypoints|::blocks_spelled_classify_integer_name(@name_u64[..]);
+    assert_equal_u32(m.bit_width, 64u32);
 }

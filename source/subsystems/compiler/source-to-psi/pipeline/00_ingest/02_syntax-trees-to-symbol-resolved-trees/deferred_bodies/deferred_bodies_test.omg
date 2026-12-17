@@ -1,5 +1,6 @@
 use deferred_bodies.omg as db;
 use demand_closure_and_partition.omg as dcp;
+use deferred_bodies_entrypoints.omg as entrypoints;
 
 public trait Stage02DeferredBodiesTests {
     machine run()
@@ -324,4 +325,21 @@ public machine test_incremental_demand_closure_cursor_planning()
     assert_equal_bool(step4.scan_naturals, false);
     assert_equal_bool(step4.scan_float_sources, false);
     assert_equal_bool(step4.scan_machines, false);
+}
+
+public machine test_wired_all_deferred_bodies_entrypoints()
+    satisfies Stage02DeferredBodiesTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|entrypoints|::deferred_bodies_machine_matches_scope(|db|::SCOPE_ALL, false, false, false), true);
+    let empty_entries: [|db|::PendingSlotEntry; 0] = [];
+    assert_equal_u32(|entrypoints|::deferred_bodies_find_pending_position(@empty_entries[..], 1u32, 1u32), |db|::PENDING_NOT_FOUND);
+
+    let st: |dcp|::ClosureCursorState = |entrypoints|::deferred_bodies_new_closure_cursor_state();
+    assert_equal_bool(st.first_iteration, true);
+
+    let keys: [u32; 2] = [1u32, 2u32];
+    let run: |dcp|::PendingKeyRun = |entrypoints|::deferred_bodies_inspect_pending_key_order(@keys[..]);
+    assert_equal_bool(run.is_sorted, true);
+    assert_equal_bool(run.has_duplicates, false);
 }

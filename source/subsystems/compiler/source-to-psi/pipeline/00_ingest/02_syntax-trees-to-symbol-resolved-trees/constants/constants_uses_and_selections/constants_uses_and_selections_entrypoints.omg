@@ -1,0 +1,29 @@
+// Canonical package entrypoint facade for constants/constants_uses_and_selections.
+// Wires constant_carriers_and_selections and constant_declaration_collisions_and_uses through one package boundary.
+
+use constant_carriers_and_selections.omg as carriers;
+use constant_declaration_collisions_and_uses.omg as collisions;
+
+public machine constants_uses_retain_scalar_numeric_landing(
+    literal_kind: u32,
+    existing_landing: u32,
+    declared_landing: u32
+) -> |carriers|::ScalarLandingResult {
+    |carriers|::retain_scalar_numeric_landing(literal_kind, existing_landing, declared_landing)
+}
+
+public machine constants_uses_module_type_scoped_carrier_accessible(
+    carrier_exists: bool,
+    carrier_is_public: bool,
+    same_source_package: bool
+) -> bool {
+    |carriers|::module_type_scoped_carrier_accessible(carrier_exists, carrier_is_public, same_source_package)
+}
+
+public machine constants_uses_classify_declaration_collision(
+    declaration: |collisions|::SortedConstantDeclarationRow,
+    sorted_constants: @[|collisions|::SortedConstantDeclarationRow],
+    sorted_namespace_targets: @[|collisions|::SortedNamespaceTargetRow]
+) -> u32 {
+    |collisions|::classify_constant_declaration_collision(declaration, sorted_constants, sorted_namespace_targets)
+}

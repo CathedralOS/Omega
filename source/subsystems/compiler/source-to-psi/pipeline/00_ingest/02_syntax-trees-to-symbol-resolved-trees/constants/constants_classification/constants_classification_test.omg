@@ -1,5 +1,6 @@
 use initializer_evaluation_and_dependencies.omg;
 use scalar_and_literal_classification.omg;
+use constants_classification_entrypoints.omg as entrypoints;
 
 public trait Stage02ConstantsClassificationTests {
     machine run()
@@ -419,4 +420,15 @@ public machine test_literal_and_initializer_walkers_fail_closed_on_stack_overflo
         ),
         true
     );
+}
+
+public machine test_wired_all_constants_classification_entrypoints()
+    satisfies Stage02ConstantsClassificationTests::run
+    crashes? Trap
+{
+    let empty_roots: [|initializer_evaluation_and_dependencies|::RootItemSummaryRow; 0] = [];
+    let empty_vars: [|initializer_evaluation_and_dependencies|::DataVariantSummaryRow; 0] = [];
+    assert_equal_bool(|entrypoints|::constants_classification_is_payloadless_case_literal(@empty_roots[..], @empty_vars[..], 1u64, 2u64), false);
+    assert_equal_bool(|entrypoints|::constants_classification_is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER), true);
+    assert_equal_bool(|entrypoints|::constants_classification_is_builtin_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_NONE), false);
 }

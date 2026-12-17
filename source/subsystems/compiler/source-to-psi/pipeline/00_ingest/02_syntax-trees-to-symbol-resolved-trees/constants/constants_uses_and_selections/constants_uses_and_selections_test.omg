@@ -1,5 +1,6 @@
 use constant_carriers_and_selections.omg;
 use constant_declaration_collisions_and_uses.omg;
+use constants_uses_and_selections_entrypoints.omg as entrypoints;
 
 public trait Stage02ConstantsUsesAndSelectionsTests {
     machine run()
@@ -272,4 +273,26 @@ public machine test_scalar_numeric_landing_and_carrier_accessibility()
 
     assert_equal_bool(|constant_carriers_and_selections|::module_type_scoped_carrier_accessible(true, false, false), false);
     assert_equal_bool(|constant_carriers_and_selections|::module_type_scoped_carrier_accessible(true, false, true), true);
+}
+
+public machine test_wired_all_constants_uses_and_selections_entrypoints()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+{
+    assert_equal_bool(|entrypoints|::constants_uses_module_type_scoped_carrier_accessible(true, false, true), true);
+    assert_equal_bool(|entrypoints|::constants_uses_module_type_scoped_carrier_accessible(true, false, false), false);
+
+    let decl: |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
+        name_hash: 10u64,
+        declaration_ordinal: 0u32,
+        package_identifier: 1u32,
+        scope_identifier: 1u32,
+        is_type_scoped: false
+    };
+    let empty_consts: [|constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow; 0] = [];
+    let empty_targets: [|constant_declaration_collisions_and_uses|::SortedNamespaceTargetRow; 0] = [];
+    assert_equal_u32(
+        |entrypoints|::constants_uses_classify_declaration_collision(decl, @empty_consts[..], @empty_targets[..]),
+        |constant_declaration_collisions_and_uses|::COLLISION_NONE
+    );
 }

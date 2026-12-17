@@ -1,0 +1,37 @@
+// Canonical package entrypoint facade for declarations/machine_equations.
+// Wires argument_closure_and_scan and argument_types_and_projections through one package boundary.
+
+use argument_closure_and_scan.omg as closure_scan;
+use argument_types_and_projections.omg as arg_types;
+
+public machine machine_equations_join_closure(
+    left: u32,
+    right: u32
+) -> u32 {
+    |closure_scan|::join_closure(left, right)
+}
+
+public machine machine_equations_classify_constructor_application_gate(
+    has_application_lifetimes: bool,
+    is_integer_family: bool,
+    data_has_lifetimes: bool,
+    declared_param_count: u64,
+    supplied_arg_count: u64
+) -> u8 {
+    |closure_scan|::classify_constructor_application_gate(
+        has_application_lifetimes,
+        is_integer_family,
+        data_has_lifetimes,
+        declared_param_count,
+        supplied_arg_count
+    )
+}
+
+public machine machine_equations_classify_member_projection_route(
+    has_direct_member_declared_type: bool,
+    has_case_variant: bool,
+    receiver_resolved_field: bool,
+    receiver_is_generic_application: bool
+) -> u8 {
+    |arg_types|::classify_member_projection_route(has_direct_member_declared_type, has_case_variant, receiver_resolved_field, receiver_is_generic_application)
+}
