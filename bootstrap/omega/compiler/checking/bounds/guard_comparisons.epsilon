@@ -880,7 +880,49 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
     let u: i32 = self.unwrap_unsigned_widening(other);
     transition self.value_kinds[u] {
         OmegaCheckedValueKind::Place -> place(u)
-        _ -> return 0
+        _ -> extent_chain(u, self.value_states[u], (strength == 1) && (strict == 0))
+    }
+    machine extent_chain(expr: i32, state: i32, next_strength: i32) {
+        transition (state >= 0) && (expr >= 0) && (self.stable_predicate(state, expr) == 1) {
+            true -> extent_param(expr, state, next_strength)
+            _ -> return 0
+        }
+    }
+    machine extent_param(expr: i32, state: i32, next_strength: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        let limit: i32 = first + self.state_parameter_count(state);
+        transition (right >= first) && (right < limit) &&
+            ((self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) ||
+             ((right_offset == 8) && (omega_slice_element(self.parameter_types[right]) > 0) &&
+              (self.parameter_types[right] / 100000 == 5))) {
+            true -> extent_scan(expr, state, next_strength, 0)
+            _ -> return 0
+        }
+    }
+    machine extent_scan(expr: i32, state: i32, next_strength: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> extent_bound(expr, state, next_strength, index,
+                self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine extent_bound(expr: i32, state: i32, next_strength: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{term, order, width} ->
+                extent_match(expr, state, next_strength, index, bound.root, bound.offset, term, order, width)
+            _ -> extent_scan(expr, state, next_strength, index + 1)
+        }
+    }
+    machine extent_match(expr: i32, state: i32, next_strength: i32, index: i32,
+        desc: i32, desc_off: i32, term: i32, order: OmegaSumRelation, width: i32) {
+        let e_val: i32 = self.extent_index_value(expr, width);
+        transition (desc == right) && (desc_off == right_offset) &&
+            ((next_strength == 0) || (omega_sum_entails(order, OmegaSumRelation::Strict) == 1)) &&
+            (e_val >= 0) &&
+            (self.match_equation_term(state, term, OmegaEquationValue::Checked(e_val), OmegaEquationBindings::Current) == 1) {
+            true -> return 1
+            _ -> extent_scan(expr, state, next_strength, index + 1)
+        }
     }
     machine place(u: i32) {
         transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
@@ -963,7 +1005,7 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
             OmegaCheckedValueKind::Call -> call_slice_callee(state, self.value_payloads[origin],
                 self.parser.call_expressions[self.parser.expressions[origin].payload0], next_strength)
             OmegaCheckedValueKind::MatchExpr -> call_match_slice(origin, next_strength)
-            _ -> return 0
+            _ -> extent_chain(origin, state, next_strength)
         }
     }
     machine call_match_slice(origin: i32, next_strength: i32) {
@@ -3483,7 +3525,7 @@ machine OmegaScalarCompiler::guard_slice_term_in_sum(
         }
     }
     machine check_param_succ(slot: i32) {
-        transition need_strict == -1 {
+        transition (need_strict == -1) || (need_strict == 0) || (need_strict == 1) {
             true -> check_param_bind(slot)
             _ -> peel(self.exact_sum_binary_row(state, subject, 0))
         }
@@ -3497,8 +3539,29 @@ machine OmegaScalarCompiler::guard_slice_term_in_sum(
     }
     machine check_param_arg(arg: i32) {
         transition (arg >= 0) && (self.stable_predicate(state, arg) == 1) &&
-            (self.stable_predicate(state, subject) == 1) &&
-            (self.exact_successor_of(arg, subject) == 1) {
+            (self.stable_predicate(state, subject) == 1) {
+            true -> check_param_rel(arg)
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_param_rel(arg: i32) {
+        transition need_strict < 0 {
+            true -> check_param_exact_succ(arg)
+            _ -> check_param_order(arg)
+        }
+    }
+    machine check_param_exact_succ(arg: i32) {
+        transition self.exact_successor_of(arg, subject) == 1 {
+            true -> return 1
+            _ -> peel(self.exact_sum_binary_row(state, subject, 0))
+        }
+    }
+    machine check_param_order(arg: i32) {
+        let sub: OmegaGuardGoal = OmegaGuardGoal::ValueOrder(state, arg, subject, need_strict);
+        transition (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) ||
+            ((self.arm_query_state == state) && (self.arm_query_before >= 0) &&
+             (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) {
             true -> return 1
             _ -> peel(self.exact_sum_binary_row(state, subject, 0))
         }
