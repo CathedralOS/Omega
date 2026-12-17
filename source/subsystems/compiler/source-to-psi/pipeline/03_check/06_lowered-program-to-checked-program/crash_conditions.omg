@@ -1,0 +1,373 @@
+use proofs/bounds/value_origins.omg;
+// A guarded declaration covers only a matching dominating equality.
+// At a call, substitute each formal position with its actual SSA value.
+use proofs/bounds/branch_bounds.omg as bounds;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+// Only a closed, straight-line forwarding specialization has exactly its
+// callback's effects. All other bodies retain their full declaration.
+public machine forwarded_callback(
+    program: @|ir|::LoweredProgram,
+    slot: u64
+) -> u32 {
+    transition slot < program.machines.length && slot < program.callback_symbols.length && program.callback_symbols[slot] != 0 {
+        false -> 0,
+        true -> {
+            let row: |ir|::LoweredMachine = program.machines[slot];
+            let first: u64 = row.block_start as u64;
+            transition row.block_count == 1 && first < program.blocks.length && first + 1 == (row.entry_block as u64) {
+                false -> 0,
+                true -> {
+                    let body: |ir|::LoweredBlock = program.blocks[first];
+                    let start: u64 = body.inst_start as u64;
+                    let end: u64 = start + (body.inst_count as u64);
+                    transition body.terminator_kind == |ir|::TERM_RETURN && end > start && end == (body.term_val_a as u64) && end <= program.insts.length
+                            && end <= (program.inst_count as u64) && only_inputs(program, start, end - 1) {
+                        false -> 0,
+                        true -> {
+                            let call: |ir|::LoweredInst = instruction(program, body.term_val_a);
+                            let target: u32 = |ir|::find_machine_by_spec(program, call.arg_a);
+                            let target_slot: u64 = (target as u64) -| 1;
+                            match call.op == |ir|::OP_CALL && target > 0 && target_slot < program.machines.length && program.machines[target_slot].sym_id == program.callback_symbols[slot] {
+                                true -> target,
+                                false -> 0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine only_inputs(
+        program: @|ir|::LoweredProgram,
+        start: u64,
+        end: u64
+    ) -> bool
+        terminates by end
+    {
+        transition {
+            end == start -> true,
+            end == 0 || end > program.insts.length -> false,
+            _ -> {
+                let op: u8 = program.insts[end - 1].op;
+                transition op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM {
+                    true -> only_inputs(program, start, end - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine instruction(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> |ir|::LoweredInst {
+    let position: u64 = value as u64;
+    match position > 0 && position <= program.insts.length && value <= program.inst_count {
+        true -> program.insts[position - 1],
+        false -> |ir|::LoweredInst { .. }
+    }
+}
+
+machine argument(
+    program: @|ir|::LoweredProgram,
+    call: |ir|::LoweredInst,
+    index: u32
+) -> u32 {
+    let offset: u64 = (call.arg_b as u64) + (index as u64);
+    match (index as u64) < call.imm_u64 && offset < program.arg_count && offset < program.args.length {
+        true -> program.args[offset],
+        false -> 0
+    }
+}
+
+machine formal(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    position: u32
+) -> u32 {
+    let machine_id: u64 = owner as u64;
+    transition machine_id > 0 && machine_id <= program.machines.length && owner <= program.machine_count {
+        false -> 0,
+        true -> {
+            let row: |ir|::LoweredMachine = program.machines[machine_id - 1];
+            let offset: u64 = (row.param_start as u64) + (position as u64);
+            match position < row.param_count && offset < program.locals.length && offset < 4294967295 && program.locals[offset].is_param && !program.locals[offset].is_mutable {
+                true -> row.param_start +| position +| 1u32,
+                false -> 0
+            }
+        }
+    }
+}
+
+machine shared(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    local: u32
+) -> bool {
+    let position: u64 = local as u64;
+    transition position > 0 && position <= program.locals.length {
+        false -> false,
+        true -> {
+            let carrier: u32 = program.locals[position - 1].type_id;
+            |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, carrier) == |types|::REF_ACCESS_SHARED
+        }
+    }
+}
+
+machine word(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    literal: u64
+) -> bool {
+    let term: |ir|::LoweredInst = instruction(program, value);
+    (term.op == |ir|::OP_CONST_UINT || term.op == |ir|::OP_CONST_INT) && term.imm_u64 == literal
+}
+
+machine matches_edge(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    owner: u32,
+    condition: |ir|::CrashCondition,
+    left: u32,
+    right: u32
+) -> bool {
+    let local: u32 = |bounds|::stable_local(program, left);
+    transition condition {
+        |ir|::CrashCondition::Word { parameter, literal } -> local != 0 && local == formal(program, owner, parameter) && word(program, right, literal),
+        |ir|::CrashCondition::Ordered { parameter } ->
+            local != 0 && local == formal(program, owner, parameter) && |bounds|::stable_local(program, right) == local,
+        |ir|::CrashCondition::Element { collection, index, literal } -> {
+            let read: |ir|::LoweredInst = instruction(program, left);
+            let root: u32 = formal(program, owner, collection);
+            let selector: u32 = formal(program, owner, index);
+            read.op == |ir|::OP_INDEX_READ && shared(program, typed, root) && selector != 0 && |bounds|::stable_local(program, read.arg_a) == root
+                && |bounds|::stable_local(program, read.arg_b) == selector && word(program, right, literal)
+        },
+        _ -> false
+    }
+}
+
+public machine covers_site(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    owner: u32,
+    cause: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= program.crash_routes.length {
+        false -> false,
+        true -> {
+            let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
+            transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
+                    program,
+                    typed,
+                    owner,
+                    program.crash_conditions[remaining - 1],
+                    branches,
+                    positive,
+                    positive.limit
+                ) {
+                true -> true,
+                false -> covers_site(program, typed, owner, cause, branches, positive, remaining - 1)
+            }
+        }
+    }
+    machine dominates(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        condition: |ir|::CrashCondition,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= branches.length {
+            false -> false,
+            true -> {
+                let edge: |bounds|::Branch = branches[remaining - 1];
+                transition edge.op == |ir|::OP_EQ && |bounds|::has_block(positive, remaining - 1) && matches_edge(
+                        program,
+                        typed,
+                        owner,
+                        condition,
+                        edge.left_value,
+                        edge.right_value
+                    ) {
+                    true -> true,
+                    false -> dominates(program, typed, owner, condition, branches, positive, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine excludes_element(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    root: u32,
+    selector: u32,
+    literal: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= program.param_field_bounds.length {
+        false -> false,
+        true -> {
+            let fact: |ir|::ParameterFieldBound = program.param_field_bounds[remaining - 1];
+            transition fact.owner == (owner as u64) -| 1 && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
+                    && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
+                    || (fact.strict && fact.endpoint == literal)))) {
+                true -> true,
+                false -> excludes_element(program, owner, root, selector, literal, remaining - 1)
+            }
+        }
+    }
+}
+
+machine forwards_element(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    cause: u32,
+    root: u32,
+    selector: u32,
+    endpoint: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining > 0 && remaining <= program.crash_routes.length {
+        false -> false,
+        true -> {
+            let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
+            let same: bool = match program.crash_conditions[remaining - 1] {
+                |ir|::CrashCondition::Element { collection, index, literal } ->
+                    literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
+                _ -> false
+            };
+            transition route.machine_id == owner && route.cause == cause && same {
+                true -> true,
+                false -> forwards_element(program, owner, cause, root, selector, endpoint, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine covered_call(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    owner: u32,
+    callee: u32,
+    call: |ir|::LoweredInst,
+    cause: u32,
+    block: u32,
+    remaining: u64,
+    found: bool
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> found,
+        remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
+        _ -> {
+            let boundary: bool = call.op == |ir|::OP_BOUNDARY_CALL;
+            let applies: bool = match boundary {
+                true -> program.boundary_crashes[remaining - 1].member == callee && program.boundary_crashes[remaining - 1].cause == cause,
+                false -> program.crash_routes[remaining - 1].machine_id == callee && program.crash_routes[remaining - 1].cause == cause
+            };
+            let condition: |ir|::CrashCondition = match boundary {
+                true -> program.boundary_crashes[remaining - 1].condition,
+                false -> program.crash_conditions[remaining - 1]
+            };
+            transition applies && ((!boundary && program.crash_routes[remaining - 1].unconditional) || !discharged(
+                    program,
+                    typed,
+                    verdict,
+                    owner,
+                    call,
+                    cause,
+                    block,
+                    condition
+                )) {
+                true -> false,
+                false -> covered_call(program, typed, verdict, owner, callee, call, cause, block, remaining - 1, found || applies)
+            }
+        }
+    }
+
+    machine discharged(
+        program: @|ir|::LoweredProgram,
+        typed: @|types|::TypedSyntaxSideTable,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: u32,
+        call: |ir|::LoweredInst,
+        cause: u32,
+        block: u32,
+        condition: |ir|::CrashCondition
+    ) -> bool {
+        transition condition {
+            |ir|::CrashCondition::Word { parameter, literal } -> {
+                let value: u64 = argument(program, call, parameter) as u64;
+                transition value > 0 && value <= verdict.ranges.length {
+                    false -> false,
+                    true -> {
+                        let range: |checks|::Interval = verdict.ranges[value - 1];
+                        range.known && range.minimum <= range.maximum && (range.minimum >(literal as i128) || range.maximum < (literal as i128))
+                    }
+                }
+            },
+            |ir|::CrashCondition::Ordered { parameter } -> known_nan(program, block, argument(program, call, parameter), 8),
+            |ir|::CrashCondition::Element { collection, index, literal } -> {
+                let root: u32 = |bounds|::stable_local(program, argument(program, call, collection));
+                let selector: u32 = |bounds|::stable_local(program, argument(program, call, index));
+                owner != 0 && selector != 0 && shared(program, typed, root) && (excludes_element(
+                    program,
+                    owner,
+                    root,
+                    selector,
+                    literal,
+                    program.param_field_bound_count
+                ) || forwards_element(program, owner, cause, root, selector, literal, program.crash_route_count))
+            },
+            _ -> false
+        }
+    }
+}
+
+machine known_nan(
+    program: @|ir|::LoweredProgram,
+    block: u32,
+    id: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let value: |ir|::LoweredInst = instruction(program, id);
+    let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, id);
+    transition {
+        value.type_id != |types|::TYPE_F32 && value.type_id != |types|::TYPE_F64 -> false,
+        value.op == |ir|::OP_CONST_FLOAT -> |value_origins|::float_const_is_nan(value),
+        value.op == |ir|::OP_DIV -> zero(program, value.arg_a, value.type_id) && zero(program, value.arg_b, value.type_id),
+        origin != 0 && origin < id && remaining > 0 -> known_nan(program, block, origin, remaining - 1),
+        _ -> false
+    }
+    machine zero(
+        program: @|ir|::LoweredProgram,
+        id: u32,
+        carrier: u32
+    ) -> bool {
+        let term: |ir|::LoweredInst = instruction(program, id);
+        term.op == |ir|::OP_CONST_FLOAT && term.type_id == carrier && term.imm_u64 == 0
+    }
+}

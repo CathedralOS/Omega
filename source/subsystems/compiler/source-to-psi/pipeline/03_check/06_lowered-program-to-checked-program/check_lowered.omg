@@ -26,6 +26,8 @@ use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
+use proofs/bounds/value_origins.omg;
+use crash_conditions.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -151,24 +153,13 @@ machine float_carrier_interval(
     }
 }
 
-machine float_const_is_nan(
-    inst: |lpir|::LoweredInst
-) -> bool {
-    transition {
-        inst.op != |lpir|::OP_CONST_FLOAT -> false,
-        inst.arg_a == 0u32 -> (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64,
-        inst.arg_a == 1u32 -> (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64,
-        _ -> false
-    }
-}
-
 // Monotonic IEEE-754 order key for non-NaN binary32/binary64 constants
 // (-0.0 and +0.0 share key 0). NaN returns an unknown interval fail-closed.
 machine float_const_order_interval(
     inst: |lpir|::LoweredInst
 ) -> |cverdict|::Interval {
     transition {
-        inst.op != |lpir|::OP_CONST_FLOAT || float_const_is_nan(inst) -> |cverdict|::Interval { .. },
+        inst.op != |lpir|::OP_CONST_FLOAT || |value_origins|::float_const_is_nan(inst) -> |cverdict|::Interval { .. },
         inst.arg_a == 0u32 -> {
             let mag: u64 = inst.imm_u64 & 2147483647u64;
             let key: i128 = match {
@@ -1528,7 +1519,7 @@ machine check_preconditions(
         !|cverdict|::is_ok(verdict) -> {},
         index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
-        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, program.guard_count) ->
+        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, program.guard_count) ->
             refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
@@ -2118,6 +2109,19 @@ machine check_preconditions(
                     true -> |cverdict|::MAX_CHECKED_VALUES,
                     false -> (actual - 1) as u64
                 };
+                // A shared reference cannot supply write authority, even when
+                // the parameter has no scalar entry predicate to discharge.
+                let formal: u32 = program.locals[parameter].type_id;
+                match |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, formal) == |tside|::REF_ACCESS_MUTABLE {
+                    true -> {
+                        match slot < program.insts.length && |tside|::type_kind(@typed.pool, program.insts[slot].type_id) == |tside|::TY_KIND_REFERENCE
+                                && |tside|::type_data_b(@typed.pool, program.insts[slot].type_id) == |tside|::REF_ACCESS_MUTABLE {
+                            true -> {},
+                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, actual)
+                        };
+                    },
+                    false -> {}
+                };
                 let multiple: u64 = program.locals[parameter].entry_multiple;
                 match multiple != 0 {
                     true -> {
@@ -2552,7 +2556,7 @@ machine literal_argument(
         _ -> {
             let start: u64 = program.blocks[block].inst_start as u64;
             let end: u64 = start + (program.blocks[block].inst_count as u64);
-            let source: u32 = resolve_immutable_local_init(program, block_idx, id);
+            let source: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, id);
             let slot: u64 = (source as u64) -| 1;
             transition {
                 (id as u64) > end || source == 0 || source >= id || slot < start || slot >= program.insts.length -> false,
@@ -2616,58 +2620,6 @@ machine same_collection_source(
             left_local != |lpir|::LOCAL_NONE && left_local == right_local && workspace.val_origin_has_field[left_slot] == workspace.val_origin_has_field[right_slot]
                 && (!workspace.val_origin_has_field[left_slot] || workspace.val_origin_field_offset[left_slot] == workspace.val_origin_field_offset[right_slot])
                 && |projection_bounds|::unmodified(@workspace.history, left_val) && |projection_bounds|::unmodified(@workspace.history, right_val)
-        }
-    }
-}
-
-machine resolve_immutable_local_init(
-    program: @|lpir|::LoweredProgram,
-    block_idx: u32,
-    value_id: u32
-) -> u32 {
-    let blk_slot: u64 = (block_idx as u64) -| 1u64;
-    let val_slot: u64 = (value_id as u64) -| 1u64;
-    transition block_idx == 0u32 || blk_slot >= program.blocks.length || value_id == 0u32 || val_slot >= program.insts.length {
-        true -> value_id,
-        false -> {
-            let inst: |lpir|::LoweredInst = program.insts[val_slot];
-            let local_id: u32 = inst.arg_a;
-            let local_slot: u64 = (local_id as u64) -| 1u64;
-            transition inst.op == |lpir|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < program.locals.length && !program.locals[local_slot].is_mutable {
-                false -> value_id,
-                true -> {
-                    let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
-                    let start: u64 = blk.inst_start as u64;
-                    let limit: u64 = val_slot;
-                    transition start <= limit && limit <= program.insts.length {
-                        false -> value_id,
-                        true -> find_store_in_block(program, local_id, start, limit, value_id)
-                    }
-                }
-            }
-        }
-    }
-
-    machine find_store_in_block(
-        program: @|lpir|::LoweredProgram,
-        local_id: u32,
-        start: u64,
-        cursor: u64,
-        fallback: u32
-    ) -> u32
-        requires start <= cursor && cursor <= program.insts.length
-        terminates by cursor - start
-    {
-        transition cursor == start {
-            true -> fallback,
-            false -> {
-                let prev: u64 = cursor - 1u64;
-                let candidate: |lpir|::LoweredInst = program.insts[prev];
-                transition candidate.op == |lpir|::OP_STORE_LOCAL && candidate.arg_a == local_id && candidate.arg_b > 0u32 {
-                    true -> candidate.arg_b,
-                    false -> find_store_in_block(program, local_id, start, prev, fallback)
-                }
-            }
         }
     }
 }
@@ -2848,8 +2800,8 @@ machine index_proved_below_length(
             let idx_slot: u64 = (index_val - 1u32) as u64;
             let idx_inst: |lpir|::LoweredInst = program.insts[idx_slot];
             let idx_range: |cverdict|::Interval = verdict.ranges[idx_slot];
-            let lhs_id: u32 = unwrap_identity_cast(program, resolve_immutable_local_init(program, block_idx, idx_inst.arg_a));
-            let rhs_id: u32 = unwrap_identity_cast(program, resolve_immutable_local_init(program, block_idx, idx_inst.arg_b));
+            let lhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, idx_inst.arg_a));
+            let rhs_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, idx_inst.arg_b));
             // Exact unsigned subtraction `len - k` (`k >= 1`) or exact unsigned
             // remainder `value % len` with `len = collection.length` on the same
             // unmodified collection guarantees `0 <= index < len`.
@@ -2907,12 +2859,12 @@ machine ctor_field_origin(
     field_offset: u32,
     want_case: u64
 ) -> u32 {
-    let direct: u32 = resolve_immutable_local_init(program, block_idx, recv_val);
+    let direct: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, recv_val);
     let src: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct - 1u32) as u64] != |lpir|::VALUE_NONE {
         true -> workspace.val_ctor_origin[(direct - 1u32) as u64],
         false -> direct
     };
-    let resolved: u32 = resolve_immutable_local_init(program, block_idx, src);
+    let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, src);
     transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
         true -> |lpir|::VALUE_NONE,
         false -> {
@@ -3119,49 +3071,6 @@ machine ref_param_unmodified_in_entry_block(
     }
 }
 
-// Recover the exact SSA value stored into a local earlier in the same block.
-// Stops fail-closed at any field write to the local, borrow, call, or index write.
-machine reaching_local_store_value(
-    program: @|lpir|::LoweredProgram,
-    block_idx: u32,
-    before_inst: u32,
-    local_id: u32
-) -> u32 {
-    let blk_slot: u64 = (block_idx as u64) -| 1u64;
-    let before_slot: u64 = (before_inst as u64) -| 1u64;
-    transition {
-        local_id == |lpir|::LOCAL_NONE || block_idx == 0u32 || blk_slot >= program.blocks.length -> |lpir|::VALUE_NONE,
-        before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lpir|::MAX_LOWERED_INSTS -> |lpir|::VALUE_NONE,
-        _ -> {
-            let start: u64 = program.blocks[blk_slot].inst_start as u64;
-            let cursor: u64 = before_slot - 1u64;
-            transition cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
-                true -> |lpir|::VALUE_NONE,
-                false -> scan_store(program, start, cursor, local_id)
-            }
-        }
-    }
-
-    machine scan_store(
-        program: @|lpir|::LoweredProgram,
-        start: u64,
-        cursor: u64,
-        local_id: u32
-    ) -> u32
-        requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
-        terminates by cursor - start
-    {
-        let cand: |lpir|::LoweredInst = program.insts[cursor];
-        transition {
-            cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> cand.arg_b,
-            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_INDEX_WRITE ->
-                |lpir|::VALUE_NONE,
-            cursor > start -> scan_store(program, start, cursor - 1u64, local_id),
-            _ -> |lpir|::VALUE_NONE
-        }
-    }
-}
-
 machine root_param_local_of_val(
     program: @|lpir|::LoweredProgram,
     val_id: u32
@@ -3295,7 +3204,7 @@ machine param_field_bound_holds(
                             cur.op == |lpir|::OP_BORROW ->
                                 walk_caller_param_projection(program, typed, block_idx, caller_idx, current_val, cur.arg_a, req, fuel - 1u64),
                             cur.op == |lpir|::OP_LOAD_LOCAL -> {
-                                let stored: u32 = reaching_local_store_value(program, block_idx, before_inst, cur.arg_a);
+                                let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, cur.arg_a);
                                 transition stored != |lpir|::VALUE_NONE && stored < current_val {
                                     true -> walk_caller_param_projection(program, typed, block_idx, caller_idx, current_val, stored, req, fuel - 1u64),
                                     false -> false
@@ -3408,7 +3317,7 @@ machine param_index_bound_holds(
     idx_arg_val: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool {
-    transition bound.depth == 0u64 || bound.depth > bound.offsets.length {
+    transition !bound.has_index || bound.depth > bound.offsets.length {
         true -> false,
         false -> {
             let idx_slot: u64 = (idx_arg_val as u64) -| 1u64;
@@ -3441,7 +3350,12 @@ machine param_index_bound_holds(
             let via_ctor: bool = match arr_val != |lpir|::VALUE_NONE && arr_slot < program.insts.length {
                 false -> false,
                 true -> {
-                    let resolved_arr: u32 = resolve_immutable_local_init(program, block_idx, arr_val);
+                    let array: |lpir|::LoweredInst = program.insts[arr_slot];
+                    let source: u32 = match array.op == |lpir|::OP_BORROW && array.arg_b == |tside|::REF_ACCESS_SHARED {
+                        true -> array.arg_a,
+                        false -> arr_val
+                    };
+                    let resolved_arr: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, source);
                     let rslot: u64 = (resolved_arr as u64) -| 1u64;
                     match resolved_arr > 0u32 && rslot < program.insts.length && program.insts[rslot].op == |lpir|::OP_ARRAY_INIT {
                         false -> false,
@@ -3490,7 +3404,25 @@ machine param_index_bound_holds(
                     ),
                 false -> false
             };
-            via_ctor || via_caller
+            let owner: u64 = (caller_idx as u64) -| 1;
+            transition {
+                via_ctor || via_caller -> true,
+                bound.depth != 0 || bound.index_param == 0 || caller_idx == 0 || owner >= program.machines.length -> false,
+                _ -> {
+                    let first: u64 = program.machines[owner].block_start as u64;
+                    let slot: u64 = (block_idx as u64) -| (first + 1);
+                    (block_idx as u64) > first && slot < workspace.dominators.length && |projection_bounds|::selected_element(
+                        program,
+                        @workspace.history,
+                        arg_val,
+                        idx_arg_val,
+                        fb,
+                        @workspace.branches[..],
+                        @workspace.dominators[slot].positive,
+                        workspace.dominators[slot].positive.limit
+                    )
+                }
+            }
         }
     }
 
@@ -3577,7 +3509,7 @@ machine apply_param_index_bounds(
         current_val: u32,
         expected_offset: u32
     ) -> u32 {
-        let resolved: u32 = resolve_immutable_local_init(program, block_idx, current_val);
+        let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
         let slot: u64 = (resolved as u64) -| 1u64;
         transition resolved == 0u32 || slot >= program.insts.length {
             true -> 0u32,
@@ -3699,7 +3631,7 @@ machine apply_param_field_bounds(
         current_val: u32,
         expected_offset: u32
     ) -> u32 {
-        let resolved: u32 = resolve_immutable_local_init(program, block_idx, current_val);
+        let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
         let slot: u64 = (resolved as u64) -| 1u64;
         transition resolved == 0u32 || slot >= program.insts.length {
             true -> 0u32,
@@ -3826,7 +3758,7 @@ machine apply_field_bounds(
         current_val: u32,
         expected_offset: u32
     ) -> u32 {
-        let resolved: u32 = resolve_immutable_local_init(program, block_idx, current_val);
+        let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
         transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
             true -> 0u32,
             false -> {
@@ -4031,12 +3963,12 @@ machine array_init_element_range(
     verdict: @|cverdict|::CheckedProgramVerdict,
     collection_val: u32
 ) -> |cverdict|::Interval {
-    let direct_val: u32 = resolve_immutable_local_init(program, block_idx, collection_val);
+    let direct_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, collection_val);
     let ctor_val: u32 = match direct_val > 0u32 && ((direct_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct_val - 1u32) as u64] != |lpir|::VALUE_NONE {
         true -> workspace.val_ctor_origin[(direct_val - 1u32) as u64],
         false -> direct_val
     };
-    let resolved_val: u32 = resolve_immutable_local_init(program, block_idx, ctor_val);
+    let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, ctor_val);
     transition resolved_val == 0u32 || ((resolved_val - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
         true -> |cverdict|::Interval { .. },
         false -> {
@@ -4219,6 +4151,8 @@ machine check_index_bounds(
 // A projection names an ordinal in the receiver declaration and uses
 // the field type selected for this particular application.
 machine valid_record_projection(
+    block_id: u32,
+    inst_id: u32,
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     inst: |lpir|::LoweredInst
@@ -4233,11 +4167,17 @@ machine valid_record_projection(
             transition kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                 false -> true,
                 true -> {
-                    let payload: bool = inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 != 0;
+                    let variant: u64 = match {
+                        inst.op == |lpir|::OP_FIELD_READ -> inst.imm_u64,
+                        |lpir|::record_for(program, owner) in |lpir|::SourceRecord::Cases ->
+                            |field_restoration|::case_constructor(program, block_id, inst, inst_id).imm_u64,
+                        _ -> 0
+                    };
+                    let payload: bool = variant != 0;
                     let schema: |lpir|::SourceRecord = match {
                         !payload -> |lpir|::record_for(program, owner),
-                        inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS && |tside|::case_matches_subject(typed, inst.imm_u64 as u32, ty) ->
-                            |lpir|::payload_for(program, owner, inst.imm_u64 as u32),
+                        variant <= |tside|::MAX_TYPED_SYMBOLS && |tside|::case_matches_subject(typed, variant as u32, ty) ->
+                            |lpir|::payload_for(program, owner, variant as u32),
                         _ -> |lpir|::SourceRecord::Absent
                     };
                     match schema {
@@ -5171,7 +5111,7 @@ machine check_instruction(
     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(effective_width, is_signed);
 
     match {
-        (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !valid_record_projection(program, typed, inst) ->
+        (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !valid_record_projection(block_idx, inst_id, program, typed, inst) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
         inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
@@ -5530,7 +5470,7 @@ machine check_instruction(
                                     match is_signed {
                                         true -> edge,
                                         false ->
-                                            match |guards|::ordered_difference(program, @workspace.history, machine_idx, inst, program.guard_count) {
+                                            match |guards|::ordered_difference(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count) {
                                                 true -> |branch_bounds|::Order { equal: true, greater: true, .. },
                                                 false -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
                                             }
@@ -5871,7 +5811,7 @@ machine check_instruction(
                     match {
                         is_float_cmp && (op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || left_inst.type_id != right_inst.type_id) ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, left_inst.type_id),
-                        is_float_cmp && (float_const_is_nan(left_inst) || float_const_is_nan(right_inst)) -> {
+                        is_float_cmp && (|value_origins|::float_const_is_nan(left_inst) || |value_origins|::float_const_is_nan(right_inst)) -> {
                             let bit: i128 = match op == |lpir|::OP_NE {
                                 true -> 1i128,
                                 false -> 0i128
@@ -6132,6 +6072,7 @@ machine check_instruction(
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
             |field_restoration|::write(
+                block_idx,
                 program,
                 typed,
                 inst,
@@ -6275,13 +6216,31 @@ machine check_instruction(
                     match |cverdict|::is_ok(verdict) {
                         true -> {
                             finish_call_borrow(program, typed, inst, inst_id, block_idx, first, states, workspace);
-                            check_boundary_crash(typed, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
+                            check_boundary_crash(program, typed, inst, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
                             check_boundary_preconditions(program, typed, workspace, inst, inst_id, machine_idx, block_idx, verdict);
                             let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
                             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length && carrier.known {
                                 true -> {
                                     let member: u32 = typed.boundary_applications[app_slot].symbol;
-                                    match |lpir|::lookup_boundary_result_range(program, member) {
+                                    let promise: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(program, member);
+                                    let position: u64 = promise.parameter as u64;
+                                    let argument: u64 = (inst.arg_b as u64) + position -| 1;
+                                    match position > 0 && position <= inst.imm_u64 && argument < program.args.length && argument < program.arg_count {
+                                        true -> {
+                                            let actual: u32 = program.args[argument];
+                                            let source: u64 = (actual as u64) -| 1;
+                                            match actual != 0 && actual < inst_id && source < program.insts.length && source < verdict.ranges.length
+                                                    && program.insts[source].type_id == inst.type_id {
+                                                true -> {
+                                                    let interval: |cverdict|::Interval = verdict.ranges[source];
+                                                    |cverdict|::set_value_range(verdict, inst_id, interval);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    match promise.range {
                                         |lpir|::EntryRange::Bounded { minimum, maximum } ->
                                             match minimum <= maximum && minimum >= carrier.minimum && maximum <= carrier.maximum {
                                                 true ->
@@ -6479,9 +6438,11 @@ machine check_instruction(
                                     };
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
                                     let called: CrashContract = contract_for(workspace, callee_id);
+                                    let callback: u32 = |crash_conditions|::forwarded_callback(program, callee_slot);
+                                    let selected: CrashContract = contract_for(workspace, callback);
                                     match {
                                         !workspace.normal_path -> {},
-                                        called.trap.may_crash && !caller.trap.unconditional ->
+                                        called.trap.may_crash && (callback == 0 || called.guaranteed || selected.trap.may_crash) && !caller.trap.unconditional && !|crash_conditions|::covers_site(program, typed, machine_idx, |lpir|::CRASH_TRAP, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_TRAP, block_idx, program.crash_route_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -6490,7 +6451,7 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-                                        called.abort.may_crash && !caller.abort.unconditional ->
+                                        called.abort.may_crash && (callback == 0 || called.guaranteed || selected.abort.may_crash) && !caller.abort.unconditional && !|crash_conditions|::covers_site(program, typed, machine_idx, |lpir|::CRASH_ABORT, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_ABORT, block_idx, program.crash_route_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -6568,7 +6529,9 @@ machine check_instruction(
 }
 
 machine check_boundary_crash(
+    program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
+    call: |lpir|::LoweredInst,
     application_id: u32,
     inst_id: u32,
     machine_idx: u32,
@@ -6595,7 +6558,7 @@ machine check_boundary_crash(
                                     let crash_bits: u8 = typed.boundary_crashes[member_slot];
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
                                     match {
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional ->
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -6604,7 +6567,7 @@ machine check_boundary_crash(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional ->
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_ABORT, block_idx, program.boundary_crash_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -7192,7 +7155,8 @@ machine check_block(
                         && routes.abort.unconditional);
                     match {
                         !workspace.normal_path -> {},
-                        covered -> record_discharged_obligation(verdict),
+                        covered || |crash_conditions|::covers_site(program, typed, machine_idx, blk.term_val_a, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) ->
+                            record_discharged_obligation(verdict),
                         _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, blk.term_val_a)
                     };
                 },

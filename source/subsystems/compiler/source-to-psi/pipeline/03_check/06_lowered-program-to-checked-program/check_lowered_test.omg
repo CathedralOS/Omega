@@ -5808,7 +5808,8 @@ public machine test_boundary_call_result_ensures_propagation_and_fail_closed_twi
     program.machine_count = 1u32;
     program.boundary_result_ranges[0] = |lpir|::BoundaryResultRange {
         member: 50u32,
-        range: |lpir|::EntryRange::Bounded { minimum: 7i128, maximum: 7i128 }
+        range: |lpir|::EntryRange::Bounded { minimum: 7i128, maximum: 7i128 },
+        ..
     };
     program.boundary_result_range_count = 1u64;
 

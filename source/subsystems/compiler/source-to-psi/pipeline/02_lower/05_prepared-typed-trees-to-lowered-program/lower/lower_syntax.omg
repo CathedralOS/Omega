@@ -4637,6 +4637,26 @@ machine lower_instance(
                         false -> 0u32
                     };
                     |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
+                    let instance: u64 = (spec_id as u64) -| 1;
+                    match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && prepared.specs.arg_count[instance] == 1 {
+                        true -> {
+                            let first: u64 = prepared.specs.arg_start[instance] as u64;
+                            match first < prepared.specs.type_args.length && first < (prepared.specs.type_args_count as u64) {
+                                true -> {
+                                    let symbol: u32 = prepared.specs.type_args[first];
+                                    let symbol_slot: u64 = (symbol as u64) -| 1;
+                                    match symbol > 0 && symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_MACHINE {
+                                        true -> {
+                                            program.callback_symbols[mslot] = symbol;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     program.impossible_return[mslot] = |record_storage|::uninhabited(@typed.pool, program, ret_ty);
                     program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
                     _ = |lpir|::append_machine(
@@ -4663,7 +4683,8 @@ machine lower_instance(
                             let used: u64 = clauses.used as u64;
                             let owner: u32 = program.machine_count;
                             match start > 0 && used <= clauses.items.length {
-                                true -> lower_contracts(source, tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, program),
+                                true ->
+                                    lower_contracts(source, tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, pspan, program),
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                             };
                         },
@@ -4685,6 +4706,7 @@ machine lower_instance(
         remaining: u64,
         machine_id: u32,
         machine_sym: u32,
+        parameters: |rel|::PageHandleSpan,
         program: @mutable |lpir|::LoweredProgram
     )
         terminates by remaining
@@ -4738,7 +4760,8 @@ machine lower_instance(
                         };
                     },
                     |machines|::ClauseKind::Crashes { cause, modality } -> {
-                        let _appended: bool = |lpir|::append_crash_route(
+                        let position: u64 = program.crash_route_count;
+                        let appended: bool = |lpir|::append_crash_route(
                             program,
                             |lpir|::LoweredCrashRoute {
                                 machine_id: machine_id,
@@ -4748,10 +4771,26 @@ machine lower_instance(
                             },
                             machine_sym
                         );
+                        let owner: u64 = machine_id as u64;
+                        match appended && position < program.crash_conditions.length && owner > 0 && owner <= program.machines.length {
+                            true -> {
+                                program.crash_conditions[position] = |parameter_bounds|::crash_condition(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    page,
+                                    clause.facts,
+                                    machine_sym,
+                                    parameters
+                                );
+                            },
+                            false -> {}
+                        };
                     },
                     _ -> {}
                 };
-                lower_contracts(source, tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, program)
+                lower_contracts(source, tables, resolved, typed, prepared, page, slot + 1, remaining - 1, machine_id, machine_sym, parameters, program)
             }
         }
     }
@@ -4800,7 +4839,11 @@ machine lower_instance(
                             },
                             false -> {}
                         };
-                        let dom_sym: u32 = domain_symbol_from_type_ref(source, tables, resolved, param.type_reference);
+                        let binding: u64 = (param_sym as u64) -| 1;
+                        let dom_sym: u32 = match param_sym > 0 && binding < typed.binding_domains.length && typed.binding_domains[binding] != 0 {
+                            true -> typed.binding_domains[binding],
+                            false -> domain_symbol_from_type_ref(source, tables, resolved, param.type_reference)
+                        };
                         match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
                                 let dbounds: |lpir|::DomainBounds = program.domain_bounds[(dom_sym - 1u32) as u64];

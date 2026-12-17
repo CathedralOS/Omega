@@ -249,7 +249,7 @@ public machine param_projection(
                         true -> find_param_local(program, start, start + count, sym),
                         false -> 0u32
                     };
-                    transition local_id != 0u32 && bound.depth > 0u64 {
+                    transition local_id != 0u32 && (bound.depth > 0u64 || bound.has_index) {
                         true -> {
                             bound.param_local = local_id;
                             true
