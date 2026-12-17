@@ -16,6 +16,7 @@ use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
+use project_build/source_owner.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
@@ -613,6 +614,7 @@ public machine run_artifact(
 domain SourceInspectScratch::SourceInspectMemory;
 
 data SourceInspectScratch {
+    owner: |source_owner|::Workspace;
     children: |bundled|::Workspace;
     bound: |bound|::Workspace;
     child: |project|::ChildWorkspace;
@@ -950,7 +952,7 @@ machine write_inspected_output_argument(
 
 machine publish_and_inspect_checked(
     workspace: @|frontend|::Stage06Workspace,
-    target: u8,
+    custody: @|stage07_canonical|::CanonicalPublicationCustody,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -996,15 +998,12 @@ machine publish_and_inspect_checked(
             false
         },
         SelectedMachine::Found { machine_id, symbol } -> {
-            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-            custody.requested_target_id = target as u32;
-            custody.selection_target_id = target as u32;
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
                 @workspace.resolved,
                 @workspace.typed,
                 @workspace.lowered,
                 @workspace.verdict,
-                @custody,
+                custody,
                 machine_id,
                 symbol,
                 @mutable publication.publication,
@@ -1047,6 +1046,7 @@ machine compile_and_inspect_source(
     display_path: @[u8],
     logical_path: @[u8],
     source: @[u8],
+    executable: bool,
     target: u8,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
@@ -1063,6 +1063,9 @@ machine compile_and_inspect_source(
     transition !|project|::parse_source(command, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
         true -> false,
         false -> {
+            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+            custody.requested_target_id = target as u32;
+            custody.selection_target_id = target as u32;
             mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             plan_request.check_only = true;
             let plan: |planner|::SelectedStage = |planner|::select_stage(scratch.roots, logical_path, |targets|::profile_target_name(target), plan_request);
@@ -1123,7 +1126,7 @@ machine compile_and_inspect_source(
                                 true ->
                                     blocks? publish_and_inspect_checked(
                                         @scratch.bound.checked,
-                                        target,
+                                        @custody,
                                         machine_name,
                                         request,
                                         @mutable scratch.publication_workspace,
@@ -1144,15 +1147,19 @@ machine compile_and_inspect_source(
                         @mutable scratch.build_inputs,
                         @mutable scratch.frontend_workspace
                     );
-                    transition |project|::accepted(check) {
-                        false -> {
+                    transition {
+                        !|project|::accepted(check) -> {
                             report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
                             false
                         },
-                        true ->
+                        (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64) && !blocks? |source_owner|::direct(logical_path, source, executable, scratch.frontend_workspace.parsed.roots.import_count != 0, @mutable scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
+                            |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", request.verbose);
+                            false
+                        },
+                        _ ->
                             blocks? publish_and_inspect_checked(
                                 @scratch.frontend_workspace,
-                                target,
+                                @custody,
                                 machine_name,
                                 request,
                                 @mutable scratch.publication_workspace,
@@ -1221,7 +1228,8 @@ machine inspect_source_in_slots(
                                                             false
                                                         },
                                                         true -> {
-                                                            transition blocks? |pages|::read(@resolved_path[..end]) {
+                                                            mutable executable: bool = false;
+                                                            transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                                                                 |pages|::Result::Loaded { buffer, length } -> {
                                                                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
                                                                     let ok: bool = match length <= storage.length {
@@ -1233,6 +1241,7 @@ machine inspect_source_in_slots(
                                                                                 @resolved_path[..end],
                                                                                 @resolved_path[name_start..end],
                                                                                 @storage[..length],
+                                                                                executable,
                                                                                 target,
                                                                                 machine_name,
                                                                                 request,

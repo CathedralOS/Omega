@@ -1,6 +1,7 @@
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
 use anonymous_owner.omg as ao;
+use selected_files.omg as selected;
 use canonical_fs.omg as cfs;
 
 public trait AnonymousOwnerTests {
@@ -174,4 +175,41 @@ machine test_canonical_fs_and_build_source_selection()
     require_true(|cfs|::build_source_is_default(def));
     let rejoined: |cfs|::BuildSourceSelection = |cfs|::build_source_rejoined(def, 99u64);
     require_true(rejoined.source_id == 99u64 && rejoined.span_start == 0u64 && rejoined.span_end == 15u64 && |cfs|::build_source_is_default(rejoined));
+}
+
+machine test_selected_files_share_parents_and_keep_source_modes()
+    satisfies AnonymousOwnerTests::run
+    crashes? Trap
+{
+    mutable capture: |selected|::Selection;
+    capture.count = 0;
+    let pool: @[u8] = "lib/z.omgZlib/a.omgA";
+    let last: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+        path_start: 0,
+        path_len: 9,
+        kind: |tree|::ENTRY_FILE,
+        executable: true,
+        payload_start: 9,
+        payload_len: 1
+    };
+    let first: |tree|::TreeEntryRef = |tree|::TreeEntryRef {
+        path_start: 10,
+        path_len: 9,
+        kind: |tree|::ENTRY_FILE,
+        executable: false,
+        payload_start: 19,
+        payload_len: 1
+    };
+    require_true(|selected|::retain_file(pool, last, @mutable capture));
+    require_true(|selected|::retain_file(pool, first, @mutable capture));
+    require_true(capture.count == 3);
+    require_true(capture.rows[0].kind == |tree|::ENTRY_DIRECTORY && capture.rows[0].path_len == 3);
+    require_true(capture.rows[1].payload_start == 19 && !capture.rows[1].executable);
+    require_true(capture.rows[2].payload_start == 9 && capture.rows[2].executable);
+    require_true(!|selected|::retain_file(pool, first, @mutable capture));
+    mutable conflict: |tree|::TreeEntryRef = last;
+    conflict.path_len = 3;
+    require_true(!|selected|::retain_file(pool, conflict, @mutable capture));
+    conflict.path_len = 21;
+    require_true(!|selected|::retain_file(pool, conflict, @mutable capture));
 }
