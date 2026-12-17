@@ -18,7 +18,7 @@ machine assert_true(
     }
 }
 
-machine test_posix_guest_descriptor_table()
+public machine test_posix_guest_descriptor_table()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap
 {
@@ -64,7 +64,7 @@ machine test_posix_guest_descriptor_table()
     assert_true(a4.ok && a4.guest_fd == 4i32 && a4.new_len == 3u64);
 }
 
-machine test_original_homes_and_path_slots()
+public machine test_original_homes_and_path_slots()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap
 {

@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_frame_store_park_reuse_and_reenter()
+public machine test_frame_store_park_reuse_and_reenter()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
 {
@@ -66,7 +66,7 @@ machine test_frame_store_park_reuse_and_reenter()
     assert_true(!disconnected.ok);
 }
 
-machine test_cleanup_frontier_delta_and_home_retirement()
+public machine test_cleanup_frontier_delta_and_home_retirement()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
 {
@@ -96,7 +96,7 @@ machine test_cleanup_frontier_delta_and_home_retirement()
     assert_true(|cd|::classify_home_retirement(false, false) == |cd|::RETIRE_ERR);
 }
 
-machine test_scalar_spills_sign_extension_and_exclusions()
+public machine test_scalar_spills_sign_extension_and_exclusions()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
 {

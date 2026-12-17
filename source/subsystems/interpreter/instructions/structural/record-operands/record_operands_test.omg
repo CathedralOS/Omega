@@ -22,7 +22,7 @@ machine assert_true(
     }
 }
 
-machine test_transported_claims_and_nominal_root()
+public machine test_transported_claims_and_nominal_root()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
@@ -101,7 +101,7 @@ machine test_transported_claims_and_nominal_root()
     assert_true(bad_subsume.status == |cc|::CLAIM_MISMATCH);
 }
 
-machine test_inactive_case_cannot_hide_transported_claim()
+public machine test_inactive_case_cannot_hide_transported_claim()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {
@@ -151,7 +151,7 @@ machine test_inactive_case_cannot_hide_transported_claim()
     assert_true(hidden.status == |cc|::CLAIM_MISMATCH);
 }
 
-machine test_range_scoped_operand_frontier_staging()
+public machine test_range_scoped_operand_frontier_staging()
     satisfies RecordOperandsTests::run
     crashes? Trap
 {

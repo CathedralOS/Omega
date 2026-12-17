@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_machine_table_and_retirement()
+public machine test_machine_table_and_retirement()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {
@@ -103,7 +103,7 @@ machine test_machine_table_and_retirement()
     assert_true(!single_plan.retires[0u64]);
 }
 
-machine test_fast_ops_and_edge_swap()
+public machine test_fast_ops_and_edge_swap()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {
@@ -173,7 +173,7 @@ machine test_fast_ops_and_edge_swap()
     assert_true(fresh_b.found && fresh_b.value == 33u64);
 }
 
-machine test_processor_state_and_descriptors()
+public machine test_processor_state_and_descriptors()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {
@@ -273,7 +273,7 @@ machine test_processor_state_and_descriptors()
     assert_true(|vm|::execute_fast_edge_binding(f0, oob_edge, false).flow == |vm|::FLOW_FALLBACK);
 }
 
-machine test_lazy_vm_control_validation()
+public machine test_lazy_vm_control_validation()
     satisfies VmAndProcessorTests::run
     crashes? Trap
 {

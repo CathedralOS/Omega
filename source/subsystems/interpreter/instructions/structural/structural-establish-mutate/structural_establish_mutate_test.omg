@@ -25,7 +25,7 @@ machine assert_true(
     }
 }
 
-machine test_establishment_and_host_reference_tree()
+public machine test_establishment_and_host_reference_tree()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine test_establishment_and_host_reference_tree()
     assert_true(!miss.found);
 }
 
-machine test_scalar_store_and_move_validation()
+public machine test_scalar_store_and_move_validation()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
@@ -144,7 +144,7 @@ machine test_scalar_store_and_move_validation()
     assert_true(|fm|::validate_move_structural_header(|fm|::ACCESS_OWNED, false, 99u64, 99u64, true, false, false) == |fm|::MUT_MALFORMED);
 }
 
-machine test_field_move_checks_only_required_memberships()
+public machine test_field_move_checks_only_required_memberships()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
@@ -160,7 +160,7 @@ machine test_field_move_checks_only_required_memberships()
     assert_true(|fm|::validate_move_field_qualifications(true, false, 1u64, 0u64, 1u64, 0u64) == |fm|::MUT_UNSUPPORTED_AGGREGATE_VIEW);
 }
 
-machine test_enclosing_membership_repair()
+public machine test_enclosing_membership_repair()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
@@ -259,7 +259,7 @@ machine test_enclosing_membership_repair()
     assert_true(partial.repaired_count == 7u64 && partial.owners[7u64].whole_qual_mask == 1u64);
 }
 
-machine test_whole_element_view_replace_and_field_type_match()
+public machine test_whole_element_view_replace_and_field_type_match()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
@@ -359,7 +359,7 @@ machine test_whole_element_view_replace_and_field_type_match()
     assert_true(|sv|::validate_whole_element_view_replace(view_non_empty_path) == |sv|::STORE_SKIP_VIEW_PATH);
 }
 
-machine test_vacant_local_case_roster_and_resident_referent_contracts()
+public machine test_vacant_local_case_roster_and_resident_referent_contracts()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {

@@ -24,7 +24,7 @@ machine assert_true(
     }
 }
 
-machine test_owned_value_range_custody()
+public machine test_owned_value_range_custody()
     satisfies RecordConstructorsTests::run
     crashes? Trap
 {
@@ -54,7 +54,7 @@ machine test_owned_value_range_custody()
     assert_true(bad_mult.status == |ov|::STAGE_AFFINE_MISMATCH && !bad_mult.transfers_custody);
 }
 
-machine test_record_establishment()
+public machine test_record_establishment()
     satisfies RecordConstructorsTests::run
     crashes? Trap
 {
@@ -88,7 +88,7 @@ machine test_record_establishment()
     assert_true(bad_cnt.status == |rec|::REC_MALFORMED);
 }
 
-machine test_structural_array_establishment()
+public machine test_structural_array_establishment()
     satisfies RecordConstructorsTests::run
     crashes? Trap
 {
