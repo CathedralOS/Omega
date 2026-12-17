@@ -598,6 +598,12 @@ fn lowers_locals_records_and_field_projection() {
                 ..Default::default()
             }),
             DataMember::Field(DataField {
+                name: make_ident("limit", 3),
+                type_reference: field_x_ty,
+                relevance: language_core::BindingRelevance::Erased,
+                ..Default::default()
+            }),
+            DataMember::Field(DataField {
                 name: make_ident("y", 5),
                 type_reference: field_y_ty,
                 ..Default::default()
@@ -650,6 +656,11 @@ fn lowers_locals_records_and_field_projection() {
             qualifier: None,
             name: make_ident("x", 18),
             value: lit_10,
+        },
+        TableStructLiteralField {
+            qualifier: None,
+            name: make_ident("limit", 20),
+            value: lit_20,
         },
         TableStructLiteralField {
             qualifier: None,
@@ -789,6 +800,20 @@ fn lowers_locals_records_and_field_projection() {
         entry_specialization: None,
     })
     .expect("record + field projection lowering should succeed");
+
+    let machine = elaboration
+        .tables
+        .machines
+        .get(semantic_vocabulary::MachineId::new(1).unwrap())
+        .unwrap();
+    let [witness] = machine.erased_field_terms.as_slice() else {
+        panic!("the erased member must have exactly one checked initializer");
+    };
+    assert_eq!(
+        witness.field.get(),
+        2,
+        "erasure must preserve authored field order"
+    );
 
     assert_eq!(elaboration.module.machines.len(), 1);
     let types = &elaboration.module.types.structural_types;

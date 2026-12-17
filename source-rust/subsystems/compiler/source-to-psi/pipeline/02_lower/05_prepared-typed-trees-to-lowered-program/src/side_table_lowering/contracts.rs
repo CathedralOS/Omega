@@ -1006,6 +1006,87 @@ pub(crate) fn lower_domain_entry_clauses(
 }
 
 /// Lowers `data Name requires ...` standing invariants into `RecordType.requires`.
+/// In a kernel family law the first values are exactly the integer indices.
+/// Payload references in an induction step project the matched case of self.
+pub(super) fn indexed_clauses(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    indices: &[crate::read::families::FamilyValue],
+    case: Option<&crate::read::families::FamilyCase>,
+    data: Option<(StructuralTypeId, &DataDefinition)>,
+    operation: Option<(&Machine, &State)>,
+) -> Checked<Vec<Proposition>> {
+    let mut scope = ClauseScope::for_data_record(
+        machine,
+        &[],
+        data.map_or_else(
+            || StructuralTypeId::new(1).expect("one"),
+            |(record, _)| record,
+        ),
+    );
+    if data.is_none() {
+        scope.self_structural = None;
+    }
+    let invalid = || {
+        refuse(
+            machine,
+            Construct::Machine,
+            Unserved::Contract("unsupported indexed clause"),
+        )
+    };
+    for (position, index) in indices.iter().enumerate() {
+        let ty = ScalarType::Integer(index.integer().ok_or_else(invalid)?);
+        let value = ValueId::new(position as u64 + 1).ok_or_else(invalid)?;
+        scope
+            .const_bindings
+            .push((index.name.clone(), ScalarTerm::value(value, ty), ty));
+    }
+    if let Some(case) = case {
+        for field in &case.payload {
+            let ty = ScalarType::Integer(field.integer().ok_or_else(invalid)?);
+            let path = vec![
+                CanonicalStructuralPathSegment::Case(case.case),
+                CanonicalStructuralPathSegment::Field(field.field.ok_or_else(invalid)?),
+            ];
+            scope.const_bindings.push((
+                field.name.clone(),
+                scalar_field_term(
+                    ContentPlaceVersion::Current,
+                    PlaceId::new(1).expect("self"),
+                    path,
+                    ty,
+                ),
+                ty,
+            ));
+        }
+    }
+    let mut result = Vec::new();
+    if let Some((_, definition)) = data {
+        scope.self_data_definition = Some(definition);
+        for fact in context.syntax.items.proof_facts(definition.requires_facts) {
+            lower_proof_fact(context, &scope, fact.clone(), &mut result)?;
+        }
+    }
+    if let Some((decl, state)) = operation {
+        for contract in context
+            .syntax
+            .items
+            .capability_contracts(decl.contracts)
+            .iter()
+            .chain(context.syntax.items.capability_contracts(state.contracts))
+        {
+            if matches!(contract.kind, CapabilityContractKind::Requires) {
+                for fact in context.syntax.items.proof_facts(contract.facts) {
+                    lower_proof_fact(context, &scope, fact.clone(), &mut result)?;
+                }
+            } else if case.is_some() {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn lower_data_requires(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -3762,6 +3843,18 @@ fn lookup_record_or_sum_field(
     let record = context.records.get(record_id)?;
     match &record.shape {
         StorageShape::Record(fields) => {
+            if let Some(field) = record.erased.iter().find(|field| {
+                if field.value_index {
+                    field.identity.strip_prefix("value_index::") == Some(field_name)
+                } else {
+                    field.identity == field_name
+                }
+            }) {
+                return Some((
+                    vec![CanonicalStructuralPathSegment::Field(field.id)],
+                    field.value_type,
+                ));
+            }
             let field_index = metadata
                 .field_names
                 .iter()

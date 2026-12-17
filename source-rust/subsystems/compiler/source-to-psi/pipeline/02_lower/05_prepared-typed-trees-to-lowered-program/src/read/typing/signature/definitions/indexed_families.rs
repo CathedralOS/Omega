@@ -1,6 +1,9 @@
 use super::*;
 
-impl<'p> Converter<'p, '_> {
+impl<'p, Source> SignatureBuilder<'p, Source>
+where
+    Self: IndexedSource<'p>,
+{
     /// Declares data indexed by values as the kernel's indexed family: its
     /// indices and payload values are integers, each case's label carries a
     /// proof of what the declaration requires of that case, and each child
@@ -138,7 +141,7 @@ impl<'p> Converter<'p, '_> {
         }
         .declare(&mut self.signature.arena, &mut self.signature.declarations)
         .map_err(|_| reject_signature(id, "indexed data the kernel's family builder refuses"))?;
-        let name = self.name(family.declaration);
+        let name = self.family_name(family.declaration);
         self.sync(&name);
         let position = index(id, self.signature.families.len())?;
         self.signature.families.push(declared);
@@ -195,9 +198,8 @@ impl<'p> Converter<'p, '_> {
                 .ok_or_else(|| {
                     reject_signature(id, "evidence of indexed data that is not declared")
                 })?;
-            let program = self.program;
-            let source = program
-                .families
+            let source = self
+                .records()
                 .iter()
                 .find(|family| family.record == construction.record)
                 .ok_or_else(|| {
@@ -225,7 +227,7 @@ impl<'p> Converter<'p, '_> {
             }
             let case = format!(
                 "{}::{}",
-                self.name(source.declaration),
+                self.family_name(source.declaration),
                 source.cases[construction.case].name
             );
             let text = format!("what `{case}` requires of the value built here");
@@ -386,7 +388,7 @@ impl<'p> Converter<'p, '_> {
     ) -> Checked<TermHandle> {
         let entry = match value.domain {
             FamilyDomain::Integer(_) => self.integer_vocabulary(id)?.carrier,
-            FamilyDomain::Data(record) => self.data(id, record)?,
+            FamilyDomain::Data(record) => self.index_data(id, record)?,
         };
         Ok(self.constant(entry))
     }
@@ -441,22 +443,20 @@ impl<'p> Converter<'p, '_> {
         id: MachineId,
         theorem: &FamilyTheorem,
     ) -> Checked<Vec<u32>> {
-        let program = self.program;
         let declared = self
             .families
             .iter()
             .find(|declared| declared.record == theorem.record)
             .ok_or_else(|| reject_signature(id, "theorem over indexed data that is not declared"))?
             .clone();
-        let source = program
-            .families
+        let source = self
+            .records()
             .iter()
             .find(|family| family.record == theorem.record)
             .ok_or_else(|| {
                 reject_signature(id, "theorem over indexed data that is not declared")
             })?;
-        let names = program.machine_names(id)?;
-        let symbol = program.machine_symbol(id)?;
+        let (symbol, names) = self.theorem_source(id)?;
         let index_domains = source
             .indices
             .iter()
@@ -578,7 +578,7 @@ impl<'p> Converter<'p, '_> {
             .iter()
             .map(|index| index.name.clone())
             .collect();
-        let source_name = self.name(source.declaration);
+        let source_name = self.family_name(source.declaration);
         let case_names: Vec<String> = source
             .cases
             .iter()

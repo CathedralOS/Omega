@@ -98,6 +98,7 @@ enum CanonicalGenericArg {
 /// and Stage 05 dense declaration/specialization/type index maps.
 pub(crate) struct SideTableContext<'a> {
     pub(super) address_type: IntegerType,
+    pub(super) indexed: crate::read::IndexedDeclarations,
     pub syntax: &'a SyntaxTrees,
     pub dense_index: &'a DenseSyntaxIndex,
     pub resolved: &'a ResolvedSideTable,
@@ -211,6 +212,7 @@ impl<'a> SideTableContext<'a> {
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
             address_type: IntegerType::supported_address_representation(),
+            indexed: Default::default(),
             syntax,
             dense_index,
             resolved,
@@ -3747,10 +3749,31 @@ impl<'a> SideTableContext<'a> {
         if !definition.type_parameters.is_empty() {
             self.active_type_parameters = Some(definition.type_parameters);
         }
-        let shape_result = self.lower_data_shape(machine_id, definition, type_args);
+        let mut erased = Vec::new();
+        let shape_result = self.lower_data_shape(machine_id, definition, type_args, &mut erased);
         self.active_type_parameters = prev_active_tparams;
         self.active_some_witnesses.truncate(prev_witnesses_len);
         let (shape, field_names, case_names, case_field_names) = shape_result?;
+        if let StorageShape::Record(fields) = &shape {
+            for parameter in &type_params {
+                let syntax_trees::item::TypeParameterKind::Value { type_reference } =
+                    parameter.kind
+                else {
+                    continue;
+                };
+                let name = parameter.name.as_str(self.syntax);
+                let mut field = self.erased_scalar_field(
+                    machine_id,
+                    format!("value_index::{name}"),
+                    type_reference,
+                    type_args,
+                    None,
+                    fields.len() + erased.len(),
+                )?;
+                field.value_index = true;
+                erased.push(field);
+            }
+        }
         let record_id = self.records.push(RecordType {
             multiplicity: source_multiplicity(definition.properties.multiplicity),
             cleanup: None,
@@ -3759,7 +3782,7 @@ impl<'a> SideTableContext<'a> {
             requires: Vec::new(),
             authored_layout: None,
             has_erased_lifetimes: self.data_has_erased_lifetimes(definition),
-            erased: Vec::new(),
+            erased,
         });
         self.record_metadata.push(LoweredRecordMetadata {
             field_names,
@@ -4048,11 +4071,56 @@ impl<'a> SideTableContext<'a> {
         })
     }
 
+    fn erased_scalar_field(
+        &mut self,
+        machine_id: MachineId,
+        identity: String,
+        reference: TypeReferenceHandle,
+        type_args: &[u32],
+        case: Option<usize>,
+        position: usize,
+    ) -> Checked<crate::body::ErasedField> {
+        let unsupported = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("erased field requires a plain scalar carrier"),
+            )
+        };
+        let type_id = self
+            .type_reference_type(reference)
+            .ok_or_else(unsupported)?;
+        let value_type = self
+            .lower_type_for_reference(machine_id, reference, type_id, type_args)?
+            .ok_or_else(unsupported)?;
+        if !matches!(
+            value_type,
+            ValueType::Scalar(
+                ScalarType::Integer(_) | ScalarType::Boolean,
+                Qualification::NONE
+            )
+        ) {
+            return Err(unsupported());
+        }
+        Ok(crate::body::ErasedField {
+            id: self.allocate_field_id(),
+            identity,
+            type_identity: super::scalar_identity(value_type).ok_or_else(unsupported)?,
+            value_type,
+            evidence: false,
+            mathematical_type: None,
+            value_index: false,
+            case,
+            position,
+        })
+    }
+
     fn lower_data_shape(
         &mut self,
         machine_id: MachineId,
         definition: &DataDefinition,
         type_args: &[u32],
+        erased: &mut Vec<crate::body::ErasedField>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, Vec<Vec<String>>)> {
         let members = self.syntax.items.data_members(definition.members);
         let has_variants = members
@@ -4073,8 +4141,22 @@ impl<'a> SideTableContext<'a> {
                 let mut payload_fields = Vec::new();
                 let mut payload_names = Vec::new();
 
-                for field in self.syntax.items.data_payload_fields(variant.payload) {
+                for (position, field) in self
+                    .syntax
+                    .items
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .enumerate()
+                {
                     if field.relevance == language_core::BindingRelevance::Erased {
+                        erased.push(self.erased_scalar_field(
+                            machine_id,
+                            field.name.as_str(self.syntax).to_owned(),
+                            field.type_reference,
+                            type_args,
+                            Some(cases.len()),
+                            position,
+                        )?);
                         continue;
                     }
                     let field_type_id =
@@ -4159,6 +4241,14 @@ impl<'a> SideTableContext<'a> {
                     continue;
                 };
                 if field.relevance == language_core::BindingRelevance::Erased {
+                    erased.push(self.erased_scalar_field(
+                        machine_id,
+                        field.name.as_str(self.syntax).to_owned(),
+                        field.type_reference,
+                        type_args,
+                        None,
+                        fields.len() + erased.len(),
+                    )?);
                     continue;
                 }
                 let field_type_id =

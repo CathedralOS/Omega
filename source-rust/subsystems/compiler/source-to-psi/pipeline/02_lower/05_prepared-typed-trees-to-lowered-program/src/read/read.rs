@@ -43,7 +43,7 @@ pub(crate) use invocations::{calling, calling_abis};
 pub(crate) use storage::{field_openings, storage_metadata};
 pub(crate) use supply::authority::has_predicates;
 pub(crate) use supply::services;
-pub(crate) use typing::{quotients, templates};
+pub(crate) use typing::{families, quotients, signature::IndexedDeclarations, templates};
 
 use bodies::{dispatch, expressions, machine, rejections};
 use clauses::{clause_terms, contracts, mathematics, proof_stratum, theorems};
@@ -54,8 +54,7 @@ use storage::{
 };
 use supply::{authority, packages, subjects, traits};
 use typing::{
-    applications, carriers, casts, constant_values, families, nominal_applications,
-    type_parameters, types,
+    applications, carriers, casts, constant_values, nominal_applications, type_parameters, types,
 };
 
 use crate::source_state::TypedTrees;
