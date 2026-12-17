@@ -1009,14 +1009,27 @@ fn lower_targeted_selection(
                 .type_pool
                 .row(carrier)
                 .ok_or_else(|| invalid("missing provider selection declaration"))?;
-            if row.kind != typed_trees::side_table::TypeKind::Data
-                || lowerer.context.resolved.intrinsic(row.data_first)
-                    != Some(
-                        symbol_resolved_trees::side_table::IntrinsicDeclaration::CompositionMode,
-                    )
-            {
+            use language_core::build_operations::BuildFacet;
+            use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+            use typed_trees::side_table::TypeKind;
+            let composition = row.kind == TypeKind::Data
+                && lowerer.context.resolved.intrinsic(row.data_first)
+                    == Some(IntrinsicDeclaration::CompositionMode);
+            let group = target.is_some()
+                && lowerer.context.reference_access(carrier)
+                    == Some(language_core::ReferenceAccess::Mutable)
+                && TypeId::new(row.data_first)
+                    .and_then(|referent| lowerer.context.typed.type_pool.row(referent))
+                    .is_some_and(|settings| {
+                        settings.kind == TypeKind::Data
+                            && lowerer.context.resolved.intrinsic(settings.data_first)
+                                == Some(IntrinsicDeclaration::BuildFacet(
+                                    BuildFacet::TestGroupSettings,
+                                ))
+                    });
+            if !composition && !group {
                 return Err(invalid(
-                    "provider selection needs the Build composition mode",
+                    "provider selection needs a Build composition mode or test group",
                 ));
             }
             let selection = if target.is_some() {
@@ -1100,16 +1113,37 @@ fn lower_targeted_selection(
             source: origin,
         });
     }
-    if let Some((_, value)) = value {
-        inputs.push(value);
-    }
-    let result = lowerer
+    let signature = &lowerer
         .context
         .boundaries
         .row(commit)
         .ok_or_else(|| invalid("missing Build selection signature"))?
-        .signature
-        .result;
+        .signature;
+    let result = signature.result;
+    if let Some((_, value)) = value {
+        let position = inputs.len();
+        let value = if signature
+            .borrowed
+            .iter()
+            .any(|item| item.position == position)
+        {
+            let [argument] = rest else {
+                return Err(invalid("missing borrowed Build selection argument"));
+            };
+            let parameters = (
+                signature.parameters.clone(),
+                signature
+                    .borrowed
+                    .iter()
+                    .map(|item| (item.position, item.access))
+                    .collect(),
+            );
+            lowerer.adapt_call_argument(*argument, value, position, Some(&parameters))
+        } else {
+            value
+        };
+        inputs.push(value);
+    }
     Ok(make_boundary_call(
         commit, inputs, result, designated, origin,
     ))

@@ -400,13 +400,16 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let method_name = state_sig.name.as_str(context.syntax).to_owned();
-            let description = if trait_name == language_core::build_protocol::SELECTION_PROTOCOL
+            // Generated selection calls have no authored edge to their protocol
+            // members. Keep the installed requirements through reachability filtering.
+            let installed_selection = trait_name
+                == language_core::build_protocol::SELECTION_PROTOCOL
                 && context
                     .resolved
                     .build_prelude_members
                     .iter()
-                    .any(|&(signature, _)| signature == sig_handle)
-            {
+                    .any(|&(signature, _)| signature == sig_handle);
+            let description = if installed_selection {
                 context.resolved.call_routes.iter().find_map(|entry| {
                     let symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(operation) = entry.route.kind else { return None };
                     let (protocol, 0) = operation.product_recording_operation()? else { return None };
@@ -415,21 +418,9 @@ pub(crate) fn lower_declarations_and_signatures(
             } else {
                 None
             };
-            let is_intrinsic_build_binding_protocol = trait_name == "BuildBindingOperations"
-                && matches!(
-                    method_name.as_str(),
-                    "prepare"
-                        | "select"
-                        | "bind"
-                        | "bind_description"
-                        | "describe_service"
-                        | "describe_field"
-                        | "describe_parameter"
-                );
             let member_symbol = context.resolved.boundary_member(sig_handle);
             if is_imported_trait
-                && description.is_none()
-                && !is_intrinsic_build_binding_protocol
+                && !installed_selection
                 && let Some(ref info) = reachable_info
                 && !member_symbol.is_some_and(|member| info.symbols.contains(&member.raw()))
             {
@@ -1388,6 +1379,75 @@ fn plan_machine_states(
     Ok(())
 }
 
+fn lower_signature_result(
+    context: &mut SideTableContext<'_>,
+    machine_id: MachineId,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    concrete: TypeId,
+    type_args: &[u32],
+) -> Checked<Option<crate::body::ValueType>> {
+    let mut return_type =
+        context.lower_type_for_reference(machine_id, type_reference, concrete, type_args)?;
+    if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
+        && qualification.policy.is_none()
+        && let Some(policy) = context.policy_for_type_reference(type_reference)
+    {
+        qualification.policy = Some(policy);
+    }
+    let is_slice_or_ref_record = matches!(
+        return_type,
+        Some(crate::body::ValueType::Record(rec_id, _, _))
+            if matches!(
+                context.records.get(rec_id).map(|rec| &rec.shape),
+                Some(
+                    StorageShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    ) | StorageShape::ElementView { .. }
+                        | StorageShape::Reference { .. }
+                )
+            )
+    );
+    let syntax_return_ref_access = match context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    {
+        syntax_trees::types::TypeReferenceNode::Reference {
+            access, referee, ..
+        } if !matches!(
+            context.syntax.type_references.type_reference(*referee),
+            syntax_trees::types::TypeReferenceNode::Slice { .. }
+        ) =>
+        {
+            Some(*access)
+        }
+        _ => None,
+    };
+    if !is_slice_or_ref_record
+        && let Some(referent_ty) = return_type
+        && let Some(ref_access) =
+            syntax_return_ref_access.or_else(|| context.reference_access(concrete))
+    {
+        let structural_access = match ref_access {
+            language_core::ReferenceAccess::Shared => terminal_psi::StructuralAccess::SharedBorrow,
+            language_core::ReferenceAccess::Mutable => {
+                terminal_psi::StructuralAccess::MutableBorrow
+            }
+            language_core::ReferenceAccess::WriteOnly => {
+                terminal_psi::StructuralAccess::WriteOnlyBorrow
+            }
+        };
+        let ref_record_id =
+            context.intern_reference_record(machine_id, referent_ty, structural_access)?;
+        return_type = Some(crate::body::ValueType::Record(
+            ref_record_id,
+            referent_ty.qualification(),
+            Regions::NONE,
+        ));
+    }
+    Ok(return_type)
+}
+
 fn parameter_carrier(context: &SideTableContext<'_>, concrete_type_id: TypeId) -> TypeId {
     // A direct mutable slice parameter carries borrow access on the
     // parameter itself rather than inside the slice type (canonical
@@ -1650,72 +1710,13 @@ fn lower_machine_signature_inner(
                 raw_return_type,
                 &spec_type_args,
             );
-            let mut return_type = context.lower_type_for_reference(
+            lower_signature_result(
+                context,
                 machine_id,
                 state.return_type,
                 concrete,
                 &spec_type_args,
-            )?;
-            if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
-                && qualification.policy.is_none()
-                && let Some(policy) = context.policy_for_type_reference(state.return_type)
-            {
-                qualification.policy = Some(policy);
-            }
-            let is_slice_or_ref_record = matches!(
-                return_type,
-                Some(crate::body::ValueType::Record(rec_id, _, _))
-                    if matches!(
-                        context.records.get(rec_id).map(|rec| &rec.shape),
-                        Some(
-                            StorageShape::ByteSequence(
-                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
-                            ) | StorageShape::ElementView { .. }
-                                | StorageShape::Reference { .. }
-                        )
-                    )
-            );
-            let syntax_return_ref_access = match context
-                .syntax
-                .type_references
-                .type_reference(state.return_type)
-            {
-                syntax_trees::types::TypeReferenceNode::Reference {
-                    access, referee, ..
-                } if !matches!(
-                    context.syntax.type_references.type_reference(*referee),
-                    syntax_trees::types::TypeReferenceNode::Slice { .. }
-                ) =>
-                {
-                    Some(*access)
-                }
-                _ => None,
-            };
-            if !is_slice_or_ref_record
-                && let Some(referent_ty) = return_type
-                && let Some(ref_access) =
-                    syntax_return_ref_access.or_else(|| context.reference_access(concrete))
-            {
-                let structural_access = match ref_access {
-                    language_core::ReferenceAccess::Shared => {
-                        terminal_psi::StructuralAccess::SharedBorrow
-                    }
-                    language_core::ReferenceAccess::Mutable => {
-                        terminal_psi::StructuralAccess::MutableBorrow
-                    }
-                    language_core::ReferenceAccess::WriteOnly => {
-                        terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    }
-                };
-                let ref_record_id =
-                    context.intern_reference_record(machine_id, referent_ty, structural_access)?;
-                return_type = Some(crate::body::ValueType::Record(
-                    ref_record_id,
-                    referent_ty.qualification(),
-                    Regions::NONE,
-                ));
-            }
-            return_type
+            )?
         } else {
             None
         }
@@ -3154,6 +3155,7 @@ pub(super) fn register_boundary_trait_method(
     for param_handle in param_handles {
         let param = context.syntax.items.state_parameter(param_handle);
         let raw_ty = context.type_reference_type(param.type_reference)?;
+        let raw_ty = substitute_generic_param_type(context, raw_ty, type_args);
         let Ok(Some(mut value_type)) = context.lower_type_for_reference(
             bootstrap_machine,
             param.type_reference,
@@ -3210,20 +3212,8 @@ pub(super) fn register_boundary_trait_method(
         parameters.push(value_type);
     }
     let result = if ret_ref.is_valid() {
-        match context.type_reference_type(ret_ref).map(|raw_ty| {
-            context.lower_type_for_reference(bootstrap_machine, ret_ref, raw_ty, type_args)
-        }) {
-            Some(Ok(mut val)) => {
-                if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = val
-                    && qualification.policy.is_none()
-                    && let Some(policy) = context.policy_for_type_reference(ret_ref)
-                {
-                    qualification.policy = Some(policy);
-                }
-                val
-            }
-            _ => return None,
-        }
+        let result_type = context.type_reference_type(ret_ref)?;
+        lower_signature_result(context, bootstrap_machine, ret_ref, result_type, type_args).ok()?
     } else {
         None
     };

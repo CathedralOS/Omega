@@ -237,6 +237,20 @@ fn extract_build_companions(
                                 ) => {}
                                 (
                                     BuildOperation::ProviderSelection,
+                                    Selection::SelectProvider,
+                                    None,
+                                ) if let [parameter] = decl.structural_parameters.as_slice()
+                                    && parameter.access
+                                        == terminal_psi::StructuralAccess::MutableBorrow =>
+                                {
+                                    // Stage 05 admits only the installed settings loan here.
+                                    // The host authenticates its backing against the issuing registration.
+                                    operand = Some(crate::TerminalBuildBindingOperand::TestGroup {
+                                        referent: parameter.structural_type,
+                                    });
+                                }
+                                (
+                                    BuildOperation::ProviderSelection,
                                     Selection::SelectProvider | Selection::SelectProviderOption,
                                     None,
                                 ) if !decl.structural_parameters.is_empty()

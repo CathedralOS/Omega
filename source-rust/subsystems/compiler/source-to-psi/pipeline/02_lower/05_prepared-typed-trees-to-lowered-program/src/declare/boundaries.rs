@@ -269,11 +269,12 @@ impl BoundaryNamespace {
                         }],
                         results: vec![Vec::new()],
                     }])
-                } else if source.signature.parameters.is_empty()
+                } else if header.structural_parameters.is_empty()
+                    && source.signature.borrowed.is_empty()
                     && let BoundaryMachineResult::Structural(output) = &result
                 {
-                    // With no formals every result lifetime has the same empty
-                    // input set. The provider still owes every returned loan.
+                    // Scalar values such as an activation ticket cannot supply a
+                    // loan. The provider still owes every returned reference.
                     let results = terminal_semantics::borrowed_result_leaves(
                         module.types.structural_types.iter(),
                         output.structural_type,
