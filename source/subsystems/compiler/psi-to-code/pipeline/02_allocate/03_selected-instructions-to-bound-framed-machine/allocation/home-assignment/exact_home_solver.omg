@@ -3050,3 +3050,487 @@ public machine compute_width_mcs_csr_u32(
         }
     }
 }
+
+// =========================================================================
+// Unbounded Flat-u32 CSR Equality-Component Projection (`research.rs::project` 1:1)
+// =========================================================================
+
+// Per-virtual-register legality summary (16 bytes, zero padding).
+public data ProjectVregLegality [copy] {
+    candidate_mask: u64;
+    vreg: u32;
+    has_spans: u32;
+}
+
+// Assigned home view for one virtual register (8 bytes, zero padding).
+public data ProjectHomeEntry [copy] {
+    vreg: u32;
+    view: u32;
+}
+
+// Result of `project_equality_components_csr_u32` (16 bytes, zero padding).
+public data ProjectCsrResult [copy] {
+    domain_count: u64;
+    valid: u64;
+}
+
+machine proj_dfs_push_neighbors_loop(
+    vreg_extent: u64,
+    link_neighbors: @[u32],
+    pos: u64,
+    end: u64,
+    vreg_to_domain: @[u32],
+    dfs_stack: @mutable [u32],
+    stack_len: @mutable u64
+) -> bool
+    requires pos <= end && end <= link_neighbors.length
+    terminates by end - pos
+{
+    match pos >= end {
+        true -> true,
+        false -> {
+            let nbr: u32 = link_neighbors[pos];
+            let nbr_u64: u64 = nbr as u64;
+            match nbr_u64 < vreg_extent && nbr_u64 < vreg_to_domain.length {
+                false -> false,
+                true -> {
+                    let pushed: bool = match vreg_to_domain[nbr_u64] == SOLVER_NONE_U32 {
+                        false -> true,
+                        true -> {
+                            let sp: u64 = $stack_len;
+                            match sp < dfs_stack.length {
+                                true -> {
+                                    dfs_stack[sp] = nbr;
+                                    $stack_len = sp + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    };
+                    match pushed {
+                        true -> proj_dfs_push_neighbors_loop(vreg_extent, link_neighbors, pos + 1u64, end, vreg_to_domain, dfs_stack, stack_len),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proj_dfs_mark_component_loop(
+    vreg_extent: u64,
+    domain_u32: u32,
+    link_offsets: @[u32],
+    link_neighbors: @[u32],
+    vreg_to_domain: @mutable [u32],
+    dfs_stack: @mutable [u32],
+    stack_len: @mutable u64,
+    steps_left: u64
+) -> bool
+    requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
+    terminates by steps_left
+{
+    match $stack_len == 0u64 {
+        true -> true,
+        false ->
+            match steps_left == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = $stack_len - 1u64;
+                    $stack_len = top_idx;
+                    match top_idx < dfs_stack.length {
+                        false -> false,
+                        true -> {
+                            let member: u64 = dfs_stack[top_idx] as u64;
+                            match member < vreg_extent && member < vreg_to_domain.length {
+                                false -> false,
+                                true ->
+                                    match vreg_to_domain[member] != SOLVER_NONE_U32 {
+                                        true ->
+                                            proj_dfs_mark_component_loop(
+                                                vreg_extent,
+                                                domain_u32,
+                                                link_offsets,
+                                                link_neighbors,
+                                                vreg_to_domain,
+                                                dfs_stack,
+                                                stack_len,
+                                                steps_left - 1u64
+                                            ),
+                                        false -> {
+                                            vreg_to_domain[member] = domain_u32;
+                                            let row_start: u64 = link_offsets[member] as u64;
+                                            let row_end: u64 = link_offsets[member + 1u64] as u64;
+                                            match row_start <= row_end && row_end <= link_neighbors.length {
+                                                false -> false,
+                                                true -> {
+                                                    let pushed: bool = proj_dfs_push_neighbors_loop(
+                                                        vreg_extent,
+                                                        link_neighbors,
+                                                        row_start,
+                                                        row_end,
+                                                        @vreg_to_domain[..],
+                                                        dfs_stack,
+                                                        stack_len
+                                                    );
+                                                    match pushed {
+                                                        true ->
+                                                            proj_dfs_mark_component_loop(
+                                                                vreg_extent,
+                                                                domain_u32,
+                                                                link_offsets,
+                                                                link_neighbors,
+                                                                vreg_to_domain,
+                                                                dfs_stack,
+                                                                stack_len,
+                                                                steps_left - 1u64
+                                                            ),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine proj_build_domains_loop(
+    vreg_extent: u64,
+    legality: @[ProjectVregLegality],
+    link_offsets: @[u32],
+    link_neighbors: @[u32],
+    vreg_to_domain: @mutable [u32],
+    expected_flag: @mutable [u32],
+    dfs_stack: @mutable [u32],
+    domain_candidates_out: @mutable [u64],
+    domain_count: @mutable u64,
+    idx: u64
+) -> bool
+    requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
+    requires vreg_extent <= vreg_to_domain.length && vreg_extent <= expected_flag.length
+    requires idx <= legality.length
+    terminates by legality.length - idx
+{
+    match idx >= legality.length {
+        true -> true,
+        false -> {
+            let row: ProjectVregLegality = legality[idx];
+            let vreg: u64 = row.vreg as u64;
+            match vreg < vreg_extent {
+                false -> false,
+                true ->
+                    match row.has_spans == 0u32 {
+                        true ->
+                            match link_offsets[vreg] != link_offsets[vreg + 1u64] {
+                                true -> false,
+                                false ->
+                                    proj_build_domains_loop(
+                                        vreg_extent,
+                                        legality,
+                                        link_offsets,
+                                        link_neighbors,
+                                        vreg_to_domain,
+                                        expected_flag,
+                                        dfs_stack,
+                                        domain_candidates_out,
+                                        domain_count,
+                                        idx + 1u64
+                                    )
+                            },
+                        false -> {
+                            expected_flag[vreg] = 1u32;
+                            let existing: u32 = vreg_to_domain[vreg];
+                            match existing != SOLVER_NONE_U32 {
+                                true -> {
+                                    let dom: u64 = existing as u64;
+                                    match dom < $domain_count && dom < domain_candidates_out.length {
+                                        true -> {
+                                            domain_candidates_out[dom] = domain_candidates_out[dom] & row.candidate_mask;
+                                            proj_build_domains_loop(
+                                                vreg_extent,
+                                                legality,
+                                                link_offsets,
+                                                link_neighbors,
+                                                vreg_to_domain,
+                                                expected_flag,
+                                                dfs_stack,
+                                                domain_candidates_out,
+                                                domain_count,
+                                                idx + 1u64
+                                            )
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> {
+                                    let dom: u64 = $domain_count;
+                                    match dom < SOLVER_MAX_U32_DOMAINS && dom < domain_candidates_out.length && dfs_stack.length > 0u64 {
+                                        false -> false,
+                                        true -> {
+                                            let dom_u32: u32 = dom as u32;
+                                            domain_candidates_out[dom] = row.candidate_mask;
+                                            $domain_count = dom + 1u64;
+                                            dfs_stack[0u64] = row.vreg;
+                                            mutable stack_len: u64 = 1u64;
+                                            let total_links: u64 = link_offsets[vreg_extent] as u64;
+                                            let budget: u64 = total_links + vreg_extent + 1u64;
+                                            let marked: bool = proj_dfs_mark_component_loop(
+                                                vreg_extent,
+                                                dom_u32,
+                                                link_offsets,
+                                                link_neighbors,
+                                                vreg_to_domain,
+                                                dfs_stack,
+                                                @mutable stack_len,
+                                                budget
+                                            );
+                                            match marked {
+                                                true ->
+                                                    proj_build_domains_loop(
+                                                        vreg_extent,
+                                                        legality,
+                                                        link_offsets,
+                                                        link_neighbors,
+                                                        vreg_to_domain,
+                                                        expected_flag,
+                                                        dfs_stack,
+                                                        domain_candidates_out,
+                                                        domain_count,
+                                                        idx + 1u64
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine proj_map_edges_loop(
+    vreg_extent: u64,
+    edges_in: @[SolverEdgeU32],
+    vreg_to_domain: @[u32],
+    reject_same_domain: bool,
+    edges_out: @mutable [SolverEdgeU32],
+    idx: u64
+) -> bool
+    requires idx <= edges_in.length
+    terminates by edges_in.length - idx
+{
+    match idx >= edges_in.length {
+        true -> true,
+        false ->
+            match idx < edges_out.length {
+                false -> false,
+                true -> {
+                    let e: SolverEdgeU32 = edges_in[idx];
+                    let l: u64 = e.left_domain as u64;
+                    let r: u64 = e.right_domain as u64;
+                    match l < vreg_extent && r < vreg_extent && l < vreg_to_domain.length && r < vreg_to_domain.length {
+                        false -> false,
+                        true -> {
+                            let dl: u32 = vreg_to_domain[l];
+                            let dr: u32 = vreg_to_domain[r];
+                            match dl == SOLVER_NONE_U32 || dr == SOLVER_NONE_U32 || (reject_same_domain && dl == dr) {
+                                true -> false,
+                                false -> {
+                                    edges_out[idx] = SolverEdgeU32 { left_domain: dl, right_domain: dr };
+                                    proj_map_edges_loop(vreg_extent, edges_in, vreg_to_domain, reject_same_domain, edges_out, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine proj_apply_homes_loop(
+    vreg_extent: u64,
+    domain_count: u64,
+    homes_in: @[ProjectHomeEntry],
+    vreg_to_domain: @[u32],
+    expected_flag: @mutable [u32],
+    domain_homes_out: @mutable [u32],
+    idx: u64
+) -> bool
+    requires idx <= homes_in.length
+    terminates by homes_in.length - idx
+{
+    match idx >= homes_in.length {
+        true -> true,
+        false -> {
+            let h: ProjectHomeEntry = homes_in[idx];
+            let v: u64 = h.vreg as u64;
+            match v < vreg_extent && v < vreg_to_domain.length && v < expected_flag.length {
+                false -> false,
+                true -> {
+                    let dom_u32: u32 = vreg_to_domain[v];
+                    let dom: u64 = dom_u32 as u64;
+                    match dom_u32 == SOLVER_NONE_U32 || dom >= domain_count || dom >= domain_homes_out.length || expected_flag[v] == 0u32 || h.view == SOLVER_NONE_U32 {
+                        true -> false,
+                        false -> {
+                            expected_flag[v] = 0u32;
+                            let prev: u32 = domain_homes_out[dom];
+                            match prev != SOLVER_NONE_U32 && prev != h.view {
+                                true -> false,
+                                false -> {
+                                    domain_homes_out[dom] = h.view;
+                                    proj_apply_homes_loop(vreg_extent, domain_count, homes_in, vreg_to_domain, expected_flag, domain_homes_out, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proj_check_all_expected_cleared_loop(
+    vreg_extent: u64,
+    expected_flag: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= vreg_extent && vreg_extent <= expected_flag.length
+    terminates by vreg_extent - idx
+{
+    match idx >= vreg_extent {
+        true -> true,
+        false ->
+            match expected_flag[idx] != 0u32 {
+                true -> false,
+                false -> proj_check_all_expected_cleared_loop(vreg_extent, expected_flag, idx + 1u64)
+            }
+    }
+}
+
+// Unbounded flat-u32 CSR equality-component projection (`research.rs::project` 1:1).
+public machine project_equality_components_csr_u32(
+    vreg_extent: u64,
+    legality: @[ProjectVregLegality],
+    equality_links: @[SolverEdgeU32],
+    link_count: u64,
+    interference_in: @[SolverEdgeU32],
+    early_in: @[SolverEdgeU32],
+    copies_in: @[SolverEdgeU32],
+    homes_in: @[ProjectHomeEntry],
+    has_homes: bool,
+    link_offsets: @mutable [u32],
+    link_cursor: @mutable [u32],
+    link_neighbors: @mutable [u32],
+    vreg_to_domain: @mutable [u32],
+    dfs_stack: @mutable [u32],
+    domain_candidates_out: @mutable [u64],
+    interference_out: @mutable [SolverEdgeU32],
+    early_out: @mutable [SolverEdgeU32],
+    copies_out: @mutable [SolverEdgeU32],
+    domain_homes_out: @mutable [u32]
+) -> ProjectCsrResult {
+    let invalid: ProjectCsrResult = ProjectCsrResult { domain_count: 0u64, valid: 0u64 };
+    let dims_ok: bool = vreg_extent <= SOLVER_MAX_U32_DOMAINS && link_count <= equality_links.length && vreg_extent < link_offsets.length && vreg_extent <= link_cursor.length
+        && vreg_extent <= vreg_to_domain.length;
+    match dims_ok {
+        false -> invalid,
+        true -> {
+            mcs_init_u32_loop(link_cursor, vreg_extent, 0u32, 0u64);
+            match !mcs_csr_count_degrees_loop(vreg_extent, equality_links, link_count, link_cursor, 0u64) {
+                true -> invalid,
+                false ->
+                    match !mcs_csr_prefix_offsets_loop(vreg_extent, link_cursor, link_offsets, 0u64, 0u64) {
+                        true -> invalid,
+                        false ->
+                            match (link_offsets[vreg_extent] as u64) > link_neighbors.length {
+                                true -> invalid,
+                                false ->
+                                    match !mcs_csr_fill_neighbors_loop(vreg_extent, equality_links, link_count, link_cursor, link_neighbors, 0u64) {
+                                        true -> invalid,
+                                        false -> {
+                                            // Reuse `link_cursor` as `expected_flag` for active vregs once CSR scatter finishes.
+                                            mcs_init_u32_loop(link_cursor, vreg_extent, 0u32, 0u64);
+                                            mcs_init_u32_loop(vreg_to_domain, vreg_extent, SOLVER_NONE_U32, 0u64);
+                                            mutable domain_count: u64 = 0u64;
+                                            let built: bool = proj_build_domains_loop(
+                                                vreg_extent,
+                                                legality,
+                                                @link_offsets[..],
+                                                @link_neighbors[..],
+                                                vreg_to_domain,
+                                                link_cursor,
+                                                dfs_stack,
+                                                domain_candidates_out,
+                                                @mutable domain_count,
+                                                0u64
+                                            );
+                                            match !built {
+                                                true -> invalid,
+                                                false -> {
+                                                    let interf_ok: bool = proj_map_edges_loop(
+                                                        vreg_extent,
+                                                        interference_in,
+                                                        @vreg_to_domain[..],
+                                                        false,
+                                                        interference_out,
+                                                        0u64
+                                                    );
+                                                    let early_ok: bool = match interf_ok {
+                                                        true -> proj_map_edges_loop(vreg_extent, early_in, @vreg_to_domain[..], true, early_out, 0u64),
+                                                        false -> false
+                                                    };
+                                                    let copies_ok: bool = match early_ok {
+                                                        true -> proj_map_edges_loop(vreg_extent, copies_in, @vreg_to_domain[..], false, copies_out, 0u64),
+                                                        false -> false
+                                                    };
+                                                    match !copies_ok {
+                                                        true -> invalid,
+                                                        false ->
+                                                            match !has_homes {
+                                                                true -> ProjectCsrResult { domain_count: domain_count, valid: 1u64 },
+                                                                false ->
+                                                                    match domain_count <= domain_homes_out.length {
+                                                                        false -> invalid,
+                                                                        true -> {
+                                                                            mcs_init_u32_loop(domain_homes_out, domain_count, SOLVER_NONE_U32, 0u64);
+                                                                            let homes_ok: bool = proj_apply_homes_loop(
+                                                                                vreg_extent,
+                                                                                domain_count,
+                                                                                homes_in,
+                                                                                @vreg_to_domain[..],
+                                                                                link_cursor,
+                                                                                domain_homes_out,
+                                                                                0u64
+                                                                            );
+                                                                            let all_seen: bool = match homes_ok {
+                                                                                true ->
+                                                                                    proj_check_all_expected_cleared_loop(vreg_extent, @link_cursor[..], 0u64),
+                                                                                false -> false
+                                                                            };
+                                                                            match all_seen {
+                                                                                true -> ProjectCsrResult { domain_count: domain_count, valid: 1u64 },
+                                                                                false -> invalid
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

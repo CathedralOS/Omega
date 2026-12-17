@@ -218,13 +218,14 @@ fn project(
     {
         return None;
     }
+    const UNMAPPED_DOMAIN: u32 = u32::MAX;
     let extent = legality
         .virtual_registers
         .iter()
         .map(|row| row.virtual_register.0 as usize + 1)
         .max()
         .unwrap_or_default();
-    let mut links = vec![Vec::new(); extent];
+    let mut link_offsets = vec![0u32; extent + 1];
     for (left, right) in ranges
         .tied_pairs
         .iter()
@@ -236,41 +237,78 @@ fn project(
                 .map(|edge| (edge.argument, edge.parameter)),
         )
     {
-        links.get_mut(left.0 as usize)?.push(right.0 as usize);
-        links.get_mut(right.0 as usize)?.push(left.0 as usize);
+        let left_index = left.0 as usize;
+        let right_index = right.0 as usize;
+        if left_index >= extent || right_index >= extent {
+            return None;
+        }
+        link_offsets[left_index + 1] += 1;
+        link_offsets[right_index + 1] += 1;
     }
-    let mut mapping = vec![None; extent];
+    let mut running = 0u32;
+    for slot in 0..extent {
+        let degree = link_offsets[slot + 1];
+        link_offsets[slot + 1] = running;
+        running += degree;
+    }
+    let mut link_neighbors = vec![0u32; running as usize];
+    for (left, right) in ranges
+        .tied_pairs
+        .iter()
+        .map(|tie| (tie.use_virtual_register, tie.def_virtual_register))
+        .chain(
+            ranges
+                .edge_transfers
+                .iter()
+                .map(|edge| (edge.argument, edge.parameter)),
+        )
+    {
+        let left_index = left.0 as usize;
+        let right_index = right.0 as usize;
+        let left_pos = link_offsets[left_index + 1] as usize;
+        link_neighbors[left_pos] = right.0;
+        link_offsets[left_index + 1] += 1;
+        let right_pos = link_offsets[right_index + 1] as usize;
+        link_neighbors[right_pos] = left.0;
+        link_offsets[right_index + 1] += 1;
+    }
+    let mut mapping = vec![UNMAPPED_DOMAIN; extent];
     let mut expected = vec![None; extent];
     let mut domains: Vec<Vec<usize>> = Vec::new();
+    let mut stack: Vec<u32> = Vec::new();
     for row in &legality.virtual_registers {
         let index = row.virtual_register.0 as usize;
         let Some(first) = row.spans.first() else {
-            if !links[index].is_empty() {
+            if link_offsets[index] != link_offsets[index + 1] {
                 return None;
             }
             continue;
         };
         expected[index] = Some(row.class);
-        let domain = match mapping[index] {
-            Some(existing) => existing,
-            None => {
-                let domain = domains.len();
-                domains.push(
-                    first
-                        .candidates
-                        .iter()
-                        .map(|view| view.0 as usize)
-                        .collect(),
-                );
-                let mut stack = vec![index];
-                while let Some(member) = stack.pop() {
-                    if mapping[member].is_none() {
-                        mapping[member] = Some(domain);
-                        stack.extend_from_slice(&links[member]);
-                    }
+        let domain = if mapping[index] != UNMAPPED_DOMAIN {
+            mapping[index] as usize
+        } else {
+            let domain = domains.len();
+            let domain_u32 = domain as u32;
+            domains.push(
+                first
+                    .candidates
+                    .iter()
+                    .map(|view| view.0 as usize)
+                    .collect(),
+            );
+            stack.clear();
+            stack.push(row.virtual_register.0);
+            while let Some(member_u32) = stack.pop() {
+                let member = member_u32 as usize;
+                if mapping[member] == UNMAPPED_DOMAIN {
+                    mapping[member] = domain_u32;
+                    let start = link_offsets[member] as usize;
+                    let end = link_offsets[member + 1] as usize;
+                    stack.extend_from_slice(&link_neighbors[start..end]);
                 }
-                domain
             }
+            domain
         };
         domains[domain].retain(|&candidate| {
             let view = register_model::RegisterViewId(candidate as u16);
@@ -281,7 +319,13 @@ fn project(
                     .all(|point| point.candidates.contains(&view))
         });
     }
-    let lookup = |id: VirtualRegisterId| mapping.get(id.0 as usize).copied().flatten();
+    let lookup = |id: VirtualRegisterId| {
+        mapping
+            .get(id.0 as usize)
+            .copied()
+            .filter(|&domain| domain != UNMAPPED_DOMAIN)
+            .map(|domain| domain as usize)
+    };
     let mut problem = Problem {
         views: physical
             .model()
@@ -414,4 +458,151 @@ fn witness(
             list(assignment.unwrap_or_default())
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use register_homes::{
+        VirtualLegalitySpan, VirtualRegisterAllocationLegality, VirtualRegisterHome,
+    };
+    use selected_instructions::{
+        CopyAffinity, DistinctUseDefTie, EdgeRegisterTransfer, LiveRangePoint, LivenessPosition,
+        SelectedBlockId, SelectedInstructionId, VirtualInterference,
+    };
+    use semantic_vocabulary::{EdgeId, MachineId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    #[test]
+    fn project_csr_chains_64_vregs_and_fails_closed() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let physical = env.physical();
+        let class = physical.model().views[0].class;
+        let views: Vec<_> = physical
+            .model()
+            .views
+            .iter()
+            .filter(|view| view.class == class)
+            .take(4)
+            .map(|view| view.id)
+            .collect();
+        let machine = MachineId::new(1).unwrap();
+        let full_cands: Arc<[_]> = views.clone().into();
+        let narrow_cands: Arc<[_]> = vec![views[1], views[2]].into();
+
+        // 64 virtual registers split into 4 equal-size components (0..16, 16..32, 32..48, 48..64)
+        // using alternating tied pairs and block-edge transfers.
+        let virtual_registers: Vec<_> = (0..64u32)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class,
+                spans: vec![VirtualLegalitySpan {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(2),
+                    candidates: if id == 15 {
+                        Arc::clone(&narrow_cands)
+                    } else {
+                        Arc::clone(&full_cands)
+                    },
+                }],
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let legality = FunctionAllocationLegality {
+            machine,
+            virtual_registers,
+        };
+
+        let mut tied_pairs = Vec::new();
+        let mut edge_transfers = Vec::new();
+        for comp in 0..4u32 {
+            let base = comp * 16;
+            for step in 0..15u32 {
+                let left = VirtualRegisterId(base + step);
+                let right = VirtualRegisterId(base + step + 1);
+                if step % 2 == 0 {
+                    tied_pairs.push(DistinctUseDefTie {
+                        block: SelectedBlockId(0),
+                        position: LivenessPosition(step),
+                        instruction: SelectedInstructionId(step),
+                        use_operand: 0,
+                        use_virtual_register: left,
+                        use_point: LiveRangePoint(0),
+                        def_operand: 1,
+                        def_virtual_register: right,
+                        def_point: LiveRangePoint(1),
+                        class,
+                    });
+                } else {
+                    edge_transfers.push(EdgeRegisterTransfer {
+                        source: SelectedBlockId(0),
+                        target: SelectedBlockId(1),
+                        psi_edge: EdgeId::new(1).unwrap(),
+                        argument: left,
+                        parameter: right,
+                        class,
+                    });
+                }
+            }
+        }
+        let ranges = FunctionLiveRanges {
+            machine,
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            tied_pairs,
+            edge_transfers,
+            copy_affinities: vec![CopyAffinity {
+                block: SelectedBlockId(0),
+                instruction: SelectedInstructionId(0),
+                source: VirtualRegisterId(0),
+                destination: VirtualRegisterId(16),
+            }],
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(15),
+                higher: VirtualRegisterId(32),
+            }]
+            .into(),
+        };
+        let homes = FunctionRegisterHomes {
+            machine,
+            assignments: (0..64u32)
+                .map(|id| VirtualRegisterHome {
+                    virtual_register: VirtualRegisterId(id),
+                    class,
+                    view: views[(id / 16) as usize],
+                })
+                .collect(),
+        };
+
+        let (problem, assigned) =
+            project(&legality, &ranges, physical, &[], Some(&homes)).expect("valid projection");
+        assert_eq!(problem.domains.len(), 4);
+        assert_eq!(
+            problem.domains[0],
+            vec![views[1].0 as usize, views[2].0 as usize]
+        );
+        assert_eq!(problem.interference, vec![(0, 2)]);
+        assert_eq!(problem.copies, vec![(0, 1)]);
+        assert_eq!(
+            assigned,
+            Some(views.iter().map(|view| view.0 as usize).collect())
+        );
+
+        // Negative twin 1: conflicting home views within the same equality component.
+        let mut conflicting_homes = homes;
+        conflicting_homes.assignments[1].view = views[3];
+        assert!(project(&legality, &ranges, physical, &[], Some(&conflicting_homes)).is_none());
+
+        // Negative twin 2: empty-span virtual register referenced by a tie fails closed.
+        let mut empty_tied_legality = legality;
+        empty_tied_legality.virtual_registers[0].spans.clear();
+        assert!(project(&empty_tied_legality, &ranges, physical, &[], None).is_none());
+    }
 }
