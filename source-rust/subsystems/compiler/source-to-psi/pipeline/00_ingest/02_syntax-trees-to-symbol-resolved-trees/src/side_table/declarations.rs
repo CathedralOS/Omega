@@ -363,6 +363,21 @@ fn register_explicit_top_level_file_aliases(
             })
         {
             let target_scope = symbols.ensure_source_module(target_source);
+            // Product operands can use a normal Product import as well as a
+            // designated Build import. Keep the two lookup scopes separate.
+            if sources
+                .and_then(|files| files.get(target_source))
+                .is_some_and(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                })
+                && let Some(alias) = symbols.names.spelling(alias_name)
+            {
+                sink.side_table.product_aliases.push((
+                    importer_source,
+                    alias.to_owned(),
+                    target_source,
+                ));
+            }
             let same_instance = sources.is_some_and(|source_map| {
                 sources_share_instance(source_map, importer_source, target_source)
             });
@@ -397,25 +412,23 @@ fn register_explicit_top_level_file_aliases(
             }
             end += 1;
         }
-        if sink
-            .side_table
-            .file_alias(importer_source, alias_name)
-            .is_none()
+        if !duplicate
+            && sources.is_none_or(|files| {
+                files.source_is_selected(importer_source) && files.source_is_selected(target_source)
+            })
         {
-            if !duplicate
-                && sources.is_none_or(|files| {
-                    files.source_is_selected(importer_source)
-                        && files.source_is_selected(target_source)
-                })
+            if let Some(alias) = symbols.names.spelling(alias_name) {
+                let product_alias = (importer_source, alias.to_owned(), target_source);
+                if !sink.side_table.product_aliases.contains(&product_alias) {
+                    sink.side_table.product_aliases.push(product_alias);
+                }
+            }
+            if sink
+                .side_table
+                .file_alias(importer_source, alias_name)
+                .is_none()
             {
                 let target_scope = symbols.ensure_source_module(target_source);
-                if let Some(alias) = symbols.names.spelling(alias_name) {
-                    sink.side_table.product_aliases.push((
-                        importer_source,
-                        alias.to_owned(),
-                        target_source,
-                    ));
-                }
                 let same_instance = sources.is_some_and(|source_map| {
                     sources_share_instance(source_map, importer_source, target_source)
                 });
@@ -425,9 +438,9 @@ fn register_explicit_top_level_file_aliases(
                     target_scope,
                     same_instance,
                 });
-            } else if duplicate {
-                unresolved_bindings.push((importer_source, alias_name));
             }
+        } else if duplicate {
+            unresolved_bindings.push((importer_source, alias_name));
         }
         index = end;
     }
@@ -858,6 +871,11 @@ fn index_item(
                     true,
                     None,
                 );
+                if trait_def.is_boundary {
+                    sink.side_table
+                        .boundary_members
+                        .push((signature_handle, member_symbol));
+                }
                 if trait_def.is_boundary
                     && symbols.build_prelude_module() == Some(parent_scope)
                     && symbols.is_build_scope_source(source_id)

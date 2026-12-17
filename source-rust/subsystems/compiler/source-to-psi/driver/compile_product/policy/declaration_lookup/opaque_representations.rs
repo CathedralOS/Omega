@@ -35,7 +35,7 @@ fn find_unique_product_data_in_syntax<'syntax>(
     occurrence: source_text::SourceSpan,
     path: &str,
 ) -> Option<(SymbolId, &'syntax syntax_trees::item::DataDefinition)> {
-    let scope = super::SideTableProductScope::new(sources, occurrence, path);
+    let scope = super::SideTableProductScope::new(sources, resolved, occurrence, path);
     let mut matches = syntax
         .root_item_handles()
         .iter()

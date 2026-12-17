@@ -34,19 +34,25 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    path: &str,
+    names: crate::compile_product::ProductNames<'_>,
+    operand: &crate::declaration_selection::ProductDeclarationOperand,
     is_subject: bool,
 ) -> Option<SideTableProviderSelectionIdentity> {
-    resolve_provider_operand_in_scope(
+    let (source, name) = names
+        .resolve(operand.source_span.source_id, &operand.path)
+        .ok()?;
+    let mut found = resolve_provider(
         syntax,
         dense_index,
         resolved,
-        sources,
+        names.sources,
         source_provenance::DependencyScope::Product,
-        path,
+        name,
         is_subject,
-    )
+        source,
+    )?;
+    found.path.clone_from(&operand.path);
+    Some(found)
 }
 
 /// Scope-parameterized side-table operand lookup over frozen `SyntaxTrees` +
@@ -60,7 +66,29 @@ pub(crate) fn resolve_provider_operand_in_scope(
     path: &str,
     is_subject: bool,
 ) -> Option<SideTableProviderSelectionIdentity> {
-    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    resolve_provider(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        scope,
+        path,
+        is_subject,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_provider(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+    path: &str,
+    is_subject: bool,
+    target: Option<source_text::SourceId>,
+) -> Option<SideTableProviderSelectionIdentity> {
     let mut matches = syntax
         .root_item_handles()
         .iter()
@@ -71,14 +99,14 @@ pub(crate) fn resolve_provider_operand_in_scope(
                 Item::Trait(definition)
                     if is_subject
                         && definition.is_boundary
-                        && definition.name.as_str(syntax) == tail_name =>
+                        && definition.name.as_str(syntax) == path =>
                 {
                     definition.name.source_span()
                 }
                 Item::Machine(machine)
                     if is_subject
                         && (machine.boundary || machine.bodyless)
-                        && machine.name.as_str(syntax) == tail_name =>
+                        && machine.name.as_str(syntax) == path =>
                 {
                     machine.name.source_span()
                 }
@@ -86,26 +114,27 @@ pub(crate) fn resolve_provider_operand_in_scope(
                     let alias = conformance
                         .alias
                         .as_ref()
-                        .filter(|alias| alias.as_str(syntax) == tail_name)?;
+                        .filter(|alias| alias.as_str(syntax) == path)?;
                     alias.source_span()
                 }
                 Item::Const(constant)
-                    if !is_subject && constant.declaration.name.as_str(syntax) == tail_name =>
+                    if !is_subject && constant.declaration.name.as_str(syntax) == path =>
                 {
                     constant.declaration.name.source_span()
                 }
-                Item::Data(data) if !is_subject && data.name.as_str(syntax) == tail_name => {
+                Item::Data(data) if !is_subject && data.name.as_str(syntax) == path => {
                     data.name.source_span()
                 }
-                Item::Machine(machine)
-                    if !is_subject && machine.name.as_str(syntax) == tail_name =>
-                {
+                Item::Machine(machine) if !is_subject && machine.name.as_str(syntax) == path => {
                     machine.name.source_span()
                 }
                 _ => return None,
             };
             let file = sources.get(span.source_id)?;
-            if !sources.source_is_selected(span.source_id) || file.dependency_scope != scope {
+            if target.is_some_and(|source| source != span.source_id)
+                || !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != scope
+            {
                 return None;
             }
             Some(SideTableProviderSelectionIdentity {

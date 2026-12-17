@@ -177,11 +177,8 @@ fn extract_build_operation_name<'a>(
             }
             _ => None,
         };
-        if let Some(raw) = receiver_leaf {
-            let leaf = raw.rsplit("::").next().unwrap_or(raw);
-            if leaf == "Build" {
-                return Some(call.target.as_str(syntax));
-            }
+        if receiver_leaf == Some("Build") {
+            return Some(call.target.as_str(syntax));
         }
     }
     if call.callee.is_valid()
@@ -190,8 +187,7 @@ fn extract_build_operation_name<'a>(
         let parts = syntax.expressions.identifier_path_members(*members);
         if parts.len() >= 2 {
             let head = parts[parts.len() - 2].as_str(syntax);
-            let head_leaf = head.rsplit("::").next().unwrap_or(head);
-            if head_leaf == "Build" {
+            if head == "Build" {
                 return Some(parts[parts.len() - 1].as_str(syntax));
             }
         }
@@ -923,21 +919,44 @@ fn specialized_protocol(
     let context = &mut *lowerer.context;
     let owner = "BuildBindingOperations";
     let syntax = context.syntax;
-    let mut signatures = context.resolved.build_prelude_members.iter().filter_map(|&(handle, _)| {
-        let signature = syntax.items.state_signature(handle);
-        (signature.name.as_str(syntax) == method && signature.type_parameters.len() == 1 &&
-            syntax.root_items().any(|item| matches!(item, syntax_trees::item::Item::Trait(definition)
-                if definition.name.as_str(syntax) == owner && syntax.items.state_signatures(definition.machines).contains(&handle)))
-        ).then_some(handle)
-    });
-    let handle = signatures.next()?;
+    let mut signatures =
+        context
+            .resolved
+            .build_prelude_members
+            .iter()
+            .filter_map(|&(handle, _)| {
+                let signature = syntax.items.state_signature(handle);
+                if signature.name.as_str(syntax) != method || signature.type_parameters.len() != 1 {
+                    return None;
+                }
+                syntax.root_item_handles().iter().find_map(|&item| {
+                    let syntax_trees::item::Item::Trait(definition) = syntax.root_item(item) else {
+                        return None;
+                    };
+                    if definition.name.as_str(syntax) != owner
+                        || !syntax
+                            .items
+                            .state_signatures(definition.machines)
+                            .contains(&handle)
+                    {
+                        return None;
+                    }
+                    Some((
+                        handle,
+                        context.resolved.item_symbol(context.dense_index, item)?,
+                    ))
+                })
+            });
+    let (handle, symbol) = signatures.next()?;
     if signatures.next().is_some() {
         return None;
     }
     let type_args = vec![carrier.raw()];
-    if let Some(row) = context.specialized_boundary_methods.iter().find(|row| {
-        row.trait_name == owner && row.method_name == method && row.type_args == type_args
-    }) {
+    if let Some(row) = context
+        .specialized_boundary_methods
+        .iter()
+        .find(|row| row.requirement.signature == handle && row.type_args == type_args)
+    {
         return Some(row.boundary_id);
     }
     let previous = context.boundary_method.replace(handle);
@@ -956,8 +975,10 @@ fn specialized_protocol(
     context
         .specialized_boundary_methods
         .push(super::context::SpecializedBoundaryMethod {
-            trait_name: owner.to_owned(),
-            method_name: method.to_owned(),
+            requirement: super::BoundaryRequirement {
+                owner: symbol,
+                signature: handle,
+            },
             boundary_id,
             type_args,
             const_overrides: Vec::new(),

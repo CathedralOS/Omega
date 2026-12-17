@@ -1,13 +1,11 @@
 //! Resolve Build's native supplies in the same source arena that will judge the Product.
 
-use super::native_binding_declarations::SideTableNativeBindingSelection;
+use super::native_binding_declarations::{BoundaryServices, SideTableNativeBindingSelection};
 use crate::declaration_selection::CapturedNativeIntent;
 use build_model::receipts::NativeBuildEvaluation;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
-use symbol_resolved_trees::side_table::ResolvedSideTable;
-use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 /// Side-table counterpart of [`NativeBuildSupply`] pairing a
 /// [`SideTableNativeBindingSelection`] with its completed Build evaluation.
@@ -36,12 +34,9 @@ impl NativeBindingInputs<'_> {
     /// Side-table counterpart of [`Self::resolve`]: attaches local and
     /// dependency native supplies directly over frozen `SyntaxTrees` +
     /// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
-    pub fn resolve_from_side_tables(
+    pub(in super::super) fn resolve_from_side_tables(
         &self,
-        syntax: &SyntaxTrees,
-        dense_index: &DenseSyntaxIndex,
-        resolved: &ResolvedSideTable,
-        sources: &crate::source_inputs::SourceMap,
+        services: &mut BoundaryServices<'_>,
         local: Vec<SideTableNativeBindingSelection>,
     ) -> Result<Vec<SideTableNativeBuildSupply>, Vec<Diagnostic>> {
         let mut supplies = Vec::with_capacity(local.len());
@@ -56,10 +51,7 @@ impl NativeBindingInputs<'_> {
         )?;
         for package in self.packages {
             let selections = super::native_binding_declarations::collect_captured_from_side_tables(
-                syntax,
-                dense_index,
-                resolved,
-                sources,
+                services,
                 &package.declarations,
                 package.intents,
             )?;

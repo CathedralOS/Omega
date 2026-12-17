@@ -20,14 +20,14 @@
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::CapturedNativeIntent;
 use crate::declaration_selection::ExecutedNativeBinding;
+#[cfg(test)]
 use crate::declaration_selection::NativeBindingFormation;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
-use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-pub use provider_choice_inputs::NativeBindingSelection;
 use retained_product_selections::CapturedNativeDeclaration;
 
 /// Side-table counterpart of [`NativeBindingSelection`] anchored to Stage 02
@@ -36,8 +36,7 @@ use retained_product_selections::CapturedNativeDeclaration;
 pub struct SideTableNativeBindingSelection {
     pub supplier_package: Option<PackageKeyIdentity>,
     pub target: semantic_vocabulary::source_selections::ProductTarget,
-    pub subject: SymbolId,
-    pub requirement_name: String,
+    pub resolved: ResolvedRequirement,
     pub locator: semantic_vocabulary::NativeBindingLocator,
     pub source_span: source_text::SourceSpan,
     pub(in super::super) origin: NativeBindingOrigin,
@@ -56,70 +55,159 @@ pub(in super::super) enum NativeBindingOrigin {
     },
 }
 
-fn resolve_boundary_requirement_in_syntax(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
-    operand_path: &str,
-    captured: Option<&CapturedNativeDeclaration>,
-) -> Option<(SymbolId, String)> {
-    let (owner_path, method_name) = operand_path.rsplit_once("::")?;
-    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
-    let mut matches = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
+use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    BoundaryRequirement, BoundaryServiceFact,
+};
+use source_text::{SourceId, SourceSpan};
+use std::sync::Arc;
+
+/// Resolve source spellings only at admission. A captured declaration instead
+/// rejoins the exact source instance and method span in the consumer's arena.
+pub(in super::super) struct BoundaryServices<'syntax> {
+    pub(in super::super) syntax: &'syntax SyntaxTrees,
+    pub(in super::super) dense: &'syntax DenseSyntaxIndex,
+    pub(in super::super) resolved: &'syntax ResolvedSideTable,
+    pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
+    facts: Vec<Option<Arc<BoundaryServiceFact>>>,
+}
+
+impl<'syntax> BoundaryServices<'syntax> {
+    pub(in super::super) fn new(
+        syntax: &'syntax SyntaxTrees,
+        dense: &'syntax DenseSyntaxIndex,
+        resolved: &'syntax ResolvedSideTable,
+        files: &'syntax crate::source_inputs::SourceMap,
+    ) -> Self {
+        Self {
+            syntax,
+            dense,
+            resolved,
+            files,
+            facts: Vec::new(),
+        }
+    }
+
+    pub(in super::super) fn named(
+        &mut self,
+        target: Option<SourceId>,
+        path: &str,
+    ) -> Result<ResolvedRequirement, &'static str> {
+        let (owner, member) = path
+            .split_once("::")
+            .ok_or("expected a boundary requirement")?;
+        self.resolve(target, |name, signature, _| {
+            name == owner && signature == member
+        })
+    }
+
+    fn operand(
+        &mut self,
+        operand: &crate::declaration_selection::ProductDeclarationOperand,
+    ) -> Result<ResolvedRequirement, &'static str> {
+        let names = crate::compile_product::ProductNames {
+            sources: self.files,
+            resolved: self.resolved,
+        };
+        let (target, path) = names.resolve(operand.source_span.source_id, &operand.path)?;
+        self.named(target, path)
+    }
+
+    fn resolve(
+        &mut self,
+        target: Option<SourceId>,
+        matches: impl Fn(&str, &str, SourceSpan) -> bool,
+    ) -> Result<ResolvedRequirement, &'static str> {
+        let syntax = self.syntax;
+        let mut found = None;
+        for &handle in syntax.root_item_handles() {
             let Item::Trait(definition) = syntax.root_item(handle) else {
-                return None;
+                continue;
             };
-            if !definition.is_boundary || definition.name.as_str(syntax) != owner_name {
-                return None;
-            }
-            let span = definition.name.source_span();
-            if !sources.source_is_selected(span.source_id) {
-                return None;
-            }
-            let file = sources.get(span.source_id)?;
-            if file.dependency_scope != source_provenance::DependencyScope::Product
-                || captured
-                    .is_some_and(|binding| !file.continues_capture_of(binding.requirement.source()))
+            let source = definition.name.source_span().source_id;
+            if !definition.is_boundary
+                || target.is_some_and(|expected| expected != source)
+                || !self.files.source_is_selected(source)
+                || !self.files.get(source).is_some_and(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                })
             {
-                return None;
+                continue;
             }
-            let has_method = syntax
-                .tables
-                .items
-                .state_signatures(definition.machines)
-                .iter()
-                .map(|&signature_handle| syntax.tables.items.state_signature(signature_handle))
-                .any(|signature| {
-                    signature.name.as_str(syntax) == method_name
-                        && captured.is_none_or(|binding| {
-                            signature.name.source_span().span == binding.requirement.span()
-                        })
-                });
-            if !has_method {
-                return None;
+            for &signature in syntax.items.state_signatures(definition.machines) {
+                let method = syntax.items.state_signature(signature);
+                let span = method.name.source_span();
+                if span.source_id != source
+                    || !matches(
+                        definition.name.as_str(syntax),
+                        method.name.as_str(syntax),
+                        span,
+                    )
+                {
+                    continue;
+                }
+                let owner = self
+                    .resolved
+                    .item_symbol(self.dense, handle)
+                    .ok_or("unresolved boundary trait")?;
+                if found
+                    .replace((BoundaryRequirement { owner, signature }, span, definition))
+                    .is_some()
+                {
+                    return Err("ambiguous boundary requirement");
+                }
             }
-            let subject_symbol = resolved.item_symbol(dense_index, handle)?;
-            Some((subject_symbol, method_name.to_owned()))
-        });
-    match (matches.next(), matches.next()) {
-        (Some(found), None) => Some(found),
-        _ => None,
+        }
+        let (requirement, span, definition) = found.ok_or("missing boundary requirement")?;
+        let index = requirement.owner.zero_based_index();
+        if self.facts.len() <= index {
+            self.facts.resize_with(index + 1, || None);
+        }
+        let fact = &mut self.facts[index];
+        if fact.is_none() {
+            *fact = Some(Arc::new(BoundaryServiceFact::new(
+                syntax,
+                requirement.owner,
+                definition,
+            )?));
+        }
+        let service = fact.as_ref().ok_or("missing boundary service")?.clone();
+        service
+            .method(requirement)
+            .ok_or("missing boundary method")?;
+        let member = self
+            .resolved
+            .boundary_member(requirement.signature)
+            .ok_or("missing boundary member symbol")?;
+        Ok(ResolvedRequirement {
+            requirement,
+            member,
+            span,
+            service,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRequirement {
+    pub requirement: BoundaryRequirement,
+    pub member: symbol_resolved_trees::side_table::SymbolId,
+    pub span: SourceSpan,
+    pub service: Arc<BoundaryServiceFact>,
+}
+
+impl ResolvedRequirement {
+    pub fn identity(&self) -> &str {
+        self.service
+            .identity(self.requirement)
+            .expect("admitted boundary method")
     }
 }
 
 /// Side-table counterpart of `collect`: admits executed `Build::bind_native`
 /// requests directly over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`,
 /// with zero `TypedTrees` dependency.
-pub fn collect_native_bindings_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+pub(in super::super) fn collect_native_bindings_from_side_tables(
+    services: &mut BoundaryServices<'_>,
     supplier_package: Option<PackageKeyIdentity>,
     executed: &[ExecutedNativeBinding],
 ) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
@@ -147,14 +235,7 @@ pub fn collect_native_bindings_from_side_tables(
                     .with_source_span(request.source_span),
             ]);
         };
-        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            &operand.path,
-            None,
-        ) else {
+        let Ok(resolved) = services.operand(operand) else {
             return Err(vec![
                 Diagnostic::error(format!(
                     "native binding operand `{}` does not resolve to one visible Product boundary requirement",
@@ -168,8 +249,7 @@ pub fn collect_native_bindings_from_side_tables(
             .iter()
             .any(|existing: &SideTableNativeBindingSelection| {
                 existing.target == event.target
-                    && existing.subject == subject
-                    && existing.requirement_name == requirement_name
+                    && existing.resolved.requirement == resolved.requirement
             })
         {
             return Err(vec![
@@ -185,8 +265,7 @@ pub fn collect_native_bindings_from_side_tables(
         selections.push(SideTableNativeBindingSelection {
             supplier_package,
             target: event.target,
-            subject,
-            requirement_name,
+            resolved,
             locator: event.locator.clone(),
             source_span: request.source_span,
             origin: NativeBindingOrigin::Local {
@@ -201,11 +280,8 @@ pub fn collect_native_bindings_from_side_tables(
 /// Side-table counterpart of `collect_captured`: rejoins captured dependency
 /// native binding intents directly over frozen `SyntaxTrees` + `ResolvedSideTable`
 /// + `SourceMap`, with zero `TypedTrees` dependency.
-pub fn collect_captured_from_side_tables(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+pub(in super::super) fn collect_captured_from_side_tables(
+    services: &mut BoundaryServices<'_>,
     declarations: &[CapturedNativeDeclaration],
     intents: &[CapturedNativeIntent],
 ) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
@@ -219,36 +295,52 @@ pub fn collect_captured_from_side_tables(
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
             ]);
         };
-        if !sources.selected_files().any(|file| {
-            file.dependency_scope == source_provenance::DependencyScope::Product
-                && file.continues_capture_of(captured.requirement.source())
-        }) {
-            continue;
-        }
-        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            // The identity includes the closed application, whose arguments
-            // may themselves contain qualified names. Rejoin the declaration
-            // at its captured source coordinate and keep the full identity below.
-            &captured.source.requirement_path,
-            Some(captured),
-        ) else {
-            return Err(vec![
+        let invalid = |reason: &str| {
+            vec![
                 Diagnostic::error(format!(
-                    "captured native binding `{}` has no unique visible boundary requirement in Product sources",
+                    "captured native binding `{}`: {reason}",
                     captured.requirement_identity
                 ))
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
-            ]);
+            ]
         };
+        let mut instances = services.files.selected_files().filter(|file| {
+            file.dependency_scope == source_provenance::DependencyScope::Product
+                && file.continues_capture_of(captured.requirement.source())
+        });
+        let Some(instance) = instances.next() else {
+            continue;
+        };
+        if instances.next().is_some() || captured.requirement.kind() != symbols::SymbolKind::State {
+            return Err(invalid("expected one admitted requirement source"));
+        }
+        let resolved = services
+            .resolve(Some(instance.source_id), |_, _, span| {
+                span.span == captured.requirement.span()
+            })
+            .map_err(invalid)?;
+        let identity = if let Some(application) = &captured.application {
+            crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
+                application,
+                services.files,
+                &captured.source.requirement_path,
+                source_provenance::DependencyScope::Product,
+            ).map_err(|diagnostic| vec![diagnostic])?;
+            application.identity.as_str()
+        } else {
+            resolved.identity()
+        };
+        if captured.requirement_identity != identity
+            || captured.service_declaration != resolved.service.commitment()
+        {
+            return Err(invalid(
+                "requirement identity or service commitment changed",
+            ));
+        }
         selections.push(SideTableNativeBindingSelection {
             supplier_package: Some(captured.source.producer.package),
             target: intent.target,
-            subject,
-            requirement_name,
+            resolved,
             locator: intent.locator.clone(),
             source_span: source_text::SourceSpan::default(),
             origin: NativeBindingOrigin::Captured {
@@ -261,60 +353,13 @@ pub fn collect_captured_from_side_tables(
     Ok(selections)
 }
 
-/// A Build often binds several methods of the same service on several targets.
-/// Memoized service schema commitment over a boundary trait's declaration header,
-/// computed directly from frozen `SyntaxTrees` + `ResolvedSideTable` with zero `TypedTrees`.
-pub(in super::super) fn service_commitments_from_side_tables<'a>(
-    syntax: &'a SyntaxTrees,
-    dense_index: &'a DenseSyntaxIndex,
-    resolved: &'a ResolvedSideTable,
-) -> impl FnMut(SymbolId) -> Result<[u8; 32], Diagnostic> + 'a {
-    let mut commitments: Vec<(SymbolId, [u8; 32])> = Vec::new();
-    move |symbol| {
-        if let Some((_, digest)) = commitments.iter().find(|(existing, _)| *existing == symbol) {
-            return Ok(*digest);
-        }
-        let found = syntax
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                let Item::Trait(definition) = syntax.root_item(handle) else {
-                    return None;
-                };
-                if !definition.is_boundary {
-                    return None;
-                }
-                let item_sym = resolved.item_symbol(dense_index, handle)?;
-                (item_sym == symbol).then_some(definition)
-            });
-        let Some(definition) = found else {
-            return Err(Diagnostic::error(format!(
-                "side-table service commitment target symbol {:?} does not name a boundary trait",
-                symbol
-            ))
-            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid));
-        };
-        let digest =
-            prepared_typed_trees_to_lowered_program::side_table_lowering::native_service_surface(
-                syntax, definition,
-            )
-            .map_err(|reason| {
-                Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
-            })?
-            .declaration_commitment();
-        commitments.push((symbol, digest));
-        Ok(digest)
-    }
-}
-
 /// Captured native binding declaration anchored to a Stage 02 [`SymbolId`]
 /// rather than a legacy `TypedTrees` `SymbolHandle`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(test)]
 pub struct SideTableCapturedNativeDeclaration {
     pub package: PackageKeyIdentity,
-    pub subject: SymbolId,
-    pub requirement_name: String,
+    pub requirement: BoundaryRequirement,
     pub service_commitment: [u8; 32],
     pub source_span: source_text::SourceSpan,
 }
@@ -322,6 +367,7 @@ pub struct SideTableCapturedNativeDeclaration {
 /// Side-table counterpart of `capture_package_intents`: validates native binding
 /// formations and executed selections directly over frozen `SyntaxTrees` +
 /// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+#[cfg(test)]
 pub fn capture_package_intents_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -340,7 +386,7 @@ pub fn capture_package_intents_from_side_tables(
     if formations.is_empty() && executed.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let mut commitments = service_commitments_from_side_tables(syntax, dense_index, resolved);
+    let mut services = BoundaryServices::new(syntax, dense_index, resolved, sources);
     let mut declarations = Vec::with_capacity(formations.len());
     for formation in formations {
         formation.seal(package).map_err(|reason| {
@@ -349,45 +395,27 @@ pub fn capture_package_intents_from_side_tables(
                     .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
             ]
         })?;
-        let operand_path = formation
-            .request
-            .operands
-            .first()
-            .map(|operand| operand.path.as_str())
-            .unwrap_or("");
-        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            operand_path,
-            None,
-        ) else {
+        let [operand] = formation.request.operands.as_ref() else {
             return Err(vec![
-                Diagnostic::error(format!(
-                    "native binding formation `{operand_path}` does not name a boundary trait requirement",
-                ))
-                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
-                .with_source_span(formation.request.source_span),
+                Diagnostic::error("expected one native requirement")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
             ]);
         };
-        let service_commitment = commitments(subject).map_err(|error| vec![error])?;
+        let resolved = services.operand(operand).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(formation.request.source_span),
+            ]
+        })?;
         declarations.push(SideTableCapturedNativeDeclaration {
             package,
-            subject,
-            requirement_name,
-            service_commitment,
+            requirement: resolved.requirement,
+            service_commitment: resolved.service.commitment(),
             source_span: formation.request.source_span,
         });
     }
-    let intents = collect_native_bindings_from_side_tables(
-        syntax,
-        dense_index,
-        resolved,
-        sources,
-        Some(package),
-        executed,
-    )?;
+    let intents = collect_native_bindings_from_side_tables(&mut services, Some(package), executed)?;
     Ok((declarations, intents))
 }
 
@@ -397,6 +425,106 @@ mod side_table_commitment_tests {
     use crate::source_inputs::SourceMap;
     use std::path::Path;
     use std::sync::Arc;
+
+    #[test]
+    fn captured_binding_rejoins_only_the_aliased_package_and_exact_method() {
+        use crate::declaration_selection::{NativeBindingSource, ProductDeclarationOperand};
+        use semantic_vocabulary::source_selections::{NativeBindingProducer, ProductTarget};
+        let mut files = SourceMap::default();
+        let mut add = |root: &str, digest| {
+            files.add_checked_instance(
+            Path::new(root).join("clock.omg"),
+            "public boundary trait Clock { machine now() -> u64 reaches none; machine after() reaches none; }",
+            root.into(), PackageKeyIdentity::from_digest([digest;32]), source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base, source_provenance::DependencyScope::Product,
+        ).source_id
+        };
+        let first = add("first", 1);
+        let second = add("second", 2);
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![first, second], vec![])
+                .unwrap();
+        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(
+            Arc::unwrap_or_clone(parsed.syntax.trees),
+        );
+        request.sources = Some(Arc::new(files.clone()));
+        request.top_level_bindings = vec![
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(first, second, "other"),
+        ];
+        let indexed = syntax_trees_to_symbol_resolved_trees::index_product_declarations(request);
+        assert!(indexed.is_ok());
+        let mut services = BoundaryServices::new(
+            &indexed.ast,
+            &indexed.dense_index,
+            &indexed.side_table,
+            &files,
+        );
+        let operand = ProductDeclarationOperand {
+            path: "|other|::Clock::now".into(),
+            application: None,
+            source_span: SourceSpan::new(first, source_text::Span::new(0, 1)),
+        };
+        let selected = services.operand(&operand).unwrap();
+        assert_eq!(selected.span.source_id, second);
+        let missing = ProductDeclarationOperand {
+            path: "|missing|::Clock::now".into(),
+            ..operand.clone()
+        };
+        assert!(services.operand(&missing).is_err());
+        assert!(services.named(None, "Clock::now").is_err());
+        let collision = services.named(Some(first), "Clock::now").unwrap();
+        assert_ne!(selected.requirement.owner, collision.requirement.owner);
+        let other_method = services.named(Some(second), "Clock::after").unwrap();
+        assert_ne!(selected.requirement, other_method.requirement);
+        assert!(Arc::ptr_eq(&selected.service, &other_method.service));
+        let declaration = CapturedNativeDeclaration {
+            source: NativeBindingSource {
+                producer: NativeBindingProducer {
+                    package: files.get(second).unwrap().package_identity.unwrap(),
+                    declaration_path: "build".into(),
+                    callable_identity: "build(@mutable Build)".into(),
+                },
+                requirement_path: operand.path,
+                source_occurrence_digest: [3; 32],
+                resolution_stratum: source_admission::SourceResolutionStratum::Base,
+            },
+            requirement: source_admission::RetainedDeclaration::from_retained_parts(
+                files.get(second).unwrap().clone(),
+                selected.span.span,
+                symbols::SymbolKind::State,
+            )
+            .unwrap(),
+            requirement_identity: selected.identity().to_owned(),
+            service_declaration: selected.service.commitment(),
+            application: None,
+            dependency_alias: None,
+        };
+        let intents = [CapturedNativeIntent {
+            declaration: 0,
+            target: ProductTarget::LinuxX86_64,
+            locator: semantic_vocabulary::NativeBindingLocator::Syscall { number: 1 },
+        }];
+        let bindings = collect_captured_from_side_tables(
+            &mut services,
+            std::slice::from_ref(&declaration),
+            &intents,
+        )
+        .unwrap();
+        assert_eq!(bindings[0].resolved.requirement, selected.requirement);
+        let lowered = [super::super::super::LoweredRequirement {
+            service: semantic_vocabulary::ServiceId::new(1).unwrap(),
+            requirement: collision.requirement,
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+        }];
+        assert_eq!(
+            super::super::super::lowered_boundary(&lowered, bindings[0].resolved.requirement)
+                .unwrap(),
+            None
+        );
+        let mut changed = declaration;
+        changed.service_declaration[0] ^= 1;
+        assert!(collect_captured_from_side_tables(&mut services, &[changed], &intents).is_err());
+    }
 
     #[test]
     fn side_table_service_commitments_and_package_intents_validate_and_fail_closed() {
@@ -424,48 +552,18 @@ public machine main() -> u64 { 0u64 }";
         let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
         assert!(resolved.is_ok());
 
-        let (clock_sym, _) = resolve_boundary_requirement_in_syntax(
+        let mut services = BoundaryServices::new(
             &resolved.ast,
             &resolved.dense_index,
             &resolved.side_table,
             &files,
-            "Clock::now",
-            None,
-        )
-        .expect("Clock::now must resolve");
-        let mut commitments = service_commitments_from_side_tables(
-            &resolved.ast,
-            &resolved.dense_index,
-            &resolved.side_table,
         );
-        let first = commitments(clock_sym).expect("boundary trait commitment succeeds");
-        let second = commitments(clock_sym).expect("memoized commitment succeeds");
-        assert_eq!(first, second);
-        assert_ne!(first, [0u8; 32]);
-
-        // Fail-closed negative twin: non-boundary symbol must be refused.
-        let main_sym = resolved
-            .ast
-            .root_item_handles()
-            .iter()
-            .copied()
-            .find_map(|handle| {
-                matches!(resolved.ast.root_item(handle), Item::Machine(_))
-                    .then(|| {
-                        resolved
-                            .side_table
-                            .item_symbol(&resolved.dense_index, handle)
-                    })
-                    .flatten()
-            })
-            .expect("main symbol");
-        let err = commitments(main_sym).expect_err("non-boundary machine must be refused");
-        assert_eq!(
-            err.refusal_kind,
-            Some(diagnostics::RefusalKind::Driver(
-                DriverRefusalKind::NativeBindingInvalid
-            ))
-        );
+        let first = services.named(None, "Clock::now").unwrap();
+        let second = services.named(None, "Clock::now").unwrap();
+        assert!(Arc::ptr_eq(&first.service, &second.service));
+        assert_ne!(first.service.commitment(), [0; 32]);
+        assert!(services.named(None, "main::now").is_err());
+        assert!(services.named(None, "foreign::Clock::now").is_err());
 
         // Empty formations + executed intents succeed cleanly.
         let (decls, intents) = capture_package_intents_from_side_tables(

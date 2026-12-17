@@ -78,11 +78,17 @@ pub(crate) enum MachineSource {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ServiceKey {
+    Declaration(SymbolId),
+    Intrinsic(String),
+    Unresolved(TypeReferenceHandle),
+}
+
 /// Concrete specialization of a generic `boundary trait` method recorded during Pass 3e.
 #[derive(Debug, Clone)]
 pub(crate) struct SpecializedBoundaryMethod {
-    pub trait_name: String,
-    pub method_name: String,
+    pub requirement: super::BoundaryRequirement,
     pub boundary_id: BoundaryMachineId,
     pub type_args: Vec<u32>,
     pub const_overrides: Vec<(usize, u64)>,
@@ -254,6 +260,7 @@ pub(crate) struct SideTableContext<'a> {
     name_to_machine: Vec<(String, MachineId)>,
     /// Flat lookup from `boundary_name` to `BoundaryMachineId`.
     name_to_boundary: Vec<(String, BoundaryMachineId)>,
+    pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
     /// Installed requests never participate in name or overload fallback.
     pub(super) build_requests: Vec<(BoundaryMachineId, SymbolId, BuildRequestOperation)>,
     /// Recorded Build `StatementNode::RootBinding` entries.
@@ -325,7 +332,7 @@ pub(crate) struct SideTableContext<'a> {
     /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
     item_to_machine: Vec<(ItemHandle, MachineId)>,
     /// Interned service names indexed by 1-based `ServiceId`.
-    pub(crate) service_names: Vec<String>,
+    pub(super) service_keys: Vec<ServiceKey>,
     /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
     trait_records: Vec<(StructuralTypeId, String)>,
     /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
@@ -393,6 +400,7 @@ impl<'a> SideTableContext<'a> {
             machine_to_descriptor: Vec::new(),
             name_to_machine: Vec::new(),
             name_to_boundary: Vec::new(),
+            lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
             root_bindings: Vec::new(),
             build_selections: Vec::new(),
@@ -430,7 +438,7 @@ impl<'a> SideTableContext<'a> {
             machine_plans: Vec::new(),
             qualified_arguments: Vec::new(),
             item_to_machine: Vec::new(),
-            service_names: Vec::new(),
+            service_keys: Vec::new(),
             trait_records: Vec::new(),
             builtin_atomic_generic_symbols: Vec::new(),
             builtin_unsigned_width_symbols: Vec::new(),
@@ -808,45 +816,72 @@ impl<'a> SideTableContext<'a> {
             .map(|(_, name)| name.as_str())
     }
 
-    /// Resolves a non-generic `boundary trait` service name (e.g. `invokes SelectedBodyCheck`)
-    /// to its interned `ServiceId`, returning `None` for generic or unknown services so callers
-    /// fail closed on unlowered service terms like `invokes Sensor<17u64>`.
-    pub(crate) fn non_generic_boundary_trait_leaf<'b>(&self, name: &'b str) -> Option<&'b str> {
-        let leaf = name.rsplit("::").next().unwrap_or(name);
-        if leaf.is_empty() || leaf == "none" {
-            return None;
-        }
-        let is_non_generic_boundary_trait = self.syntax.root_items().any(|item| {
-            matches!(
-                item,
-                syntax_trees::item::Item::Trait(trait_def)
-                    if trait_def.is_boundary
-                        && trait_def.type_parameters.is_empty()
-                        && trait_def.name.as_str(self.syntax) == leaf
-            )
-        });
-        is_non_generic_boundary_trait.then_some(leaf)
+    pub(super) fn conformance_owner(&self, handle: ItemHandle) -> Option<SymbolId> {
+        self.resolved
+            .conformance_trait(self.resolved.item_symbol(self.dense_index, handle)?)
     }
 
-    pub(crate) fn resolve_non_generic_boundary_service_id(
+    pub(super) fn boundary_requirement(
         &self,
-        name: &str,
-    ) -> Option<semantic_vocabulary::ServiceId> {
-        let leaf = self.non_generic_boundary_trait_leaf(name)?;
-        self.service_names
+        conformance: ItemHandle,
+        method: &str,
+    ) -> Option<super::BoundaryRequirement> {
+        let owner = self.conformance_owner(conformance)?;
+        let item = self.item_for_symbol(owner.raw())?;
+        let Item::Trait(definition) = self.syntax.items.item(item) else {
+            return None;
+        };
+        if !definition.is_boundary {
+            return None;
+        }
+        let mut signatures = self
+            .syntax
+            .items
+            .state_signatures(definition.machines)
             .iter()
-            .position(|entry| entry == leaf)
-            .and_then(|pos| semantic_vocabulary::ServiceId::new((pos + 1) as u64))
+            .copied()
+            .filter(|&handle| {
+                self.syntax
+                    .items
+                    .state_signature(handle)
+                    .name
+                    .as_str(self.syntax)
+                    == method
+            });
+        let signature = signatures.next()?;
+        signatures
+            .next()
+            .is_none()
+            .then_some(super::BoundaryRequirement { owner, signature })
+    }
+
+    pub(super) fn boundary_service(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {
+        let symbol = self.resolved.type_symbol(self.dense_index, reference)?;
+        let item = self.item_for_symbol(symbol.raw())?;
+        match self.syntax.items.item(item) {
+            syntax_trees::item::Item::Trait(definition)
+                if definition.is_boundary && definition.type_parameters.is_empty() =>
+            {
+                Some(symbol)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn intern_service_key(&mut self, key: ServiceKey) -> semantic_vocabulary::ServiceId {
+        let position = self
+            .service_keys
+            .iter()
+            .position(|entry| *entry == key)
+            .unwrap_or_else(|| {
+                self.service_keys.push(key);
+                self.service_keys.len() - 1
+            });
+        semantic_vocabulary::ServiceId::new((position + 1) as u64).expect("nonzero service id")
     }
 
     pub(crate) fn intern_service(&mut self, name: &str) -> semantic_vocabulary::ServiceId {
-        if let Some(pos) = self.service_names.iter().position(|entry| entry == name) {
-            return semantic_vocabulary::ServiceId::new((pos + 1) as u64)
-                .expect("nonzero service id");
-        }
-        self.service_names.push(name.to_owned());
-        semantic_vocabulary::ServiceId::new(self.service_names.len() as u64)
-            .expect("nonzero service id")
+        self.intern_service_key(ServiceKey::Intrinsic(name.to_owned()))
     }
 
     pub(crate) fn lower_service_reaches(
@@ -860,26 +895,15 @@ impl<'a> SideTableContext<'a> {
             .to_vec();
         let mut services = Vec::with_capacity(handles.len());
         for handle in handles {
-            let service_name = match self.syntax.type_references.type_reference(handle) {
-                syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                    Some(ident.as_str(self.syntax).to_owned())
-                }
-                syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                    Some(base_name.as_str(self.syntax).to_owned())
-                }
-                _ => None,
-            };
-            if let Some(name) = service_name {
-                let leaf = name.rsplit("::").next().unwrap_or(&name);
-                if leaf != "none" && !leaf.is_empty() {
-                    let id = self.intern_service(leaf);
-                    if !services.contains(&id) {
-                        services.push(id);
-                    }
-                }
+            if let Some(owner) = self.resolved.type_symbol(self.dense_index, handle) {
+                services.push(self.intern_service_key(ServiceKey::Declaration(owner)));
+            } else {
+                // An unbound term must not grant authority to any declared service.
+                services.push(self.intern_service_key(ServiceKey::Unresolved(handle)));
             }
         }
         services.sort_unstable();
+        services.dedup();
         services
     }
 
@@ -1643,6 +1667,12 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(super) fn bind_boundary_member(&mut self, member: SymbolId, boundary: BoundaryMachineId) {
+        if let Some(index) = self.ensure_symbol_slot(member.raw()) {
+            self.symbol_to_boundary[index] = Some(boundary);
+        }
+    }
+
     pub(crate) fn boundary_for_symbol(&self, symbol_id: u32) -> Option<BoundaryMachineId> {
         if symbol_id == 0 {
             return None;
@@ -1666,33 +1696,12 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn boundary_for_name(&self, name: &str) -> Option<BoundaryMachineId> {
-        self.name_to_boundary
+        let mut matching = self
+            .name_to_boundary
             .iter()
-            .find_map(|(entry_name, boundary_id)| (entry_name == name).then_some(*boundary_id))
-    }
-
-    pub(crate) fn boundary_for_name_with_expected_result(
-        &self,
-        name: &str,
-        expected_result: Option<ValueType>,
-    ) -> Option<BoundaryMachineId> {
-        if let Some(expected) = expected_result
-            && let Some(matched) =
-                self.name_to_boundary
-                    .iter()
-                    .find_map(|(entry_name, boundary_id)| {
-                        if entry_name != name {
-                            return None;
-                        }
-                        self.boundaries
-                            .row(*boundary_id)
-                            .is_some_and(|row| row.signature.result == Some(expected))
-                            .then_some(*boundary_id)
-                    })
-        {
-            return Some(matched);
-        }
-        self.boundary_for_name(name)
+            .filter(|(entry, _)| entry == name);
+        let first = matching.next()?.1;
+        matching.next().is_none().then_some(first)
     }
 
     pub(crate) fn select_boundary_overload(
@@ -1706,7 +1715,9 @@ impl<'a> SideTableContext<'a> {
         let Some(current_row) = self.boundaries.row(current) else {
             return current;
         };
-        if current_row.signature.result == Some(expected) {
+        if current_row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait
+            || current_row.signature.result == Some(expected)
+        {
             return current;
         }
         let Some(current_name) = self
@@ -1741,6 +1752,9 @@ impl<'a> SideTableContext<'a> {
     ) -> Option<BoundaryMachineId> {
         let (current_params, current_sig, current_terminates) = {
             let row = self.boundaries.row(current)?;
+            if row.kind == semantic_vocabulary::BoundaryRequirementKind::Trait {
+                return None;
+            }
             (
                 row.signature.parameters.clone(),
                 row.signature.clone(),
@@ -1828,6 +1842,29 @@ impl<'a> SideTableContext<'a> {
             };
         }
         Some(boundary_id)
+    }
+
+    /// Compiler-generated conversions have no authored call expression. Use
+    /// the catalog's full declaration path and scalar signature exclusively.
+    pub(super) fn numeric_conversion(
+        &self,
+        path: &str,
+        source: semantic_vocabulary::ScalarType,
+        target: semantic_vocabulary::ScalarType,
+    ) -> Option<BoundaryMachineId> {
+        let mut candidates = self.name_to_boundary.iter().filter_map(|(name, id)| {
+            if name != path {
+                return None;
+            }
+            let row = self.boundaries.row(*id)?;
+            (row.kind == semantic_vocabulary::BoundaryRequirementKind::Machine
+                && row.signature.parameters.len() == 1
+                && row.signature.parameters[0].scalar() == Some(source)
+                && row.signature.result.and_then(ValueType::scalar) == Some(target))
+            .then_some(*id)
+        });
+        let selected = candidates.next()?;
+        candidates.next().is_none().then_some(selected)
     }
 
     pub(crate) fn boundary_for_name_and_arg_types(
@@ -2349,36 +2386,6 @@ impl<'a> SideTableContext<'a> {
                 self.select_boundary_overload(boundary_id, expected_result),
             ));
         }
-        if !target_name.is_empty() && target_name.contains("::") {
-            let has_explicit_prepared_machine = self
-                .dense_index
-                .expression_slot(call_expression)
-                .and_then(|slot| {
-                    let spec_id = active_spec?;
-                    let local_index = self.prepared.local_expression_index(spec_id, slot)?;
-                    self.prepared.closed_call_target(spec_id, local_index)
-                })
-                .is_some_and(|target| {
-                    matches!(
-                        target,
-                        PreparedCallTarget::Machine { .. } | PreparedCallTarget::Provider { .. }
-                    )
-                });
-            if !has_explicit_prepared_machine {
-                if let Some(boundary_id) =
-                    self.boundary_for_name_with_expected_result(target_name, expected_result)
-                {
-                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
-                }
-                if let Some(stripped) = target_name.strip_prefix('|')
-                    && let Some((_, rest)) = stripped.split_once("|::")
-                    && let Some(boundary_id) =
-                        self.boundary_for_name_with_expected_result(rest, expected_result)
-                {
-                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
-                }
-            }
-        }
         if let Some(machine_id) = self.resolve_call_machine(
             current_source,
             active_spec,
@@ -2390,39 +2397,6 @@ impl<'a> SideTableContext<'a> {
         }
         if let Some(boundary_id) = self.boundary_for_call_site(active_spec, call_expression) {
             return Some(ResolvedSideTableCall::Boundary(boundary_id));
-        }
-        if !target_name.is_empty() {
-            if let Some(boundary_id) =
-                self.boundary_for_name_with_expected_result(target_name, expected_result)
-            {
-                return Some(ResolvedSideTableCall::Boundary(boundary_id));
-            }
-            if let Some(stripped) = target_name.strip_prefix('|')
-                && let Some((_, rest)) = stripped.split_once("|::")
-                && let Some(boundary_id) =
-                    self.boundary_for_name_with_expected_result(rest, expected_result)
-            {
-                return Some(ResolvedSideTableCall::Boundary(boundary_id));
-            }
-        }
-        if callee_expression.is_valid()
-            && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                self.syntax.expressions.expression(callee_expression)
-        {
-            let path = self.syntax.expressions.identifier_path_members(*members);
-            if path.len() >= 2 {
-                let prev = path[path.len() - 2].as_str(self.syntax);
-                let last = path[path.len() - 1].as_str(self.syntax);
-                let qualified = format!("{prev}::{last}");
-                if let Some(boundary_id) = self.boundary_for_name(&qualified) {
-                    return Some(ResolvedSideTableCall::Boundary(boundary_id));
-                }
-            }
-            if let Some(last_ident) = path.last()
-                && let Some(boundary_id) = self.boundary_for_name(last_ident.as_str(self.syntax))
-            {
-                return Some(ResolvedSideTableCall::Boundary(boundary_id));
-            }
         }
         None
     }
@@ -2538,8 +2512,19 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type("unresolved nominal domain application"),
             )
         };
-        let mut matches = self.domain_items.iter().filter(|(_, declared, _)| {
-            declared == name || declared.rsplit("::").next() == Some(name)
+        let mut matches = self.domain_items.iter().filter(|(_, declared, handle)| {
+            if !domain_spelling(declared, name) {
+                return false;
+            }
+            let Item::Domain(definition) = syntax.items.item(*handle) else {
+                return false;
+            };
+            self.type_reference_type(definition.target_type)
+                .and_then(|subject| self.typed.type_pool.row(subject))
+                .is_none_or(|row| {
+                    row.kind != TypeKind::Data
+                        || self.record_for_symbol(row.data_first) == Some(carrier)
+                })
         });
         let Some(&(symbol, _, handle)) = matches.next() else {
             return Ok(None);
@@ -2550,7 +2535,7 @@ impl<'a> SideTableContext<'a> {
         // Issuance and the other constituents of a mixed alias are
         // materialized together by access::application.
         if (super::access::needs_membership(self, definition) || definition.alias.is_some())
-            && !super::access::domains(self, machine, name)?.is_empty()
+            && !super::access::domains(self, machine, definition.name.as_str(syntax))?.is_empty()
         {
             return Ok(None);
         }
@@ -2663,6 +2648,21 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(instance))
     }
 
+    pub(super) fn data_type_for_symbol(&self, symbol: SymbolId) -> Option<TypeId> {
+        self.typed
+            .type_pool
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row.kind,
+                    typed_trees::side_table::TypeKind::Data
+                        | typed_trees::side_table::TypeKind::GenericInstance
+                ) && row.data_first == symbol.raw()
+            })
+            .map(TypeId::from_zero_based)
+    }
+
     pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: String, item_handle: ItemHandle) {
         self.domain_items.push((symbol_id, name, item_handle));
     }
@@ -2672,11 +2672,12 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn const_item_by_name(&self, name: &str) -> Option<ItemHandle> {
-        let short_target = name.rsplit("::").next().unwrap_or(name);
-        self.const_items.iter().find_map(|(entry_name, handle)| {
-            let short_entry = entry_name.rsplit("::").next().unwrap_or(entry_name);
-            (entry_name == name || short_entry == short_target).then_some(*handle)
-        })
+        let mut matches = self
+            .const_items
+            .iter()
+            .filter(|(declared, _)| declared == name);
+        let handle = matches.next()?.1;
+        matches.next().is_none().then_some(handle)
     }
 
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
@@ -2691,37 +2692,66 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn domain_definition_by_name(&self, name: &str) -> Option<&'a DomainDefinition> {
-        let short_target = name.rsplit("::").next().unwrap_or(name);
-        if let Some((_, _, handle)) = self
+        self.domain_for_type(name, None)
+    }
+
+    pub(super) fn domain_for_type(
+        &self,
+        name: &str,
+        carrier: Option<TypeId>,
+    ) -> Option<&'a DomainDefinition> {
+        let mut candidates = self
             .domain_items
             .iter()
-            .find(|(_, candidate, _)| candidate == name)
-            && let Item::Domain(definition) = self.syntax.items.item(*handle)
+            .filter_map(|(_, declared, handle)| {
+                if !domain_spelling(declared, name) {
+                    return None;
+                }
+                let Item::Domain(definition) = self.syntax.items.item(*handle) else {
+                    return None;
+                };
+                Some(definition)
+            });
+        let first = candidates.next()?;
+        if candidates.clone().next().is_none() {
+            return Some(first);
+        }
+        let mut subject = carrier?;
+        while let Some(row) = self.typed.type_pool.row(subject)
+            && matches!(row.kind, TypeKind::Reference | TypeKind::PolicyInteger)
         {
-            return Some(definition);
+            subject = TypeId::new(row.data_first)?;
         }
-        let item_handle = self
-            .domain_items
-            .iter()
-            .find_map(|(_, domain_name, handle)| {
-                let short_entry = domain_name.rsplit("::").next().unwrap_or(domain_name);
-                (domain_name == name || short_entry == short_target).then_some(*handle)
-            })?;
-        match self.syntax.items.item(item_handle) {
-            Item::Domain(definition) => Some(definition),
-            _ => None,
-        }
+        let mut matching = std::iter::once(first)
+            .chain(candidates)
+            .filter(|definition| self.type_reference_type(definition.target_type) == Some(subject));
+        let selected = matching.next()?;
+        matching.next().is_none().then_some(selected)
     }
 
     pub(crate) fn is_declared_domain_name(&self, name: &str) -> bool {
-        let short_target = name.rsplit("::").next().unwrap_or(name);
         matches!(
-            short_target,
+            module_path(name),
             "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
-        ) || self.domain_items.iter().any(|(_, domain_name, _)| {
-            let short_entry = domain_name.rsplit("::").next().unwrap_or(domain_name);
-            domain_name == name || short_entry == short_target
-        })
+        ) || self.domain_definition_by_name(name).is_some()
+    }
+
+    pub(super) fn case_name<'path>(
+        &self,
+        record_id: StructuralTypeId,
+        path: &'path str,
+    ) -> Option<&'path str> {
+        let path = module_path(path);
+        let Some((owner, member)) = path.rsplit_once("::") else {
+            return Some(path);
+        };
+        let record = self.records.get(record_id)?;
+        let declared = record.identity.split(['<', '@']).next()?;
+        (declared == owner
+            || declared
+                .split_once("::")
+                .is_some_and(|(_, nested)| nested == owner))
+        .then_some(member)
     }
 
     pub(crate) fn bind_method_machine(&mut self, method_name: String, machine_id: MachineId) {
@@ -3156,10 +3186,9 @@ impl<'a> SideTableContext<'a> {
                         .iter()
                         .find_map(|constraint| {
                             let raw = constraint.name.as_str(self.syntax);
-                            let leaf = raw.rsplit("::").next().unwrap_or(raw);
-                            policy_for_domain_name(leaf)
+                            policy_for_domain_name(raw)
                                 .is_none()
-                                .then(|| leaf.to_owned())
+                                .then(|| module_path(raw).to_owned())
                         });
                 }
                 _ => return None,
@@ -3405,9 +3434,10 @@ impl<'a> SideTableContext<'a> {
                 }
                 continue;
             }
-            let mut candidates = self.domain_items.iter().filter(|(_, declared, _)| {
-                declared == name || declared.rsplit("::").next() == Some(name)
-            });
+            let mut candidates = self
+                .domain_items
+                .iter()
+                .filter(|(_, declared, _)| domain_spelling(declared, name));
             let &(symbol, _, handle) = candidates.next().ok_or_else(unsupported)?;
             if symbol == 0 || candidates.next().is_some() {
                 return Err(unsupported());
@@ -5697,9 +5727,31 @@ impl<'a> SideTableContext<'a> {
     }
 }
 
-fn policy_for_domain_name(name: &str) -> Option<Policy> {
-    let leaf = name.rsplit("::").next().unwrap_or(name);
-    match leaf {
+/// An import marker is one syntactic component. Preserve the entire path
+/// inside the module, including nested data and domain owners.
+pub(super) fn module_path(path: &str) -> &str {
+    if let Some((alias, member)) = path
+        .strip_prefix('|')
+        .and_then(|text| text.split_once("|::"))
+        && !alias.is_empty()
+        && !alias.contains('|')
+    {
+        return member;
+    }
+    path
+}
+
+pub(super) fn domain_spelling(declaration: &str, reference: &str) -> bool {
+    let reference = module_path(reference);
+    declaration == reference
+        || (!reference.contains("::")
+            && declaration
+                .split_once("::")
+                .is_some_and(|(carrier, domain)| !carrier.is_empty() && domain == reference))
+}
+
+pub(super) fn policy_for_domain_name(name: &str) -> Option<Policy> {
+    match module_path(name) {
         "Wrapping" => Some(Policy::Wrapping),
         "Saturating" => Some(Policy::Saturating),
         "Trapping" => Some(Policy::Trapping),

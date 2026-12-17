@@ -250,13 +250,13 @@ fn leaf(syntax: &syntax_trees::SyntaxTrees, expression: ExpressionHandle) -> Opt
     let ExpressionNode::Name { members, .. } = syntax.expressions.expression(expression) else {
         return None;
     };
-    syntax
-        .expressions
-        .identifier_path_members(*members)
-        .last()?
-        .as_str(syntax)
-        .rsplit("::")
-        .next()
+    Some(
+        syntax
+            .expressions
+            .identifier_path_members(*members)
+            .last()?
+            .as_str(syntax),
+    )
 }
 
 impl Reader<'_, '_> {
@@ -307,11 +307,21 @@ impl Reader<'_, '_> {
                 Some(Value::Term(fields.get(index)?.clone()))
             }
             ExpressionNode::StructLiteral(literal) => {
-                let name = literal
-                    .constructor_name
-                    .as_str(syntax)
-                    .rsplit("::")
-                    .next()?;
+                let path = super::context::module_path(literal.constructor_name.as_str(syntax));
+                let name = if let Some((owner, member)) = path.split_once("::") {
+                    let Item::Data(declaration) = syntax
+                        .items
+                        .item(context.item_for_symbol(self.carrier.symbol)?)
+                    else {
+                        return None;
+                    };
+                    if declaration.name.as_str(syntax) != owner {
+                        return None;
+                    }
+                    member
+                } else {
+                    path
+                };
                 let case = self.carrier.cases.iter().position(|case| case == name)?;
                 let fields = syntax.expressions.struct_fields(literal.fields);
                 if fields.len() != self.carrier.shape.arity(case) as usize {

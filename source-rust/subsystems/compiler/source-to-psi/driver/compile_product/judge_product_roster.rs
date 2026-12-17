@@ -68,8 +68,8 @@ pub fn prepare_roster_from_side_tables(
         .filter(|supply| subject.is_none_or(|root| supply.selection.supplier_package == Some(root)))
         .map(|supply| SideTableClaimedNativeRoot {
             target: supply.selection.target,
-            subject: supply.selection.subject,
-            requirement: supply.selection.subject,
+            subject: supply.selection.resolved.requirement.owner,
+            requirement: supply.selection.resolved.member,
         })
         .collect();
     let layout_scopes = layout_target_scopes_from_side_tables(

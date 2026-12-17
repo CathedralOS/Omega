@@ -49,7 +49,7 @@ fn resolve_root_grant_subject_in_syntax(
         ));
     };
     let path = operand.path.as_str();
-    let scope = super::SideTableProductScope::new(sources, operand.source_span, path);
+    let scope = super::SideTableProductScope::new(sources, resolved, operand.source_span, path);
     let mut matches = syntax
         .root_item_handles()
         .iter()
@@ -82,8 +82,12 @@ fn resolve_root_grant_subject_in_syntax(
                 }
                 Item::Trait(definition) if definition.is_boundary => {
                     let (owner_path, method_name) = path.rsplit_once("::")?;
-                    let owner_scope =
-                        super::SideTableProductScope::new(sources, operand.source_span, owner_path);
+                    let owner_scope = super::SideTableProductScope::new(
+                        sources,
+                        resolved,
+                        operand.source_span,
+                        owner_path,
+                    );
                     let name = definition.name.as_str(syntax);
                     let span = definition.name.source_span();
                     let file = sources.get(span.source_id)?;

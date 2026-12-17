@@ -27,7 +27,8 @@ fn find_unique_boundary_trait_in_syntax(
     occurrence: source_text::SourceSpan,
     path: &str,
 ) -> Option<(SymbolId, String)> {
-    let scope = super::declaration_lookup::SideTableProductScope::new(sources, occurrence, path);
+    let scope =
+        super::declaration_lookup::SideTableProductScope::new(sources, resolved, occurrence, path);
     let mut matches = syntax
         .root_item_handles()
         .iter()

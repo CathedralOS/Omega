@@ -1496,9 +1496,10 @@ fn expand_type_ref_domain_constraints(
         return Ok(());
     };
     for constraint in context.syntax.type_references.constraints(*constraints) {
-        let raw_name = constraint.name.as_str(context.syntax);
-        let domain_name = raw_name.rsplit("::").next().unwrap_or(raw_name);
-        let Some(domain_def) = context.domain_definition_by_name(domain_name) else {
+        let domain_name = constraint.name.as_str(context.syntax);
+        let Some(domain_def) =
+            context.domain_for_type(domain_name, context.type_reference_type(type_reference))
+        else {
             continue;
         };
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
@@ -1677,7 +1678,10 @@ fn lower_membership_fact_into(
         .last()
         .map(|ident| ident.as_str(context.syntax).to_owned())
         .unwrap_or_default();
-    if let Some(domain_def) = context.domain_definition_by_name(&domain_name) {
+    if let Some(domain_def) = context.domain_for_type(
+        &domain_name,
+        context.effective_expression_type(None, membership.value),
+    ) {
         return expand_domain_facts(context, scope, membership.value, domain_def, out);
     }
     if context.is_declared_domain_name(&domain_name) {
@@ -1786,7 +1790,7 @@ fn unwrap_constrained_type_reference(
 
 fn is_arithmetic_policy_name(short_name: &str) -> bool {
     matches!(
-        short_name,
+        super::context::module_path(short_name),
         "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
     )
 }
@@ -1805,8 +1809,10 @@ fn type_reference_has_non_policy_domain(
         .iter()
         .any(|constraint| {
             let raw = constraint.name.as_str(context.syntax);
-            let short = raw.rsplit("::").next().unwrap_or(raw);
-            !is_arithmetic_policy_name(short) && context.domain_definition_by_name(short).is_some()
+            !is_arithmetic_policy_name(raw)
+                && context
+                    .domain_for_type(raw, context.type_reference_type(type_ref))
+                    .is_some()
         })
 }
 
@@ -1829,11 +1835,11 @@ fn expand_domain_constraints_on_scope(
         .to_vec();
     for constraint in constraint_list {
         let raw = constraint.name.as_str(context.syntax);
-        let short = raw.rsplit("::").next().unwrap_or(raw);
-        if is_arithmetic_policy_name(short) {
+        if is_arithmetic_policy_name(raw) {
             continue;
         }
-        let Some(domain_def) = context.domain_definition_by_name(raw) else {
+        let Some(domain_def) = context.domain_for_type(raw, context.type_reference_type(type_ref))
+        else {
             continue;
         };
         if let Some((_, record)) = self_structural {
@@ -1843,7 +1849,11 @@ fn expand_domain_constraints_on_scope(
             };
             if context.views.iter().any(|view| {
                 view.carrier == carrier
-                    && context.domain_name_for_symbol(view.domain.identity.0) == Some(raw)
+                    && context
+                        .domain_name_for_symbol(view.domain.identity.0)
+                        .is_some_and(|declaration| {
+                            super::context::domain_spelling(declaration, raw)
+                        })
             }) {
                 continue;
             }
@@ -1860,7 +1870,12 @@ fn expand_domain_constraints_on_scope(
                 else {
                     return false;
                 };
-                machine.spelling.is_some() && machine.name.as_str(context.syntax).contains(short)
+                machine.spelling.is_some()
+                    && machine
+                        .name
+                        .as_str(context.syntax)
+                        .split("::")
+                        .any(|component| component == raw)
             });
             let declared_on_carrier = self_structural.is_some_and(|(_, carrier)| {
                 context.nominal.iter().any(|application| {
@@ -1870,7 +1885,9 @@ fn expand_domain_constraints_on_scope(
                         })
                         && context
                             .domain_name_for_symbol(application.instance.declaration.arena_index())
-                            .is_some_and(|name| name.rsplit("::").next() == Some(short))
+                            .is_some_and(|declaration| {
+                                super::context::domain_spelling(declaration, raw)
+                            })
                 })
             });
             if !declared_on_carrier && !has_domain_operator {
@@ -2019,37 +2036,45 @@ fn inherit_satisfies_trait_contracts(
         .to_vec();
     let machine_name = machine_decl.name.as_str(context.syntax);
     for sat in satisfies_list {
-        let raw_trait = sat.trait_name.as_str(context.syntax);
-        let trait_leaf = raw_trait.rsplit("::").next().unwrap_or(raw_trait);
-        let req_name = sat
+        let requirement = sat
             .requirement
             .as_ref()
-            .map(|ident| ident.as_str(context.syntax))
+            .map(|name| name.as_str(context.syntax))
             .unwrap_or(machine_name);
-        let mut matched_sig = None;
-        for item in context.syntax.root_items() {
-            let Item::Trait(trait_def) = item else {
-                continue;
-            };
-            let candidate_trait = trait_def.name.as_str(context.syntax);
-            if candidate_trait != trait_leaf
-                && candidate_trait.rsplit("::").next() != Some(trait_leaf)
-            {
-                continue;
-            }
-            for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
-                let state_sig = context.syntax.items.state_signature(sig_handle);
-                if state_sig.name.as_str(context.syntax) == req_name {
-                    matched_sig = Some(sig_handle);
-                    break;
-                }
-            }
-            if matched_sig.is_some() {
-                break;
-            }
-        }
-        let Some(sig_handle) = matched_sig else {
-            continue;
+        let invalid = || {
+            refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Contract("satisfies requires a resolved trait method"),
+            )
+        };
+        let owner = context
+            .resolved
+            .satisfied_traits
+            .iter()
+            .find_map(|&(span, symbol)| (span == sat.trait_name.source_span()).then_some(symbol))
+            .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+            .ok_or_else(invalid)?;
+        let Item::Trait(definition) = context.syntax.items.item(owner) else {
+            return Err(invalid());
+        };
+        let mut matches = context
+            .syntax
+            .items
+            .state_signatures(definition.machines)
+            .iter()
+            .copied()
+            .filter(|&signature| {
+                context
+                    .syntax
+                    .items
+                    .state_signature(signature)
+                    .name
+                    .as_str(context.syntax)
+                    == requirement
+            });
+        let (Some(sig_handle), None) = (matches.next(), matches.next()) else {
+            return Err(invalid());
         };
         let state_sig = context.syntax.items.state_signature(sig_handle);
         let sig_contracts: Vec<CapabilityContract> = context
@@ -2189,7 +2214,13 @@ fn lower_ensures_for_result_case(
         ));
     };
     let case_name = case_ident.as_str(context.syntax);
-    let case_leaf = case_name.rsplit("::").next().unwrap_or(case_name);
+    let case_leaf = context.case_name(record_id, case_name).ok_or_else(|| {
+        refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("ensures case owner does not match result"),
+        )
+    })?;
     let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
         refuse(
             machine_id,
@@ -2276,43 +2307,27 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
             if (raw_arg & 0x4000_0000) == 0 || !type_reference.is_valid() {
                 continue;
             }
-            let (raw_trait_name, trait_args_handles): (
-                &str,
-                Vec<syntax_trees::types::TypeReferenceHandle>,
-            ) = match context
+            let trait_args_handles = match context
                 .syntax
                 .type_references
                 .type_reference(type_reference)
             {
-                syntax_trees::types::TypeReferenceNode::Generic {
-                    base_name,
-                    arguments,
-                    ..
-                } => (
-                    base_name.as_str(context.syntax),
-                    context
-                        .syntax
-                        .type_references
-                        .type_reference_handles(*arguments)
-                        .to_vec(),
-                ),
-                syntax_trees::types::TypeReferenceNode::Named(base_name) => {
-                    (base_name.as_str(context.syntax), Vec::new())
-                }
+                syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .to_vec(),
+                syntax_trees::types::TypeReferenceNode::Named(_) => Vec::new(),
                 _ => continue,
             };
-            let trait_leaf = raw_trait_name.rsplit("::").next().unwrap_or(raw_trait_name);
-            let Some(trait_def) = context.syntax.root_items().find_map(|item| {
-                let Item::Trait(td) = item else {
-                    return None;
-                };
-                let name = td.name.as_str(context.syntax);
-                if name == trait_leaf || name.rsplit("::").next() == Some(trait_leaf) {
-                    Some(td)
-                } else {
-                    None
-                }
-            }) else {
+            let Some(owner) = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)
+                .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+            else {
+                continue;
+            };
+            let Item::Trait(trait_def) = context.syntax.items.item(owner) else {
                 continue;
             };
             let caller_const_bindings = const_bindings_from_type_params(
@@ -2701,88 +2716,79 @@ fn lookup_const_item_scalar(
     scope: &ClauseScope<'_>,
     name: &str,
 ) -> Option<(ScalarTerm, ScalarType)> {
-    let leaf = name.rsplit("::").next().unwrap_or(name);
-    for item in context.syntax.root_items() {
-        let Item::Const(const_def) = item else {
-            continue;
-        };
-        let item_name = const_def.name.as_str(context.syntax);
-        if item_name != name && item_name.rsplit("::").next() != Some(leaf) {
-            continue;
-        }
-        let expected = Some(const_def.type_reference)
-            .filter(|handle| handle.is_valid())
-            .and_then(
-                |handle| match context.syntax.type_references.type_reference(handle) {
-                    syntax_trees::types::TypeReferenceNode::Named(ty_ident) => {
-                        match ty_ident.as_str(context.syntax) {
-                            "i8" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Signed,
-                                    8,
-                                )
-                                .ok()?,
-                            )),
-                            "i16" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Signed,
-                                    16,
-                                )
-                                .ok()?,
-                            )),
-                            "i32" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Signed,
-                                    32,
-                                )
-                                .ok()?,
-                            )),
-                            "i64" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Signed,
-                                    64,
-                                )
-                                .ok()?,
-                            )),
-                            "u8" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    8,
-                                )
-                                .ok()?,
-                            )),
-                            "u16" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    16,
-                                )
-                                .ok()?,
-                            )),
-                            "u32" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    32,
-                                )
-                                .ok()?,
-                            )),
-                            "u64" => Some(ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    64,
-                                )
-                                .ok()?,
-                            )),
-                            _ => None,
-                        }
+    let Item::Const(const_def) = context.syntax.items.item(context.const_item_by_name(name)?)
+    else {
+        return None;
+    };
+    let expected = Some(const_def.type_reference)
+        .filter(|handle| handle.is_valid())
+        .and_then(
+            |handle| match context.syntax.type_references.type_reference(handle) {
+                syntax_trees::types::TypeReferenceNode::Named(ty_ident) => {
+                    match ty_ident.as_str(context.syntax) {
+                        "i8" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Signed,
+                                8,
+                            )
+                            .ok()?,
+                        )),
+                        "i16" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Signed,
+                                16,
+                            )
+                            .ok()?,
+                        )),
+                        "i32" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Signed,
+                                32,
+                            )
+                            .ok()?,
+                        )),
+                        "i64" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Signed,
+                                64,
+                            )
+                            .ok()?,
+                        )),
+                        "u8" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                8,
+                            )
+                            .ok()?,
+                        )),
+                        "u16" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                16,
+                            )
+                            .ok()?,
+                        )),
+                        "u32" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                32,
+                            )
+                            .ok()?,
+                        )),
+                        "u64" => Some(ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                64,
+                            )
+                            .ok()?,
+                        )),
+                        _ => None,
                     }
-                    _ => None,
-                },
-            );
-        if let Ok(pair) = lower_scalar_term(context, scope, const_def.value(), expected) {
-            return Some(pair);
-        }
-    }
-    None
+                }
+                _ => None,
+            },
+        );
+    lower_scalar_term(context, scope, const_def.value(), expected).ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2800,7 +2806,8 @@ fn inherit_enclosing_conformance_trait_contracts(
     let target_span = machine_decl.name.source_span();
     let machine_name = machine_decl.name.as_str(context.syntax);
     let mut enclosing_conf = None;
-    for item in context.syntax.root_items() {
+    for &handle in context.syntax.root_item_handles() {
+        let item = context.syntax.root_item(handle);
         let Item::Conformance(conf) = item else {
             continue;
         };
@@ -2814,7 +2821,7 @@ fn inherit_enclosing_conformance_trait_contracts(
             if let Some(member_machine) = member_machine
                 && member_machine.name.source_span() == target_span
             {
-                enclosing_conf = Some(conf);
+                enclosing_conf = Some((handle, conf));
                 break;
             }
         }
@@ -2822,25 +2829,25 @@ fn inherit_enclosing_conformance_trait_contracts(
             break;
         }
     }
-    let Some(conf) = enclosing_conf else {
+    let Some((handle, conf)) = enclosing_conf else {
         return Ok(());
     };
-    let raw_trait = conf.trait_name.as_str(context.syntax);
-    let trait_leaf = raw_trait.rsplit("::").next().unwrap_or(raw_trait);
-    let mut matched_trait = None;
-    for item in context.syntax.root_items() {
-        let Item::Trait(trait_def) = item else {
-            continue;
-        };
-        let candidate_trait = trait_def.name.as_str(context.syntax);
-        if candidate_trait == trait_leaf || candidate_trait.rsplit("::").next() == Some(trait_leaf)
-        {
-            matched_trait = Some(trait_def);
-            break;
-        }
-    }
-    let Some(trait_def) = matched_trait else {
-        return Ok(());
+    let Some(owner) = context
+        .conformance_owner(handle)
+        .and_then(|symbol| context.item_for_symbol(symbol.raw()))
+    else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("missing enclosing conformance trait"),
+        ));
+    };
+    let Item::Trait(trait_def) = context.syntax.items.item(owner) else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Contract("invalid enclosing conformance trait"),
+        ));
     };
     let mut matched_sig = None;
     for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
@@ -3310,7 +3317,10 @@ fn lower_proposition(
                 .last()
                 .map(|ident| ident.as_str(context.syntax).to_owned())
                 .unwrap_or_default();
-            if let Some(domain_def) = context.domain_definition_by_name(&domain_name) {
+            if let Some(domain_def) = context.domain_for_type(
+                &domain_name,
+                context.effective_expression_type(None, membership.value),
+            ) {
                 let mut parts = Vec::new();
                 expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
                 return if parts.is_empty() {
@@ -4439,7 +4449,7 @@ fn try_eval_compile_time_contract_call(
 ) -> Option<Proposition> {
     let target_name = call.target.as_str(context.syntax);
     let callee_name = if !target_name.is_empty() {
-        target_name.rsplit("::").next().unwrap_or(target_name)
+        super::context::module_path(target_name)
     } else if call.callee.is_valid()
         && let ExpressionNode::Name { members, .. } =
             context.syntax.expressions.expression(call.callee)
@@ -4692,7 +4702,7 @@ pub(super) fn call_leaf_name<'a>(
 ) -> &'a str {
     let target_name = call.target.as_str(context.syntax);
     if !target_name.is_empty() {
-        return target_name.rsplit("::").next().unwrap_or(target_name);
+        return super::context::module_path(target_name);
     }
     if call.callee.is_valid()
         && let ExpressionNode::Name { members, .. } =
@@ -5738,7 +5748,7 @@ fn is_float_meaning_wrapper(
         .type_reference(state_node.return_type)
     {
         syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            ident.as_str(context.syntax).ends_with("FloatMeaning")
+            super::context::module_path(ident.as_str(context.syntax)) == "FloatMeaning"
         }
         _ => false,
     }
@@ -5801,9 +5811,9 @@ fn expr_path_contains_any(
             .iter()
             .any(|ident| {
                 let text = ident.as_str(context.syntax);
-                needles.iter().any(|needle| {
-                    text == *needle || text.rsplit("::").any(|segment| segment == *needle)
-                })
+                needles
+                    .iter()
+                    .any(|needle| text.split("::").any(|segment| segment == *needle))
             }),
         ExpressionNode::Member(member) => {
             let member_text = member.member.as_str(context.syntax);
@@ -5926,33 +5936,12 @@ fn resolve_type_expr_to_type_id(
                     return Some((prim_ty, false));
                 }
             }
-            if let Some(last) = idents.last() {
-                let raw_name = last.as_str(context.syntax);
-                let leaf_name = raw_name
-                    .rsplit_once("::")
-                    .map_or(raw_name, |(_, tail)| tail);
-                if let Some(data_sym) = context.syntax.roots.items.iter().find_map(|&item_handle| {
-                    let Item::Data(data) = context.syntax.items.item(item_handle) else {
-                        return None;
-                    };
-                    (data.name.as_str(context.syntax) == leaf_name).then(|| {
-                        context
-                            .resolved
-                            .item_symbol(context.dense_index, item_handle)
-                            .map(|s| s.raw())
-                    })?
-                }) {
-                    for (slot, row) in context.typed.type_pool.rows.iter().enumerate() {
-                        if matches!(
-                            row.kind,
-                            typed_trees::side_table::TypeKind::Data
-                                | typed_trees::side_table::TypeKind::GenericInstance
-                        ) && row.data_first == data_sym
-                        {
-                            return Some((TypeId::from_zero_based(slot), true));
-                        }
-                    }
-                }
+            if let Some(symbol) = context
+                .resolved
+                .expression_symbol(context.dense_index, expr_handle)
+                && let Some(operand) = context.data_type_for_symbol(symbol)
+            {
+                return Some((operand, true));
             }
             if let Some(raw) = context.effective_expression_type(None, expr_handle) {
                 return Some((
@@ -6922,7 +6911,7 @@ fn carrier_name_for_type_reference(
             }
             syntax_trees::types::TypeReferenceNode::Named(ident) => {
                 let raw = ident.as_str(context.syntax);
-                return Some(raw.rsplit("::").next().unwrap_or(raw).to_owned());
+                return Some(super::context::module_path(raw).to_owned());
             }
             _ => return None,
         }
@@ -6951,7 +6940,7 @@ fn inlined_argument_semantic_domain(
                     .last()
                     .map(|ident| ident.as_str(context.syntax))
                     .unwrap_or("");
-                let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                let leaf = super::context::module_path(raw);
                 if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
                     return Some(leaf.to_owned());
                 }
@@ -7387,21 +7376,19 @@ fn try_lower_identity_call(
                 .type_reference(first_type_arg.type_reference);
             match type_ref {
                 syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                    let raw = base_name.as_str(context.syntax);
-                    raw.rsplit("::").next().unwrap_or(raw)
+                    base_name.as_str(context.syntax)
                 }
                 syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                    let raw = ident.as_str(context.syntax);
-                    raw.rsplit("::").next().unwrap_or(raw)
+                    ident.as_str(context.syntax)
                 }
                 _ => "",
             }
         } else if let Some(last_ident) = first_type_arg.path.last() {
-            let raw = last_ident.as_str(context.syntax);
-            raw.rsplit("::").next().unwrap_or(raw)
+            last_ident.as_str(context.syntax)
         } else {
             ""
         };
+        let base_leaf = super::context::module_path(base_leaf);
         // A content equation must have entered the signature through
         // content::equation. Never turn an unresolved conservation law into true.
         if matches!(base_leaf, "IntervalSet" | "CountedQuantity") {
@@ -9835,6 +9822,7 @@ mod contract_tests {
             });
             let req_contract = HandleSpan::from_parts(req_contract_h, 1);
 
+            let mut inherited_trait = None;
             let (machine_contracts, satisfies_span) = if inherited_via_satisfies {
                 let sig_param_ty = syntax
                     .type_references
@@ -9858,7 +9846,7 @@ mod contract_tests {
                     ..Default::default()
                 });
                 let sig_slot = syntax.items.append_state_signature_handle(sig_handle);
-                syntax.push_root_item(Item::Trait(TraitDefinition {
+                let contract_item = syntax.push_root_item(Item::Trait(TraitDefinition {
                     is_boundary: false,
                     is_public: true,
                     name: ident("StepContract", 3),
@@ -9873,8 +9861,10 @@ mod contract_tests {
                     refines: None,
                     refinement_clauses: Vec::new(),
                 }));
+                let trait_name = ident("StepContract", 4);
+                inherited_trait = Some((contract_item, trait_name.source_span()));
                 let sat_h = syntax.items.append_satisfies_clause(SatisfiesClause {
-                    trait_name: ident("StepContract", 4),
+                    trait_name,
                     requirement: Some(ident("step", 4)),
                     ..Default::default()
                 });
@@ -9920,6 +9910,11 @@ mod contract_tests {
             let machine_sym = SymbolId::new(3).unwrap();
             resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
             resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+            if let Some((contract_item, span)) = inherited_trait {
+                let trait_symbol = SymbolId::new(4).unwrap();
+                resolved.bind_item_symbol(&dense_index, contract_item, trait_symbol);
+                resolved.satisfied_traits.push((span, trait_symbol));
+            }
             for ty_ref in [u64_target, u64_param_ty, u64_ret_ty] {
                 typed.bind_type_reference_type(
                     dense_index.type_reference_slot(ty_ref).unwrap(),

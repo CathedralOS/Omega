@@ -306,28 +306,9 @@ fn split_adapter_qualifier(raw: &str) -> (Option<&str>, &str) {
     if let Some(stripped) = raw.strip_prefix('|')
         && let Some((alias, tail)) = stripped.split_once("|::")
     {
-        let leaf = tail.rsplit("::").next().unwrap_or(tail);
-        (Some(alias), leaf)
+        (Some(alias), tail)
     } else {
-        let leaf = raw.rsplit("::").next().unwrap_or(raw);
-        (None, leaf)
-    }
-}
-
-fn type_ref_leaf_name(
-    syntax: &syntax_trees::SyntaxTrees,
-    type_ref: syntax_trees::types::TypeReferenceHandle,
-) -> Option<&str> {
-    match syntax.type_references.type_reference(type_ref) {
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            let raw = ident.as_str(syntax);
-            Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
-        }
-        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-            let raw = base_name.as_str(syntax);
-            Some(raw.rsplit_once("::").map_or(raw, |(_, tail)| tail))
-        }
-        _ => None,
+        (None, raw)
     }
 }
 
@@ -768,129 +749,31 @@ pub fn compile_adapted_test_via_side_tables(
                     semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract
                 }
             };
-            let mut policy_symbol_id = None;
-            let mut physical_arrival_requirement = None;
-            let mut physical_parameters = Vec::new();
-            let mut physical_result = None;
-            if let Ok(selected_schema) =
-                crate::compile_product::select_program_entry_contract_from_side_tables(
-                    &typed.ast,
-                    &typed.dense_index,
-                    &typed.resolved,
-                    files,
-                    profile,
-                    Some(boundary_schema),
-                )
-                && let Item::Trait(boundary_trait) =
-                    typed.ast.root_item(selected_schema.schema_item)
+            let parents = crate::compile_product::select_program_entry_contract_from_side_tables(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                files,
+                profile,
+                Some(boundary_schema),
+            )?
+            .parents(
+                &typed.ast,
+                &typed.dense_index,
+                &typed.resolved,
+                boundary_schema,
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            let policy_symbol_id = parents.policy.map(|policy| policy.raw());
+            if let Some(policy) = policy_symbol_id
+                && !extra_root_symbols.contains(&policy)
             {
-                let mut calling_policy_name: Option<String> = None;
-                let mut physical_trait_names: Vec<String> = Vec::new();
-                for &parent_ref in typed
-                    .ast
-                    .type_references
-                    .type_reference_handles(boundary_trait.parents)
-                {
-                    match typed.ast.type_references.type_reference(parent_ref) {
-                        syntax_trees::types::TypeReferenceNode::Generic {
-                            base_name,
-                            arguments,
-                            ..
-                        } => {
-                            let raw = base_name.as_str(&typed.ast);
-                            let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
-                            if leaf == "Calling"
-                                && let Some(&arg_ref) = typed
-                                    .ast
-                                    .type_references
-                                    .type_reference_handles(*arguments)
-                                    .first()
-                                && let Some(policy_name) = type_ref_leaf_name(&typed.ast, arg_ref)
-                            {
-                                calling_policy_name = Some(policy_name.to_owned());
-                            }
-                        }
-                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                            let raw = ident.as_str(&typed.ast);
-                            let leaf = raw.rsplit_once("::").map_or(raw, |(_, tail)| tail);
-                            if leaf != "ProgramStorageEntry" {
-                                physical_trait_names.push(leaf.to_owned());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                for &handle in typed.ast.root_item_handles() {
-                    match typed.ast.root_item(handle) {
-                        Item::Conformance(conformance) if policy_symbol_id.is_none() => {
-                            let trait_raw = conformance.trait_name.as_str(&typed.ast);
-                            let trait_leaf = trait_raw
-                                .rsplit_once("::")
-                                .map_or(trait_raw, |(_, tail)| tail);
-                            let alias_matches = conformance
-                                .alias
-                                .as_ref()
-                                .map(|alias| alias.as_str(&typed.ast))
-                                .zip(calling_policy_name.as_deref())
-                                .is_some_and(|(alias, expected)| alias == expected);
-                            if trait_leaf == "CallingPolicy"
-                                && alias_matches
-                                && conformance.trait_name.source_span().source_id
-                                    == selected_schema.source_id
-                                && let Some(sym) =
-                                    typed.resolved.item_symbol(&typed.dense_index, handle)
-                            {
-                                policy_symbol_id = Some(sym.raw());
-                                if !extra_root_symbols.contains(&sym.raw()) {
-                                    extra_root_symbols.push(sym.raw());
-                                }
-                            }
-                        }
-                        Item::Trait(phys_trait)
-                            if physical_arrival_requirement.is_none()
-                                && phys_trait.is_boundary
-                                && phys_trait.name.source_span().source_id
-                                    == selected_schema.source_id
-                                && physical_trait_names
-                                    .iter()
-                                    .any(|name| name == phys_trait.name.as_str(&typed.ast)) =>
-                        {
-                            let phys_trait_name = phys_trait.name.as_str(&typed.ast);
-                            if let Some(&sig_handle) = typed
-                                .ast
-                                .items
-                                .state_signatures(phys_trait.machines)
-                                .first()
-                            {
-                                let sig = typed.ast.items.state_signature(sig_handle);
-                                let method_name = sig.name.as_str(&typed.ast);
-                                let qualified_phys_trait = match boundary_schema.rsplit_once("::") {
-                                    Some((prefix, _)) => format!("{prefix}::{phys_trait_name}"),
-                                    None => phys_trait_name.to_owned(),
-                                };
-                                physical_arrival_requirement =
-                                    Some(format!("{qualified_phys_trait}::{method_name}"));
-                                for &param_handle in
-                                    typed.ast.items.state_parameters(sig.parameters)
-                                {
-                                    let param = typed.ast.items.state_parameter(param_handle);
-                                    if let Some(ty_name) =
-                                        type_ref_leaf_name(&typed.ast, param.type_reference)
-                                    {
-                                        physical_parameters.push(ty_name.to_owned());
-                                    }
-                                }
-                                if let Some(ret_name) =
-                                    type_ref_leaf_name(&typed.ast, sig.return_type)
-                                {
-                                    physical_result = Some(ret_name.to_owned());
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                extra_root_symbols.push(policy);
             }
+            let physical_arrival_requirement = parents.arrival;
+            let physical_parameters = parents.parameters;
+            let physical_result = parents.result;
+
             prepared_entry_contracts.push(PreparedAdapterEntryContract {
                 target_name: profile.name,
                 boundary_schema,
@@ -919,12 +802,7 @@ pub fn compile_adapted_test_via_side_tables(
         cpu_feature_policies: &[profile.and_then(|profile| profile.cpu_feature_policies)],
     };
 
-    struct PreparedAdapterProviderMethod {
-        method_name: String,
-        requirement_name: String,
-        parameter_types: Vec<String>,
-        result_type: Option<String>,
-    }
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
     struct PreparedAdapterProviderSelection {
         target_name: String,
         schema_name: String,
@@ -933,7 +811,7 @@ pub fn compile_adapted_test_via_side_tables(
         conformance_symbol_id: u32,
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
-        methods: Vec<PreparedAdapterProviderMethod>,
+        methods: Vec<DeclaredBoundaryMethod>,
     }
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedAdapterProviderSelection> = Vec::new();
@@ -978,6 +856,13 @@ pub fn compile_adapted_test_via_side_tables(
             }) else {
                 continue;
             };
+            if typed.resolved.conformance_trait(selection.provider.symbol)
+                != Some(selection.subject.symbol)
+            {
+                return Err(vec![Diagnostic::error(
+                    "selected provider does not implement the resolved boundary service",
+                )]);
+            }
             let conf_sym = selection.provider.symbol.raw();
             if !provider_conformance_symbols
                 .iter()
@@ -991,14 +876,7 @@ pub fn compile_adapted_test_via_side_tables(
                 .alias
                 .as_ref()
                 .map(|alias| alias.as_str(&typed.ast))
-                .unwrap_or_else(|| {
-                    selection
-                        .provider
-                        .path
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(&selection.provider.path)
-                })
+                .unwrap_or(&selection.provider.path)
                 .to_owned();
             let package = files
                 .get(conformance.trait_name.source_span().source_id)
@@ -1010,31 +888,9 @@ pub fn compile_adapted_test_via_side_tables(
                 }
                 None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
             };
-            let mut methods = Vec::new();
-            for &sig_handle in typed.ast.items.state_signatures(trait_def.machines) {
-                let sig = typed.ast.items.state_signature(sig_handle);
-                let method_name = sig.name.as_str(&typed.ast).to_owned();
-                let requirement_name = format!("{schema_name}::{method_name}");
-                let mut parameter_types = Vec::new();
-                for &param_handle in typed.ast.items.state_parameters(sig.parameters) {
-                    let param = typed.ast.items.state_parameter(param_handle);
-                    let ty_name = type_ref_leaf_name(&typed.ast, param.type_reference)
-                        .unwrap_or("value")
-                        .to_owned();
-                    parameter_types.push(ty_name);
-                }
-                let result_type = sig.return_type.is_valid().then(|| {
-                    type_ref_leaf_name(&typed.ast, sig.return_type)
-                        .unwrap_or("value")
-                        .to_owned()
-                });
-                methods.push(PreparedAdapterProviderMethod {
-                    method_name,
-                    requirement_name,
-                    parameter_types,
-                    result_type,
-                });
-            }
+            let methods =
+                DeclaredBoundaryMethod::for_trait(&typed.ast, selection.subject.symbol, trait_def)
+                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
             if methods.is_empty() {
                 continue;
             }
@@ -1043,10 +899,10 @@ pub fn compile_adapted_test_via_side_tables(
                 None => fallback_targets.clone(),
             };
             for target_name in target_names {
-                if prepared_provider_selections
-                    .iter()
-                    .any(|row| row.target_name == target_name && row.schema_name == schema_name)
-                {
+                if prepared_provider_selections.iter().any(|row| {
+                    row.target_name == target_name
+                        && row.trait_symbol_id == selection.subject.symbol.raw()
+                }) {
                     continue;
                 }
                 prepared_provider_selections.push(PreparedAdapterProviderSelection {
@@ -1057,22 +913,14 @@ pub fn compile_adapted_test_via_side_tables(
                     conformance_symbol_id: conf_sym,
                     package,
                     custody,
-                    methods: methods
-                        .iter()
-                        .map(|method| PreparedAdapterProviderMethod {
-                            method_name: method.method_name.clone(),
-                            requirement_name: method.requirement_name.clone(),
-                            parameter_types: method.parameter_types.clone(),
-                            result_type: method.result_type.clone(),
-                        })
-                        .collect(),
+                    methods: methods.clone(),
                 });
             }
         }
     }
 
     // 7. Stage 05 lowering with entry = adapter_spec_id.
-    let (mut elaboration, extra_root_machines, conformance_members) =
+    let (mut elaboration, extra_root_machines, conformance_members, lowered_requirements) =
         timings.record_result(stages::LOWER, || {
             prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                 prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -1160,18 +1008,21 @@ pub fn compile_adapted_test_via_side_tables(
                     .iter()
                     .zip(sel_params.iter())
                     .flat_map(|(method, params)| {
+                        let boundary = lowered_requirements.iter()
+                            .find(|row| row.requirement == method.requirement)
+                            .map(|row| row.boundary);
                         conformance_members
                             .iter()
                             .filter(move |member| {
                                 member.conformance_symbol_id == sel.conformance_symbol_id
-                                    && member.method_name == method.method_name
+                                    && member.requirement == Some(method.requirement)
                             })
                             .map(move |member| {
                                 prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
                                     method_name: method.method_name.as_str(),
                                     requirement_name: method.requirement_name.as_str(),
                                     candidate_machine: member.machine_id,
-                                    boundary_id: member.boundary_id,
+                                    boundary_id: member.boundary_id.or(boundary),
                                     parameter_types: params.as_slice(),
                                     result_type: method.result_type.as_deref(),
                                 }

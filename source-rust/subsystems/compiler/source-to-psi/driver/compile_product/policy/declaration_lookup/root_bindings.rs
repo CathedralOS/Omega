@@ -28,9 +28,10 @@ pub fn collect_root_bindings_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    sources: &crate::source_inputs::SourceMap,
+    names: crate::compile_product::ProductNames<'_>,
     executed: &[ProductEntryBinding],
 ) -> Result<Vec<SideTableRootBinding>, Vec<Diagnostic>> {
+    let sources = names.sources;
     let mut bindings: Vec<SideTableRootBinding> = Vec::with_capacity(executed.len());
     let mut diagnostics = Vec::new();
     let mut candidates: Vec<(SymbolId, &str, bool)> = Vec::new();
@@ -110,8 +111,15 @@ pub fn collect_root_bindings_from_side_tables(
                 let owner_package = sources
                     .get(occurrence.source_id)
                     .and_then(|file| file.package_identity);
-                let probe = super::ProductScope::probe(implementation);
-                let unqualified_probe = probe.rsplit("::").next().unwrap_or(probe);
+                let (target, name) = names
+                    .resolve(occurrence.source_id, implementation)
+                    .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                        ]
+                    })?;
                 candidates.clear();
                 let mut saw_any_name_match = false;
                 for &handle in syntax.root_item_handles() {
@@ -119,7 +127,10 @@ pub fn collect_root_bindings_from_side_tables(
                         continue;
                     };
                     let machine_name = machine.name.as_str(syntax);
-                    if machine_name != unqualified_probe {
+                    if machine_name != name
+                        || target
+                            .is_some_and(|source| source != machine.name.source_span().source_id)
+                    {
                         continue;
                     }
                     saw_any_name_match = true;

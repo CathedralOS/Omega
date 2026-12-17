@@ -70,8 +70,131 @@ pub(super) fn declared_type(
     })
 }
 
-pub fn native_service_surface(
+use std::sync::Arc;
+use symbol_resolved_trees::side_table::SymbolId;
+use syntax_trees::item::StateSignatureHandle;
+
+/// Local to one frozen syntax arena. Labels are only for publication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundaryRequirement {
+    pub owner: SymbolId,
+    pub signature: StateSignatureHandle,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LoweredRequirement {
+    pub requirement: BoundaryRequirement,
+    pub boundary: semantic_vocabulary::BoundaryMachineId,
+    pub service: semantic_vocabulary::ServiceId,
+}
+
+#[derive(Clone)]
+pub struct DeclaredBoundaryMethod {
+    pub requirement: BoundaryRequirement,
+    pub method_name: String,
+    pub requirement_name: String,
+    pub parameter_types: Vec<String>,
+    pub result_type: Option<String>,
+}
+
+impl DeclaredBoundaryMethod {
+    pub fn for_trait(
+        syntax: &SyntaxTrees,
+        owner: SymbolId,
+        definition: &syntax_trees::item::TraitDefinition,
+    ) -> Result<Vec<Self>, &'static str> {
+        let owner_name = definition.name.as_str(syntax);
+        syntax
+            .items
+            .state_signatures(definition.machines)
+            .iter()
+            .map(|&signature| {
+                let requirement = BoundaryRequirement { owner, signature };
+                let declaration = syntax.items.state_signature(signature);
+                let method_name = declaration.name.as_str(syntax);
+                let parameter_types = syntax
+                    .items
+                    .state_parameters(declaration.parameters)
+                    .iter()
+                    .map(|&handle| syntax.items.state_parameter(handle))
+                    .filter(|parameter| {
+                        parameter.relevance != language_core::BindingRelevance::Erased
+                    })
+                    .map(|parameter| declared_type(syntax, parameter.type_reference))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result_type = declaration
+                    .return_type
+                    .is_valid()
+                    .then(|| declared_type(syntax, declaration.return_type))
+                    .transpose()?;
+                Ok(Self {
+                    requirement,
+                    method_name: method_name.to_owned(),
+                    requirement_name: format!("{owner_name}::{method_name}"),
+                    parameter_types,
+                    result_type,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The receiver, complete method roster and commitment share one construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundaryServiceFact {
+    pub owner: SymbolId,
+    signatures: Vec<StateSignatureHandle>,
+    surface: Arc<ServiceSurface>,
+    commitment: [u8; 32],
+}
+
+impl BoundaryServiceFact {
+    pub fn new(
+        syntax: &SyntaxTrees,
+        owner: SymbolId,
+        definition: &syntax_trees::item::TraitDefinition,
+    ) -> Result<Self, &'static str> {
+        let surface = service_surface_for_declaration(syntax, owner, definition)?;
+        let commitment = surface.declaration_commitment();
+        if commitment == [0; 32] {
+            return Err("empty native service commitment");
+        }
+        Ok(Self {
+            owner,
+            signatures: syntax.items.state_signatures(definition.machines).to_vec(),
+            surface: Arc::new(surface),
+            commitment,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        self.surface.identity_text(self.surface.trait_name)
+    }
+
+    pub fn commitment(&self) -> [u8; 32] {
+        self.commitment
+    }
+
+    pub fn method(&self, requirement: BoundaryRequirement) -> Option<&ServiceMethod> {
+        if requirement.owner != self.owner {
+            return None;
+        }
+        let index = self
+            .signatures
+            .iter()
+            .position(|&signature| signature == requirement.signature)?;
+        self.surface.methods.get(index)
+    }
+
+    pub fn identity(&self, requirement: BoundaryRequirement) -> Option<&str> {
+        let method = self.method(requirement)?;
+        Some(self.surface.identity_text(method.requirement_identity))
+    }
+}
+
+fn service_surface_for_declaration(
     syntax: &SyntaxTrees,
+    symbol: SymbolId,
     definition: &syntax_trees::item::TraitDefinition,
 ) -> Result<ServiceSurface, &'static str> {
     if !definition.is_boundary {
@@ -81,24 +204,12 @@ pub fn native_service_surface(
     let mut surface = ServiceSurface::default();
     let trait_name = surface.identities.intern(owner);
     surface.trait_name = trait_name;
-    let mut requirement_identities = Vec::new();
-    for &handle in syntax.items.state_signatures(definition.machines) {
-        let signature = syntax.items.state_signature(handle);
-        let name = signature.name.as_str(syntax);
-        let requirement_identity = surface.identities.intern(&format!("{owner}::{name}"));
-        let parameters = syntax
-            .items
-            .state_parameters(signature.parameters)
-            .iter()
-            .map(|&handle| syntax.items.state_parameter(handle))
-            .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
-            .map(|parameter| declared_type(syntax, parameter.type_reference))
-            .collect::<Result<Vec<_>, _>>()?;
-        let result = signature
-            .return_type
-            .is_valid()
-            .then(|| declared_type(syntax, signature.return_type))
-            .transpose()?;
+    for method in DeclaredBoundaryMethod::for_trait(syntax, symbol, definition)? {
+        let signature = syntax.items.state_signature(method.requirement.signature);
+        let name = method.method_name;
+        let requirement_identity = surface.identities.intern(&method.requirement_name);
+        let parameters = method.parameter_types;
+        let result = method.result_type;
         let declared_type_signature = service_surface::declared_type_signature(
             parameters.iter(),
             result.as_deref().unwrap_or("unit"),
@@ -109,15 +220,14 @@ pub fn native_service_surface(
             .type_reference_handles(signature.service_reaches)
         {
             let path = declared_type(syntax, reference)?;
-            let leaf = path.rsplit("::").next().ok_or("missing service reach")?;
-            if leaf != "none" {
-                service_reach.push(leaf.to_owned());
+            if path != "none" {
+                service_reach.push(path);
             }
         }
         service_reach.sort_unstable();
         service_reach.dedup();
         surface.methods.push(ServiceMethod {
-            name: name.to_owned(),
+            name,
             requirement_owner: owner.to_owned(),
             requirement_identity,
             parameter_count: parameters.len(),
@@ -138,19 +248,31 @@ pub fn native_service_surface(
             terminates_guarantee: signature.terminates_guarantee,
             ..Default::default()
         });
-        requirement_identities.push(requirement_identity);
     }
+    complete_receiver(surface)
+}
+
+pub(super) fn complete_receiver(
+    mut surface: ServiceSurface,
+) -> Result<ServiceSurface, &'static str> {
+    let trait_name = surface.trait_name;
+    let mut requirement_identities = surface
+        .methods
+        .iter()
+        .map(|method| method.requirement_identity)
+        .collect::<Vec<_>>();
     requirement_identities.sort_unstable_by(|left, right| {
         surface
             .identity_text(*left)
             .cmp(surface.identity_text(*right))
     });
+    requirement_identities.dedup();
     surface
         .receiver_applications
         .push(ServiceReceiverApplication {
             application: trait_name,
             trait_name,
-            trait_package_identity: None,
+            trait_package_identity: surface.trait_package_identity,
             argument_identities: Vec::new(),
             lifetime_argument_identities: Vec::new(),
             requirement_identities,
@@ -160,9 +282,9 @@ pub fn native_service_surface(
 }
 
 pub struct NativeServiceInput<'source> {
-    pub surface: ServiceSurface,
-    pub selected: Vec<&'source str>,
-    pub policy: Option<symbol_resolved_trees::side_table::SymbolId>,
+    pub service: &'source BoundaryServiceFact,
+    pub selected: Vec<BoundaryRequirement>,
+    pub policy: Option<SymbolId>,
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
 }
 
@@ -175,20 +297,29 @@ pub fn native_calling_policy(
     definition: &syntax_trees::item::TraitDefinition,
 ) -> Result<Option<symbol_resolved_trees::side_table::SymbolId>, &'static str> {
     use syntax_trees::item::{ConformanceMember, Item};
+    let trait_declaration = |symbol: SymbolId| {
+        syntax.root_item_handles().iter().find_map(|&handle| {
+            let Item::Trait(declaration) = syntax.root_item(handle) else {
+                return None;
+            };
+            (resolved.item_symbol(dense_index, handle) == Some(symbol)).then_some(declaration)
+        })
+    };
     let mut selected = None;
     for &parent in syntax
         .type_references
         .type_reference_handles(definition.parents)
     {
-        let TypeReferenceNode::Generic {
-            base_name,
-            arguments,
-            ..
-        } = syntax.type_references.type_reference(parent)
+        let TypeReferenceNode::Generic { arguments, .. } =
+            syntax.type_references.type_reference(parent)
         else {
             continue;
         };
-        if base_name.as_str(syntax).rsplit("::").next() != Some("Calling") {
+        let declaration = resolved
+            .type_symbol(dense_index, parent)
+            .and_then(trait_declaration)
+            .ok_or("native service lost its resolved parent")?;
+        if declaration.name.as_str(syntax) != "Calling" {
             continue;
         }
         let &[argument] = syntax.type_references.type_reference_handles(*arguments) else {
@@ -207,7 +338,15 @@ pub fn native_calling_policy(
                 (resolved.item_symbol(dense_index, handle) == Some(owner)).then_some(conformance)
             })
             .ok_or("native Calling needs a concrete policy conformance")?;
-        if conformance.trait_name.as_str(syntax).rsplit("::").next() != Some("CallingPolicy") {
+        if !resolved
+            .conformance_trait(owner)
+            .and_then(trait_declaration)
+            .is_some_and(|policy| {
+                policy.name.as_str(syntax) == "CallingPolicy"
+                    && policy.name.source_span().source_id
+                        == declaration.name.source_span().source_id
+            })
+        {
             return Err("native Calling requires a CallingPolicy conformance");
         }
         let [ConformanceMember::Machine(machine)] =
@@ -228,17 +367,18 @@ pub fn native_calling_policy(
 }
 
 pub fn attach_native_services(
-    elaboration: &mut Elaboration,
+    mut elaboration: Elaboration,
+    lowered: &[LoweredRequirement],
     surfaces: &[NativeServiceInput<'_>],
     roots: &super::SideTableLoweredRoots,
     sources: &source_symbol_table::source_inputs::SourceMap,
-) -> Result<(), &'static str> {
+) -> Result<Elaboration, &'static str> {
     if surfaces.is_empty() {
-        return Ok(());
+        return Ok(elaboration);
     }
     if surfaces.iter().any(|service| service.policy.is_some()) {
         super::populate_side_table_proof_scope(
-            elaboration,
+            &mut elaboration,
             semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
             Some((roots, sources)),
         );
@@ -247,7 +387,6 @@ pub fn attach_native_services(
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     use semantic_vocabulary::{
         BoundaryRequirementKind, CallingDeclarationOwner, CallingSignatureId, NativeParameterId,
-        ServiceId,
     };
     use terminal_psi::{
         BoundaryDeclarationRole, BoundaryMachineResult, BoundaryParameterKind,
@@ -256,133 +395,115 @@ pub fn attach_native_services(
         ServiceDeclaration, StructuralAccess, TerminalServiceSchema,
     };
 
-    let boundary_count = module.interfaces.boundary_machines.len();
     let mut updated_services = false;
     let mut updated_schemas = false;
     let mut updated_calling = false;
 
     let mut policy_signatures = vec![Vec::new(); surfaces.len()];
-    for boundary_index in 0..boundary_count {
-        let (
-            boundary_id,
-            owner_declaration,
-            requirement_text,
-            owner_name,
-            method_name,
-            parameter_order,
-            scalar_parameters,
-            structural_parameters,
-            result,
-        ) = {
-            let boundary = &module.interfaces.boundary_machines[boundary_index];
-            if boundary.kind != BoundaryRequirementKind::Trait
-                || boundary.role != BoundaryDeclarationRole::Callable
-                || boundary.numeric_intrinsic.is_some()
-                || boundary.owning_service.is_some()
-            {
-                continue;
-            }
-            let Some(declaration) = boundary.declaration.as_ref() else {
-                continue;
-            };
-            if declaration.execution != CheckedBoundaryExecution::Provider
-                || !declaration.method_arguments.is_empty()
-                || declaration.source.specialization.is_some()
-            {
-                continue;
-            }
-            let Some(requirement_text) = identities.text(boundary.identity) else {
-                continue;
-            };
-            let Some((owner_name, method_name)) = requirement_text.rsplit_once("::") else {
-                continue;
-            };
-            if owner_name.is_empty() || method_name.is_empty() {
-                continue;
-            }
-            (
-                boundary.id,
-                boundary.owner.identity(),
-                requirement_text.to_owned(),
-                owner_name.to_owned(),
-                method_name.to_owned(),
-                boundary.parameter_order.clone(),
-                boundary.scalar_parameters.clone(),
-                boundary.structural_parameters.clone(),
-                boundary.result.clone(),
-            )
-        };
-
-        let mut matching = surfaces.iter().enumerate().filter(|(_, service)| {
-            service.surface.identity_text(service.surface.trait_name) == owner_name
-                && service.selected.contains(&method_name.as_str())
-        });
-        let Some((service_index, service)) = matching.next() else {
+    for binding in lowered {
+        let mut matching = surfaces
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| input.selected.contains(&binding.requirement));
+        let Some((service_index, input)) = matching.next() else {
             continue;
         };
-        let surface = &service.surface;
         if matching.next().is_some() {
             return Err("native requirement has competing receivers");
         }
-        let method = surface
-            .methods
-            .iter()
-            .find(|method| method.name == method_name)
+        let service = input.service;
+        let method = service
+            .method(binding.requirement)
             .ok_or("missing native service method")?;
-        if method.parameter_count != parameter_order.len() {
-            return Err("native declaration lost a parameter");
+        let surface = &service.surface;
+        let owner_name = surface.identity_text(surface.trait_name);
+        let requirement_text = surface.identity_text(method.requirement_identity);
+        let boundary_id = binding.boundary;
+        let boundary_index = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .position(|row| row.id == boundary_id)
+            .ok_or("missing selected native boundary")?;
+        let boundary = &module.interfaces.boundary_machines[boundary_index];
+        let declaration = boundary
+            .declaration
+            .as_ref()
+            .ok_or("missing native declaration")?;
+        if boundary.kind != BoundaryRequirementKind::Trait
+            || boundary.role != BoundaryDeclarationRole::Callable
+            || boundary.numeric_intrinsic.is_some()
+            || boundary.owning_service.is_some()
+            || declaration.execution != CheckedBoundaryExecution::Provider
+            || !declaration.method_arguments.is_empty()
+            || declaration.source.specialization.is_some()
+        {
+            return Err("invalid selected native boundary");
         }
-        let service_identity = identities.intern(&owner_name);
-        let service_id = if let Some(existing) = module
+        let owner_declaration = boundary.owner.identity();
+        let parameter_order = boundary.parameter_order.clone();
+        let scalar_parameters = boundary.scalar_parameters.clone();
+        let structural_parameters = boundary.structural_parameters.clone();
+        let result = boundary.result.clone();
+        if method.parameter_count != parameter_order.len()
+            || method.has_result == matches!(result, BoundaryMachineResult::Unit)
+        {
+            return Err("native declaration and lowered signature disagree");
+        }
+        let service_identity = identities.intern(owner_name);
+        let service_id = binding.service;
+        if module
             .interfaces
             .services
             .iter()
-            .find(|service| service.identity == service_identity)
+            .any(|row| row.id != service_id && row.identity == service_identity)
         {
-            existing.id
+            return Err("different native services share a publication identity");
+        }
+        if let Some(existing) = module
+            .interfaces
+            .services
+            .iter_mut()
+            .find(|row| row.id == service_id)
+        {
+            existing.identity = service_identity;
         } else {
-            let next_raw = module
-                .interfaces
-                .services
-                .iter()
-                .map(|service| service.id.get())
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let allocated = ServiceId::new(next_raw).expect("nonzero service id");
             module.interfaces.services.push(ServiceDeclaration {
-                id: allocated,
+                id: service_id,
                 identity: service_identity,
                 parents: Vec::new(),
             });
             updated_services = true;
-            allocated
-        };
+        }
         module.interfaces.boundary_machines[boundary_index].owning_service = Some(service_id);
         let declaration = module.interfaces.boundary_machines[boundary_index]
             .declaration
             .as_mut()
             .ok_or("missing native declaration")?;
-        declaration.service_declaration = surface.declaration_commitment();
-        if !module.interfaces.service_schemas.iter().any(|schema| {
+        declaration.service_declaration = service.commitment();
+        if let Some(existing) = module.interfaces.service_schemas.iter().find(|schema| {
             schema.declaration == owner_declaration && schema.application == service_identity
         }) {
+            if !Arc::ptr_eq(&existing.surface, surface) {
+                return Err("competing native service declarations");
+            }
+        } else {
             module
                 .interfaces
                 .service_schemas
                 .push(TerminalServiceSchema {
                     declaration: owner_declaration,
                     application: service_identity,
-                    surface: std::sync::Arc::new(surface.clone()),
+                    surface: Arc::clone(surface),
                 });
             updated_schemas = true;
         }
         let abi_id = CallingSignatureId::for_application(
-            &requirement_text,
-            &owner_name,
+            requirement_text,
+            owner_name,
             std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
         );
-        if service.policy.is_some() {
+        if input.policy.is_some() {
             policy_signatures[service_index].push(abi_id);
         }
         if !module
@@ -434,71 +555,64 @@ pub fn attach_native_services(
                     native_ordinal: parameter_index as u32,
                 });
             }
-            {
-                let abi_result = match result {
-                    BoundaryMachineResult::Unit => None,
-                    BoundaryMachineResult::Scalar(qualified) => {
-                        let scalar_name =
-                            terminal_semantics::calls::owned_activation::scalar_identity(
-                                qualified.scalar_type,
-                            )
-                            .ok_or("missing native scalar result")?;
-                        Some(ensure_side_table_structural_scalar(
-                            module,
-                            &mut identities,
-                            qualified.scalar_type,
-                            &scalar_name,
-                        ))
-                    }
-                    BoundaryMachineResult::Structural(structural) => {
-                        Some(structural.structural_type)
-                    }
-                };
-                let requirement_identity = identities.intern(&requirement_text);
-                module
-                    .interfaces
-                    .calling_abi_signatures
-                    .push(CallingAbiDeclaration {
-                        id: abi_id,
-                        requirement_identity,
-                        declaring_application: service_identity,
-                        operands: Vec::new(),
-                        formals: Vec::new(),
-                        default_eligible: service.policy.is_none(),
-                        physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),
-                        storage: Ok(CallingAbiStorage {
-                            parameters: abi_parameters,
-                            result: abi_result,
-                            telescope: CallingSignatureTelescope {
-                                parameters: abi_formals,
-                                binders: Vec::new(),
-                                direct_callbacks: Vec::new(),
-                            },
-                        }),
-                    });
-                updated_calling = true;
+            if scalar_iter.next().is_some() || structural_iter.next().is_some() {
+                return Err("unclaimed native parameter storage");
             }
+            let abi_result = match result {
+                BoundaryMachineResult::Unit => None,
+                BoundaryMachineResult::Scalar(qualified) => {
+                    let scalar_name = terminal_semantics::calls::owned_activation::scalar_identity(
+                        qualified.scalar_type,
+                    )
+                    .ok_or("missing native scalar result")?;
+                    Some(ensure_side_table_structural_scalar(
+                        module,
+                        &mut identities,
+                        qualified.scalar_type,
+                        &scalar_name,
+                    ))
+                }
+                BoundaryMachineResult::Structural(structural) => Some(structural.structural_type),
+            };
+            let requirement_identity = identities.intern(requirement_text);
+            module
+                .interfaces
+                .calling_abi_signatures
+                .push(CallingAbiDeclaration {
+                    id: abi_id,
+                    requirement_identity,
+                    declaring_application: service_identity,
+                    operands: Vec::new(),
+                    formals: Vec::new(),
+                    default_eligible: input.policy.is_none(),
+                    physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),
+                    storage: Ok(CallingAbiStorage {
+                        parameters: abi_parameters,
+                        result: abi_result,
+                        telescope: CallingSignatureTelescope {
+                            parameters: abi_formals,
+                            binders: Vec::new(),
+                            direct_callbacks: Vec::new(),
+                        },
+                    }),
+                });
         }
         if module
             .interfaces
-            .calling_abi_signatures
+            .calling_signatures
             .iter()
-            .any(|row| row.id == abi_id)
-            && !module
-                .interfaces
-                .calling_signatures
-                .iter()
-                .any(|row| row.boundary == boundary_id)
+            .any(|row| row.boundary == boundary_id)
         {
-            module
-                .interfaces
-                .calling_signatures
-                .push(CallingSignatureDeclaration {
-                    boundary: boundary_id,
-                    application: Ok(abi_id),
-                });
-            updated_calling = true;
+            return Err("duplicate native calling signature");
         }
+        module
+            .interfaces
+            .calling_signatures
+            .push(CallingSignatureDeclaration {
+                boundary: boundary_id,
+                application: Ok(abi_id),
+            });
+        updated_calling = true;
     }
 
     for (service, mut signatures) in surfaces.iter().zip(policy_signatures) {
@@ -518,7 +632,7 @@ pub fn attach_native_services(
             .proof_scope
             .callable_declaration(policy)
             .ok_or("native Calling lost its plan proof declaration")?;
-        let owner = service.surface.identity_text(service.surface.trait_name);
+        let owner = service.service.name();
         let declaring_application = identities.intern(owner);
         signatures.sort_unstable();
         signatures.dedup();
@@ -559,5 +673,5 @@ pub fn attach_native_services(
             .sort_unstable_by_key(|row| row.boundary);
     }
     module.identities = identities.build();
-    Ok(())
+    Ok(elaboration)
 }

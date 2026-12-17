@@ -104,6 +104,9 @@ pub(crate) fn resolve_all_bodies(
                                 None,
                             );
                         }
+                        sink.side_table
+                            .conformance_traits
+                            .push((conf_symbol, symbol));
                     }
                 }
             }
@@ -876,6 +879,19 @@ fn resolve_machine_body(
         }
     }
 
+    for clause in ast.items.satisfies_clauses(machine.satisfies) {
+        let span = clause.trait_name.source_span();
+        if let QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
+            sink.side_table,
+            machine_scope,
+            source_id,
+            clause.trait_name.as_str(ast),
+            NS_TYPE,
+        ) {
+            sink.side_table.satisfied_traits.push((span, symbol));
+        }
+    }
+
     for &reach in ast
         .type_references
         .type_reference_handles(machine.service_reaches)
@@ -1115,6 +1131,12 @@ fn resolve_state_signature(
             false,
             None,
         );
+    }
+    for &reach in ast
+        .type_references
+        .type_reference_handles(signature.service_reaches)
+    {
+        resolve_service_reach_reference(ast, sink, symbols, sig_scope, source_id, reach);
     }
     if signature.return_type.is_valid() {
         resolve_type_reference(
@@ -3277,6 +3299,17 @@ fn resolve_call_expression(
         let target_text = call.target.as_str(ast);
         if target_text.is_empty() {
             None
+        } else if call.target_is_static
+            && let Some(owner) =
+                receiver_symbol.map(|receiver| symbols.follow_alias_target(receiver))
+            && symbols
+                .record(owner)
+                .is_some_and(|record| record.kind == SideTableSymbolKind::Trait)
+        {
+            symbols
+                .names
+                .lookup(target_text)
+                .and_then(|name| symbols.find_direct_child_in_namespace(owner, name, NS_VALUE))
         } else if receiver_symbol.is_some_and(|sym| {
             symbols.record(sym).is_some_and(|record| {
                 record.kind == SideTableSymbolKind::Module

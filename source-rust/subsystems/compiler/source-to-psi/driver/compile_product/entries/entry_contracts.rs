@@ -17,18 +17,122 @@ pub struct SideTableEntryContractSchema {
     pub schema_name: String,
 }
 
-fn trait_name_matches_schema(trait_name: &str, expected_schema: &str) -> bool {
-    trait_name == expected_schema
-        || expected_schema
-            .rsplit_once("::")
-            .is_some_and(|(_, unqualified_name)| unqualified_name == trait_name)
+#[derive(Default)]
+pub(crate) struct EntryParents {
+    pub policy: Option<SymbolId>,
+    pub arrival: Option<String>,
+    pub parameters: Vec<String>,
+    pub result: Option<String>,
+}
+
+impl SideTableEntryContractSchema {
+    /// Resolve the physical entry and calling policy from the exact parent
+    /// references of the selected schema. Only the published label is textual.
+    pub(crate) fn parents(
+        &self,
+        syntax: &SyntaxTrees,
+        dense: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        schema_path: &str,
+    ) -> Result<EntryParents, &'static str> {
+        use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
+        use syntax_trees::types::TypeReferenceNode;
+        let item_for = |symbol| {
+            syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find(|&handle| resolved.item_symbol(dense, handle) == Some(symbol))
+                .map(|handle| syntax.root_item(handle))
+        };
+        let Item::Trait(schema) = syntax.root_item(self.schema_item) else {
+            return Err("selected entry schema is not a trait");
+        };
+        let mut parents = EntryParents::default();
+        for &reference in syntax
+            .type_references
+            .type_reference_handles(schema.parents)
+        {
+            let Some(symbol) = resolved.type_symbol(dense, reference) else {
+                continue;
+            };
+            let Some(Item::Trait(parent)) = item_for(symbol) else {
+                continue;
+            };
+            match syntax.type_references.type_reference(reference) {
+                TypeReferenceNode::Generic { arguments, .. }
+                    if parent.name.as_str(syntax) == "Calling" =>
+                {
+                    let [argument] = syntax.type_references.type_reference_handles(*arguments)
+                    else {
+                        return Err("expected one calling policy");
+                    };
+                    let policy = resolved
+                        .type_symbol(dense, *argument)
+                        .ok_or("unresolved entry calling policy")?;
+                    let Some(Item::Conformance(conformance)) = item_for(policy) else {
+                        return Err("invalid entry calling policy");
+                    };
+                    let Some(Item::Trait(contract)) =
+                        resolved.conformance_trait(policy).and_then(item_for)
+                    else {
+                        return Err("unresolved entry calling contract");
+                    };
+                    if conformance.trait_name.source_span().source_id != self.source_id
+                        || contract.name.source_span().source_id
+                            != parent.name.source_span().source_id
+                        || contract.name.as_str(syntax) != "CallingPolicy"
+                        || parents.policy.replace(policy).is_some()
+                    {
+                        return Err("invalid or ambiguous entry calling policy");
+                    }
+                }
+                TypeReferenceNode::Named(_)
+                    if parent.is_boundary
+                        && parent.name.source_span().source_id == self.source_id =>
+                {
+                    let mut methods =
+                        DeclaredBoundaryMethod::for_trait(syntax, symbol, parent)?.into_iter();
+                    let (Some(method), None) = (methods.next(), methods.next()) else {
+                        return Err("expected one physical arrival method");
+                    };
+                    if parents.arrival.is_some() {
+                        return Err("ambiguous physical arrival");
+                    }
+                    let prefix = schema_path
+                        .rsplit_once("::")
+                        .map_or(String::new(), |(owner, _)| format!("{owner}::"));
+                    parents.arrival = Some(format!("{prefix}{}", method.requirement_name));
+                    parents.parameters = method.parameter_types;
+                    parents.result = method.result_type;
+                }
+                _ => {}
+            }
+        }
+        Ok(parents)
+    }
+}
+
+/// Target profiles own a namespace and the exact set of installed schemas.
+pub(super) fn target_member<'path>(profile: &SourceTarget, path: &'path str) -> Option<&'path str> {
+    let path = path.strip_prefix("targets::").unwrap_or(path);
+    match path.split_once("::") {
+        Some((owner, member)) if owner == profile.entry.owner => Some(member),
+        None => Some(path),
+        _ => None,
+    }
 }
 
 pub(crate) fn find_entry_contract_schema_in_syntax(
     syntax: &SyntaxTrees,
     owned_source_id: source_text::SourceId,
+    profile: &SourceTarget,
     default_schema: &str,
 ) -> Option<ItemHandle> {
+    if !profile.owns_boundary_schema(default_schema) {
+        return None;
+    }
+    let schema = target_member(profile, default_schema)?;
     let mut matching_handles = syntax
         .root_item_handles()
         .iter()
@@ -39,7 +143,7 @@ pub(crate) fn find_entry_contract_schema_in_syntax(
             };
             definition.is_boundary
                 && definition.name.source_span().source_id == owned_source_id
-                && trait_name_matches_schema(definition.name.as_str(syntax), default_schema)
+                && definition.name.as_str(syntax) == schema
         });
     match (matching_handles.next(), matching_handles.next()) {
         (Some(schema_handle), None) => Some(schema_handle),
@@ -63,7 +167,8 @@ pub(crate) fn selected_program_entry_schema_symbol_from_side_tables(
     let (Some(file), None) = (matching_files.next(), matching_files.next()) else {
         return None;
     };
-    let schema_item = find_entry_contract_schema_in_syntax(syntax, file.source_id, default_schema)?;
+    let schema_item =
+        find_entry_contract_schema_in_syntax(syntax, file.source_id, profile, default_schema)?;
     resolved.item_symbol(dense_index, schema_item)
 }
 
@@ -96,12 +201,14 @@ pub fn select_program_entry_contract_from_side_tables(
             profile.name
         )));
     };
-    let schema_item = find_entry_contract_schema_in_syntax(syntax, file.source_id, default_schema)
-        .ok_or_else(|| {
-            refuse(
-                "selected entry contract source does not declare one exact boundary schema".into(),
-            )
-        })?;
+    let schema_item =
+        find_entry_contract_schema_in_syntax(syntax, file.source_id, profile, default_schema)
+            .ok_or_else(|| {
+                refuse(
+                    "selected entry contract source does not declare one exact boundary schema"
+                        .into(),
+                )
+            })?;
     let schema_symbol = resolved
         .item_symbol(dense_index, schema_item)
         .ok_or_else(|| {
@@ -186,13 +293,14 @@ pub fn selected_program_entry_boundary_from_side_tables(
     let schema = boundary_schema
         .or(profile.boundary_schema)
         .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
-    let schema_leaf = schema.rsplit("::").next().unwrap_or(schema);
+    let declared_schema =
+        target_member(profile, schema).filter(|_| profile.owns_boundary_schema(schema));
     let mut matching = Vec::new();
     for &handle in syntax.root_item_handles() {
         let Item::Trait(definition) = syntax.root_item(handle) else {
             continue;
         };
-        if !definition.is_boundary || definition.name.as_str(syntax) != schema_leaf {
+        if !definition.is_boundary || Some(definition.name.as_str(syntax)) != declared_schema {
             continue;
         }
         let span = definition.name.source_span();

@@ -181,7 +181,7 @@ fn read_projection(
         return None;
     };
     let parameter = carrier_name_for_type_reference(context, *unit)?;
-    let constructor = base_name.as_str(syntax).rsplit("::").next()?;
+    let (_, constructor) = base_name.as_str(syntax).split_once("::")?;
     if !super::super::access::library_member(
         context,
         std::slice::from_ref(base_name),
@@ -208,7 +208,7 @@ fn read_projection(
     {
         return None;
     }
-    let (kind, expression) = match base_name.as_str(syntax).rsplit("::").next()? {
+    let (kind, expression) = match constructor {
         "CountedQuantity" if fields.len() == 1 => (
             ContentAlgebraKind::CountedQuantity,
             Projection::CountedQuantity(field("magnitude")?),
@@ -258,7 +258,7 @@ fn projector<'a>(
     let (owner, member) = machine.name.as_str(syntax).rsplit_once("::")?;
     let name = domain.name.as_str(syntax);
     (machine.name.source_span().source_id == domain.name.source_span().source_id
-        && (owner == name || Some(owner) == name.rsplit("::").next()))
+        && super::super::context::domain_spelling(name, owner))
     .then_some(member)
 }
 

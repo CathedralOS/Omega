@@ -126,7 +126,9 @@ impl<V> MemberOwnerTable<V> {
     }
 }
 
+#[cfg(test)]
 struct ProductScope;
+#[cfg(test)]
 impl ProductScope {
     /// The path with its dependency alias removed, as a declaration of any
     /// package would be spelled: used only to say why nothing was selected.
@@ -209,37 +211,37 @@ pub struct SideTableDescribedEntry {
 /// using only `SourceMap` package custody and item visibility.
 pub(in super::super) struct SideTableProductScope<'path> {
     pub(in super::super) path: &'path str,
-    qualified: bool,
     occurrence_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     occurrence_root: Option<std::path::PathBuf>,
     has_occurrence_file: bool,
+    target: Option<source_text::SourceId>,
 }
 
 impl<'path> SideTableProductScope<'path> {
     pub(in super::super) fn new(
         source_map: &crate::source_inputs::SourceMap,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
         occurrence: SourceSpan,
         name: &'path str,
     ) -> Self {
         let file = source_map.file_at(occurrence);
-        let qualified = name.contains("::");
+        let names = crate::compile_product::ProductNames {
+            sources: source_map,
+            resolved,
+        };
+        let selection = names.resolve(occurrence.source_id, name);
+        let (target, path) = selection.unwrap_or((None, ""));
         Self {
-            path: name,
-            qualified,
+            target,
+            path,
             occurrence_package: file.and_then(|entry| entry.package_identity),
             occurrence_root: file.map(|entry| entry.package_root.clone()),
-            has_occurrence_file: file.is_some(),
+            has_occurrence_file: file.is_some() && selection.is_ok(),
         }
     }
 
     pub(in super::super) fn name_matches(&self, item_name: &str) -> bool {
-        if self.qualified {
-            self.path
-                .rsplit_once("::")
-                .is_some_and(|(_, leaf)| leaf == item_name)
-        } else {
-            item_name == self.path
-        }
+        item_name == self.path
     }
 
     pub(in super::super) fn contains(
@@ -249,7 +251,12 @@ impl<'path> SideTableProductScope<'path> {
         item_span: SourceSpan,
         is_public: bool,
     ) -> bool {
-        if !self.has_occurrence_file || !self.name_matches(item_name) {
+        if !self.has_occurrence_file
+            || !self.name_matches(item_name)
+            || self
+                .target
+                .is_some_and(|source| source != item_span.source_id)
+        {
             return false;
         }
         let Some(item_file) = source_map.file_at(item_span) else {
@@ -344,7 +351,7 @@ impl SideTableProductDeclarations {
         >,
     ) -> Result<SideTableDescribedDeclaration, String> {
         let name = path_text(path, role)?;
-        let scope = SideTableProductScope::new(&self.source_map, occurrence, name);
+        let scope = SideTableProductScope::new(&self.source_map, &self.resolved, occurrence, name);
         let probe = ProductScope::probe(name);
         let mut selected: Option<SideTableDescribedDeclaration> = None;
         let mut inaccessible = false;

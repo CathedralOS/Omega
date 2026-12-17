@@ -21,7 +21,8 @@ mod contracts;
 mod declarations;
 mod native_services;
 pub use native_services::{
-    NativeServiceInput, attach_native_services, native_calling_policy, native_service_surface,
+    BoundaryRequirement, BoundaryServiceFact, DeclaredBoundaryMethod, LoweredRequirement,
+    NativeServiceInput, attach_native_services, native_calling_policy,
 };
 #[path = "indexed/indexed.rs"]
 mod indexed;
@@ -503,14 +504,17 @@ pub fn attach_side_table_program_entry_contracts(
             let trait_name = surface.identities.intern(entry.boundary_schema);
             surface.trait_name = trait_name;
             surface.trait_package_identity = owner_package;
-            let mut requirement_identities = Vec::new();
             for (requirement, params, result) in arrivals.clone() {
                 let (owner, name) = requirement
                     .rsplit_once("::")
                     .filter(|(owner, name)| !owner.is_empty() && !name.is_empty())
                     .ok_or("program entry lost its declared requirement identity")?;
                 let req_id = surface.identities.intern(requirement);
-                if requirement_identities.contains(&req_id) {
+                if surface
+                    .methods
+                    .iter()
+                    .any(|method| method.requirement_identity == req_id)
+                {
                     continue;
                 }
                 let parameter_type_identities: Vec<_> = params
@@ -532,23 +536,8 @@ pub fn attach_side_table_program_entry_contracts(
                     declared_type_signature,
                     ..Default::default()
                 });
-                requirement_identities.push(req_id);
             }
-            requirement_identities.sort_unstable_by(|left, right| {
-                surface
-                    .identity_text(*left)
-                    .cmp(surface.identity_text(*right))
-            });
-            surface
-                .receiver_applications
-                .push(service_surface::ServiceReceiverApplication {
-                    application: trait_name,
-                    trait_name,
-                    trait_package_identity: owner_package,
-                    argument_identities: Vec::new(),
-                    lifetime_argument_identities: Vec::new(),
-                    requirement_identities,
-                });
+            let surface = native_services::complete_receiver(surface)?;
             elaboration.module.interfaces.service_schemas.push(
                 terminal_psi::TerminalServiceSchema {
                     declaration: declaration_id,
@@ -690,7 +679,7 @@ pub fn attach_side_table_program_entry_contracts(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableLoweredConformanceMember {
     pub conformance_symbol_id: u32,
-    pub method_name: String,
+    pub requirement: Option<BoundaryRequirement>,
     pub machine_id: MachineId,
     pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>,
 }
@@ -753,10 +742,13 @@ pub fn attach_side_table_provider_selections(
             let trait_name = surface.identities.intern(selection.schema_name);
             surface.trait_name = trait_name;
             surface.trait_package_identity = selection.package;
-            let mut requirement_identities = Vec::with_capacity(selection.methods.len());
             for method in selection.methods {
                 let req_id = surface.identities.intern(method.requirement_name);
-                if requirement_identities.contains(&req_id) {
+                if surface
+                    .methods
+                    .iter()
+                    .any(|method| method.requirement_identity == req_id)
+                {
                     continue;
                 }
                 let parameter_type_identities: Vec<_> = method
@@ -782,23 +774,8 @@ pub fn attach_side_table_provider_selections(
                     declared_type_signature,
                     ..Default::default()
                 });
-                requirement_identities.push(req_id);
             }
-            requirement_identities.sort_unstable_by(|left, right| {
-                surface
-                    .identity_text(*left)
-                    .cmp(surface.identity_text(*right))
-            });
-            surface
-                .receiver_applications
-                .push(service_surface::ServiceReceiverApplication {
-                    application: trait_name,
-                    trait_name,
-                    trait_package_identity: selection.package,
-                    argument_identities: Vec::new(),
-                    lifetime_argument_identities: Vec::new(),
-                    requirement_identities,
-                });
+            let surface = native_services::complete_receiver(surface)?;
             elaboration.module.interfaces.service_schemas.push(
                 terminal_psi::TerminalServiceSchema {
                     declaration: schema_declaration,
@@ -841,30 +818,14 @@ pub fn attach_side_table_provider_selections(
         }
 
         for method in selection.methods {
-            let Some(boundary) = (match method.boundary_id {
-                Some(target_boundary_id) => elaboration
-                    .module
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .find(|row| row.id == target_boundary_id),
-                None => elaboration
-                    .module
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .find(|row| {
-                        identities.text(row.identity).is_some_and(|text| {
-                            text == method.requirement_name
-                                || text.contains(&format!("path\\({}\\)", method.requirement_name))
-                                || text
-                                    .contains(&format!("path\\\\({}\\\\)", method.requirement_name))
-                        })
-                    }),
-            }) else {
+            let Some(boundary_id) = method.boundary_id else {
+                // A declared method can be absent from the reachable Product.
                 continue;
             };
-            let boundary_id = boundary.id;
+            let boundary = elaboration
+                .module
+                .boundary_machine(boundary_id)
+                .ok_or("provider method lost its lowered boundary")?;
             let already_queued = elaboration.static_conformances.iter().any(|question| {
                 question.implementation
                     == terminal_check_tables::contracts::StaticImplementation::Machine(
@@ -1067,7 +1028,7 @@ pub fn lower_from_side_tables_with_extra_roots(
     extra_root_symbols: &[u32],
     address_type: IntegerType,
 ) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
-    let (elaboration, _, _, extra_roots, _) = lower_from_side_tables_internal(
+    let (elaboration, _, _, extra_roots, ..) = lower_from_side_tables_internal(
         input,
         None,
         SideTableTarget {
@@ -1117,18 +1078,20 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     Elaboration,
     SideTableLoweredRoots,
     Vec<SideTableLoweredConformanceMember>,
+    Vec<LoweredRequirement>,
 )> {
-    let (elaboration, _, _, extra_roots, conformance_members) = lower_from_side_tables_internal(
-        input,
-        None,
-        target,
-        extra_root_symbols,
-        provider_conformance_symbols,
-        terminal_codec::TerminalPublication::Portable,
-        None,
-        EntryScope::PrimaryFile,
-    )?;
-    Ok((elaboration, extra_roots, conformance_members))
+    let (elaboration, _, _, extra_roots, conformance_members, requirements) =
+        lower_from_side_tables_internal(
+            input,
+            None,
+            target,
+            extra_root_symbols,
+            provider_conformance_symbols,
+            terminal_codec::TerminalPublication::Portable,
+            None,
+            EntryScope::PrimaryFile,
+        )?;
+    Ok((elaboration, extra_roots, conformance_members, requirements))
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -1163,7 +1126,7 @@ enum EntryScope {
 }
 
 fn lower_invocation(input: SideTableLoweringInput<'_>, scope: EntryScope) -> Checked<Elaboration> {
-    let (elaboration, _, _, _, _) = lower_from_side_tables_internal(
+    let (elaboration, ..) = lower_from_side_tables_internal(
         input,
         None,
         SideTableTarget::default(),
@@ -1222,7 +1185,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     } else {
         EntryScope::Specialization
     };
-    let (elaboration, calls, stats, _, _) = lower_from_side_tables_internal(
+    let (elaboration, calls, stats, ..) = lower_from_side_tables_internal(
         input,
         None,
         SideTableTarget::default(),
@@ -1429,6 +1392,7 @@ fn lower_from_side_tables_internal(
     SideTableScratchStats,
     SideTableLoweredRoots,
     Vec<SideTableLoweredConformanceMember>,
+    Vec<LoweredRequirement>,
 )> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
@@ -1746,7 +1710,8 @@ fn lower_from_side_tables_internal(
             terminal_psi::TerminalCallableTermination::NotGuaranteed
         };
         let mut invocations = Vec::new();
-        let mut pending_service_invocations: Vec<String> = Vec::new();
+        let mut pending_service_invocations: Vec<symbol_resolved_trees::side_table::SymbolId> =
+            Vec::new();
         let declaration = if let Some(plan) = context
             .machine_plans
             .iter()
@@ -1769,31 +1734,18 @@ fn lower_from_side_tables_internal(
                         if !type_reference.is_valid() {
                             return false;
                         }
-                        let base_name = match context
-                            .syntax
-                            .type_references
-                            .type_reference(type_reference)
-                        {
-                            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                                Some(ident.as_str(context.syntax))
-                            }
-                            syntax_trees::types::TypeReferenceNode::Generic {
-                                base_name, ..
-                            } => Some(base_name.as_str(context.syntax)),
-                            _ => None,
-                        };
-                        let Some(name) = base_name else {
+                        let Some(owner) = context
+                            .resolved
+                            .type_symbol(context.dense_index, type_reference)
+                        else {
                             return false;
                         };
-                        let leaf = name.rsplit("::").next().unwrap_or(name);
-                        let is_trait = context.syntax.root_items().any(|candidate| {
+                        if !context.item_for_symbol(owner.raw()).is_some_and(|handle| {
                             matches!(
-                                candidate,
-                                syntax_trees::item::Item::Trait(trait_def)
-                                    if trait_def.name.as_str(context.syntax) == leaf
+                                context.syntax.items.item(handle),
+                                syntax_trees::item::Item::Trait(_)
                             )
-                        });
-                        if !is_trait {
+                        }) {
                             return false;
                         }
                         // A finite ceiling may only consume closed evidence.
@@ -1814,8 +1766,7 @@ fn lower_from_side_tables_internal(
                         };
                         !record.type_parameters.is_empty()
                             || !record.trait_arguments.is_empty()
-                            || record.trait_name.as_str(context.syntax).rsplit("::").next()
-                                != Some(leaf)
+                            || context.conformance_owner(item) != Some(owner)
                             || !context
                                 .machine_plans
                                 .iter()
@@ -1884,17 +1835,8 @@ fn lower_from_side_tables_internal(
                         }
                     }
                     if !matched_param {
-                        if let Some(ref name) = target_name
-                            && let Some(service_id) =
-                                context.resolve_non_generic_boundary_service_id(name)
-                        {
-                            invocations.push(terminal_psi::TerminalCallableInvocation::Service(
-                                service_id,
-                            ));
-                        } else if let Some(ref name) = target_name
-                            && let Some(leaf) = context.non_generic_boundary_trait_leaf(name)
-                        {
-                            pending_service_invocations.push(leaf.to_owned());
+                        if let Some(owner) = context.boundary_service(invoke_ref) {
+                            pending_service_invocations.push(owner);
                         } else {
                             return Err(refuse(
                                 machine_id,
@@ -1996,8 +1938,8 @@ fn lower_from_side_tables_internal(
                 });
             }
         }
-        for leaf in pending_service_invocations {
-            let service_id = context.intern_service(&leaf);
+        for owner in pending_service_invocations {
+            let service_id = context.intern_service_key(context::ServiceKey::Declaration(owner));
             invocations.push(terminal_psi::TerminalCallableInvocation::Service(
                 service_id,
             ));
@@ -2744,8 +2686,8 @@ fn lower_from_side_tables_internal(
             let method_name = context
                 .machine_decl(plan.source)?
                 .name
-                .as_str(context.syntax)
-                .to_owned();
+                .as_str(context.syntax);
+            let requirement = context.boundary_requirement(conformance_item, method_name);
             let boundary_id = plan.synthetic_spec.and_then(|idx| {
                 context
                     .synthetic_conformance_specs
@@ -2754,7 +2696,7 @@ fn lower_from_side_tables_internal(
             });
             Some(SideTableLoweredConformanceMember {
                 conformance_symbol_id: conformance_symbol.raw(),
-                method_name,
+                requirement,
                 machine_id: plan.machine_id,
                 boundary_id,
             })
@@ -2786,6 +2728,7 @@ fn lower_from_side_tables_internal(
             machine_sources,
         },
         conformance_members,
+        context.lowered_requirements,
     ))
 }
 
@@ -3172,11 +3115,7 @@ pub fn lower_side_table_declaration_forms(
                 arguments,
                 ..
             } => {
-                let leaf = base_name
-                    .as_str(syntax)
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or_default();
+                let leaf = base_name.as_str(syntax);
                 let arg_handles = syntax.type_references.type_reference_handles(*arguments);
                 if matches!(leaf, "u" | "i") && arg_handles.len() == 1 {
                     match syntax.type_references.type_reference(arg_handles[0]) {
@@ -3591,7 +3530,6 @@ fn attach_side_table_hosted_process_exit_primitive(
     use language_core::bundled_files::core_revision;
     use semantic_vocabulary::{
         BoundaryRequirementKind, ExternalCompletionKind, IntegerSign, IntegerType, ScalarType,
-        ServiceId,
     };
     use terminal_psi::{
         BoundaryCompletion, BoundaryMachineResult, CheckedBoundaryExecution,
@@ -3638,29 +3576,13 @@ fn attach_side_table_hosted_process_exit_primitive(
     let primitive_id = module.interfaces.boundary_machines[primitive_index].id;
 
     let service_identity = identities.intern("ProcessExit");
-    let service_id = if let Some(position) = context
-        .service_names
+    let Some(service_id) = context
+        .lowered_requirements
         .iter()
-        .position(|entry| entry == "ProcessExit")
-    {
-        ServiceId::new((position + 1) as u64).expect("nonzero service id")
-    } else if let Some(existing) = module
-        .interfaces
-        .services
-        .iter()
-        .find(|service| service.identity == service_identity)
-    {
-        existing.id
-    } else {
-        let next_raw = module
-            .interfaces
-            .services
-            .iter()
-            .map(|service| service.id.get())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        ServiceId::new(next_raw).expect("nonzero service id")
+        .find(|row| row.boundary == canonical_id)
+        .map(|row| row.service)
+    else {
+        return;
     };
     if let Some(existing) = module
         .interfaces
