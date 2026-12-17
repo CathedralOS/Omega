@@ -5,6 +5,7 @@ use static_path.omg as sp;
 use primitive_place.omg as place;
 use structural_window.omg as sw;
 use record_field_and_storage.omg as rfs;
+use structural_projections_entrypoints.omg as spe;
 
 public trait PsiSemanticsStructuralProjectionsTests {
     machine run()
@@ -739,4 +740,29 @@ public machine stored_descriptor_paths_test()
             }
         }
     }
+}
+
+public machine test_wired_structural_projections_entrypoints()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let ib_z: |sp|::IntegerBits = zero_value::<|sp|::IntegerBits>();
+    let ri_ok: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 4u64);
+    let ri_bad: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 0u64);
+    let ok_sel: bool = match ri_ok {
+        |sp|::RuntimeIndex::Selected { value } -> value == 0u64,
+        _ -> false
+    };
+    let bad_sel: bool = match ri_bad {
+        |sp|::RuntimeIndex::Invalid -> true,
+        _ -> false
+    };
+    expect(ok_sel && bad_sel);
+    let fc: |place|::FixedIndexChecks = |spe|::proj_fixed_index_checks(1u64, false, 64u16, 4u64);
+    expect(fc.valid && fc.below_extent && !fc.nonnegative);
+    let bc_ok: |rfs|::ByteCarrierSpec = |rfs|::ByteCarrierSpec { kind: 1u64, capacity: 16u64, access: 0u64 };
+    let bc_bad: |rfs|::ByteCarrierSpec = zero_value::<|rfs|::ByteCarrierSpec>();
+    expect(|spe|::proj_byte_carrier_geometry_matches(bc_ok, bc_ok) && !|spe|::proj_byte_carrier_geometry_matches(bc_bad, bc_bad));
+    let empty_p: [|sp|::PathSegment; 0] = [];
+    expect(!|spe|::proj_structural_window_selects_child(@empty_p[..], false));
 }

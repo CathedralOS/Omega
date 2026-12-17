@@ -1,0 +1,44 @@
+// Unified entrypoints for all 3 `psi_semantics_structural_store` modules:
+// `atomic_cell`, `structural_claims`, and `structural_store`.
+
+use atomic_cell.omg as ac;
+use structural_claims.omg as sc;
+use structural_store.omg as ss;
+
+// 1. atomic_cell.omg
+public machine st_atomic_cell_type(
+    types: @[|ac|::AtomicCellTypeRow],
+    types_len: u64,
+    fields: @[|ac|::AtomicCellFieldRow],
+    root_type_id: u32,
+    path: @[u32],
+    path_len: u64
+) -> |ac|::AtomicCellResolution
+    requires types_len <= types.length
+    requires path_len <= path.length
+{
+    |ac|::atomic_cell_type(types, types_len, fields, root_type_id, path, path_len)
+}
+
+// 2. structural_claims.omg
+public machine st_claim_paths_equal(
+    segs: @[|sc|::ClaimPathSeg],
+    a: |sc|::ClaimPathRange,
+    b: |sc|::ClaimPathRange
+) -> bool {
+    |sc|::claim_paths_equal(segs, a, b)
+}
+
+// 3. structural_store.omg
+public machine st_discardable_store_value(
+    types: @[|ss|::StructuralTypeRow],
+    types_len: u64,
+    fields: @[|ss|::StructuralFieldRow],
+    root_type_id: u32,
+    multiplicity: u8,
+    has_claims: bool
+) -> bool
+    requires types_len <= types.length
+{
+    |ss|::discardable_store_value(types, types_len, fields, root_type_id, multiplicity, has_claims)
+}

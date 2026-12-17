@@ -3,6 +3,7 @@
 use clauses.omg;
 use terms.omg;
 use sufficient_goal.omg as sgoal;
+use substitution_clauses_entrypoints.omg as sube;
 
 public trait PsiSemanticsSubstitutionClausesTests {
     machine run()
@@ -197,4 +198,14 @@ public machine fail_closed_malformed_inputs_test()
     // Unknown conjunction part tag fails closed to GOAL_FALSEHOOD.
     let bad_conj: [u8; 2] = [|sgoal|::CONJ_PART_ATOM, 99u8];
     assert_true(|sgoal|::combine_conjunction_goals(@bad_conj[..]).kind == |sgoal|::GOAL_FALSEHOOD);
+}
+
+public machine test_wired_substitution_clauses_entrypoints()
+    satisfies PsiSemanticsSubstitutionClausesTests::run
+    crashes? Trap
+{
+    assert_true(|sube|::sub_case_answer_prop_kind(0u8) <= 10u8);
+    let empty_rows: [|terms|::CompNameRow; 0] = [];
+    assert_true(|sube|::sub_lookup_computation_name(@empty_rows[..], 1u64) == 0u64);
+    assert_true(|sube|::sub_opposite_approximation(0u8) != 0u8 || |sube|::sub_opposite_approximation(1u8) != 1u8);
 }

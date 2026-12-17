@@ -1,6 +1,7 @@
 use structural_effect.omg as se;
 use byte_predicate.omg as bp;
 use observation.omg as obs;
+use structural_effects_entrypoints.omg as see;
 
 public trait PsiSemanticsStructuralEffectsTests {
     machine run()
@@ -164,4 +165,18 @@ public machine observation_coordinate_and_borrow_result_test()
         }
     );
     assert_true(!bad_borrow.ok);
+}
+
+public machine test_wired_structural_effects_entrypoints()
+    satisfies PsiSemanticsStructuralEffectsTests::run
+    crashes? Trap
+{
+    assert_true(|see|::se_required_result_multiplicity(0u8) <= 3u8);
+    assert_true(|see|::se_goal_for_action(255u8) <= 255u8);
+    let empty_f: [|se|::LiveFieldEntry; 0] = [];
+    let eq_res: |bp|::BytePredicateEqResult = |see|::se_byte_predicate_equation(false, 0u8, 0u64, 0u64, 0u8, @empty_f[..], 0u64, 0u64, 0u64);
+    assert_true(!eq_res.valid);
+    let empty_p: [|obs|::CoordPathSeg; 0] = [];
+    assert_true(|see|::se_same_descriptor_coordinate(1u64, 1u8, @empty_p[..], 1u64, 1u8, @empty_p[..]));
+    assert_true(!|see|::se_same_descriptor_coordinate(1u64, 1u8, @empty_p[..], 2u64, 1u8, @empty_p[..]));
 }

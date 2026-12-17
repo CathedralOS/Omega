@@ -1,0 +1,67 @@
+// Unified entrypoints for all 6 `psi_semantics_descriptor_terminal_flow` modules:
+// `block_lookup_and_privacy`, `calls`, `native_borrows`, `operations`, `storage_and_writes`, and `terminators`.
+
+use block_lookup_and_privacy.omg as flow_core;
+use calls.omg as call_flow;
+use native_borrows.omg as borrows;
+use operations.omg as op_flow;
+use storage_and_writes.omg as sw_flow;
+use terminators.omg as term_flow;
+
+// 1. block_lookup_and_privacy.omg
+public machine tf_classify_block_lookup_mode(
+    block_ids: @[u64]
+) -> u32 {
+    |flow_core|::classify_block_lookup_mode(block_ids)
+}
+
+// 2. calls.omg
+public machine tf_resolve_boundary_call_selection(
+    selections: @[|call_flow|::BoundarySelectionRow],
+    target_boundary_id: u32
+) -> |call_flow|::BoundarySelectionOutcome {
+    |call_flow|::resolve_boundary_call_selection(selections, target_boundary_id)
+}
+
+// 3. native_borrows.omg
+public machine tf_classify_captured_storage_source(
+    path_segments: @[u32],
+    prefix_facts: |borrows|::PrefixShapeFacts
+) -> |borrows|::CaptureClassification {
+    |borrows|::classify_captured_storage_source(path_segments, prefix_facts)
+}
+
+// 4. operations.omg
+public machine tf_operation_copies_authority_derivations(
+    operation_kind: u8
+) -> bool {
+    |op_flow|::operation_copies_authority_derivations(operation_kind)
+}
+
+// 5. storage_and_writes.omg
+public machine tf_call_argument_consumes_carrier(
+    spec: |sw_flow|::CallArgumentConsumeSpec
+) -> bool {
+    |sw_flow|::call_argument_consumes_carrier(spec)
+}
+
+// 6. terminators.omg
+public machine tf_is_scalar_process_exit_valid(
+    structural_argument_count: u64,
+    has_unique_boundary_declaration: bool,
+    boundary_is_process_exit: bool,
+    boundary_structural_parameter_count: u64,
+    boundary_has_attachment: bool,
+    boundary_scalar_parameter_count: u64,
+    operands: @[|term_flow|::ScalarExitOperandSpec]
+) -> bool {
+    |term_flow|::is_scalar_process_exit_valid(
+        structural_argument_count,
+        has_unique_boundary_declaration,
+        boundary_is_process_exit,
+        boundary_structural_parameter_count,
+        boundary_has_attachment,
+        boundary_scalar_parameter_count,
+        operands
+    )
+}
