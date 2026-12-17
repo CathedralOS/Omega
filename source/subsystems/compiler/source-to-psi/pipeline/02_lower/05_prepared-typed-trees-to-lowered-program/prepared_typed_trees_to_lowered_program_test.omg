@@ -36,4 +36,55 @@ public machine test_stage05_lowering_envelope()
     // Negative twin 2: zero-bit rank integer width must be refused.
     let bad_rank: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 0u64);
     require_ok(bad_rank.status == |stage05|::STAGE05_ERR_RANK_INTEGER);
+    require_ok(bad_rank.checked_subpackages == 1u64);
+
+    // Negative twin 3 (Phase 1): boundary-opaque data exposing fields must be refused.
+    mutable bad_p1: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p1.opaque_field_count = 1u64;
+    let res_p1: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p1);
+    require_ok(res_p1.status == |stage05|::STAGE05_ERR_STORAGE_AND_LAYOUTS);
+    require_ok(res_p1.checked_subpackages == 0u64);
+
+    // Negative twin 4 (Phase 2): open callable axes or already-published boundary conflict must be refused.
+    mutable bad_p2_axes: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p2_axes.callable_axes_closed = false;
+    let res_p2_axes: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p2_axes);
+    require_ok(res_p2_axes.status == |stage05|::STAGE05_ERR_CALLS_AND_BOUNDARIES);
+    require_ok(res_p2_axes.checked_subpackages == 17u64);
+
+    mutable bad_p2_pub: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p2_pub.existing_published_boundaries = 1u32;
+    let res_p2_pub: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p2_pub);
+    require_ok(res_p2_pub.status == |stage05|::STAGE05_ERR_CALLS_AND_BOUNDARIES);
+
+    // Negative twin 5 (Phase 3): conflicting crash ceiling or unapplied generic map body must be refused.
+    mutable bad_p3_crash: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p3_crash.has_crash_clauses = true;
+    let res_p3_crash: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p3_crash);
+    require_ok(res_p3_crash.status == |stage05|::STAGE05_ERR_MACHINES_AND_CONTRACTS);
+    require_ok(res_p3_crash.checked_subpackages == 34u64);
+
+    mutable bad_p3_map: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p3_map.map_type_param_count = 1u64;
+    let res_p3_map: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p3_map);
+    require_ok(res_p3_map.status == |stage05|::STAGE05_ERR_MACHINES_AND_CONTRACTS);
+
+    // Negative twin 6 (Phase 4): non-positional content call must be refused.
+    mutable bad_p4: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p4.ordinary_positional_content_call = false;
+    let res_p4: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p4);
+    require_ok(res_p4.status == |stage05|::STAGE05_ERR_CLAUSES_AND_SUPPLY);
+    require_ok(res_p4.checked_subpackages == 50u64);
+
+    // Negative twin 7 (Phase 5): missing quotient conformance or non-integral anonymous integer landing must be refused.
+    mutable bad_p5_quot: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p5_quot.quotient_conformance_exists = false;
+    let res_p5_quot: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p5_quot);
+    require_ok(res_p5_quot.status == |stage05|::STAGE05_ERR_SIGNATURES_AND_TYPING);
+    require_ok(res_p5_quot.checked_subpackages == 66u64);
+
+    mutable bad_p5_land: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
+    bad_p5_land.anonymous_landing_integral = false;
+    let res_p5_land: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p5_land);
+    require_ok(res_p5_land.status == |stage05|::STAGE05_ERR_SIGNATURES_AND_TYPING);
 }
