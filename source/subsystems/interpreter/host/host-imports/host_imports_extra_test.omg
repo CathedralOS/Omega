@@ -6,6 +6,7 @@ use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ser;
+use wasm/clock_and_wasm_host.omg as clk;
 use wasm/topology_and_wasm_intrinsics.omg as topo;
 
 public trait InterpreterHostImportsExtraTests {
@@ -1555,4 +1556,208 @@ public machine test_macos_gui_execution_slot_and_operand_validation()
     ];
     require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CG_IMAGE_CREATE, @img_ok_args[..], @slots_none[..], false, 0u64) == |mgui|::MACOS_EXEC_OK);
     require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CG_IMAGE_CREATE, @img_bad_u32_args[..], @slots_none[..], false, 0u64) == |mgui|::MACOS_EXEC_ERR_SCALAR_RANGE);
+}
+
+public machine test_clock_admission_selection_and_live_host_policy()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Syscall, Darwin Mach-O, and Windows PE selection (mirrors clock/{admission,windows}.rs).
+    let lx_ts: |clk|::ClockSelectResult = |clk|::select_clock_implementation(true, |clk|::CLOCK_TARGET_LINUX_X64, 228u64, |clk|::CLOCK_LOCATOR_NONE, "", "");
+    require_true(lx_ts.matched && lx_ts.namespace == |clk|::CLOCK_NAMESPACE_LINUX && lx_ts.implementation == |clk|::CLOCK_IMPL_READ_TIMESPEC);
+    let la_sleep: |clk|::ClockSelectResult = |clk|::select_clock_implementation(
+        true,
+        |clk|::CLOCK_TARGET_LINUX_ARM64,
+        101u64,
+        |clk|::CLOCK_LOCATOR_NONE,
+        "",
+        ""
+    );
+    require_true(la_sleep.matched && la_sleep.namespace == |clk|::CLOCK_NAMESPACE_LINUX && la_sleep.implementation == |clk|::CLOCK_IMPL_NANOSLEEP);
+    let lx_poll: |clk|::ClockSelectResult = |clk|::select_clock_implementation(true, |clk|::CLOCK_TARGET_LINUX_X64, 7u64, |clk|::CLOCK_LOCATOR_NONE, "", "");
+    require_true(lx_poll.matched && |clk|::clock_impl_is_timer_poll(lx_poll.implementation));
+    let dar_read: |clk|::ClockSelectResult = |clk|::select_clock_implementation(
+        false,
+        |clk|::CLOCK_TARGET_MACOS_ARM64,
+        0u64,
+        |clk|::CLOCK_LOCATOR_MACHO_DYLIB,
+        "/usr/lib/libSystem.B.dylib",
+        "_clock_gettime_nsec_np"
+    );
+    require_true(dar_read.matched && dar_read.namespace == |clk|::CLOCK_NAMESPACE_DARWIN && dar_read.implementation == |clk|::CLOCK_IMPL_READ);
+    let win_qpc: |clk|::ClockSelectResult = |clk|::select_clock_implementation(
+        false,
+        |clk|::CLOCK_TARGET_WINDOWS_X64,
+        0u64,
+        |clk|::CLOCK_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "QueryPerformanceCounter"
+    );
+    require_true(win_qpc.matched && win_qpc.namespace == |clk|::CLOCK_NAMESPACE_WINDOWS && win_qpc.implementation == |clk|::CLOCK_IMPL_WINDOWS_COUNTER);
+    let win_ft: |clk|::ClockSelectResult = |clk|::select_clock_implementation(
+        false,
+        |clk|::CLOCK_TARGET_WINDOWS_ARM64,
+        0u64,
+        |clk|::CLOCK_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "GetSystemTimePreciseAsFileTime"
+    );
+    require_true(win_ft.matched && win_ft.implementation == |clk|::CLOCK_IMPL_WINDOWS_FILETIME);
+    require_true(!|clk|::select_clock_implementation(
+        false,
+        |clk|::CLOCK_TARGET_WINDOWS_X64,
+        0u64,
+        |clk|::CLOCK_LOCATOR_PE_BY_NAME,
+        "kernel32.dll",
+        "GetTickCount64"
+    ).matched);
+
+    // 2. Full admission: Linux ReadTimespec accepts i64 status; live host mismatch rejected; snapshot allowed cross-target.
+    let ts_scalars: [u8; 1] = [|clk|::CLOCK_SCALAR_I32];
+    let ts_order: [u8; 2] = [|clk|::CLOCK_PARAM_SCALAR, |clk|::CLOCK_PARAM_STRUCTURAL];
+    let linux_ts_in: |clk|::ClockAdmitInput = |clk|::ClockAdmitInput {
+        is_syscall: true,
+        target_profile: |clk|::CLOCK_TARGET_LINUX_X64,
+        syscall_number: 228u64,
+        locator_kind: |clk|::CLOCK_LOCATOR_NONE,
+        result_kind: |clk|::CLOCK_RESULT_I64,
+        structural_param_count: 1u64,
+        structural_is_primitive_scalar: false,
+        structural_scalar_kind: |clk|::CLOCK_SCALAR_OTHER,
+        structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_qual_count: 0u64,
+        structural_proj_qual_count: 0u64,
+        has_timespec_layout: true,
+        timespec_byte_size: 16u64,
+        timespec_alignment: 8u64,
+        exact_foreign_call_valid: true,
+        has_clock_supply: true,
+        clock_env_kind: |clk|::CLOCK_ENV_SNAPSHOT,
+        has_host_target: true,
+        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64
+    };
+    let ok_snap: |clk|::ClockAdmitResult = |clk|::admit_clock_import(linux_ts_in, "", "", @ts_scalars[..], @ts_order[..]);
+    require_true(ok_snap.status == |clk|::CLOCK_ADMIT_OK && ok_snap.needs_storage_arg0);
+
+    let live_mismatch_in: |clk|::ClockAdmitInput = |clk|::ClockAdmitInput {
+        is_syscall: true,
+        target_profile: |clk|::CLOCK_TARGET_LINUX_X64,
+        syscall_number: 228u64,
+        locator_kind: |clk|::CLOCK_LOCATOR_NONE,
+        result_kind: |clk|::CLOCK_RESULT_I64,
+        structural_param_count: 1u64,
+        structural_is_primitive_scalar: false,
+        structural_scalar_kind: |clk|::CLOCK_SCALAR_OTHER,
+        structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_qual_count: 0u64,
+        structural_proj_qual_count: 0u64,
+        has_timespec_layout: true,
+        timespec_byte_size: 16u64,
+        timespec_alignment: 8u64,
+        exact_foreign_call_valid: true,
+        has_clock_supply: true,
+        clock_env_kind: |clk|::CLOCK_ENV_HOST_WITHIN,
+        has_host_target: true,
+        host_target: |clk|::CLOCK_TARGET_MACOS_ARM64
+    };
+    require_true(|clk|::admit_clock_import(live_mismatch_in, "", "", @ts_scalars[..], @ts_order[..]).status == |clk|::CLOCK_ADMIT_ERR_LIVE_TARGET_MISMATCH);
+
+    // Windows QueryPerformanceCounter requires MutableBorrow i64 primitive scalar + i32 result.
+    let empty_u8: [u8; 0] = [];
+    let st_order: [u8; 1] = [|clk|::CLOCK_PARAM_STRUCTURAL];
+    let win_qpc_in: |clk|::ClockAdmitInput = |clk|::ClockAdmitInput {
+        is_syscall: false,
+        target_profile: |clk|::CLOCK_TARGET_WINDOWS_X64,
+        syscall_number: 0u64,
+        locator_kind: |clk|::CLOCK_LOCATOR_PE_BY_NAME,
+        result_kind: |clk|::CLOCK_RESULT_I32,
+        structural_param_count: 1u64,
+        structural_is_primitive_scalar: true,
+        structural_scalar_kind: |clk|::CLOCK_SCALAR_I64,
+        structural_access: |clk|::CLOCK_ACCESS_MUTABLE_BORROW,
+        structural_is_unrestricted: true,
+        structural_qual_count: 0u64,
+        structural_proj_qual_count: 0u64,
+        has_timespec_layout: false,
+        timespec_byte_size: 0u64,
+        timespec_alignment: 0u64,
+        exact_foreign_call_valid: true,
+        has_clock_supply: true,
+        clock_env_kind: |clk|::CLOCK_ENV_SNAPSHOT,
+        has_host_target: false,
+        host_target: |clk|::CLOCK_TARGET_OTHER
+    };
+    let win_res: |clk|::ClockAdmitResult = |clk|::admit_clock_import(win_qpc_in, "kernel32.dll", "QueryPerformanceCounter", @empty_u8[..], @st_order[..]);
+    require_true(win_res.status == |clk|::CLOCK_ADMIT_OK && !win_res.needs_storage_arg0);
+    // Environment containment & liveness predicates.
+    require_true(|clk|::clock_env_serves_contained_execution(|clk|::CLOCK_ENV_SNAPSHOT) && !|clk|::clock_env_is_live(|clk|::CLOCK_ENV_SNAPSHOT));
+    require_true(|clk|::clock_env_serves_contained_execution(|clk|::CLOCK_ENV_HOST_WITHIN) && |clk|::clock_env_is_live(|clk|::CLOCK_ENV_HOST_WITHIN));
+    require_true(!|clk|::clock_env_serves_contained_execution(|clk|::CLOCK_ENV_HOST) && |clk|::clock_env_is_live(|clk|::CLOCK_ENV_HOST));
+}
+
+public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Selector extraction preserves negative i32 bit patterns (mirrors clock.rs test).
+    let neg_sel: |clk|::ClockSelectorExtractResult = |clk|::extract_clock_selector_bits(1u64, true, true, true, -1i64, 0u64);
+    require_true(neg_sel.ok && neg_sel.selector_bits == 4294967295u64);
+    let pos_sel: |clk|::ClockSelectorExtractResult = |clk|::extract_clock_selector_bits(1u64, true, true, false, 0i64, 7u64);
+    require_true(pos_sel.ok && pos_sel.selector_bits == 7u64);
+    require_true(!|clk|::extract_clock_selector_bits(1u64, false, true, true, 0i64, 0u64).ok);
+
+    // 2. Poll timer duration (mirrors clock::tests::timer_delays_are_finite_and_have_no_descriptors).
+    let p_zero: |clk|::SleepDurationResult = |clk|::compute_poll_timer_duration(0u64, 0i64);
+    require_true(p_zero.status == |clk|::SLEEP_STATUS_OK && p_zero.duration_nanoseconds == 0u64);
+    let p_max: |clk|::SleepDurationResult = |clk|::compute_poll_timer_duration(0u64, 18446744073709i64);
+    require_true(p_max.status == |clk|::SLEEP_STATUS_OK && p_max.duration_nanoseconds == 18446744073709000000u64);
+    require_true(|clk|::compute_poll_timer_duration(1u64, 0i64).status == |clk|::SLEEP_STATUS_INFINITE_REJECTED);
+    require_true(|clk|::compute_poll_timer_duration(0u64, -1i64).status == |clk|::SLEEP_STATUS_INFINITE_REJECTED);
+    require_true(|clk|::compute_poll_timer_duration(0u64, 18446744073710i64).status == |clk|::SLEEP_STATUS_OVERFLOW);
+
+    // 3. Timespec 16-byte LE encode & decode round-trip + negative seconds rejection.
+    mutable ts_buf: [u8; 16];
+    require_true(|clk|::encode_clock_timespec_bytes(5000000123u64, @mutable ts_buf[..]));
+    let dec_ok: |clk|::TimespecDurationResult = |clk|::decode_clock_timespec_bytes(|clk|::CLOCK_NAMESPACE_LINUX, @ts_buf[..]);
+    require_true(dec_ok.status == |clk|::TIMESPEC_STATUS_OK && dec_ok.duration_nanoseconds == 5000000123u64);
+    // Negative seconds (-1i64 = 0xFF*8): Linux returns -22 (EINVAL), Darwin rejects.
+    let neg_ts: [u8; 16] = [
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let dec_lx_neg: |clk|::TimespecDurationResult = |clk|::decode_clock_timespec_bytes(|clk|::CLOCK_NAMESPACE_LINUX, @neg_ts[..]);
+    require_true(dec_lx_neg.status == |clk|::TIMESPEC_STATUS_LINUX_EINVAL && dec_lx_neg.linux_status_code == -22i64);
+    let dec_dar_neg: |clk|::TimespecDurationResult = |clk|::decode_clock_timespec_bytes(|clk|::CLOCK_NAMESPACE_DARWIN, @neg_ts[..]);
+    require_true(dec_dar_neg.status == |clk|::TIMESPEC_STATUS_DARWIN_REJECT);
+
+    // 4. Windows word 8-byte LE encoding (Counter overflow, Frequency, FileTime) and buffer checks.
+    mutable w_buf: [u8; 8];
+    require_true(|clk|::encode_windows_clock_word_bytes(|clk|::CLOCK_IMPL_WINDOWS_COUNTER, 9223372036854775808u64, 0u64, @mutable w_buf[..]) == |clk|::CLOCK_EXEC_ERR_OVERFLOW);
+    require_true(|clk|::encode_windows_clock_word_bytes(|clk|::CLOCK_IMPL_WINDOWS_FREQUENCY, 0u64, 0u64, @mutable w_buf[..]) == |clk|::CLOCK_EXEC_OK);
+    // 1_000_000_000 = 0x3B9ACA00 -> LE [0x00, 0xCA, 0x9A, 0x3B, 0, 0, 0, 0]
+    require_true(w_buf[0u64] == 0u8 && w_buf[1u64] == 202u8 && w_buf[2u64] == 154u8 && w_buf[3u64] == 59u8);
+    require_true(|clk|::encode_windows_clock_word_bytes(|clk|::CLOCK_IMPL_WINDOWS_FILETIME, 0u64, 1000u64, @mutable w_buf[..]) == |clk|::CLOCK_EXEC_OK);
+
+    require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ, 1u64, 0u64) == |clk|::CLOCK_EXEC_ERR_BYTE_VIEW_UNEXPECTED);
+    require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ, 0u64, 1u64) == |clk|::CLOCK_EXEC_ERR_STORAGE_UNEXPECTED);
+    require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 0u64) == |clk|::CLOCK_EXEC_ERR_STORAGE_REQUIRED);
+    require_true(|clk|::validate_clock_effect_buffers(|clk|::CLOCK_IMPL_READ_TIMESPEC, 0u64, 1u64) == |clk|::CLOCK_EXEC_OK);
+    require_true(|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, -22i64));
+    require_true(!|clk|::validate_clock_status_result(|clk|::CLOCK_RESULT_I32, 3000000000i64));
 }
