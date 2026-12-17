@@ -1,6 +1,6 @@
 // constraint_identity.rs::normalized_declared_domain_identity. A constraint
 // on a Product parameter belongs to the declaring file and its attachment.
-// Resolve the written alias in the parameter's file before reading either.
+// Resolve each attachment in the parameter's file or its written import.
 use product/query_nominal.omg as nominal_type;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
@@ -173,9 +173,16 @@ machine select(
         domain.arguments.count != 0 || path.count != 1 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
         carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
         _ -> {
-            let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
             let leaf: u32 = name(table.names[at - 1], generation, file, source, product);
-            let scope: u32 = module_scope(@product.file_aliases[..count], file.source_id.index, alias, 0, 0);
+            // A local domain can attach to an imported carrier. Only an
+            // absent qualifier selects this page. A rejected import stays rejected.
+            let scope: u32 = match domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> |symbols|::ROOT_SYMBOL,
+                false -> {
+                    let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
+                    module_scope(@product.file_aliases[..count], file.source_id.index, alias, 0, 0)
+                }
+            };
             let filename: u32 = |nominal_type|::filename(file, product, scope);
             transition {
                 filename == 0 || !attached(product, scope, carrier, leaf, false, product.domain_count) -> false,

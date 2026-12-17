@@ -756,6 +756,55 @@ machine check_domains(
             product.file_aliases[1].same_instance = true;
             tables.type_references.constraints[1].name.qualifier.source_gen = 6;
             check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
+            // The parameter and Small live on the entry page. Both
+            // attachments still belong to the imported Header.
+            let local: @[u8] = "|doc|::Header in |view|::Valid & Small";
+            file.source.len = local.length;
+            product.module_filename[0] = |symbols|::intern_name(@mutable product.names, "app/entry.omg");
+            tables.type_references.names[2] = name(33, 38);
+            tables.type_references.constraints[1].name = |types|::StaticName { path: third, .. };
+            writer = |encoding|::start();
+            check(|applications|::parameter(@file, local, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
+            check(small > 0 && (small as u64) <= product.symbol_parent.length);
+            product.symbol_parent[(small - 1) as u64] = |symbols|::ROOT_SYMBOL;
+            writer = |encoding|::start();
+            let description: |records|::ByteSpan = |applications|::parameter(
+                @file,
+                local,
+                reference,
+                7,
+                true,
+                @tables,
+                product,
+                @typed,
+                value,
+                @mutable output[..],
+                @mutable writer
+            );
+            check(equal(
+                @output[..],
+                description,
+                "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(app/entry.omg::Header::Small\\\\\\)\\\\\\)\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(checks/views.omg::Header::Valid\\\\\\)\\\\\\)\\)\\))))"
+            ));
+            writer = |encoding|::start();
+            let key: |records|::ByteSpan = |applications|::parameter(
+                @file,
+                local,
+                reference,
+                7,
+                false,
+                @tables,
+                product,
+                @typed,
+                value,
+                @mutable output[..],
+                @mutable writer
+            );
+            check(equal(
+                @output[..],
+                key,
+                "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::app::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
+            ));
         }
     }
 }
