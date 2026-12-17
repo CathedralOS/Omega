@@ -8723,3 +8723,422 @@ fn projected_case_membership_and_dispatch_follow_pointer_slots_and_indices() {
         .is_err()
     );
 }
+
+#[test]
+fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
+    use semantic_vocabulary::{
+        AuthoredFieldStorage, ClosedIntegerType, ClosedScalarType, PlaceId, ScalarType,
+        StructuralFieldId, StructuralTypeId,
+    };
+    use target_vocabulary::storage::AccessorTransfer;
+    use terminal_psi::{
+        AccessorValue, BindingRelevance, StructuralAccess, StructuralArgument,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPathSegment, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalAccessorKind,
+        TerminalIdentityIndex,
+    };
+
+    let p = |id: u64| PlaceId::new(id).unwrap();
+    let v = |id: u64| ValueId::new(id).unwrap();
+    let f = |id: u64| StructuralFieldId::new(id).unwrap();
+    let t = |id: u64| StructuralTypeId::new(id).unwrap();
+    let u64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let i16_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 16).unwrap());
+    let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: vec![],
+    };
+
+    // t(1): Token { a: u64, b: u64 } (16 bytes)
+    // t(2): Accessor<Token> (0-byte marker record)
+    // t(3): Accessor<i16> (0-byte marker record)
+    // t(4): PlacedView { tok @ +0: t(2), delta @ +16: t(3) }
+    // t(5): @mutable PlacedView (Reference { MutableBorrow, t(4) })
+    let tok_ty = t(1);
+    let tok_acc_ty = t(2);
+    let i16_acc_ty = t(3);
+    let view_ty = t(4);
+    let view_ref_ty = t(5);
+    let decls = vec![
+        make_ty(
+            tok_ty,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(10),
+                        inline_carrier: None,
+                        id: f(1),
+                        identity: TerminalIdentityIndex(10),
+                        field_type: StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
+                        relevance: BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(11),
+                        inline_carrier: None,
+                        id: f(2),
+                        identity: TerminalIdentityIndex(11),
+                        field_type: StructuralFieldType::Scalar(ScalarType::from(u64_ty)),
+                        relevance: BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        make_ty(
+            tok_acc_ty,
+            StructuralTypeShape::Record {
+                fields: vec![],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        make_ty(
+            i16_acc_ty,
+            StructuralTypeShape::Record {
+                fields: vec![],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        make_ty(
+            view_ty,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(20),
+                        inline_carrier: None,
+                        id: f(3),
+                        identity: TerminalIdentityIndex(20),
+                        field_type: StructuralFieldType::Structural(tok_acc_ty),
+                        relevance: BindingRelevance::Relevant,
+                        storage: Some(AuthoredFieldStorage::Direct { byte_offset: 0 }),
+                    },
+                    StructuralFieldDeclaration {
+                        declaration_identity: TerminalIdentityIndex(21),
+                        inline_carrier: None,
+                        id: f(4),
+                        identity: TerminalIdentityIndex(21),
+                        field_type: StructuralFieldType::Structural(i16_acc_ty),
+                        relevance: BindingRelevance::Relevant,
+                        storage: Some(AuthoredFieldStorage::Direct { byte_offset: 16 }),
+                    },
+                ],
+                storage: StructuralRecordStorage::Authored(
+                    semantic_vocabulary::AuthoredRecordStorage {
+                        byte_size: 24,
+                        byte_alignment: 8,
+                    },
+                ),
+            },
+        ),
+        make_ty(
+            view_ref_ty,
+            StructuralTypeShape::Reference {
+                access: StructuralAccess::MutableBorrow,
+                referent: view_ty,
+            },
+        ),
+    ];
+
+    let native_geometry =
+        NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
+    let resolver = StructuralLayoutResolver::new(&decls).unwrap();
+    let tok_shape = native_geometry.shape(tok_ty).unwrap();
+    assert_eq!(tok_shape.byte_size, 16);
+
+    // Local frame layout (10 words):
+    //   p(1) @ word 0: 24-byte backing storage ({ tok: (17, 101) @ +0, delta: -12i16 @ +16 })
+    //   p(2) @ word 3: 8-byte @mutable PlacedView pointer -> &p(1)
+    //   p(3) @ word 4: 16-byte replacement Token { a: 43, b: 303 }
+    //   p(4) @ word 6: 16-byte displaced Token output from Swap
+    //   p(5) @ word 8: 16-byte taken Token output from Take
+    let mut sel = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(resolver),
+        native_geometry: Some(native_geometry),
+        result_passing: AlphaResultPassing::NoneOrZeroSized,
+        sret_slot: None,
+        locals: vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)],
+        param_pointers: vec![],
+        readonly_param_places: vec![],
+        scalar_ref_descriptors: vec![],
+        primitive_locals: vec![],
+        block_structural_params: vec![],
+        call_descriptor_base: 0,
+        call_descriptor_count: 0,
+        call_copy_base: 0,
+        call_copy_words: 0,
+        owned_binding_scratch_base: 0,
+        owned_binding_scratch_words: 0,
+        place_types: vec![
+            (p(1), view_ty),
+            (p(2), view_ref_ty),
+            (p(3), tok_ty),
+            (p(4), tok_ty),
+            (p(5), tok_ty),
+        ],
+        array_locals: vec![],
+        structural_arrays: vec![],
+        element_views: vec![],
+        record_fields: vec![],
+        sum_cases: vec![],
+        byte_locals: vec![],
+        value_types: vec![
+            (v(1), i16_ty),
+            (v(2), i16_ty),
+            (v(3), i16_ty),
+            (v(4), i16_ty),
+            (v(5), u64_ty),
+            (v(6), u64_ty),
+        ],
+        code: vec![],
+        next_label: 0,
+        descriptors: &[],
+        indirect_targets: vec![],
+        uses_indirect_dispatch: false,
+    };
+
+    // Initialize backing p(1): tok = (17, 101), delta = -12i16; p(2) = &p(1); p(3) = (43, 303).
+    sel.local_address(p(1)).unwrap();
+    sel.code.extend([
+        Instruction::Mov(TEMP1, SCRATCH),
+        Instruction::Imm(TEMP2, 17),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 101),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, (-12i16 as u16) as u64),
+        Instruction::Store(SCRATCH, TEMP2),
+    ]);
+    sel.local_address(p(2)).unwrap();
+    sel.code.push(Instruction::Store(SCRATCH, TEMP1));
+    sel.local_address(p(3)).unwrap();
+    sel.code.extend([
+        Instruction::Imm(TEMP2, 43),
+        Instruction::Store(SCRATCH, TEMP2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Imm(TEMP2, 303),
+        Instruction::Store(SCRATCH, TEMP2),
+    ]);
+
+    let tok_loc = StructuralArgument {
+        place: p(2),
+        access: StructuralAccess::MutableBorrow,
+        path: vec![
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::Field(TerminalIdentityIndex(20)),
+        ],
+    };
+    let delta_loc = StructuralArgument {
+        place: p(2),
+        access: StructuralAccess::MutableBorrow,
+        path: vec![
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::Field(TerminalIdentityIndex(21)),
+        ],
+    };
+
+    // 1. Scalar i16 Read (-12) -> v(2), Swap (-12 -> +25 in v(1)) -> v(3), Read (+25) -> v(4).
+    sel.emit_accessor_access(
+        &delta_loc,
+        &[],
+        i16_acc_ty,
+        TerminalAccessorKind::Read,
+        AccessorValue::Scalar(ScalarType::from(i16_ty)),
+        16,
+        true,
+        &AccessorTransfer::Scalar { replacement: None },
+        Some((v(2), i16_ty)),
+    )
+    .unwrap();
+    sel.emit_accessor_access(
+        &delta_loc,
+        &[],
+        i16_acc_ty,
+        TerminalAccessorKind::Swap,
+        AccessorValue::Scalar(ScalarType::from(i16_ty)),
+        16,
+        true,
+        &AccessorTransfer::Scalar {
+            replacement: Some(v(1)),
+        },
+        Some((v(3), i16_ty)),
+    )
+    .unwrap();
+    sel.emit_accessor_access(
+        &delta_loc,
+        &[],
+        i16_acc_ty,
+        TerminalAccessorKind::Read,
+        AccessorValue::Scalar(ScalarType::from(i16_ty)),
+        16,
+        true,
+        &AccessorTransfer::Scalar { replacement: None },
+        Some((v(4), i16_ty)),
+    )
+    .unwrap();
+
+    let mk_result = |place: PlaceId, structural_type: StructuralTypeId| StructuralOperationResult {
+        place,
+        structural_type,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: vec![],
+        projected_qualifications: vec![],
+        additional_input_qualifications: vec![],
+        qualification_establishments: vec![],
+        claims: vec![],
+    };
+
+    // 2. Structural Token Swap ((17, 101) -> (43, 303) from p(3), displaced -> p(4)),
+    //    then Structural Token Take ((43, 303) -> p(5)).
+    sel.emit_accessor_access(
+        &tok_loc,
+        &[],
+        tok_acc_ty,
+        TerminalAccessorKind::Swap,
+        AccessorValue::Structural(tok_ty),
+        128,
+        true,
+        &AccessorTransfer::Structural {
+            replacement: Some((
+                StructuralArgument {
+                    place: p(3),
+                    access: StructuralAccess::Owned,
+                    path: vec![],
+                },
+                vec![],
+            )),
+            displaced: Some(mk_result(p(4), tok_ty)),
+            shape: tok_shape,
+        },
+        None,
+    )
+    .unwrap();
+    sel.emit_accessor_access(
+        &tok_loc,
+        &[],
+        tok_acc_ty,
+        TerminalAccessorKind::Take,
+        AccessorValue::Structural(tok_ty),
+        128,
+        true,
+        &AccessorTransfer::Structural {
+            replacement: None,
+            displaced: Some(mk_result(p(5), tok_ty)),
+            shape: tok_shape,
+        },
+        None,
+    )
+    .unwrap();
+
+    // Load p(4).a + p(4).b into v(5) (expect 17 + 101 = 118) and p(5).a + p(5).b into v(6) (expect 43 + 303 = 346).
+    sel.local_address(p(4)).unwrap();
+    sel.code.extend([
+        Instruction::Load(TEMP1, SCRATCH),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Load(TEMP2, SCRATCH),
+        Instruction::Add(TEMP1, TEMP2),
+        Instruction::Mov(Value(v(5)), TEMP1),
+    ]);
+    sel.local_address(p(5)).unwrap();
+    sel.code.extend([
+        Instruction::Load(TEMP1, SCRATCH),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Load(TEMP2, SCRATCH),
+        Instruction::Add(TEMP1, TEMP2),
+        Instruction::Mov(Value(v(6)), TEMP1),
+    ]);
+
+    let inputs = [
+        (v(1), 25u64),
+        (v(2), 0),
+        (v(3), 0),
+        (v(4), 0),
+        (v(5), 0),
+        (v(6), 0),
+    ];
+    let neg12_sext = (-12i64) as u64;
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(2), 10).unwrap(),
+        neg12_sext
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(3), 10).unwrap(),
+        neg12_sext
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(4), 10).unwrap(),
+        25
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(5), 10).unwrap(),
+        118
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(6), 10).unwrap(),
+        346
+    );
+
+    // Fail-closed contract checks: non-stable structural transfer, mismatched accessor type, invalid width.
+    assert!(
+        sel.emit_accessor_access(
+            &tok_loc,
+            &[],
+            tok_acc_ty,
+            TerminalAccessorKind::Take,
+            AccessorValue::Structural(tok_ty),
+            128,
+            false,
+            &AccessorTransfer::Structural {
+                replacement: None,
+                displaced: Some(mk_result(p(5), tok_ty)),
+                shape: tok_shape,
+            },
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        sel.emit_accessor_access(
+            &delta_loc,
+            &[],
+            tok_acc_ty,
+            TerminalAccessorKind::Read,
+            AccessorValue::Scalar(ScalarType::from(i16_ty)),
+            16,
+            true,
+            &AccessorTransfer::Scalar { replacement: None },
+            Some((v(2), i16_ty)),
+        )
+        .is_err()
+    );
+    assert!(
+        sel.emit_accessor_access(
+            &delta_loc,
+            &[],
+            i16_acc_ty,
+            TerminalAccessorKind::Read,
+            AccessorValue::Scalar(ScalarType::from(i16_ty)),
+            24,
+            true,
+            &AccessorTransfer::Scalar { replacement: None },
+            Some((v(2), i16_ty)),
+        )
+        .is_err()
+    );
+}
