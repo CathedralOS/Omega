@@ -3,6 +3,7 @@ use {source_admission}/custody.omg;
 
 use behavior_exclusions.omg as exclusions;
 use retained_application.omg as retained;
+use policy_exclusions_and_retained_applications_entrypoints.omg as ep;
 
 public trait CompilerDriverPolicyExclusionsAndRetainedApplicationsTests {
     machine run()
@@ -333,4 +334,37 @@ public machine test_reopen_toolchain_library_in_both_scopes()
     product[0].origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
     product[0].source_digest_id = 4243;
     require_true(|retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT).status == |retained|::RETAINED_MISSING_SOURCE);
+}
+
+public machine test_wired_all_policy_exclusions_and_retained_applications_entrypoints()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    // behavior_exclusions.omg through facade
+    require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_CRASH_CAUSE) == |exclusions|::CRASH_CAUSE_CASE_COUNT);
+    require_true(|ep|::vocabulary_case_count(|exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS) == |exclusions|::PHYSICAL_AUTHORITY_CLASS_CASE_COUNT);
+    require_true(|ep|::vocabulary_case_count(99u8) == 0u64);
+
+    let k1: |exclusions|::EnumExclusionOccurrenceKey = |exclusions|::EnumExclusionOccurrenceKey {
+        author_symbol_id: 1u64,
+        source_id: 2u64,
+        span_start: 10u64,
+        span_end: 20u64,
+        vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
+    };
+    let k2: |exclusions|::EnumExclusionOccurrenceKey = |exclusions|::EnumExclusionOccurrenceKey {
+        author_symbol_id: 1u64,
+        source_id: 2u64,
+        span_start: 30u64,
+        span_end: 40u64,
+        vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
+    };
+    let occs: [|exclusions|::EnumExclusionOccurrenceKey; 1] = [k1];
+    require_true(|ep|::has_enum_exclusion_occurrence(@occs[..], k1));
+    require_true(!|ep|::has_enum_exclusion_occurrence(@occs[..], k2));
+
+    // retained_application.omg through facade
+    require_true(|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN));
+    require_true(|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY));
+    require_true(!|ep|::origin_is_toolchain(|custody|::SOURCE_ORIGIN_USER));
 }

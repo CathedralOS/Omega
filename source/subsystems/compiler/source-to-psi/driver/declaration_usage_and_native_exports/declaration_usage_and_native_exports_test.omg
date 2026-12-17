@@ -1,5 +1,6 @@
 use declaration_usage.omg as usage;
 use native_exports.omg as exports;
+use declaration_usage_and_native_exports_entrypoints.omg as ep;
 
 public trait CompilerDriverDeclarationUsageAndNativeExportsTests {
     machine run()
@@ -366,4 +367,31 @@ public machine test_distinct_build_and_product_advisory_roots()
         @empty_name[..],
         false
     ) == |usage|::OBSERVE_IGNORED);
+}
+
+public machine test_wired_all_declaration_usage_and_native_exports_entrypoints()
+    satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
+    crashes? Trap
+{
+    // declaration_usage.omg through facade
+    let name_build: [u8; 5] = [98u8, 117u8, 105u8, 108u8, 100u8];
+    let name_other: [u8; 3] = [102u8, 111u8, 111u8];
+    require_true(|ep|::is_build_entry_machine_name(@name_build[..]));
+    require_true(!|ep|::is_build_entry_machine_name(@name_other[..]));
+
+    // native_exports.omg through facade
+    let query: |exports|::NativeExportQuery = |exports|::NativeExportQuery {
+        scope_path_id: 1u64,
+        raw_path_id: 1u64,
+        raw_leaf_name_id: 1u64,
+        starts_with_pipe: false,
+        has_separator: false,
+        is_synthetic_empty_span: false
+    };
+    let cands_ok: [|exports|::NativeExportCandidate; 1] = [|exports|::NativeExportCandidate { kind: |exports|::EXPORT_KIND_MACHINE, symbol_id: 42u64, is_selected: true, is_authored_origin: true, in_scope: true, display_path_id: 1u64, leaf_name_id: 1u64, const_layout_valid: true }];
+    let cands_empty: [|exports|::NativeExportCandidate; 0] = [];
+    let res_ok: |exports|::NativeExportResolution = |ep|::resolve_native_export(query, @cands_ok[..]);
+    let res_miss: |exports|::NativeExportResolution = |ep|::resolve_native_export(query, @cands_empty[..]);
+    require_true(res_ok.status == |exports|::EXPORT_RESOLVE_MACHINE && res_ok.symbol_id == 42u64);
+    require_true(res_miss.status == |exports|::EXPORT_RESOLVE_MISSING);
 }

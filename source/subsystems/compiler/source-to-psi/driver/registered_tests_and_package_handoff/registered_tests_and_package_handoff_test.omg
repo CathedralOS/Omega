@@ -2,6 +2,7 @@ use {source_to_psi_demands_and_frontier}/demands.omg;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use package_handoff.omg as handoff;
 use registered_tests.omg as tests;
+use registered_tests_and_package_handoff_entrypoints.omg as ep;
 
 public trait CompilerDriverRegisteredTestsAndPackageHandoffTests {
     machine run()
@@ -181,4 +182,49 @@ public machine test_package_handoff_defaults_and_required_source_paths()
         @mutable broken_required
     );
     require_true(broken_status == |handoff|::HANDOFF_MISSING_CAPTURED_SOURCE);
+}
+
+public machine test_wired_all_registered_tests_and_package_handoff_entrypoints()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap
+{
+    // package_handoff.omg through facade
+    let interp_entry: |handoff|::RetainedProviderEntry = |handoff|::RetainedProviderEntry {
+        selection_id: 1u64,
+        has_target: true,
+        target_kind: |handoff|::TARGET_INTERPRETER,
+        subject_path_id: 10u64,
+        subject_stratum: |handoff|::STRATUM_BASE,
+        record_path_id: 20u64,
+        record_stratum: |handoff|::STRATUM_BASE,
+        has_application_anchor: false,
+        application_source_present: false,
+        application_path_id: 0u64,
+        application_stratum: |handoff|::STRATUM_BASE
+    };
+    let other_entry: |handoff|::RetainedProviderEntry = |handoff|::RetainedProviderEntry {
+        selection_id: 2u64,
+        has_target: true,
+        target_kind: 99u8,
+        subject_path_id: 10u64,
+        subject_stratum: |handoff|::STRATUM_BASE,
+        record_path_id: 20u64,
+        record_stratum: |handoff|::STRATUM_BASE,
+        has_application_anchor: false,
+        application_source_present: false,
+        application_path_id: 0u64,
+        application_stratum: |handoff|::STRATUM_BASE
+    };
+    require_true(|ep|::provider_applies_to_interpreter(interp_entry));
+    require_true(!|ep|::provider_applies_to_interpreter(other_entry));
+
+    // registered_tests.omg through facade
+    let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
+    let groups: [|roster|::Group; 1] = [|roster|::Group { name: name, first_tag: 0, tag_end: 0 }];
+    let tags: [|roster|::Text; 0] = [];
+    let selectors: [|roster|::Selector; 0] = [];
+    let ok_sel: |roster|::Selection = |roster|::select_group("Unit", @groups[..], @tags[..], @selectors[..], 0);
+    let bad_sel: |roster|::Selection = |roster|::select_group("Unit", @groups[..], @tags[..], @selectors[..], 5);
+    require_true(|ep|::selection_status(ok_sel, @selectors[..]) == |tests|::TEST_SELECT_OK);
+    require_true(|ep|::selection_status(bad_sel, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
 }
