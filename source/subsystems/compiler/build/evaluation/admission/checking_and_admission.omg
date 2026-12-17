@@ -26,6 +26,19 @@ public const CHECK_ERR_SELECTIONS_REFUSED: u8 = 13u8;
 public const CHECK_ERR_ARTIFACT_ONLY_CONTRACT: u8 = 14u8;
 public const CHECK_ERR_CAPACITY: u8 = 15u8;
 public const CHECK_ERR_INVALID_SUBJECT_VALIDATION: u8 = 16u8;
+public const CHECK_ERR_INVALID_BUILD_RECEIVER: u8 = 17u8;
+
+public const REF_ACCESS_NONE: u8 = 0u8;
+public const REF_ACCESS_SHARED: u8 = 1u8;
+public const REF_ACCESS_MUTABLE: u8 = 2u8;
+
+public const RECEIVER_OK: u8 = 0u8;
+public const RECEIVER_ERR_LOST_SELECTED_ENTRY: u8 = 1u8;
+public const RECEIVER_ERR_NOT_FREE_ROOT_MACHINE: u8 = 2u8;
+public const RECEIVER_ERR_NO_ENTRY_STATE: u8 = 3u8;
+public const RECEIVER_ERR_WRONG_PARAMETER_COUNT: u8 = 4u8;
+public const RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW: u8 = 5u8;
+public const RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN: u8 = 6u8;
 
 // ---------------------------------------------------------------------------
 // 1. Rejoined Build constant settlement (`checking.rs`)
@@ -664,5 +677,277 @@ public machine validate_admit_build_program_guards(
                             }
                     }
             }
+    }
+}
+
+// =========================================================================
+// Side-table BuildPlan receiver validation (`#20036`)
+// Mirrors `checked_program_to_psi::SideTableBuildReceiverContext`,
+// `source_identity::is_build_prelude_path`, and the fail-closed admission
+// checks in `evaluation.rs::admit_side_table_build_judgment` and
+// `activation/preparation.rs::PreparedBuildExecution::prepare_side_table`.
+// =========================================================================
+
+public data BuildReceiverParameterFact [copy] {
+    is_const: bool;
+    is_erased: bool;
+    reference_access: u8;
+    has_referee_symbol: bool;
+    referee_symbol_id: u64;
+    referee_is_data: bool;
+    referee_name_is_build_plan: bool;
+    referee_is_toolchain_build_prelude: bool;
+}
+
+public data BuildReceiverSourceRow [copy] {
+    source_id: u32;
+    is_toolchain_origin: bool;
+    is_build_prelude_path: bool;
+}
+
+public data BuildReceiverValidationResult [copy] {
+    status: u8;
+    has_build_plan_symbol: bool;
+    build_plan_symbol_id: u64;
+}
+
+machine bytes_match_literal(
+    bytes: @[u8],
+    offset: u64,
+    lit: @[u8],
+    idx: u64
+) -> bool
+    requires offset <= bytes.length && lit.length <= bytes.length - offset && idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition idx >= lit.length {
+        true -> true,
+        false ->
+            match bytes[offset + idx] == lit[idx] {
+                false -> false,
+                true -> bytes_match_literal(bytes, offset, lit, idx + 1u64)
+            }
+    }
+}
+
+machine is_ascii_ident_byte(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+// Mirrors `source_admission::source_identity::is_build_prelude_path`:
+// accepts `<build-prelude>` or `<build-prelude>/<ascii_ident>/mod.omg`.
+public machine is_build_prelude_source_path(
+    path: @[u8]
+) -> bool {
+    // "<build-prelude>" = 15 bytes
+    let prefix: [u8; 15] = [
+        60u8,
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        45u8,
+        112u8,
+        114u8,
+        101u8,
+        108u8,
+        117u8,
+        100u8,
+        101u8,
+        62u8
+    ];
+    // "/mod.omg" = 8 bytes
+    let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
+    match path.length < 15u64 {
+        true -> false,
+        false ->
+            match !bytes_match_literal(path, 0u64, @prefix[..], 0u64) {
+                true -> false,
+                false ->
+                    match path.length == 15u64 {
+                        true -> true,
+                        false ->
+                            // Must be `<build-prelude>/<nonempty_ident>/mod.omg`: length >= 15 + 1 + 1 + 8 = 25.
+                            match path.length < 25u64 || (path[15u64] != 47u8 && path[15u64] != 92u8) {
+                                true -> false,
+                                false -> {
+                                    let ns_end: u64 = path.length - 8u64;
+                                    let tail_ok: bool = (path[ns_end] == 47u8 || path[ns_end] == 92u8) && bytes_match_literal(
+                                        path,
+                                        ns_end + 1u64,
+                                        @suffix[1u64..8u64],
+                                        0u64
+                                    );
+                                    match !tail_ok {
+                                        true -> false,
+                                        false -> all_ident_bytes(path, 16u64, ns_end)
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine all_ident_bytes(
+        path: @[u8],
+        pos: u64,
+        end: u64
+    ) -> bool
+        requires pos <= end && end <= path.length
+        terminates by end - pos
+    {
+        transition pos >= end {
+            true -> true,
+            false ->
+                match is_ascii_ident_byte(path[pos]) {
+                    false -> false,
+                    true -> all_ident_bytes(path, pos + 1u64, end)
+                }
+        }
+    }
+}
+
+public machine is_build_plan_type_name(
+    name: @[u8]
+) -> bool {
+    // "BuildPlan" = 9 bytes
+    let expected: [u8; 9] = [66u8, 117u8, 105u8, 108u8, 100u8, 80u8, 108u8, 97u8, 110u8];
+    match name.length != 9u64 {
+        true -> false,
+        false -> bytes_match_literal(name, 0u64, @expected[..], 0u64)
+    }
+}
+
+machine receiver_err(
+    code: u8
+) -> BuildReceiverValidationResult {
+    BuildReceiverValidationResult {
+        status: code,
+        has_build_plan_symbol: false,
+        build_plan_symbol_id: 0u64
+    }
+}
+
+// Mirrors `SideTableBuildReceiverContext::build_plan_receiver_symbol` (`#20036`).
+public machine validate_side_table_build_receiver(
+    selected_symbol_id: u64,
+    context_selected_symbol_id: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[BuildReceiverParameterFact]
+) -> BuildReceiverValidationResult {
+    match selected_symbol_id != context_selected_symbol_id {
+        true -> receiver_err(RECEIVER_ERR_LOST_SELECTED_ENTRY),
+        false ->
+            match !is_free_root_machine {
+                true -> receiver_err(RECEIVER_ERR_NOT_FREE_ROOT_MACHINE),
+                false ->
+                    match !has_entry_state {
+                        true -> receiver_err(RECEIVER_ERR_NO_ENTRY_STATE),
+                        false ->
+                            match entry_parameters.length != 1u64 {
+                                true -> receiver_err(RECEIVER_ERR_WRONG_PARAMETER_COUNT),
+                                false -> {
+                                    let param: BuildReceiverParameterFact = entry_parameters[0u64];
+                                    match param.is_const || param.is_erased || param.reference_access != REF_ACCESS_MUTABLE {
+                                        true -> receiver_err(RECEIVER_ERR_NOT_EXECUTABLE_MUTABLE_BORROW),
+                                        false ->
+                                            match !param.has_referee_symbol || !param.referee_is_data || !param.referee_name_is_build_plan || !param.referee_is_toolchain_build_prelude {
+                                                true -> receiver_err(RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN),
+                                                false ->
+                                                    BuildReceiverValidationResult {
+                                                        status: RECEIVER_OK,
+                                                        has_build_plan_symbol: true,
+                                                        build_plan_symbol_id: param.referee_symbol_id
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine source_is_toolchain_build_prelude(
+    sources: @[BuildReceiverSourceRow],
+    source_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= sources.length
+    terminates by sources.length - idx
+{
+    transition idx >= sources.length {
+        true -> false,
+        false -> {
+            let row: BuildReceiverSourceRow = sources[idx];
+            match row.source_id == source_id {
+                true -> row.is_toolchain_origin && row.is_build_prelude_path,
+                false -> source_is_toolchain_build_prelude(sources, source_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Resolves `referee_source_id` against `sources` and validates that the Build
+// entry receiver names the exact toolchain `<build-prelude>` `BuildPlan` data
+// declaration (`#20036`).
+public machine validate_side_table_build_receiver_with_sources(
+    selected_symbol_id: u64,
+    context_selected_symbol_id: u64,
+    is_free_root_machine: bool,
+    has_entry_state: bool,
+    entry_parameters: @[BuildReceiverParameterFact],
+    referee_has_source_id: bool,
+    referee_source_id: u32,
+    sources: @[BuildReceiverSourceRow]
+) -> BuildReceiverValidationResult {
+    let base: BuildReceiverValidationResult = validate_side_table_build_receiver(
+        selected_symbol_id,
+        context_selected_symbol_id,
+        is_free_root_machine,
+        has_entry_state,
+        entry_parameters
+    );
+    match base.status != RECEIVER_OK {
+        true -> base,
+        false ->
+            match !referee_has_source_id || !source_is_toolchain_build_prelude(sources, referee_source_id, 0u64) {
+                true -> receiver_err(RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN),
+                false -> base
+            }
+    }
+}
+
+// Fail-closed side-table Build admission gate combining `#20036` BuildPlan
+// receiver validation, invocation scope presence, and `validate_admit_build_program_guards`.
+public machine validate_admit_build_program_with_receiver(
+    receiver_result: BuildReceiverValidationResult,
+    has_invocation_scope: bool,
+    has_entry_span: bool,
+    entry_span_source_id: u64,
+    selected_source_id: u64,
+    has_source_selections: bool,
+    selections_admitted: bool,
+    artifact_only: bool,
+    required_output_count: u64,
+    has_executable_roots_or_providers: bool
+) -> u8 {
+    match receiver_result.status != RECEIVER_OK || !receiver_result.has_build_plan_symbol || !has_invocation_scope {
+        true -> CHECK_ERR_INVALID_BUILD_RECEIVER,
+        false ->
+            validate_admit_build_program_guards(
+                has_entry_span,
+                entry_span_source_id,
+                selected_source_id,
+                has_source_selections,
+                selections_admitted,
+                artifact_only,
+                required_output_count,
+                has_executable_roots_or_providers
+            )
     }
 }
