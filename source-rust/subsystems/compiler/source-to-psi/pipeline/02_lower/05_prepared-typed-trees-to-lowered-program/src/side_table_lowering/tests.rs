@@ -225,6 +225,12 @@ fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
             ),
             id
         );
+        assert!(types[1].shape.fields().all(|added| {
+            types[0]
+                .shape
+                .fields()
+                .all(|original| original.id != added.id)
+        }));
     }
 }
 

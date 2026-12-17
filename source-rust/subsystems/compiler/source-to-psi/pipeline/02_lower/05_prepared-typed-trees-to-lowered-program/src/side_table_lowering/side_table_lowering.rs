@@ -152,13 +152,21 @@ fn ensure_side_table_extent_structural_type(
     }
 
     let id = StructuralTypeId::new(types.len() as u64 + 1).expect("nonzero structural type id");
+    // Activation paths resolve fields by module-wide id. The entry arrives
+    // after source records have already consumed their field ids.
+    let last_field = types
+        .iter()
+        .flat_map(|record| record.shape.fields())
+        .map(|field| field.id.get())
+        .max()
+        .unwrap_or(0);
     let fields = fields
         .into_iter()
         .enumerate()
         .map(|(index, (identity, ty))| StructuralFieldDeclaration {
             declaration_identity: TerminalIdentityIndex::ABSENT,
             inline_carrier: None,
-            id: StructuralFieldId::new(index as u64 + 1).expect("nonzero field"),
+            id: StructuralFieldId::new(last_field + index as u64 + 1).expect("nonzero field"),
             identity,
             relevance: language_core::BindingRelevance::Relevant,
             field_type: StructuralFieldType::Scalar(ScalarType::Integer(ty)),
