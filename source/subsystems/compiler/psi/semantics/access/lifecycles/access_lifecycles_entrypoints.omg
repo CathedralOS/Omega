@@ -1,0 +1,74 @@
+// Unified package facade wiring access lifecycle ordering/borrow checks and
+// result-contract validation into one entrypoint.
+
+use access_lifecycles.omg as al;
+use result_contract.omg as rc;
+
+public machine validate_plan_ordering(
+    keys: @[|al|::PlanOrderKey]
+) -> bool {
+    |al|::validate_plan_ordering(keys)
+}
+
+public machine is_reading_borrow(
+    access: u8
+) -> bool {
+    |al|::is_reading_borrow(access)
+}
+
+public machine access_view_reference_slot(
+    types: @[|rc|::RcTypeRow],
+    cases: @[|rc|::RcCaseRow],
+    fields: @[|rc|::RcFieldRow],
+    result_type: u32
+) -> |rc|::ViewRefSlotResult {
+    |rc|::access_view_reference_slot(types, cases, fields, result_type)
+}
+
+public machine validate_failure_cases(
+    types: @[|rc|::RcTypeRow],
+    cases: @[|rc|::RcCaseRow],
+    fields: @[|rc|::RcFieldRow],
+    reason_type: u32
+) -> bool {
+    |rc|::validate_failure_cases(types, cases, fields, reason_type)
+}
+
+public machine validate_storage_qualifications(
+    quals: @[u32],
+    descendants_len: u64,
+    granted: u32,
+    content: u32
+) -> bool {
+    |rc|::validate_storage_qualifications(quals, descendants_len, granted, content)
+}
+
+public machine validate_result_contract_shape(
+    op: u8,
+    multiplicity_is_affine: bool,
+    root_quals_empty: bool,
+    case_count: u64,
+    ready_field_count: u64,
+    rejected_field_count: u64,
+    ready_ref_access: u8,
+    storage_access: u8,
+    returned_empty_non_linear: bool,
+    projected_quals_empty: bool,
+    failures_ok: bool,
+    is_run_owner: bool
+) -> bool {
+    |rc|::validate_result_contract_shape(
+        op,
+        multiplicity_is_affine,
+        root_quals_empty,
+        case_count,
+        ready_field_count,
+        rejected_field_count,
+        ready_ref_access,
+        storage_access,
+        returned_empty_non_linear,
+        projected_quals_empty,
+        failures_ok,
+        is_run_owner
+    )
+}

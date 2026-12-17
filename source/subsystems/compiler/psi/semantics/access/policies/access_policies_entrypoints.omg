@@ -1,0 +1,62 @@
+// Unified package facade wiring access policy scalar/region/caller validation
+// and domain issuance authorization into one entrypoint.
+
+use access_policies.omg as ap;
+use domain_issuance.omg as iss;
+
+public machine scalar_type_atom(
+    scalar_kind: u8,
+    is_address: bool,
+    is_signed: bool,
+    has_bit_width: bool,
+    bit_width: u16
+) -> u8 {
+    |ap|::scalar_type_atom(scalar_kind, is_address, is_signed, has_bit_width, bit_width)
+}
+
+public machine validate_region_coordinate(
+    coord: |ap|::RegionCoordinate
+) -> bool {
+    |ap|::validate_region_coordinate(coord)
+}
+
+public machine validate_caller_route_entry(
+    row: |ap|::CallerRouteRow
+) -> bool {
+    |ap|::validate_caller_route_entry(row)
+}
+
+public machine same_access_policy_caller(
+    left_local: bool,
+    right_local: bool,
+    left_kind: u8,
+    right_kind: u8,
+    left_owner: u64,
+    right_owner: u64,
+    left_callable: u64,
+    right_callable: u64
+) -> bool {
+    |ap|::same_access_policy_caller(left_local, right_local, left_kind, right_kind, left_owner, right_owner, left_callable, right_callable)
+}
+
+public machine issuer_route_authorizes(
+    info: |iss|::CheckedMachineInfo,
+    route: |iss|::EstablishmentRoute,
+    app_ids: @[u32],
+    rows: @[|iss|::ConformanceRow],
+    callables: @[|iss|::RealizationCallableRow],
+    candidates: @[|iss|::ProviderCandidateRow]
+) -> bool {
+    |iss|::issuer_route_authorizes(info, route, app_ids, rows, callables, candidates)
+}
+
+public machine excludes_machine(
+    info: |iss|::CheckedMachineInfo,
+    routes: @[|iss|::EstablishmentRoute],
+    app_ids: @[u32],
+    rows: @[|iss|::ConformanceRow],
+    callables: @[|iss|::RealizationCallableRow],
+    candidates: @[|iss|::ProviderCandidateRow]
+) -> bool {
+    |iss|::excludes_machine(info, routes, app_ids, rows, callables, candidates)
+}

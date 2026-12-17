@@ -1,5 +1,6 @@
 use storage_and_results.omg as sr;
 use flow_and_invocations.omg as fi;
+use descriptor_dataflow_analysis_entrypoints.omg as ep;
 
 public trait DescriptorDataflowAnalysisTests {
     machine run()
@@ -238,4 +239,100 @@ public machine test_prepared_flow_table_open_promotion()
     assert_true(!table.using_open_slots);
     let after_clear: |sr|::PreparedFlowLookup = |sr|::prepared_flow_table_get(@table, 7u64);
     assert_true(!after_clear.found);
+}
+
+public machine test_wired_all_descriptor_dataflow_analysis_entrypoints()
+    satisfies DescriptorDataflowAnalysisTests::run
+    crashes? Trap
+{
+    // flow_and_invocations: classify_stored_effect_write, transfers_invocation_authority, clears_may_escape_for_pure_call, can_resolve_copied_field_step
+    let winfo: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
+        origin_count: 1u64,
+        all_keep_incoming: true,
+        any_keeps_incoming: true,
+        target_count: 1u64,
+        single_target_open_storage: true
+    };
+    let winfo_empty: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
+        origin_count: 0u64,
+        all_keep_incoming: false,
+        any_keeps_incoming: false,
+        target_count: 0u64,
+        single_target_open_storage: false
+    };
+    assert_true(|ep|::classify_stored_effect_write(winfo) != |ep|::classify_stored_effect_write(winfo_empty));
+
+    mutable auth_in: |fi|::AuthorityTransferInput = |fi|::AuthorityTransferInput {
+        spatial: false,
+        strong: false,
+        slot_kind: 0u64,
+        destination_is_reference: false,
+        origin_kind: 0u64,
+        upgraded_mutability: false,
+        has_original_descriptor_path: false,
+        indirect: false,
+        has_window: false,
+        has_captured_at: false,
+        projection_is_empty: true,
+        within_region_enclosing: false,
+        native_enclosing: false
+    };
+    assert_true(!|ep|::transfers_invocation_authority(auth_in));
+    auth_in.spatial = true;
+    auth_in.strong = true;
+    auth_in.origin_kind = 1u64;
+    assert_true(|ep|::transfers_invocation_authority(auth_in));
+
+    mutable pure_in: |fi|::PureCallEscapeInput = |fi|::PureCallEscapeInput {
+        step_may_escape: true,
+        is_operation_owner: true,
+        is_direct_machine_target: true,
+        has_projected_none_argument: true,
+        has_result: false,
+        summary_is_unobserved: false,
+        summary_invalidates_contents: false,
+        summary_observed_effects_empty: true
+    };
+    assert_true(|ep|::clears_may_escape_for_pure_call(pure_in));
+    pure_in.summary_invalidates_contents = true;
+    assert_true(!|ep|::clears_may_escape_for_pure_call(pure_in));
+
+    mutable copy_in: |fi|::CopiedFieldStepInput = |fi|::CopiedFieldStepInput {
+        step_may_escape: true,
+        has_derivations: true,
+        has_contents_queries: true,
+        destination_has_unknown_contents: false,
+        has_storage_derivation: false,
+        has_projection: false,
+        all_targets_open_storage: true,
+        target_count: 1u64
+    };
+    assert_true(|ep|::can_resolve_copied_field_step(copy_in));
+    copy_in.step_may_escape = false;
+    assert_true(!|ep|::can_resolve_copied_field_step(copy_in));
+
+    // storage_and_results: write_target_empty, write_target_contains, classify_local_return_backing, flow_cache_empty
+    mutable t1: |sr|::WriteTarget = |ep|::write_target_empty();
+    t1.root = 1u64;
+    mutable t2: |sr|::WriteTarget = |ep|::write_target_empty();
+    t2.root = 2u64;
+    assert_true(|ep|::write_target_contains(t1, t1));
+    assert_true(!|ep|::write_target_contains(t1, t2));
+
+    let obs: [|sr|::ReturnSlotObservation; 4] = [
+        |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }
+    ];
+    let obs_none: [|sr|::ReturnSlotObservation; 4] = [
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false },
+        |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false }
+    ];
+    assert_true(|ep|::classify_local_return_backing(1u64, obs) != |ep|::classify_local_return_backing(1u64, obs_none));
+
+    let cache: |sr|::PreparedFlowCache = |ep|::flow_cache_empty();
+    assert_true(cache.len == 0u64);
 }

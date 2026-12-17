@@ -15,7 +15,9 @@ public data WriteTargetList [copy] {
 }
 
 public machine write_target_empty(
-) -> WriteTarget {
+) -> WriteTarget
+    ensures result.len == 0u64
+{
     WriteTarget {
         root: 0u64,
         len: 0u64,

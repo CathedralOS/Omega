@@ -2,6 +2,7 @@
 
 use access_lifecycles.omg;
 use result_contract.omg;
+use access_lifecycles_entrypoints.omg as ep;
 
 public trait PsiSemanticsAccessLifecyclesTests {
     machine run()
@@ -446,4 +447,37 @@ public machine result_contract_and_view_slot_test()
         false,
         false
     ));
+}
+
+public machine test_wired_all_access_lifecycles_entrypoints()
+    satisfies PsiSemanticsAccessLifecyclesTests::run
+    crashes? Trap
+{
+    // access_lifecycles: validate_plan_ordering and is_reading_borrow
+    let ok_keys: [|access_lifecycles|::PlanOrderKey; 2] = [
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
+        |access_lifecycles|::PlanOrderKey { boundary: 2u32, has_target: true, target_rank: 1u32 }
+    ];
+    let bad_keys: [|access_lifecycles|::PlanOrderKey; 2] = [
+        |access_lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 },
+        |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 }
+    ];
+    assert_true(|ep|::validate_plan_ordering(@ok_keys[..]));
+    assert_true(!|ep|::validate_plan_ordering(@bad_keys[..]));
+    assert_true(|ep|::is_reading_borrow(|access_lifecycles|::ACCESS_SHARED_BORROW));
+    assert_true(!|ep|::is_reading_borrow(|access_lifecycles|::ACCESS_OWNED));
+
+    // result_contract: validate_storage_qualifications, validate_result_contract_shape, access_view_reference_slot, validate_failure_cases
+    let quals_ok: [u32; 2] = [10u32, 20u32];
+    let quals_bad: [u32; 1] = [99u32];
+    assert_true(|ep|::validate_storage_qualifications(@quals_ok[..], 0u64, 10u32, 20u32));
+    assert_true(!|ep|::validate_storage_qualifications(@quals_bad[..], 0u64, 10u32, 20u32));
+    assert_true(!|ep|::validate_result_contract_shape(|result_contract|::RC_OP_VIEW, false, false, 1u64, 0u64, 0u64, 0u8, 0u8, false, false, false, false));
+
+    let empty_types: [|result_contract|::RcTypeRow; 0] = [];
+    let empty_cases: [|result_contract|::RcCaseRow; 0] = [];
+    let empty_fields: [|result_contract|::RcFieldRow; 0] = [];
+    let slot_miss: |result_contract|::ViewRefSlotResult = |ep|::access_view_reference_slot(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32);
+    assert_true(!slot_miss.found);
+    assert_true(!|ep|::validate_failure_cases(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32));
 }

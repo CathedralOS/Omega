@@ -2,6 +2,7 @@
 
 use access_policies.omg as ap;
 use domain_issuance.omg as iss;
+use access_policies_entrypoints.omg as ep;
 
 public trait PsiSemanticsAccessPoliciesTests {
     machine run()
@@ -213,4 +214,68 @@ public machine scalar_access_policy_and_equality_test()
     assert_true(!|ap|::same_access_policy_caller(true, false, 1u8, 1u8, 50u64, 50u64, 60u64, 60u64));
     assert_true(!|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 0u64, 0u64, 60u64, 60u64));
     assert_true(!|ap|::same_access_policy_caller(false, false, 1u8, 1u8, 50u64, 50u64, 0u64, 0u64));
+}
+
+public machine test_wired_all_access_policies_entrypoints()
+    satisfies PsiSemanticsAccessPoliciesTests::run
+    crashes? Trap
+{
+    // access_policies: scalar_type_atom, validate_region_coordinate, validate_caller_route_entry, same_access_policy_caller
+    assert_true(|ep|::scalar_type_atom(|ap|::SCALAR_BOOL, false, false, false, 0u16) == |ap|::ATOM_BOOL);
+    assert_true(|ep|::scalar_type_atom(|ap|::SCALAR_CALLABLE, false, false, false, 0u16) == |ap|::ATOM_UNSUPPORTED);
+
+    mutable coord: |ap|::RegionCoordinate = |ap|::RegionCoordinate {
+        is_root: true,
+        in_governed_fields: false,
+        is_erased: false,
+        has_owner_case: false,
+        owner_case_id: 0u64,
+        field_identity: 0u64,
+        path_kind: |ap|::PATH_EMPTY,
+        path_case_id: 0u64,
+        path_field_identity: 0u64
+    };
+    assert_true(|ep|::validate_region_coordinate(coord));
+    coord.path_kind = |ap|::PATH_OTHER;
+    assert_true(!|ep|::validate_region_coordinate(coord));
+
+    mutable crow: |ap|::CallerRouteRow = |ap|::CallerRouteRow {
+        is_exact_machine: true,
+        description_is_requirement: false,
+        route_identity_non_empty: true,
+        decl_identity_non_empty: true,
+        exact_machine_decl_valid: true,
+        is_invocation_local: false
+    };
+    assert_true(|ep|::validate_caller_route_entry(crow));
+    crow.exact_machine_decl_valid = false;
+    assert_true(!|ep|::validate_caller_route_entry(crow));
+
+    assert_true(|ep|::same_access_policy_caller(false, false, 1u8, 1u8, 5u64, 5u64, 6u64, 6u64));
+    assert_true(!|ep|::same_access_policy_caller(true, false, 1u8, 1u8, 5u64, 5u64, 6u64, 6u64));
+
+    // domain_issuance: issuer_route_authorizes and excludes_machine
+    let info: |iss|::CheckedMachineInfo = |iss|::CheckedMachineInfo {
+        machine_id: 10u64,
+        has_declaration: true,
+        semantic_declaration: 5u64,
+        callable: 100u64,
+        callable_text_present: true,
+        evidence_matches_route: true,
+        has_specialization: false,
+        template_callable: 0u64,
+        template_semantic_declaration: 0u64,
+        template_text_non_empty: false
+    };
+    mutable routes: [|iss|::EstablishmentRoute; 1] = [|iss|::EstablishmentRoute { kind: |iss|::ROUTE_EXACT_MACHINE, issuer_decl: 5u64, identity: 100u64 }];
+    let app_ids: [u32; 0] = [];
+    let rows: [|iss|::ConformanceRow; 0] = [];
+    let callables: [|iss|::RealizationCallableRow; 0] = [];
+    let candidates: [|iss|::ProviderCandidateRow; 0] = [];
+    assert_true(|ep|::issuer_route_authorizes(info, routes[0u64], @app_ids[..], @rows[..], @callables[..], @candidates[..]));
+    assert_true(!|ep|::excludes_machine(info, @routes[..], @app_ids[..], @rows[..], @callables[..], @candidates[..]));
+
+    routes[0u64].issuer_decl = 999u64;
+    assert_true(!|ep|::issuer_route_authorizes(info, routes[0u64], @app_ids[..], @rows[..], @callables[..], @candidates[..]));
+    assert_true(|ep|::excludes_machine(info, @routes[..], @app_ids[..], @rows[..], @callables[..], @candidates[..]));
 }

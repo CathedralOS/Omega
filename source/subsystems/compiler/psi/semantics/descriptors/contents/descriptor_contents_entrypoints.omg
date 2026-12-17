@@ -1,0 +1,56 @@
+// Unified package facade wiring descriptor contents location/transfer queries
+// and incoming element membership selection into one entrypoint.
+
+use contents.omg as ct;
+use incoming_memberships.omg as im;
+
+public machine step_may_match_segment(
+    step: |ct|::ContentsStep,
+    segment: |ct|::PathSegment
+) -> bool {
+    |ct|::step_may_match_segment(step, segment)
+}
+
+public machine is_exact_location(
+    steps: @[|ct|::ContentsStep]
+) -> bool {
+    |ct|::is_exact_location(steps)
+}
+
+public machine is_symbolic_location(
+    steps: @[|ct|::ContentsStep]
+) -> bool {
+    |ct|::is_symbolic_location(steps)
+}
+
+public machine can_identify_packet_storage(
+    steps: @[|ct|::ContentsStep]
+) -> bool {
+    |ct|::can_identify_packet_storage(steps)
+}
+
+public machine intersect_sorted_u64(
+    left: @mutable [u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    ensures result <= left_len
+{
+    |im|::intersect_sorted_u64(left, left_len, right, right_len)
+}
+
+public machine select_element_memberships(
+    carrier_shape: u8,
+    actual_element: u64,
+    requested_element: u64,
+    array_length: u64,
+    projected: @[|im|::ProjectedQualRow],
+    out: @mutable [u64]
+) -> |im|::IncomingSelectResult
+    ensures result.qual_count <= out.length
+{
+    |im|::select_element_memberships(carrier_shape, actual_element, requested_element, array_length, projected, out)
+}
