@@ -753,3 +753,603 @@ public machine parse_decision_line(
         }
     }
 }
+
+// =========================================================================
+// 5. Full `review-build.txt` render & streaming decision recovery
+//    (`transaction/restricted_build.rs::{render,decisions}`)
+// =========================================================================
+
+public data ReviewRequestText [copy] {
+    key: [u8; 32];
+    desc_offset: u64;
+    desc_length: u64;
+}
+
+public data RenderReviewOutcome [copy] {
+    err: u8;
+    written: u64;
+}
+
+public data RecoverDecisionsOutcome [copy] {
+    err: u8;
+    accepted_count: u64;
+}
+
+data LineMatchStep [copy] {
+    ok: bool;
+    next_edited_pos: u64;
+}
+
+machine review_header_line(
+) -> @[u8] {
+    "Restricted Build review. Generated-source and final Product review are incomplete."
+}
+
+machine review_rows_valid_loop(
+    rows: @[ReviewRequestText],
+    description_pool_len: u64,
+    row_index: u64
+) -> bool
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false -> true,
+        true -> {
+            let desc_offset: u64 = rows[row_index].desc_offset;
+            let desc_length: u64 = rows[row_index].desc_length;
+            let span_ok: bool = desc_offset <= description_pool_len && desc_length <= description_pool_len - desc_offset;
+            transition span_ok {
+                false -> false,
+                true -> {
+                    transition row_index > 0u64 {
+                        false -> review_rows_valid_loop(rows, description_pool_len, row_index + 1u64),
+                        true -> {
+                            let prev_key: [u8; 32] = rows[row_index - 1u64].key;
+                            let cur_key: [u8; 32] = rows[row_index].key;
+                            match cmp_key32(@prev_key, @cur_key) < 0i8 {
+                                true -> review_rows_valid_loop(rows, description_pool_len, row_index + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine keys_strictly_ascending_loop(
+    keys: @[[u8; 32]],
+    key_index: u64
+) -> bool
+    requires key_index <= keys.length
+    terminates by keys.length - key_index
+{
+    transition keys.length > 1u64 && key_index < keys.length - 1u64 {
+        false -> true,
+        true -> {
+            let left_key: [u8; 32] = keys[key_index];
+            let right_key: [u8; 32] = keys[key_index + 1u64];
+            match cmp_key32(@left_key, @right_key) < 0i8 {
+                true -> keys_strictly_ascending_loop(keys, key_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine advance_accepted_cursor_loop(
+    accepted_keys: @[[u8; 32]],
+    target_key: @[u8; 32],
+    accepted_index: u64
+) -> u64
+    requires accepted_index <= accepted_keys.length
+    terminates by accepted_keys.length - accepted_index
+    ensures result <= accepted_keys.length
+{
+    transition accepted_index < accepted_keys.length {
+        false -> accepted_index,
+        true -> {
+            let current_key: [u8; 32] = accepted_keys[accepted_index];
+            match cmp_key32(@current_key, target_key) < 0i8 {
+                true -> advance_accepted_cursor_loop(accepted_keys, target_key, accepted_index + 1u64),
+                false -> accepted_index
+            }
+        }
+    }
+}
+
+machine copy_slice_into_loop(
+    src: @[u8],
+    dst: @mutable [u8],
+    dst_offset: u64,
+    byte_index: u64
+)
+    requires dst_offset <= dst.length, src.length <= dst.length - dst_offset, byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        false -> {},
+        true -> {
+            dst[dst_offset + byte_index] = src[byte_index];
+            copy_slice_into_loop(src, dst, dst_offset, byte_index + 1u64)
+        }
+    }
+}
+
+machine append_review_bytes(
+    output: @mutable [u8],
+    cursor: u64,
+    bytes: @[u8]
+) -> RenderReviewOutcome
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    transition bytes.length <= output.length - cursor {
+        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: cursor },
+        true -> {
+            copy_slice_into_loop(bytes, output, cursor, 0u64);
+            RenderReviewOutcome { err: GRANT_OK, written: cursor + bytes.length }
+        }
+    }
+}
+
+machine append_review_byte(
+    output: @mutable [u8],
+    cursor: u64,
+    byte_value: u8
+) -> RenderReviewOutcome
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    transition cursor < output.length {
+        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: cursor },
+        true -> {
+            output[cursor] = byte_value;
+            RenderReviewOutcome { err: GRANT_OK, written: cursor + 1u64 }
+        }
+    }
+}
+
+machine slice_span(
+    pool: @[u8],
+    offset: u64,
+    length: u64
+) -> @[u8]
+    requires offset <= pool.length
+    requires length <= pool.length - offset
+{
+    let tail: @[u8] = @pool[offset..pool.length];
+    @tail[0u64..length]
+}
+
+machine find_lf_loop(
+    bytes: @[u8],
+    scan_index: u64
+) -> u64
+    requires scan_index <= bytes.length
+    terminates by bytes.length - scan_index
+    ensures result >= scan_index
+    ensures result <= bytes.length
+{
+    transition scan_index < bytes.length {
+        false -> scan_index,
+        true -> {
+            let current_byte: u8 = bytes[scan_index];
+            match current_byte == 10u8 {
+                true -> scan_index,
+                false -> find_lf_loop(bytes, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine description_line_end(
+    desc: @[u8],
+    lf_pos: u64
+) -> u64
+    requires lf_pos <= desc.length
+    ensures result <= lf_pos
+{
+    transition lf_pos < desc.length && lf_pos > 0u64 {
+        false -> lf_pos,
+        true -> {
+            let before_lf: u8 = desc[lf_pos - 1u64];
+            match before_lf == 13u8 {
+                true -> lf_pos - 1u64,
+                false -> lf_pos
+            }
+        }
+    }
+}
+
+machine accepted_key_matches(
+    accepted_keys: @[[u8; 32]],
+    accepted_index: u64,
+    row_key: @[u8; 32]
+) -> bool
+    requires accepted_index <= accepted_keys.length
+{
+    transition accepted_index < accepted_keys.length {
+        false -> false,
+        true -> {
+            let candidate_key: [u8; 32] = accepted_keys[accepted_index];
+            cmp_key32(@candidate_key, row_key) == 0i8
+        }
+    }
+}
+
+machine advance_if_accepted(
+    is_accepted: bool,
+    accepted_index: u64,
+    accepted_len: u64
+) -> u64
+    requires accepted_index <= accepted_len
+    ensures result <= accepted_len
+{
+    transition is_accepted && accepted_index < accepted_len {
+        true -> accepted_index + 1u64,
+        false -> accepted_index
+    }
+}
+
+machine render_description_lines_loop(
+    desc: @[u8],
+    output: @mutable [u8],
+    cursor: u64
+) -> RenderReviewOutcome
+    requires cursor <= output.length
+    terminates by desc.length
+    ensures result.written <= output.length
+{
+    transition desc.length > 0u64 {
+        false -> RenderReviewOutcome { err: GRANT_OK, written: cursor },
+        true -> {
+            let lf_pos: u64 = find_lf_loop(desc, 0u64);
+            let line_end: u64 = description_line_end(desc, lf_pos);
+            let indent_step: RenderReviewOutcome = append_review_bytes(output, cursor, "  ");
+            transition indent_step.err == GRANT_OK {
+                false -> indent_step,
+                true -> {
+                    let line_step: RenderReviewOutcome = append_review_bytes(output, indent_step.written, @desc[0u64..line_end]);
+                    transition line_step.err == GRANT_OK {
+                        false -> line_step,
+                        true -> {
+                            let lf_step: RenderReviewOutcome = append_review_byte(output, line_step.written, 10u8);
+                            transition lf_step.err == GRANT_OK {
+                                false -> lf_step,
+                                true -> {
+                                    transition lf_pos < desc.length {
+                                        true -> render_description_lines_loop(@desc[lf_pos + 1u64..desc.length], output, lf_step.written),
+                                        false -> lf_step
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine render_decision_line(
+    key: @[u8; 32],
+    is_accepted: bool,
+    output: @mutable [u8],
+    cursor: u64
+) -> RenderReviewOutcome
+    requires cursor <= output.length
+    ensures result.written <= output.length
+{
+    let prefix_step: RenderReviewOutcome = append_review_bytes(output, cursor, "decision build ");
+    transition prefix_step.err == GRANT_OK {
+        false -> prefix_step,
+        true -> {
+            mutable hex_buf: [u8; 64];
+            let _hex_res: |de|::HexEncodeResult = |de|::hex_encode(@key[..], @mutable hex_buf[..]);
+            let hex_step: RenderReviewOutcome = append_review_bytes(output, prefix_step.written, @hex_buf[..]);
+            transition hex_step.err == GRANT_OK {
+                false -> hex_step,
+                true -> {
+                    let word: @[u8] = match is_accepted {
+                        true -> " accept\n",
+                        false -> " pending\n"
+                    };
+                    append_review_bytes(output, hex_step.written, word)
+                }
+            }
+        }
+    }
+}
+
+machine render_review_rows_loop(
+    rows: @[ReviewRequestText],
+    description_pool: @[u8],
+    row_index: u64,
+    accepted_keys: @[[u8; 32]],
+    accepted_index: u64,
+    output: @mutable [u8],
+    cursor: u64
+) -> RenderReviewOutcome
+    requires row_index <= rows.length, accepted_index <= accepted_keys.length, cursor <= output.length
+    terminates by rows.length - row_index
+    ensures result.written <= output.length
+{
+    transition row_index < rows.length {
+        false -> RenderReviewOutcome { err: GRANT_OK, written: cursor },
+        true -> {
+            let desc_offset: u64 = rows[row_index].desc_offset;
+            let desc_length: u64 = rows[row_index].desc_length;
+            transition desc_offset <= description_pool.length {
+                false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
+                true -> {
+                    transition desc_length <= description_pool.length - desc_offset {
+                        false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
+                        true -> {
+                            let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
+                            let desc_step: RenderReviewOutcome = render_description_lines_loop(desc_slice, output, cursor);
+                            transition desc_step.err == GRANT_OK {
+                                false -> desc_step,
+                                true -> {
+                                    let row_key: [u8; 32] = rows[row_index].key;
+                                    let next_accepted: u64 = advance_accepted_cursor_loop(accepted_keys, @row_key, accepted_index);
+                                    let is_accepted: bool = accepted_key_matches(accepted_keys, next_accepted, @row_key);
+                                    let after_accepted: u64 = advance_if_accepted(is_accepted, next_accepted, accepted_keys.length);
+                                    let dec_step: RenderReviewOutcome = render_decision_line(@row_key, is_accepted, output, desc_step.written);
+                                    transition dec_step.err == GRANT_OK {
+                                        false -> dec_step,
+                                        true ->
+                                            render_review_rows_loop(
+                                                rows,
+                                                description_pool,
+                                                row_index + 1u64,
+                                                accepted_keys,
+                                                after_accepted,
+                                                output,
+                                                dec_step.written
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Canonical `review-build.txt` renderer matching `transaction/restricted_build.rs::render`.
+// Requires strictly ascending `rows` and `accepted_keys`; fails closed with `ERR_INVALID_ORDER`
+// or `ERR_CAPACITY` otherwise.
+public machine render_review_document(
+    rows: @[ReviewRequestText],
+    description_pool: @[u8],
+    accepted_keys: @[[u8; 32]],
+    output: @mutable [u8]
+) -> RenderReviewOutcome
+    ensures result.written <= output.length
+{
+    let inputs_ok: bool = review_rows_valid_loop(rows, description_pool.length, 0u64) && keys_strictly_ascending_loop(accepted_keys, 0u64);
+    transition inputs_ok {
+        false -> RenderReviewOutcome { err: ERR_INVALID_ORDER, written: 0u64 },
+        true -> {
+            let header_step: RenderReviewOutcome = append_review_bytes(output, 0u64, review_header_line());
+            transition header_step.err == GRANT_OK {
+                false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
+                true -> {
+                    let nl_step: RenderReviewOutcome = append_review_byte(output, header_step.written, 10u8);
+                    transition nl_step.err == GRANT_OK {
+                        false -> RenderReviewOutcome { err: ERR_CAPACITY, written: 0u64 },
+                        true -> {
+                            let rows_step: RenderReviewOutcome = render_review_rows_loop(
+                                rows,
+                                description_pool,
+                                0u64,
+                                accepted_keys,
+                                0u64,
+                                output,
+                                nl_step.written
+                            );
+                            transition rows_step.err == GRANT_OK {
+                                true -> rows_step,
+                                false -> RenderReviewOutcome { err: rows_step.err, written: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_description_lines_loop(
+    desc: @[u8],
+    edited: @[u8],
+    edited_pos: u64
+) -> LineMatchStep
+    requires edited_pos <= edited.length
+    terminates by desc.length
+    ensures result.next_edited_pos <= edited.length
+{
+    transition desc.length > 0u64 {
+        false -> LineMatchStep { ok: true, next_edited_pos: edited_pos },
+        true -> {
+            let lf_pos: u64 = find_lf_loop(desc, 0u64);
+            let line_end: u64 = description_line_end(desc, lf_pos);
+            let expected_line: @[u8] = @desc[0u64..line_end];
+            let edited_tail: @[u8] = @edited[edited_pos..edited.length];
+            let edited_lf: u64 = find_lf_loop(edited_tail, 0u64);
+            transition edited_lf < edited_tail.length {
+                false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                true -> {
+                    let edited_line: @[u8] = @edited_tail[0u64..edited_lf];
+                    transition edited_line.length >= 2u64 {
+                        false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                        true -> {
+                            let edited_body: @[u8] = @edited_line[2u64..edited_line.length];
+                            transition edited_body.length == expected_line.length {
+                                false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                                true -> {
+                                    let b0: u8 = edited_line[0u64];
+                                    let b1: u8 = edited_line[1u64];
+                                    transition b0 == 32u8 && b1 == 32u8 {
+                                        false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                                        true -> {
+                                            let body_ok: bool = eq_slice_at_loop(edited_body, 0u64, expected_line, 0u64);
+                                            transition body_ok {
+                                                false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                                                true -> {
+                                                    let step_bytes: u64 = edited_lf + 1u64;
+                                                    transition step_bytes <= edited.length - edited_pos {
+                                                        false -> LineMatchStep { ok: false, next_edited_pos: edited_pos },
+                                                        true -> {
+                                                            let next_edited_pos: u64 = edited_pos + step_bytes;
+                                                            transition lf_pos < desc.length {
+                                                                true ->
+                                                                    verify_description_lines_loop(@desc[lf_pos + 1u64..desc.length], edited, next_edited_pos),
+                                                                false -> LineMatchStep { ok: true, next_edited_pos: next_edited_pos }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recover_review_rows_loop(
+    rows: @[ReviewRequestText],
+    description_pool: @[u8],
+    row_index: u64,
+    edited: @[u8],
+    edited_pos: u64,
+    accepted_out: @mutable [[u8; 32]],
+    accepted_count: u64
+) -> RecoverDecisionsOutcome
+    requires row_index <= rows.length, edited_pos <= edited.length, accepted_count <= accepted_out.length
+    terminates by rows.length - row_index
+    ensures result.accepted_count <= accepted_out.length
+{
+    transition row_index < rows.length {
+        false -> {
+            match edited_pos == edited.length {
+                true -> RecoverDecisionsOutcome { err: GRANT_OK, accepted_count: accepted_count },
+                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 }
+            }
+        },
+        true -> {
+            let desc_offset: u64 = rows[row_index].desc_offset;
+            let desc_length: u64 = rows[row_index].desc_length;
+            transition desc_offset <= description_pool.length {
+                false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
+                true -> {
+                    transition desc_length <= description_pool.length - desc_offset {
+                        false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
+                        true -> {
+                            let desc_slice: @[u8] = slice_span(description_pool, desc_offset, desc_length);
+                            let line_step: LineMatchStep = verify_description_lines_loop(desc_slice, edited, edited_pos);
+                            transition line_step.ok {
+                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                                true -> {
+                                    let dec_start: u64 = line_step.next_edited_pos;
+                                    transition dec_start < edited.length {
+                                        false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                                        true -> {
+                                            let dec_lf: u64 = find_lf_loop(edited, dec_start);
+                                            transition dec_lf < edited.length {
+                                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                                                true -> {
+                                                    let row_key: [u8; 32] = rows[row_index].key;
+                                                    let decision: u8 = parse_decision_line(@edited[dec_start..dec_lf], @row_key);
+                                                    transition decision == DECISION_ACCEPT {
+                                                        true -> {
+                                                            transition accepted_count < accepted_out.length {
+                                                                false -> RecoverDecisionsOutcome { err: ERR_CAPACITY, accepted_count: 0u64 },
+                                                                true -> {
+                                                                    accepted_out[accepted_count] = row_key;
+                                                                    recover_review_rows_loop(
+                                                                        rows,
+                                                                        description_pool,
+                                                                        row_index + 1u64,
+                                                                        edited,
+                                                                        dec_lf + 1u64,
+                                                                        accepted_out,
+                                                                        accepted_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let keep_going: bool = decision == DECISION_PENDING || decision == DECISION_REJECT;
+                                                            transition keep_going {
+                                                                true ->
+                                                                    recover_review_rows_loop(
+                                                                        rows,
+                                                                        description_pool,
+                                                                        row_index + 1u64,
+                                                                        edited,
+                                                                        dec_lf + 1u64,
+                                                                        accepted_out,
+                                                                        accepted_count
+                                                                    ),
+                                                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation streaming `review-build.txt` verifier and decision extractor
+// matching `transaction/restricted_build.rs::decisions`.
+public machine recover_review_decisions(
+    rows: @[ReviewRequestText],
+    description_pool: @[u8],
+    edited: @[u8],
+    accepted_out: @mutable [[u8; 32]]
+) -> RecoverDecisionsOutcome
+    ensures result.accepted_count <= accepted_out.length
+{
+    transition review_rows_valid_loop(rows, description_pool.length, 0u64) {
+        false -> RecoverDecisionsOutcome { err: ERR_INVALID_ORDER, accepted_count: 0u64 },
+        true -> {
+            transition review_doc_format_valid(edited) {
+                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                true -> {
+                    let header: @[u8] = review_header_line();
+                    let header_lf: u64 = find_lf_loop(edited, 0u64);
+                    transition header_lf < edited.length && header_lf == header.length {
+                        false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                        true -> {
+                            transition eq_slice_at_loop(edited, 0u64, header, 0u64) {
+                                false -> RecoverDecisionsOutcome { err: ERR_FINDINGS_CHANGED, accepted_count: 0u64 },
+                                true -> recover_review_rows_loop(rows, description_pool, 0u64, edited, header_lf + 1u64, accepted_out, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

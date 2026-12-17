@@ -299,10 +299,23 @@ fn frame(digest: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     digest.update(bytes);
 }
 
+const REVIEW_HEADER: &str =
+    "Restricted Build review. Generated-source and final Product review are incomplete.";
+
+fn encode_hex_key(key: &Key) -> [u8; 64] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 64];
+    for (index, &byte) in key.iter().enumerate() {
+        out[index * 2] = HEX[(byte >> 4) as usize];
+        out[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    out
+}
+
 pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, PackageCommandError> {
-    let mut text = String::from(
-        "Restricted Build review. Generated-source and final Product review are incomplete.\n",
-    );
+    let mut text = String::with_capacity(REVIEW_HEADER.len() + 1);
+    text.push_str(REVIEW_HEADER);
+    text.push('\n');
     for (key, row) in rows {
         let extra = row
             .len()
@@ -327,31 +340,41 @@ pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, Packag
 }
 
 pub(super) fn decisions(rows: &Requests, edited: &str) -> Result<Vec<Key>, PackageCommandError> {
-    let expected = render(rows, &[])?;
+    if edited.len() > super::state::LIMITS.maximum_bytes {
+        return Err(failure("Build review exceeds its byte limit"));
+    }
     let changed = || failure("Build findings changed; edit only the decision words");
     if !edited.ends_with('\n') || edited.contains('\r') {
         return Err(changed());
     }
     let mut lines = edited.lines();
+    if lines.next() != Some(REVIEW_HEADER) {
+        return Err(changed());
+    }
     let mut accepted = Vec::new();
-    let mut keys = rows.iter().map(|(key, _)| key);
-    for expected in expected.lines() {
-        let line = lines.next().ok_or_else(changed)?;
-        if expected.starts_with("decision build ") {
-            let prefix = expected.strip_suffix("pending").ok_or_else(changed)?;
-            let key = *keys.next().ok_or_else(changed)?;
-            match line.strip_prefix(prefix) {
-                Some("accept") => {
-                    accepted.push(key);
-                }
-                Some("pending" | "reject") => {}
-                _ => return Err(changed()),
+    for (key, row) in rows {
+        for expected_line in row.lines() {
+            let line = lines.next().ok_or_else(changed)?;
+            if line.strip_prefix("  ") != Some(expected_line) {
+                return Err(changed());
             }
-        } else if line != expected {
+        }
+        let decision_line = lines.next().ok_or_else(changed)?;
+        let after_prefix = decision_line
+            .strip_prefix("decision build ")
+            .ok_or_else(changed)?
+            .as_bytes();
+        let hex = encode_hex_key(key);
+        if after_prefix.len() <= 65 || after_prefix[..64] != hex || after_prefix[64] != b' ' {
             return Err(changed());
         }
+        match &after_prefix[65..] {
+            b"accept" => accepted.push(*key),
+            b"pending" | b"reject" => {}
+            _ => return Err(changed()),
+        }
     }
-    if lines.next().is_some() || keys.next().is_some() {
+    if lines.next().is_some() {
         return Err(changed());
     }
     Ok(accepted)
@@ -382,5 +405,57 @@ mod tests {
                 (key(5), "five".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn render_and_streaming_decisions_round_trip_and_refuse_edits_outside_decision_words() {
+        let mut rows = Requests::new();
+        upsert_request(
+            &mut rows,
+            key(1),
+            "root Build entry build.omg\r\nchecked program 22\n".to_owned(),
+        );
+        upsert_request(&mut rows, key(2), String::new());
+        upsert_request(&mut rows, key(3), "launch cc".to_owned());
+
+        let initial = render(&rows, &[key(2)]).expect("render review document");
+        assert_eq!(
+            decisions(&rows, &initial).expect("recover initial"),
+            vec![key(2)]
+        );
+
+        let edited = format!(
+            "{REVIEW_HEADER}\n  root Build entry build.omg\n  checked program 22\ndecision build {} accept\ndecision build {} reject\n  launch cc\ndecision build {} accept\n",
+            crate::Hex(&key(1)),
+            crate::Hex(&key(2)),
+            crate::Hex(&key(3)),
+        );
+        assert_eq!(
+            decisions(&rows, &edited).expect("recover edited"),
+            vec![key(1), key(3)]
+        );
+
+        let empty_rows = Requests::new();
+        let empty_doc = render(&empty_rows, &[]).expect("render empty");
+        assert!(
+            decisions(&empty_rows, &empty_doc)
+                .expect("recover empty")
+                .is_empty()
+        );
+
+        // Negative twins: finding edit, wrong key, unknown word, CRLF, missing trailing LF, extra line.
+        let tampered_finding = edited.replace("launch cc", "launch ld");
+        assert!(decisions(&rows, &tampered_finding).is_err());
+        let tampered_key = edited.replace(
+            &crate::Hex(&key(3)).to_string(),
+            &crate::Hex(&key(4)).to_string(),
+        );
+        assert!(decisions(&rows, &tampered_key).is_err());
+        let unknown_word = edited.replacen("accept", "allow", 1);
+        assert!(decisions(&rows, &unknown_word).is_err());
+        let crlf_doc = edited.replace('\n', "\r\n");
+        assert!(decisions(&rows, &crlf_doc).is_err());
+        assert!(decisions(&rows, edited.trim_end_matches('\n')).is_err());
+        assert!(decisions(&rows, &format!("{edited}extra\n")).is_err());
     }
 }

@@ -3,6 +3,7 @@ use proposal_encode.omg as pe;
 use proposal_validation.omg as pv;
 use transaction_entrypoints.omg as txe;
 use {package_manager_review_inspect}/rendering.omg as review_render;
+use {pm_restricted_build_grants}/restricted_build_grants.omg as rbg;
 use {wire}/record_views.omg as views;
 
 public trait TransactionPrimitivesTests {
@@ -210,6 +211,34 @@ public machine test_wired_transaction_subpackages()
     require_true(|txe|::tx_cmp_grant_key32(@k_lo, @k_hi) < 0i8);
     require_true(|txe|::tx_cmp_grant_key32(@k_lo, @k_lo) == 0i8);
     require_true(|txe|::tx_cmp_grant_key32(@k_hi, @k_lo) > 0i8);
+
+    let review_desc_pool: @[u8] = "launch cc";
+    let review_rows: [|rbg|::ReviewRequestText; 1] = [|rbg|::ReviewRequestText { key: k_lo, desc_offset: 0u64, desc_length: review_desc_pool.length }];
+    let accepted_in: [[u8; 32]; 1] = [k_lo];
+    mutable review_doc: [u8; 256];
+    let rendered_doc: |rbg|::RenderReviewOutcome = |txe|::tx_render_restricted_build_review(
+        @review_rows[..],
+        review_desc_pool,
+        @accepted_in[..],
+        @mutable review_doc[..]
+    );
+    require_true(rendered_doc.err == |rbg|::GRANT_OK && rendered_doc.written > 0u64 && rendered_doc.written <= review_doc.length);
+    mutable recovered_keys: [[u8; 32]; 2];
+    let recovered: |rbg|::RecoverDecisionsOutcome = |txe|::tx_recover_restricted_build_decisions(
+        @review_rows[..],
+        review_desc_pool,
+        @review_doc[0u64..rendered_doc.written],
+        @mutable recovered_keys[..]
+    );
+    require_true(recovered.err == |rbg|::GRANT_OK && recovered.accepted_count == 1u64 && |txe|::tx_cmp_grant_key32(@recovered_keys[0u64], @k_lo) == 0i8);
+    review_doc[0u64] = 88u8;
+    let tampered_rec: |rbg|::RecoverDecisionsOutcome = |txe|::tx_recover_restricted_build_decisions(
+        @review_rows[..],
+        review_desc_pool,
+        @review_doc[0u64..rendered_doc.written],
+        @mutable recovered_keys[..]
+    );
+    require_true(tampered_rec.err == |rbg|::ERR_FINDINGS_CHANGED);
 
     // 3. review-and-state (`package_manager_transaction_review_and_state`)
     let ok_budget: |txe|::TxBudgetSummary = |txe|::tx_budget_single_source_diff(10u64, true, 20u64, 5u64, 1u64, 100u64);
