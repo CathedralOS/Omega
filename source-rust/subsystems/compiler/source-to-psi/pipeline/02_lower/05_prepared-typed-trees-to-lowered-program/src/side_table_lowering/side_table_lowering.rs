@@ -1723,7 +1723,8 @@ fn lower_from_side_tables_internal(
                     .items
                     .type_parameters(machine_decl.type_parameters)
                     .iter()
-                    .enumerate().any(|(ordinal,param)| {
+                    .enumerate()
+                    .any(|(ordinal, param)| {
                         let syntax_trees::item::TypeParameterKind::Const { type_reference } =
                             param.kind
                         else {
@@ -1756,21 +1757,33 @@ fn lower_from_side_tables_internal(
                                     if trait_def.name.as_str(context.syntax) == leaf
                             )
                         });
-                        if !is_trait { return false; }
+                        if !is_trait {
+                            return false;
+                        }
                         // A finite ceiling may only consume closed evidence.
                         // Require a unique, monomorphic named implementation of
                         // this very trait and a planned concrete method. Its
                         // ordinary calls retain the declared ceiling at Stage 06.
-                        let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {return true;};
-                        let mut choices = context.syntax.root_item_handles().iter().copied().filter(|&item| {
-                            matches!(context.syntax.root_item(item),syntax_trees::item::Item::Conformance(record)
-                                if record.alias.as_ref().is_some_and(|alias|contracts::fnv1a_static_tag(alias.as_str(context.syntax)) == argument))
-                        });
-                        let (Some(item),None) = (choices.next(),choices.next()) else {return true;};
-                        let syntax_trees::item::Item::Conformance(record) = context.syntax.root_item(item) else {return true;};
-                        !record.type_parameters.is_empty() || !record.trait_arguments.is_empty()
-                            || record.trait_name.as_str(context.syntax).rsplit("::").next()!=Some(leaf)
-                            || !context.machine_plans.iter().any(|candidate|candidate.source.conformance()==Some(item))
+                        let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {
+                            return true;
+                        };
+                        let Some(item) = context.service_implementation(argument, type_reference)
+                        else {
+                            return true;
+                        };
+                        let syntax_trees::item::Item::Conformance(record) =
+                            context.syntax.root_item(item)
+                        else {
+                            return true;
+                        };
+                        !record.type_parameters.is_empty()
+                            || !record.trait_arguments.is_empty()
+                            || record.trait_name.as_str(context.syntax).rsplit("::").next()
+                                != Some(leaf)
+                            || !context
+                                .machine_plans
+                                .iter()
+                                .any(|candidate| candidate.source.conformance() == Some(item))
                     });
                 if open_conformance {
                     return Err(refuse(

@@ -358,6 +358,8 @@ pub struct ResolvedSideTable {
     pub external_binding_sources: Vec<SourceId>,
     /// Build operands retain file aliases as text after the symbol interner is dropped.
     pub product_aliases: Vec<(SourceId, String, SourceId)>,
+    /// Authenticated core LayoutStorage declarations, including imported aliases' targets.
+    pub layout_storage_symbols: Vec<SymbolId>,
     /// Boundary members in the installed Build prelude, in declaration order.
     pub build_prelude_members: Vec<(StateSignatureHandle, SymbolId)>,
     /// At most one row per selected core observation, in declaration order.
@@ -397,6 +399,7 @@ impl PartialEq for ResolvedSideTable {
             && self.prelude_sources == other.prelude_sources
             && self.external_binding_sources == other.external_binding_sources
             && self.product_aliases == other.product_aliases
+            && self.layout_storage_symbols == other.layout_storage_symbols
             && self.build_prelude_members == other.build_prelude_members
             && self.core_observations == other.core_observations
             && self.resolve_refusals == other.resolve_refusals
@@ -427,6 +430,7 @@ impl ResolvedSideTable {
             prelude_sources: Vec::new(),
             external_binding_sources: Vec::new(),
             product_aliases: Vec::new(),
+            layout_storage_symbols: Vec::new(),
             build_prelude_members: Vec::new(),
             core_observations: Vec::new(),
             resolve_refusals: Vec::new(),
@@ -559,6 +563,13 @@ impl ResolvedSideTable {
             } => Some((symbol, implemented_trait?)),
             _ => None,
         }
+    }
+
+    /// Forwarded specializations retain the descriptor symbol without the original call span.
+    pub fn has_static_conformance(&self, implementation: SymbolId, required: SymbolId) -> bool {
+        self.static_descriptors.iter().any(|(_, descriptor)| {
+            descriptor.symbol == implementation && descriptor.implemented_trait == Some(required)
+        })
     }
 
     pub fn bind_conformance_member(&mut self, owner: SymbolId, ordinal: usize, member: SymbolId) {

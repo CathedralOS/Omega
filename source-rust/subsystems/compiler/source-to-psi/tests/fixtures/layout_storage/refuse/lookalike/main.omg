@@ -1,0 +1,11 @@
+data LayoutStorage<Value, Policy> {
+    payload: Value;
+}
+
+data Metadata [copy] {
+    created: LayoutStorage<i64, u64>;
+}
+
+public machine main() -> u64 {
+    0
+}

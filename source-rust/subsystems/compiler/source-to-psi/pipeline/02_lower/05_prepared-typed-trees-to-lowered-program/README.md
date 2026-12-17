@@ -18,9 +18,17 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../../03_check/06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+For [fixed layout storage](../../../../../../../wiki/spec/layouts/plans.md#representation-applications),
+[record lowering](src/side_table_lowering/context.rs) keeps the identity of each
+`LayoutStorage<Value, Policy>` application and derives its multiplicity from
+`Value`. Stage 02 identifies the core constructor by symbol, so a user declaration
+with the same name keeps its own permissions.
+
 For a call through a generic implementation parameter, [machine planning](src/side_table_lowering/declarations.rs)
 follows the concrete member selected for each reachable specialization. The
 written trait requirement alone cannot identify the implementation body.
+For a finite service ceiling, lowering checks the forwarded descriptor against
+the resolved trait and requires a planned method of the selected implementation.
 
 A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
 

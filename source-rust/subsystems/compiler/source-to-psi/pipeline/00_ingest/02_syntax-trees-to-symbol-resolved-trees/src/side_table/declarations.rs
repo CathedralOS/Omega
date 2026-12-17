@@ -11,6 +11,7 @@ use super::symbols::{
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::{SourceScopedTopLevelBinding, is_builtin_type_spelling};
 use language_core::bundled_files::BundledFile;
+use language_core::sealed_intrinsics::{SealedIntrinsic, SealedIntrinsicCatalog};
 use source_text::SourceId;
 use std::borrow::Cow;
 use symbol_resolved_trees::side_table::{FileAliasEntry, ResolveRefusalKind, SymbolId};
@@ -117,6 +118,14 @@ pub(crate) fn index_file_aliases(
                     {
                         let module = symbols.ensure_source_module(file.source_id);
                         symbols.build_reflection_modules.push(module);
+                    }
+                    BundledFile::CoreLayout
+                        if source_map.source_is_selected(file.source_id)
+                            && crate::source_symbols::recognize_bundled_core_file(file)
+                                == Some(BundledFile::CoreLayout) =>
+                    {
+                        let module = symbols.ensure_source_module(file.source_id);
+                        symbols.layout_modules.push(module);
                     }
                     BundledFile::CoreExternalBinding
                         if source_map.source_is_selected(file.source_id)
@@ -776,6 +785,14 @@ fn index_item(
                 Some(item_handle),
             );
             sink.bind_item_symbol(item_handle, data_symbol);
+            if symbols.layout_modules.contains(&parent_scope)
+                && SealedIntrinsicCatalog::classify_bundled(
+                    BundledFile::CoreLayout,
+                    data.name.as_str(ast),
+                ) == Some(SealedIntrinsic::LayoutStorageData)
+            {
+                sink.side_table.layout_storage_symbols.push(data_symbol);
+            }
             index_type_parameters(
                 ast,
                 sink,

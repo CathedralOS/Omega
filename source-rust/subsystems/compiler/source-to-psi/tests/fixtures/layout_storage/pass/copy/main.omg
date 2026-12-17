@@ -1,0 +1,15 @@
+use {omega}/language/core/memory/c_layout.omg;
+
+data Timestamp [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
+data Metadata [copy] {
+    created: |c_layout|::CLayout<Timestamp>;
+    modified: |c_layout|::CLayout<Timestamp>;
+}
+
+public machine main() -> u64 {
+    0
+}
