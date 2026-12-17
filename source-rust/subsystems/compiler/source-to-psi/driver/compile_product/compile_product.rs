@@ -1119,13 +1119,33 @@ pub fn compile_product_via_side_tables(
         .collect();
     let provider_work = settle_compiled_product_provider_work(&prepared_product, &source.product);
 
+    let declaration_forms =
+        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
+            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared_side_table,
+                entry_specialization,
+            },
+            address_type,
+        )
+        .map_err(|refusal| {
+            vec![diagnostics::Diagnostic::error(format!(
+                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
+                refusal.reason, refusal.site, refusal.detail
+            ))]
+        })?;
+
     // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
     drop(prepared_side_table);
     drop(typed);
 
     let compilation =
-        crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+        crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration_with_forms(
             elaboration,
+            declaration_forms,
         );
     let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         lowered_program_to_checked_program::judge_publication(

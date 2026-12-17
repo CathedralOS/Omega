@@ -1129,6 +1129,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
+    let seed_primary_file = input.entry_specialization.is_none();
     let (elaboration, calls, stats, _, _) = lower_from_side_tables_internal(
         input,
         IntegerType::supported_address_representation(),
@@ -1136,7 +1137,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         &[],
         publication,
         None,
-        true,
+        seed_primary_file,
     )?;
     Ok((elaboration, calls, stats))
 }
@@ -2564,4 +2565,581 @@ fn resolve_canonical_float_boundary_intrinsic(
         return None;
     }
     Some(meaning)
+}
+
+/// Lowers auxiliary Stage 06 checking forms (`GenericForms`) for primary-file
+/// declarations that are not covered by concrete monomorphized runtime machines:
+/// 1. `Item::Const` initializers whose record type (or nested field/element type)
+///    carries standing `data requires` clauses.
+/// 2. Generic `Item::Machine` templates with `const` integer parameters used as
+///    parameterized integer widths (`u<N>` / `i<N>`), emitting canonical
+///    `ObligationKind::IntegerWidthPositive` obligations via `lower_side_table_program`.
+pub fn lower_side_table_declaration_forms(
+    input: SideTableLoweringInput<'_>,
+    address_type: IntegerType,
+) -> Checked<Vec<terminal_check_tables::compilation::GenericForms>> {
+    use crate::SourceOrigin;
+    use crate::body::{
+        ArmGuard, Body, RecordType, Signature, Statement, StorageShape, Target, ValueType,
+    };
+    use arena::IdTable;
+    use semantic_vocabulary::{IntegerSign, ScalarType, StructuralTypeId, ValueId, WidthParameter};
+    use syntax_trees::item::{CapabilityContractKind, Item, ProofFact, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+
+    if !input.resolved.is_ok() || !input.typed.is_ok() || !input.prepared.is_ok() {
+        return Ok(Vec::new());
+    }
+
+    let root_items: &[syntax_trees::item::ItemHandle] = &input.syntax.roots.items;
+    let primary_source_id = input
+        .entry_specialization
+        .and_then(|spec| input.prepared.specs.get(spec.zero_based_index()))
+        .and_then(|entry| {
+            root_items.iter().find_map(|&handle| {
+                let sym = input.resolved.item_symbol(input.dense_index, handle)?;
+                if sym.raw() != entry.declaration_symbol_id {
+                    return None;
+                }
+                match input.syntax.items.item(handle) {
+                    Item::Machine(machine) => Some(machine.name.source_span().source_id),
+                    _ => None,
+                }
+            })
+        })
+        .or_else(|| {
+            let syntax_source_id = input.syntax.source_id;
+            let owns = root_items
+                .iter()
+                .any(|&handle| match input.syntax.items.item(handle) {
+                    Item::Machine(m) => m.name.source_span().source_id == syntax_source_id,
+                    Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
+                    Item::Const(c) => c.name.source_span().source_id == syntax_source_id,
+                    _ => false,
+                });
+            if owns {
+                Some(syntax_source_id)
+            } else {
+                root_items
+                    .iter()
+                    .find_map(|&handle| match input.syntax.items.item(handle) {
+                        Item::Machine(m) => Some(m.name.source_span().source_id),
+                        Item::Data(d) => Some(d.name.source_span().source_id),
+                        Item::Const(c) => Some(c.name.source_span().source_id),
+                        _ => None,
+                    })
+            }
+        });
+
+    let Some(primary_sid) = primary_source_id else {
+        return Ok(Vec::new());
+    };
+
+    // Fast-path scan: check whether primary file has any standing-requires data + const,
+    // or any generic machine with const type parameters.
+    let mut has_primary_const = false;
+    let mut has_data_with_requires = false;
+    let mut primary_generic_machines: Vec<(usize, syntax_trees::item::ItemHandle)> = Vec::new();
+
+    for (idx, &handle) in root_items.iter().enumerate() {
+        match input.syntax.items.item(handle) {
+            Item::Const(const_def) => {
+                if const_def.name.source_span().source_id == primary_sid {
+                    has_primary_const = true;
+                }
+            }
+            Item::Data(data_def) => {
+                if !data_def.requires_facts.is_empty() {
+                    has_data_with_requires = true;
+                }
+            }
+            Item::Machine(machine_def)
+                if machine_def.name.source_span().source_id == primary_sid
+                    && !machine_def.type_parameters.is_empty()
+                    && input
+                        .syntax
+                        .items
+                        .type_parameters(machine_def.type_parameters)
+                        .iter()
+                        .any(|tp| matches!(tp.kind, TypeParameterKind::Const { .. })) =>
+            {
+                primary_generic_machines.push((idx, handle));
+            }
+            _ => {}
+        }
+    }
+
+    if !(has_primary_const && has_data_with_requires) && primary_generic_machines.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    fn attach_single_form_declaration_and_envelope(
+        elaboration: &mut Elaboration,
+        entry_id: MachineId,
+        machine_name: &str,
+        state_name: &str,
+    ) {
+        let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+        let machine_identity = identities.intern(machine_name);
+        let state_identity = identities.intern(state_name);
+        let semantic_identity = identities.intern(&format!("{machine_name}::{state_name}"));
+        let callable_identity = identities.intern(&format!("callable::{machine_name}"));
+        let result_identity = identities.intern("unit");
+        if let Some(terminal_machine) = elaboration
+            .module
+            .machines
+            .iter_mut()
+            .find(|machine| machine.id == entry_id)
+        {
+            let parameter_types = (0..terminal_machine.parameter_order.len())
+                .map(|index| identities.intern(&format!("param_{index}")))
+                .collect();
+            let contract = side_table_machine_contract_commitment(
+                entry_id,
+                machine_name,
+                state_name,
+                terminal_machine.parameter_order.len(),
+                false,
+                false,
+            );
+            terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
+                state: terminal_psi::NominalDeclarationIdentity::new(state_identity),
+                semantic_declaration: semantic_identity,
+                parameter_types,
+                callable: callable_identity,
+                result_type: result_identity,
+                contract,
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            });
+        }
+        elaboration.module.identities = identities.build();
+        elaboration.module.execution.callables.machine_envelopes =
+            vec![Some(terminal_psi::TerminalMachineEnvelope {
+                machine: entry_id,
+                envelope: terminal_psi::TerminalCallableEnvelope {
+                    service_reach: Vec::new(),
+                    invocations: Vec::new(),
+                    suspends: false,
+                    blocks: false,
+                    termination: terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    },
+                },
+            })];
+    }
+
+    let mut forms = Vec::new();
+    let entry_id = MachineId::new(1).expect("entry machine id");
+
+    // 1. Generic integer width positivity checks (`ObligationKind::IntegerWidthPositive`).
+    fn collect_width_param_names_in_type_ref(
+        syntax: &syntax_trees::SyntaxTrees,
+        handle: syntax_trees::types::TypeReferenceHandle,
+        const_params: &[String],
+        used: &mut Vec<String>,
+    ) {
+        if !handle.is_valid() {
+            return;
+        }
+        match syntax.type_references.type_reference(handle) {
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => {
+                let leaf = base_name
+                    .as_str(syntax)
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or_default();
+                let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                if matches!(leaf, "u" | "i") && arg_handles.len() == 1 {
+                    match syntax.type_references.type_reference(arg_handles[0]) {
+                        TypeReferenceNode::Named(ident) => {
+                            let name = ident.as_str(syntax);
+                            if const_params.iter().any(|p| p == name)
+                                && !used.iter().any(|u| u == name)
+                            {
+                                used.push(name.to_owned());
+                            }
+                        }
+                        TypeReferenceNode::ConstExpression(expr_handle) => {
+                            if let syntax_trees::expression::ExpressionNode::Name {
+                                members, ..
+                            } = syntax.expressions.expression(*expr_handle)
+                                && let [ident] =
+                                    syntax.expressions.identifier_path_members(*members)
+                            {
+                                let name = ident.as_str(syntax);
+                                if const_params.iter().any(|p| p == name)
+                                    && !used.iter().any(|u| u == name)
+                                {
+                                    used.push(name.to_owned());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for &arg in arg_handles {
+                    collect_width_param_names_in_type_ref(syntax, arg, const_params, used);
+                }
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                collect_width_param_names_in_type_ref(syntax, *referee, const_params, used);
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                collect_width_param_names_in_type_ref(syntax, *base_type, const_params, used);
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                collect_width_param_names_in_type_ref(syntax, *element_type, const_params, used);
+            }
+            TypeReferenceNode::Callable { signature } => {
+                let sig = syntax.items.state_signature(*signature);
+                for &param_handle in syntax.items.state_parameters(sig.parameters) {
+                    let param = syntax.items.state_parameter(param_handle);
+                    collect_width_param_names_in_type_ref(
+                        syntax,
+                        param.type_reference,
+                        const_params,
+                        used,
+                    );
+                }
+                collect_width_param_names_in_type_ref(syntax, sig.return_type, const_params, used);
+            }
+            _ => {}
+        }
+    }
+
+    if !primary_generic_machines.is_empty() {
+        let context = SideTableContext::new(
+            input.syntax,
+            input.dense_index,
+            input.resolved,
+            input.typed,
+            input.prepared,
+        );
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+        for (idx, handle) in primary_generic_machines {
+            let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
+                continue;
+            };
+            let const_params: Vec<String> = input
+                .syntax
+                .items
+                .type_parameters(machine_def.type_parameters)
+                .iter()
+                .filter_map(|tp| match tp.kind {
+                    TypeParameterKind::Const { .. } => {
+                        Some(tp.name.as_str(input.syntax).to_owned())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut used_width_params: Vec<String> = Vec::new();
+            for &state_handle in input.syntax.items.state_handles(machine_def.states) {
+                let state = input.syntax.items.state(state_handle);
+                for &param_handle in input.syntax.items.state_parameters(state.parameters) {
+                    let param = input.syntax.items.state_parameter(param_handle);
+                    collect_width_param_names_in_type_ref(
+                        input.syntax,
+                        param.type_reference,
+                        &const_params,
+                        &mut used_width_params,
+                    );
+                }
+                collect_width_param_names_in_type_ref(
+                    input.syntax,
+                    state.return_type,
+                    &const_params,
+                    &mut used_width_params,
+                );
+                for &stmt_handle in input.syntax.items.statements(state.statements) {
+                    if let syntax_trees::statement::StatementNode::LocalData(local) =
+                        input.syntax.statements.statement(stmt_handle)
+                    {
+                        collect_width_param_names_in_type_ref(
+                            input.syntax,
+                            local.type_reference,
+                            &const_params,
+                            &mut used_width_params,
+                        );
+                    }
+                }
+            }
+            if used_width_params.is_empty() {
+                continue;
+            }
+
+            let width_count = used_width_params.len();
+            let mut parameters = Vec::with_capacity(width_count * 2);
+            // Static value parameters form a suffix of the parameter list (`width_count..2*width_count`).
+            // Output is Unit (no scalar MachineResult), so MachineParameter { position: width_count + i }
+            // receives ValueId(1 + width_count + i).
+            for param_index in 0..width_count {
+                let width_value = ValueId::new((width_count + param_index + 1) as u64)
+                    .expect("nonzero width ValueId");
+                let carrier = IntegerType::parameterized(
+                    IntegerSign::Unsigned,
+                    WidthParameter {
+                        owner: entry_id,
+                        value: width_value,
+                    },
+                );
+                parameters.push(ValueType::plain(ScalarType::Integer(carrier)));
+            }
+            for _ in 0..width_count {
+                parameters.push(ValueType::plain(ScalarType::Integer(u64_type)));
+            }
+
+            let mut signature = Signature::unread();
+            signature.parameters = parameters.clone();
+            signature.result = None;
+            let mut requires_facts: Vec<ProofFact> = Vec::new();
+            for contract in input
+                .syntax
+                .items
+                .capability_contracts(machine_def.contracts)
+            {
+                if matches!(contract.kind, CapabilityContractKind::Requires) {
+                    requires_facts
+                        .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
+                }
+            }
+            if let Some(&entry_state_handle) =
+                input.syntax.items.state_handles(machine_def.states).first()
+            {
+                let entry_state = input.syntax.items.state(entry_state_handle);
+                for contract in input
+                    .syntax
+                    .items
+                    .capability_contracts(entry_state.contracts)
+                {
+                    if matches!(contract.kind, CapabilityContractKind::Requires) {
+                        requires_facts
+                            .extend_from_slice(input.syntax.items.proof_facts(contract.facts));
+                    }
+                }
+            }
+            let mut all_formal_names = vec![String::new(); width_count];
+            all_formal_names.extend(used_width_params.iter().cloned());
+            signature.requires = contracts::lower_generic_width_requires(
+                &context,
+                entry_id,
+                &all_formal_names,
+                &signature,
+                &requires_facts,
+            );
+
+            let mut signatures = IdTable::default();
+            signatures.push(signature);
+            let mut bodies = IdTable::default();
+            bodies.push(Body {
+                assembly_target_requirement: Default::default(),
+                slots: parameters,
+                statements: vec![Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Unit,
+                    source: SourceOrigin::Authored(machine_def.name.source_span()),
+                }],
+            });
+            let empty_records = IdTable::default();
+            let empty_callables = crate::callables::CallableNamespace::default();
+            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+            let mut elaboration = crate::elaboration::lower_side_table_program(
+                entry_id,
+                &bodies,
+                &signatures,
+                &empty_records,
+                &empty_callables,
+                &empty_boundaries,
+                terminal_codec::TerminalPublication::Portable,
+            )?;
+            attach_single_form_declaration_and_envelope(
+                &mut elaboration,
+                entry_id,
+                machine_def.name.as_str(input.syntax),
+                "entry",
+            );
+            elaboration.value_parameters =
+                IdTable::from_rows([(entry_id, width_count)]).expect("dense single entry");
+            let machine_names = terminal_check_tables::names::MachineNames {
+                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                declared: Some(machine_def.name.source_span()),
+                state: String::from("entry"),
+                formals: all_formal_names,
+                ..Default::default()
+            };
+            let mut names = terminal_check_tables::CheckingRows::default();
+            names.push(machine_names);
+            elaboration.names = names;
+
+            let symbol_idx = input
+                .resolved
+                .item_symbol(input.dense_index, handle)
+                .map_or(idx as u32 + 1, |s| s.raw());
+            forms.push(terminal_check_tables::compilation::GenericForms {
+                template: symbols::SymbolHandle::from_arena_index(symbol_idx),
+                name: machine_def.name.as_str(input.syntax).to_owned(),
+                forms: Ok(vec![elaboration]),
+                applies: Some(Vec::new()),
+            });
+        }
+    }
+
+    // 2. Primary-file `Item::Const` standing `data requires` checks.
+    if has_primary_const && has_data_with_requires {
+        let mut context = SideTableContext::new(
+            input.syntax,
+            input.dense_index,
+            input.resolved,
+            input.typed,
+            input.prepared,
+        );
+        context.address_type = address_type;
+        if lower_declarations_and_signatures(
+            &mut context,
+            input.entry_specialization,
+            &[],
+            &[],
+            true,
+        )
+        .is_ok()
+        {
+            fn record_has_standing_requires(
+                records: &IdTable<StructuralTypeId, RecordType>,
+                record_id: StructuralTypeId,
+                visited: &mut Vec<StructuralTypeId>,
+            ) -> bool {
+                if visited.contains(&record_id) {
+                    return false;
+                }
+                visited.push(record_id);
+                let Some(record) = records.get(record_id) else {
+                    return false;
+                };
+                if !record.requires.is_empty() {
+                    return true;
+                }
+                match &record.shape {
+                    StorageShape::Record(fields) => fields.iter().any(|field| {
+                        matches!(field.value_type, ValueType::Record(child, _, _) if record_has_standing_requires(records, child, visited))
+                    }),
+                    StorageShape::FixedArray { element, .. } => {
+                        record_has_standing_requires(records, *element, visited)
+                    }
+                    StorageShape::Sum(cases) => cases.iter().any(|case| {
+                        case.fields.iter().any(|field| {
+                            matches!(field.value_type, ValueType::Record(child, _, _) if record_has_standing_requires(records, child, visited))
+                        })
+                    }),
+                    _ => false,
+                }
+            }
+
+            let const_items: Vec<(usize, syntax_trees::item::ItemHandle)> = root_items
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &handle)| match input.syntax.items.item(handle) {
+                    Item::Const(const_def)
+                        if const_def.name.source_span().source_id == primary_sid =>
+                    {
+                        Some((idx, handle))
+                    }
+                    _ => None,
+                })
+                .collect();
+
+            for (idx, handle) in const_items {
+                let Item::Const(const_def) = input.syntax.items.item(handle) else {
+                    continue;
+                };
+                let value_expr = const_def.value();
+                if !value_expr.is_valid() {
+                    continue;
+                }
+                let const_type = context
+                    .type_reference_type(const_def.type_reference)
+                    .and_then(|ty| context.lower_type(entry_id, ty, &[]).ok().flatten())
+                    .or_else(|| {
+                        context
+                            .effective_expression_type(None, value_expr)
+                            .and_then(|ty| context.lower_type(entry_id, ty, &[]).ok().flatten())
+                    });
+                let Some(const_value_type) = const_type else {
+                    continue;
+                };
+                let ValueType::Record(record_id, _, _) = const_value_type else {
+                    continue;
+                };
+                let mut visited = Vec::new();
+                if !record_has_standing_requires(&context.records, record_id, &mut visited) {
+                    continue;
+                }
+
+                let mut signatures = IdTable::default();
+                let mut const_sig = Signature::unread();
+                const_sig.result = Some(const_value_type);
+                signatures.push(const_sig);
+                let Ok(body) = bodies::lower_const_initializer_body(
+                    &mut context,
+                    &signatures,
+                    entry_id,
+                    handle,
+                    value_expr,
+                    const_value_type,
+                ) else {
+                    continue;
+                };
+                let mut check_bodies = IdTable::default();
+                check_bodies.push(body);
+                let empty_callables = crate::callables::CallableNamespace::default();
+                let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+                let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
+                    entry_id,
+                    &check_bodies,
+                    &signatures,
+                    &context.records,
+                    &empty_callables,
+                    &empty_boundaries,
+                    terminal_codec::TerminalPublication::Portable,
+                ) else {
+                    continue;
+                };
+                attach_single_form_declaration_and_envelope(
+                    &mut elaboration,
+                    entry_id,
+                    const_def.name.as_str(input.syntax),
+                    "const",
+                );
+                let machine_names = terminal_check_tables::names::MachineNames {
+                    machine: const_def.name.as_str(input.syntax).to_owned(),
+                    declared: Some(const_def.name.source_span()),
+                    state: String::from("const"),
+                    ..Default::default()
+                };
+                let mut names = terminal_check_tables::CheckingRows::default();
+                names.push(machine_names);
+                elaboration.names = names;
+
+                let symbol_idx = input
+                    .resolved
+                    .item_symbol(input.dense_index, handle)
+                    .map_or(idx as u32 + 1, |s| s.raw());
+                forms.push(terminal_check_tables::compilation::GenericForms {
+                    template: symbols::SymbolHandle::from_arena_index(symbol_idx),
+                    name: const_def.name.as_str(input.syntax).to_owned(),
+                    forms: Ok(vec![elaboration]),
+                    applies: Some(Vec::new()),
+                });
+            }
+        }
+    }
+
+    Ok(forms)
 }

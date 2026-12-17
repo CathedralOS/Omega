@@ -104,6 +104,61 @@ impl BodyLoweringScratch {
 /// Lowers every planned machine/state/specialization body into `IdTable<MachineId, Body>`,
 /// reusing a single [`BodyLoweringScratch`] across all machines, populating ranking clauses
 /// on `signatures`, and recording emitted call metadata.
+/// Lowers a single `Item::Const` initializer expression into a standalone checking
+/// `Body` (`return <initializer>`) without top-level constant folding so Stage 06
+/// verifies standing `data requires` clauses on constant record/array constructions.
+pub(crate) fn lower_const_initializer_body(
+    context: &mut SideTableContext<'_>,
+    signatures: &IdTable<MachineId, Signature>,
+    machine_id: MachineId,
+    item_handle: syntax_trees::item::ItemHandle,
+    initializer: ExpressionHandle,
+    expected_type: ValueType,
+) -> Checked<Body> {
+    let mut scratch = BodyLoweringScratch::default();
+    let Some(signature) = signatures.get(machine_id) else {
+        return Err(refuse(
+            machine_id,
+            Construct::Machine,
+            Unserved::Machine("missing signature for const initializer check"),
+        ));
+    };
+    scratch.reset_for_machine(signature);
+    let mut collected_calls = Vec::new();
+    let mut lowerer = BodyLowerer {
+        context,
+        evidence: Default::default(),
+        signatures,
+        source: MachineSource::Item(item_handle),
+        machine_id,
+        active_spec: None,
+        spec_type_args: &scratch.spec_type_args,
+        scope: &mut scratch.scope,
+        has_result: true,
+        result_type: Some(expected_type),
+        return_reference_access: None,
+        saved_subjects: &mut scratch.saved_subjects,
+        collected_calls: &mut collected_calls,
+        self_substitution: None,
+        borrowed_local_names: Vec::new(),
+        active_dispatch_case: None,
+        assembly_target_requirement: Default::default(),
+        skip_top_level_const_fold: true,
+    };
+    let expr = lowerer.lower_expression(initializer)?;
+    let source = expr.source;
+    let body_slots = lowerer.scope.slots.clone();
+    Ok(Body {
+        assembly_target_requirement: Default::default(),
+        slots: body_slots,
+        statements: vec![Statement::Arm {
+            guard: ArmGuard::Always,
+            target: Target::Value(expr),
+            source,
+        }],
+    })
+}
+
 pub(crate) fn lower_machine_bodies(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -300,6 +355,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     borrowed_local_names: Vec<String>,
     active_dispatch_case: Option<usize>,
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
+    skip_top_level_const_fold: bool,
 }
 
 fn lower_single_machine(
@@ -445,6 +501,7 @@ fn lower_single_machine(
         borrowed_local_names,
         active_dispatch_case: None,
         assembly_target_requirement,
+        skip_top_level_const_fold: false,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -2406,7 +2463,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         // Skip short-circuiting on `ExpressionNode::Cast` so arithmetic-policy and domain
         // casts (`0i32 as +Wrapping`, `4u64 as +BelowIndex<4>`) always emit their `Requalify`
         // or `Establish` obligation instead of losing qualification to a bare folded literal.
-        if !matches!(node, ExpressionNode::Cast(_))
+        let suppress_const_fold = self.skip_top_level_const_fold;
+        if suppress_const_fold {
+            self.skip_top_level_const_fold = false;
+        }
+        if !suppress_const_fold
+            && !matches!(node, ExpressionNode::Cast(_))
             && let Some(const_value) = self
                 .context
                 .effective_expression_const(self.active_spec, handle)
