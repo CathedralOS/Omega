@@ -1,0 +1,50 @@
+// Unified entrypoints for all 5 `runtime_spill_recovery` modules:
+// `candidates`, `frontier`, `next_use`, `traffic`, and `uses`.
+
+use candidates.omg as cand;
+use frontier.omg as fr;
+use next_use.omg as nu;
+use traffic.omg as tr;
+use uses.omg as u;
+
+// 1. candidates.omg
+public machine spill_recovery_loop_depth_weight(
+    depth: u32
+) -> u64 {
+    |cand|::loop_depth_weight(depth)
+}
+
+// 2. frontier.omg
+public machine spill_recovery_find_shortage_clique(
+    adjacency: @[u64],
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    out_members: @mutable [u64]
+) -> u64
+    ensures result <= out_members.length
+{
+    |fr|::find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members)
+}
+
+// 3. next_use.omg
+public machine spill_recovery_access_reads(
+    access: u8
+) -> bool {
+    |nu|::access_reads(access)
+}
+
+// 4. traffic.omg
+public machine spill_recovery_zero_traffic_totals(
+) -> |tr|::TrafficTotals {
+    |tr|::zero_traffic_totals()
+}
+
+// 5. uses.omg
+public machine spill_recovery_classify_spill_width(
+    scalar_kind: u8,
+    integer_bits: u16
+) -> u8 {
+    |u|::classify_spill_width(scalar_kind, integer_bits)
+}

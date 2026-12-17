@@ -4,6 +4,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use frontier.omg as fr;
 use next_use.omg as nu;
+use runtime_spill_recovery_entrypoints.omg as rsre;
 use traffic.omg as tr;
 use uses.omg as u;
 
@@ -985,4 +986,34 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
         false
     );
     require_true(cert_self_edge.valid && cert_self_edge.member_count == 3u64 && cert_self_edge.obstruction_count == 1u64);
+}
+
+public machine test_wired_all_runtime_spill_recovery_entrypoints()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. candidates.omg
+    require_true(|rsre|::spill_recovery_loop_depth_weight(0u32) == 0u64);
+    require_true(|rsre|::spill_recovery_loop_depth_weight(2u32) == 8u64);
+
+    // 2. frontier.omg (positive 3-clique vs fail-closed sufficient capacity)
+    let k3: [u64; 3] = [6u64, 5u64, 3u64];
+    let s01: [u64; 2] = [0u64, 1u64];
+    mutable members: [u64; 8];
+    let found: u64 = |rsre|::spill_recovery_find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 2u64, @mutable members[..]);
+    require_true(found == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
+    require_true(|rsre|::spill_recovery_find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 3u64, @mutable members[..]) == 0u64);
+
+    // 3. next_use.omg
+    require_true(|rsre|::spill_recovery_access_reads(|cand|::ACCESS_USE));
+    require_true(|rsre|::spill_recovery_access_reads(|cand|::ACCESS_USE_DEF));
+    require_true(!|rsre|::spill_recovery_access_reads(|cand|::ACCESS_DEF));
+
+    // 4. traffic.omg
+    let totals: |tr|::TrafficTotals = |rsre|::spill_recovery_zero_traffic_totals();
+    require_true(totals.spill_stores == 0u64 && totals.spill_reloads == 0u64 && totals.spill_bytes == 0u64 && totals.unresolved == 0u64);
+
+    // 5. uses.omg (positive 64-bit word vs fail-closed oversized 1024-bit scalar)
+    require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
+    require_true(|rsre|::spill_recovery_classify_spill_width(|cand|::SCALAR_INTEGER, 1024u16) == |u|::SPILL_WIDTH_NONE);
 }
