@@ -596,3 +596,71 @@ public machine check_caller_rules_loop(
         }
     }
 }
+
+// =========================================================================
+// Empty-issuer AccessPlan seal recognition & cast refusal (`ff80f188a90`)
+// Mirrors `side_table_lowering/views/policy.rs::is_empty_issuer_plan`,
+// `views.rs::placed`, `access.rs::has_no_issuers`, and `bodies.rs` cast
+// admission for `Issuance::Only { routes: [] }`.
+// =========================================================================
+
+public const CAST_ENTRY_KEEP: u8 = 0u8;
+public const CAST_ENTRY_REMOVE: u8 = 1u8;
+public const CAST_ENTRY_ADD: u8 = 2u8;
+
+public const CAST_OUTCOME_OK: u8 = 0u8;
+public const CAST_OUTCOME_ERR_NO_SOURCE_ISSUER: u8 = 1u8;
+public const CAST_OUTCOME_ERR_UNSUPPORTED: u8 = 2u8;
+
+public data AccessPolicyPlanShape [copy] {
+    path_segment_count: u64;
+    has_application: bool;
+    has_single_result_body: bool;
+    calls_access_new_plan: bool;
+    schema_shared_borrows_param: bool;
+    issuance_is_only_routes_array: bool;
+    route_count: u64;
+}
+
+// Mirrors `views/policy.rs::is_empty_issuer_plan` (`ff80f188a90`):
+// A fresh `AccessPlan` built via `new_plan(@param, Issuance::Only { routes: [] })`
+// has no accessor rules and permits no source issuer.
+public machine is_empty_issuer_plan(
+    shape: AccessPolicyPlanShape
+) -> bool {
+    shape.path_segment_count == 1u64 && !shape.has_application && shape.has_single_result_body && shape.calls_access_new_plan && shape.schema_shared_borrows_param
+        && shape.issuance_is_only_routes_array && shape.route_count == 0u64
+}
+
+// Mirrors `views.rs::placed` (`ff80f188a90`): an empty-issuer seal policy is
+// NOT treated as a placed access view, preserving ordinary domain qualification.
+public machine access_policy_is_placed_view(
+    has_policy: bool,
+    shape: AccessPolicyPlanShape
+) -> bool {
+    has_policy && !shape.has_application && !is_empty_issuer_plan(shape)
+}
+
+// Mirrors `bodies.rs` cast admission (`ff80f188a90`): adding a domain whose
+// access policy has no source issuers is refused when the value does not
+// already hold the seal, while preserving/keeping an already-issued seal passes.
+public machine check_domain_cast_entry(
+    entry_kind: u8,
+    already_present: bool,
+    domain_has_no_issuers: bool
+) -> u8 {
+    match entry_kind {
+        0u8 -> CAST_OUTCOME_OK,
+        1u8 ->
+            match already_present {
+                true -> CAST_OUTCOME_OK,
+                false -> CAST_OUTCOME_ERR_UNSUPPORTED
+            },
+        2u8 ->
+            match !already_present && domain_has_no_issuers {
+                true -> CAST_OUTCOME_ERR_NO_SOURCE_ISSUER,
+                false -> CAST_OUTCOME_OK
+            },
+        _ -> CAST_OUTCOME_ERR_UNSUPPORTED
+    }
+}

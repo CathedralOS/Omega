@@ -248,3 +248,48 @@ public machine test_wired_access_views_subpackages()
     assert_true(|av_ep|::access_views_should_validate_selected_results(1u64));
     assert_true(!|av_ep|::access_views_should_validate_selected_results(0u64));
 }
+
+public machine test_empty_issuer_access_plan_seal_and_cast_refusal()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    let empty_seal: |av|::AccessPolicyPlanShape = |av|::AccessPolicyPlanShape {
+        path_segment_count: 1u64,
+        has_application: false,
+        has_single_result_body: true,
+        calls_access_new_plan: true,
+        schema_shared_borrows_param: true,
+        issuance_is_only_routes_array: true,
+        route_count: 0u64
+    };
+    assert_true(|av|::is_empty_issuer_plan(empty_seal));
+    assert_true(!|av|::access_policy_is_placed_view(true, empty_seal));
+    assert_true(!|av|::access_policy_is_placed_view(false, empty_seal));
+
+    // Negative twins: non-empty routes, qualified multi-segment path, generic application, or missing borrow.
+    mutable non_empty_routes: |av|::AccessPolicyPlanShape = empty_seal;
+    non_empty_routes.route_count = 1u64;
+    assert_true(!|av|::is_empty_issuer_plan(non_empty_routes));
+    assert_true(|av|::access_policy_is_placed_view(true, non_empty_routes));
+
+    mutable multi_seg: |av|::AccessPolicyPlanShape = empty_seal;
+    multi_seg.path_segment_count = 2u64;
+    assert_true(!|av|::is_empty_issuer_plan(multi_seg));
+
+    mutable with_app: |av|::AccessPolicyPlanShape = empty_seal;
+    with_app.has_application = true;
+    assert_true(!|av|::is_empty_issuer_plan(with_app));
+    assert_true(!|av|::access_policy_is_placed_view(true, with_app));
+
+    mutable bad_borrow: |av|::AccessPolicyPlanShape = empty_seal;
+    bad_borrow.schema_shared_borrows_param = false;
+    assert_true(!|av|::is_empty_issuer_plan(bad_borrow));
+
+    // Cast admission: minting a new empty-issuer seal fails closed; keeping or moving an existing seal passes.
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_ADD, false, true) == |av|::CAST_OUTCOME_ERR_NO_SOURCE_ISSUER);
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_ADD, true, true) == |av|::CAST_OUTCOME_OK);
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_ADD, false, false) == |av|::CAST_OUTCOME_OK);
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_KEEP, true, true) == |av|::CAST_OUTCOME_OK);
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_REMOVE, true, true) == |av|::CAST_OUTCOME_OK);
+    assert_true(|av|::check_domain_cast_entry(|av|::CAST_ENTRY_REMOVE, false, true) == |av|::CAST_OUTCOME_ERR_UNSUPPORTED);
+}
