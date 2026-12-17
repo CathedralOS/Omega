@@ -274,7 +274,7 @@ machine block_results(
             // a place. Never insert that ordinal into the ValueId map.
             let record: bool = op.record_result.place != 0;
             let reg: u64 = match {
-                record && wire == 0 && map.count < |ir|::MAX_ABSTRACT_VREGS - 1 -> {
+                record && op.record_result.count == 1 && wire == 0 && map.count < |ir|::MAX_ABSTRACT_VREGS - 1 -> {
                     map.count = map.count + 1;
                     map.count
                 },

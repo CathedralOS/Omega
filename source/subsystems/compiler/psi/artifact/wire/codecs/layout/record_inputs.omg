@@ -19,6 +19,10 @@ public data Input [copy] {
 public data RecordResult [copy] {
     place: u64;
     storage: u64;
+    // Range in the enclosing machine's FieldLayout. On a return the
+    // range comes from the source, never the unreadable result place.
+    first: u64;
+    count: u64;
 }
 
 public data Span [copy] {
