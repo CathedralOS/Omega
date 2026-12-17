@@ -1,5 +1,6 @@
 use constant_boolean.omg as cb;
 use constant_branch.omg as cbr;
+use dead_compare.omg as dc;
 
 public data TestBufs {
     units: [u16; 8];
@@ -360,4 +361,389 @@ public machine test_constant_branch_admission_and_unit_sets(
         100u64
     );
     require_true(rej_plain.status == |cb|::CB_ERR_UNSUPPORTED_USE);
+}
+
+public machine test_dead_redundant_and_equivalent_compare_rewrites(
+    bufs: @mutable TestBufs
+)
+    satisfies ConstantConditionTests::run
+    crashes? Trap
+{
+    bufs.units[0u64] = 5u16;
+    bufs.units[1u64] = 2u16;
+    bufs.units[2u64] = 5u16;
+    bufs.units[3u64] = 2u16;
+    bufs.units[4u64] = 3u16;
+
+    // 1. collect_sorted_compare_units deduplicates and sorts defs union clobbers.
+    mutable sorted_units: [u16; 8];
+    let col: |dc|::CollectUnitsResult = |dc|::collect_sorted_compare_units(@bufs.units[..], 0u32, 3u32, 3u32, 2u32, @mutable sorted_units[..]);
+    require_true(col.ok && col.len == 3u64 && sorted_units[0u64] == 2u16 && sorted_units[1u64] == 3u16 && sorted_units[2u64] == 5u16);
+
+    // 2. canonical_compare_arity + agree_compare_removal_row positive and negative twins.
+    let op0: |dc|::CompareOperand = |dc|::CompareOperand {
+        operand: 0u16,
+        vreg: 1u32,
+        is_use_only: true,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false,
+        vreg_exists: true,
+        vreg_class: 0u16,
+        row_operand: 0u16,
+        row_is_use: true,
+        row_class: 0u16
+    };
+    let op1: |dc|::CompareOperand = |dc|::CompareOperand {
+        operand: 1u16,
+        vreg: 2u32,
+        is_use_only: true,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false,
+        vreg_exists: true,
+        vreg_class: 0u16,
+        row_operand: 1u16,
+        row_is_use: true,
+        row_class: 0u16
+    };
+    let cmp_info: |dc|::CompareInstructionInfo = |dc|::CompareInstructionInfo {
+        id: 10u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64,
+        block_index: 0u32,
+        compare_index: 1u32,
+        block_id: 100u32,
+        operand_count: 2u8,
+        op0: op0,
+        op1: op1,
+        has_immediate: false,
+        immediate_bits: 0u64,
+        implicit_uses_len: 0u32,
+        implicit_defs_start: 1u32,
+        implicit_defs_len: 1u32,
+        clobbers_start: 0u32,
+        clobbers_len: 0u32,
+        row_valid: true,
+        row_operand_count: 2u8,
+        row_units_match: true,
+        has_call: false,
+        has_memory_access: false,
+        is_vreg_origin: false
+    };
+    require_true(|dc|::canonical_compare_arity(cmp_info) == 2u8);
+    require_true(|dc|::agree_compare_removal_row(cmp_info, 2u8) == |dc|::DC_OK);
+
+    mutable bad_origin: |dc|::CompareInstructionInfo = cmp_info;
+    bad_origin.is_vreg_origin = true;
+    require_true(|dc|::agree_compare_removal_row(bad_origin, 2u8) == |dc|::DC_ERR_UNSUPPORTED_INSTRUCTION);
+
+    mutable bad_op: |dc|::CompareInstructionInfo = cmp_info;
+    bad_op.op0.early_clobber = true;
+    require_true(|dc|::canonical_compare_arity(bad_op) == 0u8);
+
+    // 3. Multi-block dead-compare admission: block 0 has [cmp0, cmp1(victim), jump->1], block 1 kills unit 2 at inst 0.
+    // units[1] == 2 (flags unit).
+    mutable blocks: [|dc|::CfgBlockInfo; 2];
+    blocks[0u64] = |dc|::CfgBlockInfo {
+        block_id: 100u32,
+        inst_start: 0u32,
+        inst_len: 2u32,
+        succ_start: 0u32,
+        succ_len: 1u32,
+        pred_start: 0u32,
+        pred_len: 0u32
+    };
+    blocks[1u64] = |dc|::CfgBlockInfo {
+        block_id: 101u32,
+        inst_start: 3u32,
+        inst_len: 1u32,
+        succ_start: 1u32,
+        succ_len: 0u32,
+        pred_start: 0u32,
+        pred_len: 1u32
+    };
+    let empty_inst: |dc|::CfgInstSummary = |dc|::CfgInstSummary {
+        uses_start: 0u32,
+        uses_len: 0u32,
+        defs_start: 0u32,
+        defs_len: 0u32,
+        clobbers_start: 0u32,
+        clobbers_len: 0u32,
+        writes_start: 0u32,
+        writes_len: 0u32,
+        semantic_kind: |cb|::SEM_OTHER,
+        operand_count: 0u8,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        has_immediate: false,
+        immediate_bits: 0u64,
+        canonical_compare: false
+    };
+    mutable insts: [|dc|::CfgInstSummary; 5];
+    insts[0u64] = |dc|::CfgInstSummary {
+        uses_start: 0u32,
+        uses_len: 0u32,
+        defs_start: 1u32,
+        defs_len: 1u32,
+        clobbers_start: 0u32,
+        clobbers_len: 0u32,
+        writes_start: 0u32,
+        writes_len: 0u32,
+        semantic_kind: |cb|::SEM_COMPARE_I64,
+        operand_count: 2u8,
+        op0_vreg: 1u32,
+        op1_vreg: 2u32,
+        has_immediate: false,
+        immediate_bits: 0u64,
+        canonical_compare: true
+    };
+    insts[1u64] = insts[0u64]; // victim at (0, 1)
+    insts[2u64] = empty_inst; // block 0 terminator
+    insts[3u64] = |dc|::CfgInstSummary {
+        uses_start: 0u32,
+        uses_len: 0u32,
+        defs_start: 0u32,
+        defs_len: 0u32,
+        clobbers_start: 1u32,
+        clobbers_len: 1u32,
+        writes_start: 0u32,
+        writes_len: 0u32,
+        semantic_kind: |cb|::SEM_OTHER,
+        operand_count: 0u8,
+        op0_vreg: 0u32,
+        op1_vreg: 0u32,
+        has_immediate: false,
+        immediate_bits: 0u64,
+        canonical_compare: false
+    }; // kills unit 2 in block 1
+    insts[4u64] = empty_inst; // block 1 terminator
+
+    let succs: [u32; 1] = [1u32];
+    let acc: |dc|::DeadCompareAccounting = |dc|::DeadCompareAccounting {
+        rewrite_scan: 10u64,
+        function_scan: 5u64,
+        vreg_count: 3u64,
+        call_count: 0u64,
+        memory_access_count: 0u64,
+        edge_count: 1u64,
+        transport_rows: 2u64,
+        walk_setup_base: 4u64,
+        per_unit_base: 6u64,
+        cone_elements: 2u64
+    };
+    mutable visited: [bool; 8];
+    mutable blk_frontier: [u32; 8];
+
+    let dead_ok: |dc|::DeadCompareAdmission = |dc|::admit_dead_compare(
+        cmp_info,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @succs[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable visited[..],
+        @mutable blk_frontier[..]
+    );
+    // steps = (10 + 5 + 3 + 0 + 0) + 1 * (5 * 2 + 1) = 18 + 11 = 29.
+    require_true(dead_ok.status == |dc|::DC_OK && dead_ok.unit_count == 1u64 && dead_ok.measured_steps == 29u64);
+
+    // Budget refusal twin.
+    let dead_budget: |dc|::DeadCompareAdmission = |dc|::admit_dead_compare(
+        cmp_info,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @succs[..],
+        acc,
+        28u64,
+        @mutable sorted_units[..],
+        @mutable visited[..],
+        @mutable blk_frontier[..]
+    );
+    require_true(dead_budget.status == |dc|::DC_ERR_WORK_BUDGET_EXCEEDED && dead_budget.measured_steps == 29u64);
+
+    // Flag use in successor block refuses dead-compare removal.
+    insts[3u64].uses_start = 1u32;
+    insts[3u64].uses_len = 1u32;
+    let dead_used: |dc|::DeadCompareAdmission = |dc|::admit_dead_compare(
+        cmp_info,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @succs[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable visited[..],
+        @mutable blk_frontier[..]
+    );
+    require_true(dead_used.status == |dc|::DC_ERR_UNSUPPORTED_USE);
+    insts[3u64].uses_len = 0u32;
+
+    // 4. Redundant compare admission: victim (0, 1) shadowed by identical compare at (0, 0).
+    let reaching: [|dc|::ReachingUnitSites; 1] = [|dc|::ReachingUnitSites { unit: 2u16, sites_start: 0u32, sites_len: 1u32, valid_reaching: true }];
+    let all_sites: [|dc|::EventSite; 1] = [|dc|::EventSite { block_index: 0u32, position: 0u32 }];
+    let written_vregs: [u32; 1] = [1u32];
+    let pred_edges: [|dc|::PredEdgeInfo; 1] = [|dc|::PredEdgeInfo { pred_block_index: 0u32, target_block_id: 101u32, param_start: 0u32, param_len: 1u32 }];
+    let edge_params: [u32; 1] = [2u32];
+    let vreg_has_lit: [bool; 4] = [false, false, true, false];
+    let vreg_lit_bits: [u64; 4] = [0u64, 0u64, 0u64, 7u64];
+    mutable unit_sites_scratch: [|dc|::EventSite; 4];
+    mutable audited_scratch: [u32; 4];
+    mutable site_frontier: [|dc|::EventSite; 8];
+
+    let red_ok: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        cmp_info,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable unit_sites_scratch[..],
+        @mutable audited_scratch[..],
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    );
+    // base(18) + walk_setup(4) + 1*per_unit(6) + 1*(5 + 1 + 2) = 36.
+    require_true(red_ok.status == |dc|::DC_OK && red_ok.measured_steps == 36u64);
+
+    // Intervening write to audited vreg 1 refuses redundant compare.
+    insts[1u64].writes_start = 0u32;
+    insts[1u64].writes_len = 1u32;
+    let red_clob: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        cmp_info,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable unit_sites_scratch[..],
+        @mutable audited_scratch[..],
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    );
+    require_true(red_clob.status == |dc|::DC_ERR_UNSUPPORTED_USE);
+    insts[1u64].writes_len = 0u32;
+
+    // 5. Equivalent compare admission: victim `CompareI64Zero(v1)` shadowed by `CompareI64(v1, v2)` where v2 == literal 0.
+    mutable zero_victim: |dc|::CompareInstructionInfo = cmp_info;
+    zero_victim.semantic_kind = |cb|::SEM_COMPARE_I64_ZERO;
+    zero_victim.operand_count = 1u8;
+    zero_victim.row_operand_count = 1u8;
+    let eq_ok: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_EQUIVALENT,
+        zero_victim,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable unit_sites_scratch[..],
+        @mutable audited_scratch[..],
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    );
+    // Extra equivalent cone cost: cone_elements(2) * function_scan(5) * 4 = 40 -> 36 + 40 = 76.
+    require_true(eq_ok.status == |dc|::DC_OK && eq_ok.measured_steps == 76u64);
+
+    // Negative twin: non-zero immediate site does not shadow CompareI64Zero.
+    insts[0u64].semantic_kind = |cb|::SEM_COMPARE_I64_IMM;
+    insts[0u64].operand_count = 1u8;
+    insts[0u64].has_immediate = true;
+    insts[0u64].immediate_bits = 1u64;
+    let eq_bad: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(
+        |dc|::SHADOW_MODE_EQUIVALENT,
+        zero_victim,
+        @blocks[..],
+        @insts[..],
+        @bufs.units[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        @vreg_has_lit[..],
+        @vreg_lit_bits[..],
+        @reaching[..],
+        @all_sites[..],
+        acc,
+        1000u64,
+        @mutable sorted_units[..],
+        @mutable unit_sites_scratch[..],
+        @mutable audited_scratch[..],
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    );
+    require_true(eq_bad.status == |dc|::DC_ERR_UNSUPPORTED_USE);
+
+    // 6. Cross-block stable-path audit: victim at (1, 0) shadowed by (0, 0); edge 0->1 transports v2 -> rejected, v3 -> accepted.
+    let cross_audited_v2: [u32; 2] = [1u32, 2u32];
+    let cross_audited_v1: [u32; 1] = [1u32];
+    require_true(!|dc|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        1u32,
+        0u32,
+        @all_sites[..],
+        1u64,
+        @cross_audited_v2[..],
+        2u64,
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    ));
+    require_true(|dc|::audit_stable_paths(
+        @blocks[..],
+        @insts[..],
+        @written_vregs[..],
+        @pred_edges[..],
+        @edge_params[..],
+        1u32,
+        0u32,
+        @all_sites[..],
+        1u64,
+        @cross_audited_v1[..],
+        1u64,
+        @mutable visited[..],
+        @mutable site_frontier[..]
+    ));
+
+    // 7. Boundary settlement shifting on removed compare index.
+    mutable settlements: [|dc|::BoundarySettlement; 3] = [
+        |dc|::BoundarySettlement { block_id: 100u32, position: 0u32 },
+        |dc|::BoundarySettlement { block_id: 100u32, position: 3u32 },
+        |dc|::BoundarySettlement { block_id: 101u32, position: 1u32 }
+    ];
+    require_true(|dc|::shift_boundary_settlements_for_removed_compare(@mutable settlements[..], 3u64, 100u32, 1u32) == |dc|::DC_OK);
+    require_true(settlements[0u64].position == 0u32 && settlements[1u64].position == 2u32 && settlements[2u64].position == 1u32);
+    // Settlement directly at removed compare index fails closed.
+    require_true(|dc|::shift_boundary_settlements_for_removed_compare(@mutable settlements[..], 3u64, 100u32, 2u32) == |dc|::DC_ERR_SOURCE_MISMATCH);
 }
