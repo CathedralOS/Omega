@@ -119,7 +119,8 @@ machine seed_valid_input(
         true_target_block: 0u64,
         false_target_block: 0u64,
         scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u64
+        edge_structural_arg_count: 0u64,
+        ..
     };
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
@@ -561,7 +562,8 @@ public machine test_refuses_storage_access_and_unsupported_op(
         true_target_block: 0u64,
         false_target_block: 0u64,
         scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u64
+        edge_structural_arg_count: 0u64,
+        ..
     };
     bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.input_program.blocks[0u64].true_target_block = 20u64;

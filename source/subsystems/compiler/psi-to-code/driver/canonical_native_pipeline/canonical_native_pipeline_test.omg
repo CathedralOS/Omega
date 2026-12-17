@@ -127,7 +127,8 @@ machine seed_constant_add_input(
         true_target_block: 0u64,
         false_target_block: 0u64,
         scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
-        edge_structural_arg_count: 0u64
+        edge_structural_arg_count: 0u64,
+        ..
     };
     // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {

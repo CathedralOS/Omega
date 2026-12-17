@@ -289,6 +289,7 @@ public data AdmittedFunctionInput [copy] {
     // The declaration's storage identity is shared with callers. Its
     // place and any register carrying the value are machine-local.
     result_structural_type: u64;
+    result_fields: |call_defs|::RecordFields;
     blocks_start: u64;
     blocks_len: u64;
 }
@@ -325,6 +326,7 @@ public data AdmittedBlockInput [copy] {
     terminator_kind: u8;
     terminator_value_id: u64;
     terminator_return_kind: u8;
+    returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
     scalar_edges: ScalarSuccessors;
@@ -356,7 +358,8 @@ public machine valid_comparison(
     }
 }
 
-// Scalar call operands in operation order. A non-call consumes no rows.
+// Scalar operands in block order. A structural return consumes its
+// field registers after the calls in the same block.
 public data CallArgumentSpan [copy] {
     start: u64;
     count: u64;
@@ -417,6 +420,7 @@ public data AdmittedOpInput [copy] {
     trapping: TrappingInteger;
     obligation: u64;
     call_target_id: u64;
+    result_field_count: u64;
     arguments: CallArgumentSpan;
     storage_required_access: u8;
     storage_actual_access: u8;
@@ -503,6 +507,7 @@ public data AbstractOperationEntry [copy] {
     shift_site: IntegerShiftSite;
     trapping: TrappingInteger;
     call_target_id: u64;
+    result_field_count: u64;
     arguments: CallArgumentSpan;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
@@ -514,6 +519,7 @@ public data AbstractTerminatorEntry [copy] {
     terminator_kind: u8;
     value_id: u64;
     return_kind: u8;
+    returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
     scalar_edges: ScalarSuccessors;

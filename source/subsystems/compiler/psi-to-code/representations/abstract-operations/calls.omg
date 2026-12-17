@@ -58,7 +58,15 @@ public data StructuralArgSpan [copy] {
 // Register targets check their machine argument capacity during selection.
 public const MAX_SCALAR_PARAMETERS: u64 = 64;
 
+// Scalar leaves in declaration order. Placement and register counts
+// belong to the selected calling convention, not this signature.
+public data RecordFields [copy] {
+    types: [u8; MAX_SCALAR_PARAMETERS];
+    count: u64;
+}
+
 public data AbstractCallSignature [copy] {
+    result_fields: RecordFields;
     kind: u8;
     scalar_params: [u8; MAX_SCALAR_PARAMETERS];
     scalar_params_len: u64;

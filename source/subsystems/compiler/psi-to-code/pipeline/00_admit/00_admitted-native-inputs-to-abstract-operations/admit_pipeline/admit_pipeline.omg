@@ -341,12 +341,11 @@ machine lower_operation_entry(
                                         false -> {
                                             let call_ok: bool = match is_call {
                                                 true ->
-                                                    source_op.call_target_id > 0u64 && admit_arguments(
-                                                        @input.arguments,
-                                                        source_op.arguments,
-                                                        @mutable out_program.arguments
-                                                    ),
-                                                false -> source_op.arguments.count == 0
+                                                    source_op.call_target_id > 0u64 && (source_op.result_field_count == 0 || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                                        && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS && source_op.result_value_id > 0
+                                                        && source_op.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_op.result_value_id))
+                                                        && admit_arguments(@input.arguments, source_op.arguments, @mutable out_program.arguments),
+                                                false -> source_op.arguments.count == 0 && source_op.result_field_count == 0
                                             };
                                             match call_ok {
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
@@ -378,6 +377,7 @@ machine lower_operation_entry(
                                                         trapping: source_op.trapping,
                                                         shift: shift,
                                                         call_target_id: source_op.call_target_id,
+                                                        result_field_count: source_op.result_field_count,
                                                         arguments: source_op.arguments,
                                                         storage_byte_offset: source_op.storage_byte_offset,
                                                         storage_access_bytes: source_op.storage_access_bytes,
@@ -563,6 +563,7 @@ machine validate_and_lower_terminator(
     index: @BlockIndex,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
+    result_fields: u64,
     block_index: u64,
     fn_blocks_start: u64,
     fn_blocks_end: u64,
@@ -584,7 +585,12 @@ machine validate_and_lower_terminator(
     let structural: u64 = block_input.edge_structural_arg_count;
     let empty: bool = edges.taken.count == 0 && edges.other.count == 0 && structural == 0;
     let returned: u8 = block_input.terminator_return_kind;
+    let fields: |abstract_ir|::CallArgumentSpan = block_input.returned_fields;
+    let multi: bool = kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && result_fields > 1;
     let verdict_ok: bool = match {
+        !multi && fields.count != 0 -> false,
+        multi && (fields.count != result_fields || block_input.terminator_value_id != 0 || !admit_arguments(@input.arguments, fields, @mutable out_program.arguments)) ->
+            false,
         kind == |abstract_ir|::ADMIT_TERM_JUMP -> edges.other.count == 0 && admit_edge(input, taken, edges.taken, structural, @mutable out_program.bindings),
         kind == |abstract_ir|::ADMIT_TERM_BRANCH ->
             admit_edge(input, taken, edges.taken, structural, @mutable out_program.bindings) && admit_edge(
@@ -611,6 +617,7 @@ machine validate_and_lower_terminator(
                 terminator_kind: block_input.terminator_kind,
                 value_id: block_input.terminator_value_id,
                 return_kind: block_input.terminator_return_kind,
+                returned_fields: fields,
                 true_target_block: taken,
                 false_target_block: other,
                 scalar_edges: edges,
@@ -626,6 +633,7 @@ machine lower_function_blocks_loop(
     index: @BlockIndex,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
+    result_fields: u64,
     fn_blocks_start: u64,
     block_cursor: u64,
     block_end: u64,
@@ -668,6 +676,7 @@ machine lower_function_blocks_loop(
                                 index,
                                 input,
                                 function_result_kind,
+                                result_fields,
                                 block_cursor,
                                 fn_blocks_start,
                                 block_end,
@@ -681,6 +690,7 @@ machine lower_function_blocks_loop(
                                         index,
                                         input,
                                         function_result_kind,
+                                        result_fields,
                                         fn_blocks_start,
                                         block_cursor + 1u64,
                                         block_end,
@@ -742,6 +752,8 @@ machine lower_functions_loop(
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
                 function_input.result_kind > |abstract_calls|::RESULT_STRUCTURAL || (function_input.result_kind == |abstract_calls|::RESULT_STRUCTURAL) != (function_input.result_structural_type != 0) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
+                (function_input.result_fields.count != 0 && function_input.result_kind != |abstract_calls|::RESULT_STRUCTURAL) || !valid_parameters(@function_input.result_fields.types[..], function_input.result_fields.count, 0) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
                 !valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
                 _ -> {
@@ -764,6 +776,7 @@ machine lower_functions_loop(
                                                 @index,
                                                 input,
                                                 function_input.result_kind,
+                                                function_input.result_fields.count,
                                                 blocks_start,
                                                 blocks_start,
                                                 blocks_end,
@@ -790,6 +803,7 @@ machine lower_functions_loop(
                                                             structural_params_start: 0u64,
                                                             structural_params_len: 0u64,
                                                             result_kind: function_input.result_kind,
+                                                            result_fields: function_input.result_fields,
                                                             result_scalar_type: function_input.result_scalar_type,
                                                             result_structural_type: function_input.result_structural_type
                                                         },

@@ -135,14 +135,31 @@ public machine pack(
                 let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(plan.types[index]), false);
                 let field: u64 = |word|::normalize(out, values[index], unsigned, @mutable next);
                 let lane: u64 = shift(out, |selected|::SEL_OP_SHL_RI, field, plan.offsets[index], @mutable next);
-                transition {
-                    lane >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-                    index == 0 -> combine(plan, values, out, index + 1, next, lane),
-                    next >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-                    !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: next, source_left_vreg: previous, source_right_vreg: lane,.. }) ->
-                        |selected|::MAX_SELECTED_VREGS,
-                    _ -> combine(plan, values, out, index + 1, next + 1, next)
+                let combined: u64 = join(out, previous, lane, index == 0, @mutable next);
+                transition combined < |selected|::MAX_SELECTED_VREGS {
+                    true -> combine(plan, values, out, index + 1, next, combined),
+                    false -> |selected|::MAX_SELECTED_VREGS
                 }
+            }
+        }
+    }
+
+    machine join(
+        out: @mutable |selected|::SelectedInstructionProgram,
+        previous: u64,
+        lane: u64,
+        first: bool,
+        next: @mutable u64
+    ) -> u64 {
+        let scratch: u64 = $next;
+        transition {
+            first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
+            scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+            !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch, source_left_vreg: previous, source_right_vreg: lane,.. }) ->
+                |selected|::MAX_SELECTED_VREGS,
+            _ -> {
+                $next = scratch + 1;
+                scratch
             }
         }
     }
