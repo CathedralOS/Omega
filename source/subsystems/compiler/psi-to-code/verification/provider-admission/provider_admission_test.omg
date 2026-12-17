@@ -1,3 +1,11 @@
+use {wire}/hashes/digest_encoder.omg as de;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
+use {backend_target}/target_profile.omg as tp;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as ssc;
+use {provider_cohorts}/cohorts.omg as coh;
+use {provider_cohorts}/placements.omg as plc;
+use {terminal_authority_receipts}/mechanisms.omg as mech;
+use {terminal_authority_receipts}/receipt.omg as ar;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
@@ -10,6 +18,8 @@ public data PaTestBufs {
     memo_align: [u64; 8];
     ret_bytes: [u64; 8];
     ret_align: [u64; 8];
+    enc: |de|::DomainDigestEncoder;
+    ssc_out: |ssc|::AdmittedSameStackContribution;
 }
 
 public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap;
@@ -602,4 +612,168 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |ah|::STATIC_INTERRUPT_OP_ARRIVAL_FRAME));
     require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OPAQUE_FOREIGN, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
     require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OTHER_BUILTIN, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
+}
+
+machine pa_fill32(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+public machine test_wired_same_stack_cohorts_and_authority_subpackages(
+    bufs: @mutable PaTestBufs
+)
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Wired `provider_stack_contribution` (`same-stack`): admit valid contribution,
+    //    attach hosted foreign frames, and reject commitment mismatch & non-power-of-two align.
+    let plan_comm: [u8; 32] = pa_fill32(11u8);
+    let wrong_comm: [u8; 32] = pa_fill32(22u8);
+    let cand_ok: |ssc|::SameStackContributionAdmissionCandidate = |ssc|::SameStackContributionAdmissionCandidate {
+        provider_plan_report_identity: 101u64,
+        provider_plan_commitment: plan_comm,
+        requirement_identity: 7u32,
+        receipt: 900u64,
+        bytes: 64u64,
+        alignment: 16u64
+    };
+    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_OK);
+    require_ok(bufs.ssc_out.bytes == 64u64 && bufs.ssc_out.alignment == 16u64);
+    let foreign_frames: [[u8; 32]; 2] = [pa_fill32(4u8), pa_fill32(2u8)];
+    require_ok(|tse|::attach_hosted_foreign_frames_to_contribution(@mutable bufs.enc, @mutable bufs.ssc_out, @foreign_frames[..]) == |ssc|::ERR_OK);
+    require_ok(bufs.ssc_out.hosted_foreign_frame_count == 2u64);
+
+    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_ok, 101u64, @wrong_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_COMMITMENT_MISMATCH);
+    mutable cand_bad_align: |ssc|::SameStackContributionAdmissionCandidate = cand_ok;
+    cand_bad_align.alignment = 12u64;
+    require_ok(|tse|::admit_provider_same_stack_contribution(@mutable bufs.enc, @cand_bad_align, 101u64, @plan_comm, 7u32, @mutable bufs.ssc_out) == |ssc|::ERR_INVALID_ALIGNMENT);
+
+    // 2. Wired `provider_cohorts` (`cohorts`): callback placement destination kind + entry execution check.
+    require_ok(|tse|::callback_destination_application_valid(|plc|::dest_app_direct(55u64)));
+    require_ok(|tse|::callback_destination_application_valid(|plc|::dest_app_field(55u64, 66u64)));
+    let bad_app: |plc|::PrivateCallbackDestinationApplication = |plc|::PrivateCallbackDestinationApplication {
+        kind: 9u8,
+        application_hash: 0u64,
+        field_placements_hash: 0u64
+    };
+    require_ok(!|tse|::callback_destination_application_valid(bad_app));
+
+    let psi_digest: [u8; 32] = pa_fill32(33u8);
+    let scope_ok: |coh|::AdmittedInstalledInterruptScopeView = |coh|::AdmittedInstalledInterruptScopeView {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        service_hash: 10u64,
+        boundary_hash: 11u64,
+        arguments_hash: 12u64,
+        table_type: 13u64,
+        context_type: 14u64,
+        validator_hash: 15u64,
+        work_hash: 16u64,
+        completion_hash: 17u64,
+        has_ack_application: false,
+        ack_application: 0u32,
+        has_context_anchor: false,
+        context_anchor_hash: 0u64,
+        installation_assumptions_count: 0u32,
+        installation_assumptions_hash: 0u64,
+        has_bootstrap_assumption: true,
+        bootstrap_psi: psi_digest,
+        bootstrap_installation: 2u64,
+        has_delivery_assumption: false,
+        fatal_entry_count: 0u32
+    };
+    let entry_ok: |coh|::AdmittedInstalledInterruptEntryView = |coh|::AdmittedInstalledInterruptEntryView {
+        machine_id: 1u64,
+        operation_id: 2u64,
+        placement_index: 0u64,
+        application_index: 0u32,
+        entry_psi: psi_digest,
+        target_arch: |coh|::ARCH_X86_64,
+        callback_function_hash: 99u64
+    };
+    let entries_arr: [|coh|::AdmittedInstalledInterruptEntryView; 1] = [entry_ok];
+    let scopes_arr: [|coh|::AdmittedInstalledInterruptScopeView; 1] = [scope_ok];
+    require_ok(|tse|::verify_cohort_entry_execution_current(psi_digest, scope_ok, entry_ok, @entries_arr[..], @scopes_arr[..]) == |coh|::ENTRY_CHECK_OK);
+    require_ok(|tse|::verify_cohort_entry_execution_current(wrong_comm, scope_ok, entry_ok, @entries_arr[..], @scopes_arr[..]) == |coh|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
+
+    // 3. Wired `terminal_authority_receipts` (`authority`): closure leaf review & duplicate refusal.
+    let text_pool: [u8; 18] = "PortSequence::emit";
+    let spans: [|ar|::IdentitySpan; 1] = [|ar|::IdentitySpan { start: 0u64, end: 18u64 }];
+    let port_io_tags: [u8; 1] = [|auth|::AUTH_PORT_IO];
+    let port_io: |auth|::TerminalAuthorityDisposition = |auth|::disposition_from_tags(@port_io_tags[..]);
+    let some_port_io: |auth|::OptDisposition = |auth|::OptDisposition { some: true, disposition: port_io };
+    let no_disp: |auth|::OptDisposition = |auth|::OptDisposition { some: false, disposition: |auth|::disposition_empty() };
+    let leaf: |ar|::TerminalAuthorityClosureLeaf = |ar|::TerminalAuthorityClosureLeaf {
+        custody: |ar|::custody_selected_requirement(pa_fill32(1u8), 1u32, 1u32, pa_fill32(2u8)),
+        mechanism: |mech|::mechanism_checked_physical_port_write(|tp|::PROFILE_LINUX_X64, 1016u16),
+        origin: |ar|::origin_checked_physical(1u64, 2u64),
+        exercised: some_port_io,
+        permitted: no_disp
+    };
+    let phys_pol: |ar|::TerminalAuthorityPolicyIdentity = |ar|::TerminalAuthorityPolicyIdentity { version: 1u32, commitment: pa_fill32(5u8) };
+    let no_perm: |ar|::OptPermissionPolicy = |ar|::OptPermissionPolicy {
+        some: false,
+        policy: |ar|::TerminalAuthorityPermissionPolicyIdentity { version: 0u32, commitment: |mech|::zero_digest32() }
+    };
+    mutable one_leaf: [|ar|::TerminalAuthorityClosureLeaf; 1] = [leaf];
+    let ok_receipt: |ar|::ReviewReceiptResult = |ah|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        pa_fill32(7u8),
+        |tp|::target_linux_x64(),
+        pa_fill32(8u8),
+        phys_pol,
+        no_perm,
+        @mutable one_leaf[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    require_ok(ok_receipt.error == |ar|::REVIEW_ERR_OK && !|ssc|::digest_is_zero(@ok_receipt.identity));
+
+    mutable dup_leaves: [|ar|::TerminalAuthorityClosureLeaf; 2] = [leaf, leaf];
+    let dup_receipt: |ar|::ReviewReceiptResult = |ah|::review_terminal_authority_closure(
+        @mutable bufs.enc,
+        pa_fill32(7u8),
+        |tp|::target_linux_x64(),
+        pa_fill32(8u8),
+        phys_pol,
+        no_perm,
+        @mutable dup_leaves[..],
+        @spans[..],
+        @text_pool[..]
+    );
+    require_ok(dup_receipt.error == |ar|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
