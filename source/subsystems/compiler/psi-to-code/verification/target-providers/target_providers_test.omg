@@ -912,7 +912,7 @@ machine test_composition_cycles_and_independent_providers(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_ok.status == |comp|::COMP_OK);
 
@@ -946,7 +946,7 @@ machine test_composition_cycles_and_independent_providers(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_cyc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
     require_true(res_cyc.sync_status == |si|::SYNC_ERR_CYCLE);
@@ -981,7 +981,7 @@ machine test_composition_cycles_and_independent_providers(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_comp.status == |comp|::COMP_ERR_COMPETING_SELECTED_SLOTS);
 
@@ -1018,7 +1018,7 @@ machine test_composition_cycles_and_independent_providers(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_oob_rows.status == |comp|::COMP_ERR_INVALID_SPAN);
 
@@ -1090,7 +1090,7 @@ machine test_composition_cycles_and_independent_providers(
         @ind_acyclic[..],
         @ind_cands[..],
         @ind_outgoing[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(ind_ok.status == |comp|::COMP_OK);
 
@@ -1141,7 +1141,7 @@ machine test_composition_cycles_and_independent_providers(
         @ind_missing_out[..],
         @ind_cands[..],
         @ind_outgoing[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(ind_miss_res.status == |comp|::COMP_ERR_ABSENT_OUTGOING_REQ);
 
@@ -1192,7 +1192,7 @@ machine test_composition_cycles_and_independent_providers(
         @ind_cyclic[..],
         @ind_cands[..],
         @ind_outgoing[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(ind_cyc_res.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
     require_true(ind_cyc_res.sync_status == |si|::SYNC_ERR_CYCLE);
@@ -1485,7 +1485,7 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_iso.status == |comp|::COMP_OK);
 
@@ -1518,7 +1518,7 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_exc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
     require_true(res_exc.sync_status == |si|::SYNC_ERR_CEILING_EXCEEDED);
@@ -1553,7 +1553,7 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_cov.status == |comp|::COMP_OK);
 
@@ -1587,7 +1587,7 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
         @empty_ind[..],
         @empty_ind_cands[..],
         @empty_u64[..],
-        bufs.tp_scratch.comp_scratch
+        @mutable bufs.tp_scratch.comp_scratch
     );
     require_true(res_nat_cyc.status == |comp|::COMP_ERR_SYNC_COMPOSITION);
     require_true(res_nat_cyc.sync_status == |si|::SYNC_ERR_CYCLE);
@@ -1724,7 +1724,7 @@ machine test_folded_constants_schemas_and_admission(
         TGT_MACOS_ARM64,
         @folded_deps[..],
         @supplied_ok[..],
-        bufs.tp_scratch
+        @mutable bufs.tp_scratch
     );
     require_true(admit_ok.status == |tp|::TP_OK);
     require_true(admit_ok.admitted_installations == 1u64);
@@ -1755,7 +1755,7 @@ machine test_folded_constants_schemas_and_admission(
         0u64,
         @folded_deps[..],
         @supplied_empty[..],
-        bufs.tp_scratch
+        @mutable bufs.tp_scratch
     );
     require_true(admit_diff.status == |tp|::TP_ERR_ROSTER_DIFFERS);
 
