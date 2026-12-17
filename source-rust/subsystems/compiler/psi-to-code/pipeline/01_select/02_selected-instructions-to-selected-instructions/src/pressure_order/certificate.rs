@@ -217,6 +217,13 @@ fn signature(function: &SelectedFunction, kind: Kind) -> Option<Vec<u32>> {
             }
         }
     }
-    leaves.sort_unstable();
-    (!leaves.windows(2).any(|pair| pair[0] == pair[1])).then_some(leaves)
+    if leaves.len() > 1 {
+        if !leaves.is_sorted() {
+            leaves.sort_unstable();
+        }
+        if leaves.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+    }
+    Some(leaves)
 }

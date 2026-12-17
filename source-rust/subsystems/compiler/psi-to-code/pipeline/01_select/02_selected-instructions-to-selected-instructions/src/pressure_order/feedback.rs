@@ -108,9 +108,20 @@ fn exchange(
     else {
         return None;
     };
-    let index = functions
-        .binary_search_by_key(&machine, |callee| callee.machine)
-        .ok()?;
+    let index = machine
+        .get()
+        .checked_sub(1)
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|&slot| {
+            functions
+                .get(slot)
+                .is_some_and(|callee| callee.machine == machine)
+        })
+        .or_else(|| {
+            functions
+                .binary_search_by_key(&machine, |callee| callee.machine)
+                .ok()
+        })?;
     // Match the physical argument view, including ABIs with hidden inputs.
     let argument = call
         .operands

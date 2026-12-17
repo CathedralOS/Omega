@@ -1,0 +1,567 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order/discovery.rs`:
+// read-only census of block-local associative reduction chains prior to rewriting.
+
+use pressure_order.omg as po;
+
+public const DISCOVERY_EXTENT_LIMIT: u64 = 262144u64;
+public const DISCOVERY_SITE_LIMIT: u64 = 256u64;
+public const MAX_DISCOVERY_BLOCKS: u64 = 32u64;
+public const MAX_DISCOVERY_REGS: u64 = 64u64;
+public const MAX_DISCOVERY_ROWS: u64 = 64u64;
+public const NO_BLOCK: u32 = 4294967295u32;
+
+public data DiscoveryBlockSpan [copy] {
+    block_id: u32;
+    row_start: u64;
+    row_count: u64;
+    term_use_a: u32;
+    term_use_b: u32;
+}
+
+public data EdgeUse [copy] {
+    register: u32;
+    is_read_role: bool;
+}
+
+public data ReductionSite [copy] {
+    block_id: u32;
+    root_instruction_id: u32;
+    kind: u8;
+    depth: u64;
+    shared: bool;
+    constrained: bool;
+}
+
+data DiscoveryChain [copy] {
+    depth: u64;
+    shared: bool;
+    constrained: bool;
+    extended: bool;
+}
+
+public data DiscoveryOutcome [copy] {
+    site_count: u64;
+    remaining_extent: u64;
+    remaining_sites: u64;
+    hit_extent_limit: bool;
+    hit_site_limit: bool;
+}
+
+machine sum_block_rows_loop(
+    blocks: @[DiscoveryBlockSpan],
+    idx: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires count <=
+    blocks.length && idx <= count && acc <= 1048576u64
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> acc,
+        false -> {
+            let add: u64 = match blocks[idx].row_count <= MAX_DISCOVERY_ROWS {
+                true -> blocks[idx].row_count,
+                false -> MAX_DISCOVERY_ROWS
+            };
+            match acc <= 1048576u64 - add {
+                true -> sum_block_rows_loop(blocks, idx + 1u64, count, acc + add),
+                false -> 1048576u64
+            }
+        }
+    }
+}
+
+machine inc_use(
+    uses: @mutable [u64],
+    reg_count: u64,
+    reg: u32
+)
+    requires reg_count <= uses.length
+{
+    let r: u64 = reg as u64;
+    match reg != |po|::NO_REGISTER && r < reg_count {
+        true -> {
+            match uses[r] < 1048576u64 {
+                true -> {
+                    uses[r] = uses[r] + 1u64;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine count_row_uses_loop(
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    end: u64,
+    uses: @mutable [u64],
+    reg_count: u64
+)
+    requires end <= rows.length && idx <= end && reg_count <= uses.length
+    terminates by end - idx
+{
+    match idx >= end {
+        true -> {},
+        false -> {
+            let row: |po|::SelectedRow = rows[idx];
+            inc_use(uses, reg_count, row.left_use);
+            inc_use(uses, reg_count, row.right_use);
+            count_row_uses_loop(rows, idx + 1u64, end, uses, reg_count)
+        }
+    }
+}
+
+machine count_block_uses_loop(
+    blocks: @[DiscoveryBlockSpan],
+    rows: @[|po|::SelectedRow],
+    idx: u64,
+    count: u64,
+    uses: @mutable [u64],
+    reg_count: u64
+)
+    requires count <=
+    blocks.length && idx <= count && reg_count <= uses.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let blk: DiscoveryBlockSpan = blocks[idx];
+            match blk.row_start <= rows.length && blk.row_count <= rows.length - blk.row_start {
+                true -> {
+                    count_row_uses_loop(rows, blk.row_start, blk.row_start + blk.row_count, uses, reg_count);
+                },
+                false -> {}
+            };
+            inc_use(uses, reg_count, blk.term_use_a);
+            inc_use(uses, reg_count, blk.term_use_b);
+            count_block_uses_loop(blocks, rows, idx + 1u64, count, uses, reg_count)
+        }
+    }
+}
+
+machine count_edge_uses_loop(
+    edges: @[EdgeUse],
+    idx: u64,
+    count: u64,
+    uses: @mutable [u64],
+    reg_count: u64
+)
+    requires count <= edges.length && idx <= count && reg_count <= uses.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            let edge: EdgeUse = edges[idx];
+            match edge.is_read_role {
+                true -> {
+                    inc_use(uses, reg_count, edge.register);
+                },
+                false -> {}
+            };
+            count_edge_uses_loop(edges, idx + 1u64, count, uses, reg_count)
+        }
+    }
+}
+
+machine init_producers_loop(
+    prod_block: @mutable [u32],
+    prod_pos: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= prod_block.length && count <= prod_pos.length && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            prod_block[idx] = NO_BLOCK;
+            prod_pos[idx] = 0u64;
+            init_producers_loop(prod_block, prod_pos, idx + 1u64, count)
+        }
+    }
+}
+
+machine observe_input_chain(
+    reg: u32,
+    block_id: u32,
+    row_kind: u8,
+    rows: @[|po|::SelectedRow],
+    row_start: u64,
+    row_count: u64,
+    uses: @[u64],
+    reg_count: u64,
+    prod_block: @[u32],
+    prod_pos: @[u64],
+    chains: @mutable [DiscoveryChain],
+    cur: DiscoveryChain
+) -> DiscoveryChain
+    requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
+    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length
+{
+    let r: u64 = reg as u64;
+    match reg == |po|::NO_REGISTER || r >= reg_count {
+        true -> cur,
+        false -> {
+            let src_blk: u32 = prod_block[r];
+            let src_pos: u64 = prod_pos[r];
+            match src_blk != block_id || src_pos >= row_count || src_pos >= rows.length - row_start {
+                true -> cur,
+                false -> {
+                    let row_idx: u64 = row_start + src_pos;
+                    match row_idx >= rows.length || rows[row_idx].kind != row_kind {
+                        true -> cur,
+                        false -> {
+                            let inp: DiscoveryChain = chains[src_pos];
+                            chains[src_pos] = DiscoveryChain {
+                                depth: inp.depth,
+                                shared: inp.shared,
+                                constrained: inp.constrained,
+                                extended: true
+                            };
+                            let cand_depth: u64 = match inp.depth < 1048576u64 {
+                                true -> inp.depth + 1u64,
+                                false -> inp.depth
+                            };
+                            let next_depth: u64 = match cand_depth > cur.depth {
+                                true -> cand_depth,
+                                false -> cur.depth
+                            };
+                            DiscoveryChain {
+                                depth: next_depth,
+                                shared: cur.shared || inp.shared || uses[r] > 1u64,
+                                constrained: cur.constrained || inp.constrained,
+                                extended: cur.extended
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_block_rows_loop(
+    block_id: u32,
+    rows: @[|po|::SelectedRow],
+    row_start: u64,
+    row_count: u64,
+    pos: u64,
+    uses: @[u64],
+    reg_count: u64,
+    prod_block: @mutable [u32],
+    prod_pos: @mutable [u64],
+    chains: @mutable [DiscoveryChain]
+)
+    requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
+    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length && pos <= row_count
+    terminates by row_count - pos
+{
+    match pos >= row_count {
+        true -> {},
+        false -> {
+            let row: |po|::SelectedRow = rows[row_start + pos];
+            let chain_0: DiscoveryChain = DiscoveryChain {
+                depth: 0u64,
+                shared: false,
+                constrained: false,
+                extended: false
+            };
+            let final_chain: DiscoveryChain = match |po|::is_reduction_kind(row.kind) && row.kind != |po|::KIND_WRAPPING_SUBTRACT_I64 {
+                false -> chain_0,
+                true -> {
+                    let seed: DiscoveryChain = DiscoveryChain {
+                        depth: 1u64,
+                        shared: false,
+                        constrained: !row.is_movable_reduction,
+                        extended: false
+                    };
+                    let after_left: DiscoveryChain = observe_input_chain(
+                        row.left_use,
+                        block_id,
+                        row.kind,
+                        rows,
+                        row_start,
+                        row_count,
+                        uses,
+                        reg_count,
+                        prod_block,
+                        prod_pos,
+                        chains,
+                        seed
+                    );
+                    observe_input_chain(
+                        row.right_use,
+                        block_id,
+                        row.kind,
+                        rows,
+                        row_start,
+                        row_count,
+                        uses,
+                        reg_count,
+                        prod_block,
+                        prod_pos,
+                        chains,
+                        after_left
+                    )
+                }
+            };
+            chains[pos] = final_chain;
+            let def_r: u64 = row.defined_register as u64;
+            match row.defined_register != |po|::NO_REGISTER && def_r < reg_count {
+                true -> {
+                    prod_block[def_r] = block_id;
+                    prod_pos[def_r] = pos;
+                },
+                false -> {}
+            };
+            scan_block_rows_loop(block_id, rows, row_start, row_count, pos + 1u64, uses, reg_count, prod_block, prod_pos, chains)
+        }
+    }
+}
+
+data EmitResult [copy] {
+    site_count: u64;
+    remaining_sites: u64;
+    hit_site_limit: bool;
+}
+
+machine emit_block_sites_loop(
+    block_id: u32,
+    rows: @[|po|::SelectedRow],
+    row_start: u64,
+    row_count: u64,
+    chains: @[DiscoveryChain],
+    pos: u64,
+    out_sites: @mutable [ReductionSite],
+    site_count: u64,
+    remaining_sites: u64
+) -> EmitResult
+    requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= chains.length && pos <= row_count
+    requires site_count <= out_sites.length
+    ensures result.site_count <= out_sites.length
+    terminates by row_count - pos
+{
+    match pos >= row_count {
+        true -> EmitResult {
+                site_count: site_count,
+                remaining_sites: remaining_sites,
+                hit_site_limit: false
+            },
+        false -> {
+            let ch: DiscoveryChain = chains[pos];
+            match ch.depth < 2u64 || ch.extended {
+                true -> emit_block_sites_loop(block_id, rows, row_start, row_count, chains, pos + 1u64, out_sites, site_count, remaining_sites),
+                false ->
+                    match remaining_sites == 0u64 || site_count >= out_sites.length {
+                        true -> EmitResult {
+                                site_count: site_count,
+                                remaining_sites: remaining_sites,
+                                hit_site_limit: true
+                            },
+                        false -> {
+                            let row: |po|::SelectedRow = rows[row_start + pos];
+                            out_sites[site_count] = ReductionSite {
+                                block_id: block_id,
+                                root_instruction_id: row.instruction_id,
+                                kind: row.kind,
+                                depth: ch.depth,
+                                shared: ch.shared,
+                                constrained: ch.constrained
+                            };
+                            emit_block_sites_loop(
+                                block_id,
+                                rows,
+                                row_start,
+                                row_count,
+                                chains,
+                                pos + 1u64,
+                                out_sites,
+                                site_count + 1u64,
+                                remaining_sites - 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_blocks_loop(
+    blocks: @[DiscoveryBlockSpan],
+    block_count: u64,
+    blk_idx: u64,
+    rows: @[|po|::SelectedRow],
+    uses: @[u64],
+    reg_count: u64,
+    prod_block: @mutable [u32],
+    prod_pos: @mutable [u64],
+    chains: @mutable [DiscoveryChain],
+    out_sites: @mutable [ReductionSite],
+    site_count: u64,
+    remaining_sites: u64
+) -> EmitResult
+    requires block_count <=
+    blocks.length && blk_idx <= block_count
+    requires reg_count <= uses.length && reg_count <= prod_block.length && reg_count <= prod_pos.length
+    requires site_count <= out_sites.length
+    ensures result.site_count <= out_sites.length
+    terminates by block_count - blk_idx
+{
+    match blk_idx >= block_count {
+        true -> EmitResult {
+                site_count: site_count,
+                remaining_sites: remaining_sites,
+                hit_site_limit: false
+            },
+        false -> {
+            let blk: DiscoveryBlockSpan = blocks[blk_idx];
+            match blk.row_start <= rows.length && blk.row_count <= rows.length - blk.row_start && blk.row_count <= chains.length {
+                false ->
+                    scan_blocks_loop(
+                        blocks,
+                        block_count,
+                        blk_idx + 1u64,
+                        rows,
+                        uses,
+                        reg_count,
+                        prod_block,
+                        prod_pos,
+                        chains,
+                        out_sites,
+                        site_count,
+                        remaining_sites
+                    ),
+                true -> {
+                    scan_block_rows_loop(blk.block_id, rows, blk.row_start, blk.row_count, 0u64, uses, reg_count, prod_block, prod_pos, chains);
+                    let emitted: EmitResult = emit_block_sites_loop(
+                        blk.block_id,
+                        rows,
+                        blk.row_start,
+                        blk.row_count,
+                        chains,
+                        0u64,
+                        out_sites,
+                        site_count,
+                        remaining_sites
+                    );
+                    match emitted.hit_site_limit {
+                        true -> emitted,
+                        false ->
+                            scan_blocks_loop(
+                                blocks,
+                                block_count,
+                                blk_idx + 1u64,
+                                rows,
+                                uses,
+                                reg_count,
+                                prod_block,
+                                prod_pos,
+                                chains,
+                                out_sites,
+                                emitted.site_count,
+                                emitted.remaining_sites
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Read-only census of block-local associative reduction chains in one function,
+// carrying remaining extent and site budgets across functions (`discovery.rs`).
+public machine scan_function_reductions(
+    blocks: @[DiscoveryBlockSpan],
+    block_count: u64,
+    rows: @[|po|::SelectedRow],
+    edges: @[EdgeUse],
+    edge_count: u64,
+    register_count: u64,
+    remaining_extent: u64,
+    remaining_sites: u64,
+    out_sites: @mutable [ReductionSite],
+    initial_site_count: u64
+) -> DiscoveryOutcome
+    requires block_count <=
+    blocks.length && block_count <= MAX_DISCOVERY_BLOCKS
+    requires edge_count <= edges.length
+    requires register_count <= MAX_DISCOVERY_REGS
+    requires initial_site_count <= out_sites.length
+    ensures result.site_count <= out_sites.length
+{
+    let header_cost: u64 = 1u64 + register_count + block_count;
+    match remaining_extent < header_cost {
+        true ->
+            DiscoveryOutcome {
+                site_count: initial_site_count,
+                remaining_extent: remaining_extent,
+                remaining_sites: remaining_sites,
+                hit_extent_limit: true,
+                hit_site_limit: false
+            },
+        false -> {
+            let after_header: u64 = remaining_extent - header_cost;
+            let total_rows: u64 = sum_block_rows_loop(blocks, 0u64, block_count, 0u64);
+            match after_header < total_rows {
+                true ->
+                    DiscoveryOutcome {
+                        site_count: initial_site_count,
+                        remaining_extent: after_header,
+                        remaining_sites: remaining_sites,
+                        hit_extent_limit: true,
+                        hit_site_limit: false
+                    },
+                false -> {
+                    let next_extent: u64 = after_header - total_rows;
+                    match total_rows < 2u64 {
+                        true ->
+                            DiscoveryOutcome {
+                                site_count: initial_site_count,
+                                remaining_extent: next_extent,
+                                remaining_sites: remaining_sites,
+                                hit_extent_limit: false,
+                                hit_site_limit: false
+                            },
+                        false -> {
+                            mutable uses: [u64; 64];
+                            mutable prod_block: [u32; 64];
+                            mutable prod_pos: [u64; 64];
+                            mutable chains: [DiscoveryChain; 64];
+                            init_producers_loop(@mutable prod_block[..], @mutable prod_pos[..], 0u64, register_count);
+                            count_block_uses_loop(blocks, rows, 0u64, block_count, @mutable uses[..], register_count);
+                            count_edge_uses_loop(edges, 0u64, edge_count, @mutable uses[..], register_count);
+                            let emitted: EmitResult = scan_blocks_loop(
+                                blocks,
+                                block_count,
+                                0u64,
+                                rows,
+                                @uses[..],
+                                register_count,
+                                @mutable prod_block[..],
+                                @mutable prod_pos[..],
+                                @mutable chains[..],
+                                out_sites,
+                                initial_site_count,
+                                remaining_sites
+                            );
+                            DiscoveryOutcome {
+                                site_count: emitted.site_count,
+                                remaining_extent: next_extent,
+                                remaining_sites: emitted.remaining_sites,
+                                hit_extent_limit: false,
+                                hit_site_limit: emitted.hit_site_limit
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
