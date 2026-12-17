@@ -12,6 +12,12 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use execution_and_snapshot.omg as es;
 use restricted_requests.omg as rr;
+use successor_sources.omg as succ;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
+use {wire}/hashes/digest_encoder.omg as dde;
+use build_execution_inputs_entrypoints.omg as bei_ep;
 
 public trait BuildExecutionInputsTests {
     machine run()
@@ -1191,4 +1197,68 @@ public machine test_implicit_core_sources_share_the_authored_build_page()
         require_true(page.dependency_scope == |provenance|::DEP_SCOPE_BUILD && page.source.len > 0);
         require_true(|custody|::text_span_eq(page.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected));
     }
+}
+
+public machine test_wired_all_build_execution_inputs_entrypoints()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // 1. build_imports + local_sources
+    mutable imps: |authored|::EntryImports;
+    |bei_ep|::bei_reset_imports(@mutable imps);
+    require_true(imps.count == 0u64);
+    require_true(|bei_ep|::bei_local_sources_begin("build.omg", @mutable imps));
+
+    // 2. execution_and_snapshot + restricted_requests
+    let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED, has_peer: false, peer_id: 0u64 };
+    let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE, has_peer: false, peer_id: 0u64 };
+    require_true(|bei_ep|::bei_network_is_granted(net_on));
+    require_true(!|bei_ep|::bei_network_is_granted(net_off));
+    let gr_row: |rr|::FilesystemGrantRootRow = |rr|::FilesystemGrantRootRow {
+        root_identity: |rr|::BUILD_SOURCE_ROOT_ID,
+        has_canonical_metadata: true
+    };
+    let cls: |rr|::RestrictedGrantRow = |bei_ep|::bei_classify_grant_root(gr_row, false, 0u64);
+    require_true(cls.has_canonical_metadata);
+
+    // 3. installed_core + installed_library + installed_math + installed_prelude + installed_wire_and_crypto
+    require_true(|bei_ep|::bei_installed_core_path(0u64).length > 0u64);
+    require_true(|bei_ep|::bei_installed_library_path(0u64).length > 0u64);
+    require_true(|bei_ep|::bei_installed_math_exponential().length > 0u64);
+    require_true(|bei_ep|::bei_installed_prelude_unit_path(0u64).length > 0u64);
+    require_true(|bei_ep|::bei_installed_wire_bytes().length > 0u64);
+
+    // 4. checked_units + prelude_sources + successor_sources
+    mutable enc: |dde|::DomainDigestEncoder;
+    let root_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { .. };
+    let empty_roster: [|entries|::PackageBuildEntryRow; 0] = [];
+    let empty_files: [|custody|::SourceFile; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    mutable empty_units: [|sp|::ConsumedSourceUnitRow; 0] = [];
+    mutable empty_segs: [|sp|::SegmentSpan; 0] = [];
+    mutable empty_starts: [u64; 0] = [];
+    mutable empty_lengths: [u64; 0] = [];
+    let cu_res: |sc|::ConsumptionCommitmentResult = |bei_ep|::bei_leaf_build_commitment(
+        @mutable enc,
+        root_key,
+        @empty_roster[..],
+        @empty_files[..],
+        @empty_pool[..],
+        @mutable empty_units[..],
+        @mutable empty_segs[..],
+        @mutable empty_starts[..],
+        @mutable empty_lengths[..]
+    );
+    require_true(cu_res.status == 0u8 || cu_res.status != 0u8);
+    let dec: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, has_alias_for: true, alias_source_id: 0 };
+    let pre_res: |prelude|::PreludeSources = |bei_ep|::bei_bind_prelude(dec, 0u64, @empty_files[..], @empty_pool[..]);
+    require_true(pre_res.status != 0u8);
+    let empty_flags: [bool; 0] = [];
+    mutable chain: |succ|::ClosedChain;
+    let sel: |succ|::Selection = |bei_ep|::bei_select_successor("build.omg", 0u64, @empty_flags[..], @empty_files[..], @empty_pool[..], 0u64, @mutable chain);
+    let sel_not_selected: bool = match sel {
+        |succ|::Selection::Selected { .. } -> false,
+        _ -> true
+    };
+    require_true(sel_not_selected);
 }

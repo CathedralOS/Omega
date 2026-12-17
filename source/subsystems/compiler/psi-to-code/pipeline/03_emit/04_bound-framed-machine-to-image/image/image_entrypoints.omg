@@ -1,0 +1,72 @@
+// Canonical entrypoint facade for Stage 04 `image`, wiring all 9 direct
+// modules (`dirty_buffer`, `final_image_exports_and_layout`,
+// `imports_and_thunks`, `obj_verify`, `placed_region_inventories`,
+// `region_extent`, `relocations`, `symbol_digest_and_builder`, and
+// `unwind_and_line_tables`).
+
+use dirty_buffer.omg as img_db;
+use final_image_exports_and_layout.omg as img_fel;
+use imports_and_thunks.omg as img_it;
+use obj_verify.omg as img_ov;
+use placed_region_inventories.omg as img_pri;
+use region_extent.omg as img_re;
+use relocations.omg as img_rel;
+use symbol_digest_and_builder.omg as img_sdb;
+use unwind_and_line_tables.omg as img_ult;
+
+public machine img_dirty_range_init(
+) -> |img_db|::DirtyRangeState {
+    |img_db|::dirty_range_init()
+}
+
+public machine img_layout_section_address(
+    image_layout: |img_fel|::FinalImageLayoutRecord,
+    section_kind: u8
+) -> |img_fel|::SectionAddressLookup {
+    |img_fel|::layout_section_address(image_layout, section_kind)
+}
+
+public machine img_slot_thunk_byte_count(
+    arch: u8
+) -> u64 {
+    |img_it|::slot_thunk_byte_count(arch)
+}
+
+public machine img_verify_binary_image(
+    bytes: @[u8]
+) -> |img_ov|::VerifiedImageResult {
+    |img_ov|::verify_binary_image(bytes)
+}
+
+public machine img_inv_digest32_eq(
+    a: [u8; 32],
+    b: [u8; 32]
+) -> bool {
+    |img_pri|::inv_digest32_eq(a, b)
+}
+
+public machine img_align_to_u64(
+    value: u64,
+    alignment: u64
+) -> u64 {
+    |img_re|::align_to_u64(value, alignment)
+}
+
+public machine img_relocation_kind_arch_ok(
+    kind: u8,
+    arch: u8
+) -> bool {
+    |img_rel|::relocation_kind_arch_ok(kind, arch)
+}
+
+public machine img_section_size_and_alignment(
+    sections: @[|img_sdb|::ObjectSectionRow],
+    kind: u8
+) -> |img_sdb|::SectionStats {
+    |img_sdb|::section_size_and_alignment(sections, kind)
+}
+
+public machine img_unwind_entry_zero(
+) -> |img_ult|::UnwindEntry {
+    |img_ult|::unwind_entry_zero()
+}
