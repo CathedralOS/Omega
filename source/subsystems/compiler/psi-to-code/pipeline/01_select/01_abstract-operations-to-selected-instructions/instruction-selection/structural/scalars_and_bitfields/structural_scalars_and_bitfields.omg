@@ -1,11 +1,11 @@
-public data TargetArchKind {
+public data TargetArchKind [copy] {
     case Aarch64;
     case X86_64;
     case Wasm32;
     case Wasm64;
 }
 
-public data LowBitMaskStrategy {
+public data LowBitMaskStrategy [copy] {
     case Identity64;
     case ZeroExtendU8;
     case ZeroExtendU16;
@@ -15,7 +15,7 @@ public data LowBitMaskStrategy {
     case Invalid;
 }
 
-public data BitFragmentSpec {
+public data BitFragmentSpec [copy] {
     container_byte_offset: u64;
     container_width_bits: u64;
     destination_lsb: u64;
@@ -23,18 +23,18 @@ public data BitFragmentSpec {
     width: u64;
 }
 
-public data ContainerValidation {
+public data ContainerValidation [copy] {
     valid: bool;
     width_bytes: u64;
 }
 
-public data ScalarAccessRoute {
+public data ScalarAccessRoute [copy] {
     case DirectMemory;
     case EncodedCodec;
     case Invalid;
 }
 
-public data AtomicObservationKind {
+public data AtomicObservationKind [copy] {
     case Observing;
     case NonObserving;
 }
