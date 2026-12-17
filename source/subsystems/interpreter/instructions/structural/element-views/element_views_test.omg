@@ -2,6 +2,7 @@
 // views, representation byte windows/positions, and element view subslice/custody.
 
 use element_views.omg as ev;
+use element_views_entrypoints.omg as entry;
 use immutable_sequence.omg as im;
 use representation_views.omg as rv;
 use typed_views.omg as tv;
@@ -409,4 +410,30 @@ public machine test_provider_element_width_and_backing_checks()
     rep.storage_kind = |rv|::REP_STORAGE_PROVIDER;
     view.backing_kind = |ev|::BACKING_STRUCTURAL;
     assert_true(!|rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+}
+
+public machine test_unified_element_views_entrypoints()
+    satisfies InterpreterElementViewsTests::run
+    crashes? Trap
+{
+    // element_views: access referent admission positive + fail-closed invalid access.
+    assert_true(|entry|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|entry|::access_admits_referent(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
+
+    // immutable_sequence: build sequence within budget vs fail-closed length mismatch.
+    let s: |im|::StructuralValueSummary = |entry|::empty_structural_summary();
+    let vals: [|im|::StructuralValueSummary; 8] = [s, s, s, s, s, s, s, s];
+    let ok_seq: |im|::ImmutableSequenceResult = |entry|::build_immutable_sequence(2u64, 2u64, 8u64, 64u64, vals);
+    let bad_seq: |im|::ImmutableSequenceResult = |entry|::build_immutable_sequence(2u64, 1u64, 8u64, 64u64, vals);
+    assert_true(ok_seq.ok && ok_seq.len == 2u64);
+    assert_true(!bad_seq.ok);
+
+    // representation_views: scalar width positive + fail-closed zero-bit width.
+    assert_true(|entry|::rep_scalar_width(|rv|::CLOSED_SCALAR_INT, 32u64, false) == 4u64);
+    assert_true(|entry|::rep_scalar_width(99u8, 32u64, false) == 0u64);
+
+    // typed_views: empty leaf value check positive + fail-closed mismatched tag.
+    let leaf: |tv|::TypedLeaf = |entry|::empty_typed_leaf();
+    assert_true(!|entry|::checked_typed_value(1u64, 0u64, false, leaf));
+    assert_true(!|entry|::checked_typed_value(99u64, 0u64, true, leaf));
 }

@@ -1,0 +1,79 @@
+// Unified package entrypoint for `interpreter/instructions/execution/activation-funding`:
+// wires task frame/value funding math, activation driver and lease lookup,
+// and step-control state transitions behind one surface.
+
+use activation_funding.omg as af;
+use driver_and_results.omg as dar;
+use step_control_and_spills.omg as scs;
+
+public machine task_value_size(
+    val: |af|::TaskValueRow
+) -> |af|::SizeOption {
+    |af|::task_value_size(val)
+}
+
+public machine entry_prepare_bytes(
+    params: @[|af|::TaskValueRow]
+) -> |af|::SizeOption {
+    |af|::entry_prepare_bytes(params)
+}
+
+public machine find_frame_slot(
+    frames: @[|af|::TaskFrameRow],
+    target_id: u64
+) -> |af|::SlotOption {
+    |af|::find_frame_slot(frames, target_id)
+}
+
+public machine owned_activation_token_access_admitted(
+    argument_access: u8,
+    has_activation_atom: bool
+) -> bool {
+    |dar|::owned_activation_token_access_admitted(argument_access, has_activation_atom)
+}
+
+public machine borrowed_activation_token_access_admitted(
+    argument_access: u8,
+    has_activation_atom: bool
+) -> bool {
+    |dar|::borrowed_activation_token_access_admitted(argument_access, has_activation_atom)
+}
+
+public machine find_lease_reference_type(
+    entries: @[|dar|::ReferenceTypeEntry],
+    payload_type: u64,
+    expected_access: u8
+) -> |dar|::ReferenceTypeLookup {
+    |dar|::find_lease_reference_type(entries, payload_type, expected_access)
+}
+
+public machine classify_step_activation(
+    step_input: |dar|::StepActivationInput
+) -> u8 {
+    |dar|::classify_step_activation(step_input)
+}
+
+public machine step_control_running(
+) -> |scs|::StepControlState {
+    |scs|::step_control_running()
+}
+
+public machine step_control_park(
+    current_state: |scs|::StepControlState,
+    suspension_identity: u64,
+    publication_slot_identity: u64,
+    reply_type_identity: u64,
+    lease_mode: u8,
+    lease_payload_type_identity: u64
+) -> |scs|::StepTransitionResult {
+    |scs|::step_control_park(current_state, suspension_identity, publication_slot_identity, reply_type_identity, lease_mode, lease_payload_type_identity)
+}
+
+public machine step_control_answer_from(
+    current_state: |scs|::StepControlState,
+    occurrence_identity: u64,
+    permit_slot_identity: u64,
+    reply_type_identity: u64
+) -> |scs|::StepTransitionResult {
+    |scs|::step_control_answer_from(current_state, occurrence_identity, permit_slot_identity, reply_type_identity)
+}

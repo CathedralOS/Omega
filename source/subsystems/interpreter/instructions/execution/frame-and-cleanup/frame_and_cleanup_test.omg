@@ -2,6 +2,7 @@
 // parking/re-entering, cleanup frontier delta overlay, and concrete scalar spills.
 
 use cleanup_delta.omg as cd;
+use frame_and_cleanup_entrypoints.omg as entry;
 use frame_store.omg as fs;
 use scalar_spills.omg as sp;
 
@@ -133,4 +134,32 @@ public machine test_scalar_spills_sign_extension_and_exclusions()
     let bad_bool: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let dec_bad: |sp|::SpillDecoded = |sp|::decode_spill_scalar(|sp|::SPILL_BOOL, bad_bool, 1u64);
     assert_true(!dec_bad.ok);
+}
+
+public machine test_unified_frame_and_cleanup_entrypoints()
+    satisfies InterpreterFrameAndCleanupTests::run
+    crashes? Trap
+{
+    // cleanup_delta: add/contains/discard round-trip + home retirement classification.
+    let d0: |cd|::CleanupDeltaState = |cd|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
+    let d1: |cd|::DeltaEditResult = |entry|::delta_add(d0, 3u64);
+    assert_true(d1.changed && |entry|::delta_contains(d1.state, 3u64));
+    let d2: |cd|::CleanupDeltaState = |entry|::delta_discard(d1.state, 3u64);
+    assert_true(!|entry|::delta_contains(d2, 3u64));
+    assert_true(|entry|::classify_home_retirement(true, false) == |cd|::RETIRE_STRUCTURAL);
+    assert_true(|entry|::classify_home_retirement(false, false) == |cd|::RETIRE_ERR);
+
+    // frame_store: push frame saves caller tag in slot 0; untouched slot remains unsaved.
+    let fs0: |fs|::FrameStore = |entry|::new_frame_store();
+    let fs1: |fs|::FrameStore = |entry|::push_frame(fs0, 77u64);
+    let saved0: |fs|::FrameSlot = |entry|::get_frame_slot(fs1, 0u64);
+    assert_true(saved0.has_saved && saved0.saved_tag == 77u64);
+    assert_true(!|entry|::get_frame_slot(fs1, 7u64).has_saved);
+
+    // scalar_spills: u32 spill round-trip positive + fail-closed unknown spill kind.
+    let enc: |sp|::SpillEncoded = |entry|::encode_spill_scalar(|sp|::SPILL_UINT, 32u64, 0x12345678u64);
+    assert_true(enc.should_spill && enc.width == 4u64);
+    let dec: |sp|::SpillDecoded = |entry|::decode_spill_scalar(|sp|::SPILL_UINT, enc.bytes, enc.width);
+    assert_true(dec.ok && dec.bits == 0x12345678u64);
+    assert_true(!|entry|::encode_spill_scalar(99u8, 64u64, 1u64).should_spill);
 }

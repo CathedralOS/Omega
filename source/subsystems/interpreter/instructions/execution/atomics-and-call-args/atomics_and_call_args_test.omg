@@ -2,6 +2,7 @@
 // call-argument carrier partitioning, and component reference re-anchoring.
 
 use atomic_operations.omg as atom;
+use atomics_and_call_args_entrypoints.omg as entry;
 use call_arguments.omg as args;
 use component_references.omg as cref;
 
@@ -163,4 +164,32 @@ public machine test_component_reference_reanchoring()
     // Non-matching identity fails with zero clones.
     let miss: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 999u64, 3u64, |cref|::ACCESS_SHARED, list, 3u64);
     assert_true(miss.status == |cref|::CREF_NO_MATCHING_BORROW && miss.clones_performed == 0u64);
+}
+
+public machine test_unified_atomics_and_call_args_entrypoints()
+    satisfies AtomicsAndCallArgsTests::run
+    crashes? Trap
+{
+    // atomic_operations: legal atomic load vs illegal ordering refusal.
+    let ok_load: |atom|::AtomicOutcome = |entry|::execute_atomic_u64(|atom|::ACCESS_SHARED, true, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
+    let bad_ord: |atom|::AtomicOutcome = |entry|::execute_atomic_u64(|atom|::ACCESS_SHARED, false, |atom|::ATOMIC_LOAD, 42u64, 0u64, 0u64, 0u64, 0u64);
+    assert_true(ok_load.status == |atom|::ATOMIC_OK && ok_load.result_value == 42u64);
+    assert_true(bad_ord.status == |atom|::ATOMIC_MALFORMED);
+
+    // call_arguments: matching arity partition positive + fail-closed arity mismatch.
+    let p: |args|::CallParamSpec = |args|::CallParamSpec {
+        place_id: 1u64,
+        structural_type: 10u64,
+        is_owned: true,
+        is_scalar_array: false
+    };
+    let params: [|args|::CallParamSpec; 8] = [p, p, p, p, p, p, p, p];
+    let part_ok: |args|::PartitionOutcome = |entry|::partition_call_arguments(params, 1u64, 1u64);
+    let part_bad: |args|::PartitionOutcome = |entry|::partition_call_arguments(params, 1u64, 2u64);
+    assert_true(part_ok.status == |args|::ARG_OK && |entry|::validate_carrier_partition(params, 1u64, part_ok.partition));
+    assert_true(part_bad.status == |args|::ARG_COUNT_MISMATCH);
+
+    // component_references: access coverage positive + fail-closed insufficient borrow.
+    assert_true(|entry|::access_covers(|cref|::ACCESS_MUTABLE, |cref|::ACCESS_SHARED));
+    assert_true(!|entry|::access_covers(|cref|::ACCESS_SHARED, |cref|::ACCESS_MUTABLE));
 }

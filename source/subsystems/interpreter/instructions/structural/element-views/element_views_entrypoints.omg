@@ -1,0 +1,85 @@
+// Unified package entrypoint for `interpreter/instructions/structural/element-views`:
+// wires element-view access/subslice rules, immutable sequences, representation
+// byte views, and typed element selection behind one surface.
+
+use element_views.omg as ev;
+use immutable_sequence.omg as im;
+use representation_views.omg as rv;
+use typed_views.omg as tv;
+
+public machine access_admits_referent(
+    requested: u8,
+    source: u8
+) -> bool {
+    |ev|::access_admits_referent(requested, source)
+}
+
+public machine element_view_len(
+    view: |ev|::ElementViewMeta
+) -> u64 {
+    |ev|::element_view_len(view)
+}
+
+public machine element_view_indexed_position(
+    view: |ev|::ElementViewMeta,
+    has_leading_fixed_index: bool,
+    index: u64
+) -> |ev|::IndexedResult {
+    |ev|::element_view_indexed_position(view, has_leading_fixed_index, index)
+}
+
+public machine element_view_subslice(
+    view: |ev|::ElementViewMeta,
+    start: u64,
+    end: u64,
+    access: u8
+) -> |ev|::SubsliceResult {
+    |ev|::element_view_subslice(view, start, end, access)
+}
+
+public machine empty_structural_summary(
+) -> |im|::StructuralValueSummary {
+    |im|::empty_structural_summary()
+}
+
+public machine build_immutable_sequence(
+    expected_len: u64,
+    provided_len: u64,
+    elem_size_bytes: u64,
+    budget_bytes: u64,
+    values: [|im|::StructuralValueSummary; 8]
+) -> |im|::ImmutableSequenceResult
+    requires expected_len <= |im|::MAX_SEQ_LEN
+{
+    |im|::build_immutable_sequence(expected_len, provided_len, elem_size_bytes, budget_bytes, values)
+}
+
+public machine rep_scalar_width(
+    closed_kind: u8,
+    closed_bits: u64,
+    closed_is_address: bool
+) -> u64 {
+    |rv|::rep_scalar_width(closed_kind, closed_bits, closed_is_address)
+}
+
+public machine provider_byte_window(
+    rep: |rv|::RepresentationViewMeta,
+    window_start: u64,
+    window_end: u64
+) -> |rv|::ProviderByteWindow {
+    |rv|::provider_byte_window(rep, window_start, window_end)
+}
+
+public machine empty_typed_leaf(
+) -> |tv|::TypedLeaf {
+    |tv|::empty_typed_leaf()
+}
+
+public machine checked_typed_value(
+    value_scalar_tag: u64,
+    value_num: u64,
+    belongs_to_type: bool,
+    leaf: |tv|::TypedLeaf
+) -> bool {
+    |tv|::checked_typed_value(value_scalar_tag, value_num, belongs_to_type, leaf)
+}
