@@ -121,6 +121,14 @@ pub struct DependencyServiceEdge {
     pub max_reach: DependencyReach,
 }
 
+/// The same spelling in different requesters can denote different declarations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyServiceDescription {
+    pub requester: crate::PackageKeyIdentity,
+    pub path: String,
+    pub declaration: [u8; 32],
+}
+
 pub use language_core::core_vocabulary::{UnsafeAtom, UnsafeAtomSet};
 
 /// Execution policy of the actual Product or Build being admitted. Each package
@@ -131,6 +139,9 @@ pub struct ExecutionReachPolicy {
     /// Authored Product names used to display a witnessed call path (sorted by key).
     pub package_names: Vec<(crate::PackageKeyIdentity, String)>,
     pub edges: Vec<DependencyServiceEdge>,
+    /// Boundary declarations retained in the requesting package's own Build scope.
+    /// A declaration becomes a service grant only after joining this Product's applications.
+    pub service_descriptions: Vec<DependencyServiceDescription>,
     /// Per-package enabled unsafe opt-ins (sorted by owner key).
     pub enabled_unsafe: Vec<(Option<crate::PackageKeyIdentity>, UnsafeAtomSet)>,
 }

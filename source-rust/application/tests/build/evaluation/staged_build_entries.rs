@@ -178,6 +178,70 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
+fn nested_dependency_ceilings_require_the_requesters_boundary_declaration() {
+    // Only kit describes a service. A valid ceiling can name a boundary
+    // with no calls in the final product. A data type cannot grant reach.
+    let kit = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "kit" };
+    let leaf: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|core_wait|::WaitWake>(plan)];
+    _ = |dependency|::add(plan, leaf, @allowed[..]);
+}"#;
+    let scratch = project::stage(
+        "nested-service-ceiling",
+        &[
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "consumer" };
+    _ = Build::dependency(plan, |dependency|::from_source(Source::Path { location: "kit" }));
+}"#,
+            ),
+            (
+                "main.omg",
+                r#"use {kit}/value.omg;
+public machine read() -> u64 { |value|::number() }"#,
+            ),
+            ("kit/build.omg", kit),
+            (
+                "kit/value.omg",
+                r#"use {leaf}/value.omg as nested;
+public machine number() -> u64 { |nested|::number() }"#,
+            ),
+            (
+                "leaf/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "leaf" };
+}"#,
+            ),
+            ("leaf/value.omg", "public machine number() -> u64 { 7 }"),
+        ],
+    );
+    let check = || {
+        project::status(&project::omega(
+            scratch.path(),
+            &[
+                "--check",
+                "--offline",
+                "--target",
+                "macos_arm64",
+                "build.omg",
+            ],
+        ))
+    };
+    let (accepted, report) = check();
+    assert!(accepted, "{report}");
+
+    let invalid = kit.replace("::WaitWake", "::WaitOutcome");
+    project::write(scratch.path(), &[("kit/build.omg", &invalid)]);
+    let (accepted, report) = check();
+    assert!(!accepted && report.contains("WaitOutcome"), "{report}");
+}
+
+#[test]
 fn a_build_cannot_register_a_library_for_its_own_activation() {
     let source = r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {
