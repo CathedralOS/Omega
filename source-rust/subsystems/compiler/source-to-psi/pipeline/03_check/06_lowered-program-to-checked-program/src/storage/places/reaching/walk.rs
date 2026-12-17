@@ -10,15 +10,84 @@ impl<'a> Storage<'a> {
         trace: &mut Reaching,
         concerns: Construct,
     ) -> Checked<Reached> {
+        self.reaching_with_solved(
+            references,
+            tables,
+            asked,
+            (block, up_to),
+            trace,
+            None,
+            concerns,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn reaching_with_solved(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        asked: Asked<'_>,
+        (block, up_to): (BlockId, usize),
+        trace: &mut Reaching,
+        mut solved_init: Option<&mut SolvedInitialization>,
+        concerns: Construct,
+    ) -> Checked<Reached> {
         if let Asked::Window { backing, by, .. } = asked
             && self.window_handed_off(&backing.place, by, (block, up_to), trace.used, concerns)?
         {
             return Ok(Reached::Closed);
         }
-        let root =
-            self.reaching_supply(references, tables, asked, block, up_to, trace, concerns)?;
-        let Supply::Transfer { source, depth, .. } = root else {
-            unreachable!("a query is an equation")
+        let start_remaining = trace.remaining;
+        trace.min_remaining = start_remaining;
+        if !self.cleanup_writes.is_empty()
+            || matches!(trace.used, Some(ProgramPoint::BeforeCleanup { .. }))
+            || trace.observations != Observations::None
+            || trace.partial_write_depth > 0
+            || !matches!(asked, Asked::Contents(_))
+        {
+            trace.context_dependent = true;
+        }
+        let root = self.reaching_supply_with_solved(
+            references,
+            tables,
+            asked,
+            block,
+            up_to,
+            trace,
+            solved_init.as_deref_mut(),
+            concerns,
+        )?;
+        let (source, depth) = match root {
+            Supply::Direct(reached) => {
+                trace.boundary = match reached {
+                    Reached::Cycle => BoundaryDepth::Cycle,
+                    Reached::Established(depth)
+                        if trace.initialization == Initialization::NotAsked =>
+                    {
+                        BoundaryDepth::Established(depth)
+                    }
+                    _ => BoundaryDepth::Local,
+                };
+                let normalized = if trace.initialization != Initialization::NotAsked {
+                    reached.without_identity()
+                } else {
+                    reached
+                };
+                return Ok(match normalized {
+                    Reached::Cycle if matches!(asked, Asked::Window { .. }) => Reached::Unknown,
+                    Reached::Cycle => Reached::Unestablished,
+                    reached => reached,
+                });
+            }
+            Supply::Boundary { value, depth } => {
+                if trace.initialization != Initialization::NotAsked {
+                    trace.boundary = BoundaryDepth::Local;
+                    return Ok(Reached::Unknown);
+                }
+                trace.boundary = BoundaryDepth::Established(depth);
+                return Ok(Reached::Value(value));
+            }
+            Supply::Transfer { source, depth, .. } => (source, depth),
         };
         for equation in &mut trace.equations {
             // Entry crossings discovered anywhere in the query retire reads
@@ -49,6 +118,26 @@ impl<'a> Storage<'a> {
                 .merge(trace.equations[fallback.upstream].boundary);
             solved = trace.solve(source);
         }
+        if let Some(solved_table) = solved_init
+            && trace.initialization != Initialization::NotAsked
+            && !trace.context_dependent
+            && trace.fallbacks.is_empty()
+            && trace.selector_entries.is_empty()
+        {
+            let max_depth = start_remaining.saturating_sub(trace.min_remaining);
+            for &(_, ref key, address) in trace.keys.entries() {
+                if key.window.is_none() {
+                    solved_table.record(
+                        trace.initialization,
+                        key.point,
+                        &key.place,
+                        key.query,
+                        trace.equations[address].direct,
+                        max_depth,
+                    );
+                }
+            }
+        }
         trace.boundary = trace.equations[source].boundary.within(depth);
         // A branch may discover a selector's re-entry after another branch
         // already used its store. Retire that query's identity after the
@@ -66,6 +155,33 @@ impl<'a> Storage<'a> {
             Reached::Cycle => Reached::Unestablished,
             reached => reached,
         })
+    }
+
+    fn entry_parameter_supply(
+        &self,
+        tables: &MachineTables,
+        leaf: &Lineage,
+        budget: &Reaching,
+        concerns: Construct,
+    ) -> Checked<Supply> {
+        let depth = leaf.segments.len();
+        if budget.observations == Observations::WholeInput && depth == 0 {
+            Ok(Supply::Direct(Reached::Input(leaf.root)))
+        } else if budget.observations == Observations::WholeInput
+            && let Some(exact) = self.interned(tables, leaf, concerns)?
+        {
+            Ok(Supply::Direct(Reached::InputProjection(exact)))
+        } else if budget.observations == Observations::None {
+            Ok(Supply::Direct(Reached::Established(depth)))
+        } else {
+            Ok(self
+                .interned(tables, leaf, concerns)?
+                .and_then(|place| self.boundaries.entry.get(index(place.get())).copied())
+                .flatten()
+                .map_or(Supply::Direct(Reached::Established(depth)), |value| {
+                    Supply::Boundary { value, depth }
+                }))
+        }
     }
 
     // The caller has authenticated the provider reference. A scalar write or
@@ -232,7 +348,8 @@ impl<'a> Storage<'a> {
             })
     }
 
-    pub(in crate::storage::places) fn reaching_supply(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn reaching_supply_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
@@ -240,6 +357,7 @@ impl<'a> Storage<'a> {
         block: BlockId,
         up_to: usize,
         budget: &mut Reaching,
+        solved_init: Option<&mut SolvedInitialization>,
         concerns: Construct,
     ) -> Checked<Supply> {
         let original = asked.place();
@@ -351,11 +469,17 @@ impl<'a> Storage<'a> {
             budget.add_supply(address, Supply::Direct(Reached::Unknown));
             return Ok(Supply::transfer(address));
         }
+        if original.segments.contains(&Segment::Referent) {
+            budget.context_dependent = true;
+        }
         let resolved = match asked {
             // Windows follow their captured storage, even after the original
             // descriptor has expired. Looking up that name again can either
             // lose the debt or redirect it to a different referent.
-            Asked::Window { backing, .. } => backing.clone(),
+            Asked::Window { backing, .. } => {
+                budget.context_dependent = true;
+                backing.clone()
+            }
             Asked::Contents(_) | Asked::Case(..) => {
                 let cleanup = budget.used.and_then(|point| match point {
                     ProgramPoint::BeforeCleanup {
@@ -367,8 +491,64 @@ impl<'a> Storage<'a> {
                 if let Some((point, edge, ordinal)) = cleanup
                     && self.graph.locate(point)? == (block, up_to)
                 {
+                    budget.context_dependent = true;
                     self.cleanup_backing(references, original, edge, ordinal, concerns)?
+                } else if !original.segments.contains(&Segment::Referent)
+                    && !self.is_borrowed_arrival(original.root, concerns)?
+                {
+                    let query = match asked {
+                        Asked::Contents(_) => QueryKind::Contents,
+                        Asked::Case(_, excluded) => QueryKind::Case(excluded),
+                        Asked::Window { .. } => unreachable!(),
+                    };
+                    if let Ok(address) = budget.keys.lookup((block, up_to), original, query, None) {
+                        return Ok(Supply::transfer(address));
+                    }
+                    let has_runtime_index = original
+                        .segments
+                        .iter()
+                        .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }));
+                    if has_runtime_index {
+                        budget.context_dependent = true;
+                    } else if let Some(solved_table) = solved_init.as_deref()
+                        && budget.initialization != Initialization::NotAsked
+                        && self.cleanup_writes.is_empty()
+                        && budget.partial_write_depth == 0
+                        && !matches!(budget.used, Some(ProgramPoint::BeforeCleanup { .. }))
+                        && matches!(asked, Asked::Contents(_))
+                        && let Ok((reached, recorded_depth)) = solved_table.lookup(
+                            budget.initialization,
+                            (block, up_to),
+                            original,
+                            query,
+                        )
+                        && recorded_depth < budget.remaining
+                    {
+                        budget.record_remaining(budget.remaining - recorded_depth);
+                        return Ok(Supply::Direct(reached));
+                    }
+                    if self.cleanup_writes.is_empty()
+                        && let Asked::Contents(leaf) = asked
+                        && budget.observations != Observations::All
+                        && !matches!(budget.used, Some(ProgramPoint::BeforeCleanup { .. }))
+                        && !self.written_roots.contains(index(leaf.root.get()))
+                        && matches!(
+                            self.root_kind(leaf.root, concerns)?,
+                            StructuralPlaceKind::Parameter { .. }
+                        )
+                        && self.graph.dominated_by_entry(block)?
+                        && (budget.initialization != Initialization::NotAsked
+                            || self.graph.predecessors(self.graph.entry())?.is_empty())
+                    {
+                        let remaining_after = budget.remaining.checked_sub(1).ok_or_else(|| {
+                            self.unsupported(concerns, "a chain of copies does not end")
+                        })?;
+                        budget.record_remaining(remaining_after);
+                        return self.entry_parameter_supply(tables, leaf, budget, concerns);
+                    }
+                    Backing::direct(original.clone())
                 } else {
+                    budget.context_dependent = true;
                     self.backing(references, original, block, up_to, concerns)?
                 }
             }
@@ -434,7 +614,7 @@ impl<'a> Storage<'a> {
                 return Ok(Supply::transfer(address));
             }
         }
-        self.reaching_backing_supply(
+        self.reaching_backing_supply_with_solved(
             references,
             tables,
             asked,
@@ -442,6 +622,7 @@ impl<'a> Storage<'a> {
             (block, up_to),
             0,
             budget,
+            solved_init,
             concerns,
         )
     }
@@ -505,7 +686,8 @@ impl<'a> Storage<'a> {
         }
     }
 
-    pub(in crate::storage::places) fn reaching_backing_supply(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::storage::places) fn reaching_backing_supply_with_solved(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
@@ -514,9 +696,22 @@ impl<'a> Storage<'a> {
         (block, up_to): (BlockId, usize),
         rebase_depth: usize,
         budget: &mut Reaching,
+        mut solved_init: Option<&mut SolvedInitialization>,
         concerns: Construct,
     ) -> Checked<Supply> {
         let original = asked.place();
+        if resolved.single_place().is_none()
+            || resolved.single_window().is_some()
+            || resolved.captured_arguments().is_some()
+            || resolved.place != *original
+            || resolved
+                .place
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::Referent | Segment::RuntimeIndex { .. }))
+        {
+            budget.context_dependent = true;
+        }
         let asked = asked.at(&resolved.place);
         let query = match asked {
             Asked::Contents(_) => Some(QueryKind::Contents),
@@ -578,11 +773,14 @@ impl<'a> Storage<'a> {
         // The limit still bounds walks whose projected source keeps changing.
         // Alternative arrivals start with the same remaining depth.
         let remaining = budget.remaining;
+        let mut walked = budget.checkout_walked();
+        let mut pending = budget.checkout_pending();
         let discovered = (|| {
             budget.remaining = budget
                 .remaining
                 .checked_sub(1)
                 .ok_or_else(|| self.unsupported(concerns, "a chain of copies does not end"))?;
+            budget.record_remaining(budget.remaining);
             if budget.used.is_none() {
                 budget.used = Some(self.block_point(block, up_to)?);
             }
@@ -590,11 +788,8 @@ impl<'a> Storage<'a> {
                 budget.origin_point = Some((block, up_to));
             }
             // Each block is walked whole at most once, so a cycle ends the walk.
-            // Inline 64-bit fast path allocates nothing for <=64 blocks and
-            // spills transparently for larger CFGs.
-            let mut walked = InlineBitset::new();
+            // Pooled buffers avoid repeated spill/Vec allocations on deep chains.
             let block_count = self.graph.block_count();
-            let mut pending: Vec<(BlockId, usize, usize)> = Vec::new();
             let mut next = Some((block, address, up_to));
             while let Some((block, mut destination, up_to)) = next.take().or_else(|| pending.pop())
             {
@@ -606,6 +801,9 @@ impl<'a> Storage<'a> {
                     #[cfg(test)]
                     {
                         budget.scanned_rows += 1;
+                    }
+                    if row.backing.has_runtime_index() || row.backing.single_place().is_none() {
+                        budget.context_dependent = true;
                     }
                     let effective = asked.observed_storage(budget.initialization);
                     let ended = effective.ended_by(self, resolved, row, &budget.crossed_entries)
@@ -628,13 +826,18 @@ impl<'a> Storage<'a> {
                     if !ended
                         || budget.initialization == Initialization::WholeArray
                             && !row.backing.covers_whole_storage(resolved)
-                            && self.partial_write_preserves_initialization(
-                                references,
-                                tables,
-                                row,
-                                budget.partial_write_depth,
-                                concerns,
-                            )?
+                            && {
+                                if matches!(row.stored, Stored::Moved(_)) {
+                                    budget.context_dependent = true;
+                                }
+                                self.partial_write_preserves_initialization(
+                                    references,
+                                    tables,
+                                    row,
+                                    budget.partial_write_depth,
+                                    concerns,
+                                )?
+                            }
                         || self.call_preserves_extent(references, asked, row, concerns)?
                     {
                         continue;
@@ -677,8 +880,16 @@ impl<'a> Storage<'a> {
                     }
                 }
                 if let Some((index, _)) = last {
-                    let supply = self
-                        .supplied(references, tables, index, asked, resolved, budget, concerns)?;
+                    let supply = self.supplied(
+                        references,
+                        tables,
+                        index,
+                        asked,
+                        resolved,
+                        budget,
+                        solved_init.as_deref_mut(),
+                        concerns,
+                    )?;
                     budget.add_supply(destination, supply);
                     continue;
                 }
@@ -812,13 +1023,14 @@ impl<'a> Storage<'a> {
                                     }
                                 };
                                 let supply = self
-                                    .reaching_supply(
+                                    .reaching_supply_with_solved(
                                         references,
                                         tables,
                                         asked,
                                         predecessor,
                                         usize::MAX,
                                         budget,
+                                        solved_init.as_deref_mut(),
                                         concerns,
                                     )?
                                     .within(beneath.len());
@@ -836,26 +1048,7 @@ impl<'a> Storage<'a> {
                             // A selected field need not name one entry value,
                             // especially when its index changes in a ranked loop.
                             (Asked::Contents(leaf), StructuralPlaceKind::Parameter { .. }) => {
-                                let depth = leaf.segments.len();
-                                if budget.observations == Observations::WholeInput && depth == 0 {
-                                    Supply::Direct(Reached::Input(leaf.root))
-                                } else if budget.observations == Observations::WholeInput
-                                    && let Some(exact) = self.interned(tables, leaf, concerns)?
-                                {
-                                    Supply::Direct(Reached::InputProjection(exact))
-                                } else if budget.observations == Observations::None {
-                                    Supply::Direct(Reached::Established(depth))
-                                } else {
-                                    self.interned(tables, leaf, concerns)?
-                                        .and_then(|place| {
-                                            self.boundaries.entry.get(index(place.get())).copied()
-                                        })
-                                        .flatten()
-                                        .map_or(
-                                            Supply::Direct(Reached::Established(depth)),
-                                            |value| Supply::Boundary { value, depth },
-                                        )
-                                }
+                                self.entry_parameter_supply(tables, leaf, budget, concerns)?
                             }
                             // A formal holds at entry the case its entry names
                             // stand for, and what the machine's own `requires`
@@ -928,6 +1121,8 @@ impl<'a> Storage<'a> {
             }
             Ok(())
         })();
+        budget.recycle_walked(walked);
+        budget.recycle_pending(pending);
         budget.remaining = remaining;
         discovered?;
         Ok(Supply::transfer(address).within(projection))

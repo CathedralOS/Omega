@@ -447,6 +447,10 @@ pub(super) struct ReachingKeyTable {
 }
 
 impl ReachingKeyTable {
+    pub(super) fn entries(&self) -> &[(u64, ReachingKey, usize)] {
+        &self.entries
+    }
+
     pub(super) fn clear_dirty(&mut self) {
         if self.entries.is_empty() {
             return;
@@ -523,6 +527,152 @@ impl ReachingKeyTable {
     }
 }
 
+#[inline]
+fn initialization_key_hash(
+    mode: Initialization,
+    point: (BlockId, usize),
+    place: &Lineage,
+    query: QueryKind,
+) -> u64 {
+    let mode_tag = match mode {
+        Initialization::NotAsked => 0u64,
+        Initialization::Leaf => 1u64,
+        Initialization::Discriminant => 2u64,
+        Initialization::WholeArray => 3u64,
+    };
+    mix_reaching_u64(reaching_key_hash(point, place, query, None), mode_tag)
+}
+
+/// Solved initialization equation results retained across `Storage::uses`
+/// touches for context-independent inline queries. Stores the exact pre-mapping
+/// lattice value (`Cycle`, `Unknown`, or `Unestablished`) and a conservative
+/// depth upper bound so downstream touches and shared `BlockParameter` chains
+/// resolve in O(1) without altering depth-budget or cycle behavior.
+#[derive(Default)]
+pub(super) struct SolvedInitialization {
+    entries: Vec<(
+        u64,
+        Initialization,
+        (BlockId, usize),
+        Lineage,
+        QueryKind,
+        Reached,
+        usize,
+    )>,
+    slots: Vec<Option<usize>>,
+}
+
+impl SolvedInitialization {
+    pub(super) fn lookup(
+        &self,
+        mode: Initialization,
+        point: (BlockId, usize),
+        place: &Lineage,
+        query: QueryKind,
+    ) -> Result<(Reached, usize), u64> {
+        let key_hash = initialization_key_hash(mode, point, place, query);
+        if self.slots.is_empty() {
+            return Err(key_hash);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        loop {
+            match self.slots[slot_index] {
+                None => return Err(key_hash),
+                Some(entry_index) => {
+                    let (
+                        existing_hash,
+                        existing_mode,
+                        existing_point,
+                        existing_place,
+                        existing_query,
+                        reached,
+                        max_depth,
+                    ) = &self.entries[entry_index];
+                    if *existing_hash == key_hash
+                        && *existing_mode == mode
+                        && *existing_point == point
+                        && *existing_query == query
+                        && *existing_place == *place
+                    {
+                        return Ok((*reached, *max_depth));
+                    }
+                    slot_index = (slot_index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        mode: Initialization,
+        point: (BlockId, usize),
+        place: &Lineage,
+        query: QueryKind,
+        reached: Reached,
+        max_depth: usize,
+    ) {
+        let key_hash = initialization_key_hash(mode, point, place, query);
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
+            let mut slot_index = (key_hash as usize) & mask;
+            loop {
+                match self.slots[slot_index] {
+                    None => break,
+                    Some(entry_index) => {
+                        let entry = &mut self.entries[entry_index];
+                        if entry.0 == key_hash
+                            && entry.1 == mode
+                            && entry.2 == point
+                            && entry.4 == query
+                            && entry.3 == *place
+                        {
+                            entry.6 = entry.6.min(max_depth);
+                            return;
+                        }
+                        slot_index = (slot_index + 1) & mask;
+                    }
+                }
+            }
+        }
+        let entry_index = self.entries.len();
+        self.entries.push((
+            key_hash,
+            mode,
+            point,
+            place.clone(),
+            query,
+            reached,
+            max_depth,
+        ));
+        if self.slots.is_empty() {
+            self.rehash(16);
+        } else if self.entries.len() * 2 > self.slots.len() {
+            self.rehash(self.slots.len() * 2);
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot_index = (key_hash as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
+        }
+        self.slots[slot_index] = Some(entry_index);
+    }
+
+    fn rehash(&mut self, new_slot_count: usize) {
+        let mut next_slots = vec![None; new_slot_count];
+        let mask = new_slot_count - 1;
+        for entry_index in self.slots.drain(..).flatten() {
+            let key_hash = self.entries[entry_index].0;
+            let mut slot_index = (key_hash as usize) & mask;
+            while next_slots[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
+            }
+            next_slots[slot_index] = Some(entry_index);
+        }
+        self.slots = next_slots;
+    }
+}
+
 pub(crate) struct Reaching {
     pub(super) keys: ReachingKeyTable,
     pub(super) equations: Vec<ReachingEquation>,
@@ -537,6 +687,8 @@ pub(crate) struct Reaching {
     /// same storage boundary on every arrival.
     pub(super) use_case_edges: bool,
     pub(super) remaining: usize,
+    pub(super) min_remaining: usize,
+    pub(super) context_dependent: bool,
     pub(super) partial_write_depth: u8,
     pub(super) crossed_entries: CrossedEntries,
     // Entries whose current selector evaluations justify a reaching store.
@@ -552,6 +704,8 @@ pub(crate) struct Reaching {
     pub(super) solve_pending: Vec<usize>,
     pub(super) solve_queued: InlineBitset,
     pub(super) free_transfers: Vec<Vec<Transfer>>,
+    pub(super) free_walked: Vec<InlineBitset>,
+    pub(super) free_pending: Vec<Vec<(BlockId, usize, usize)>>,
     #[cfg(test)]
     pub(super) scanned_rows: usize,
 }
@@ -594,6 +748,8 @@ impl Reaching {
             selected_payload_case: None,
             use_case_edges: true,
             remaining: reaching_budget,
+            min_remaining: reaching_budget,
+            context_dependent: false,
             partial_write_depth: 0,
             crossed_entries: CrossedEntries::new(block_count),
             selector_entries: Vec::new(),
@@ -604,6 +760,8 @@ impl Reaching {
             solve_pending: Vec::new(),
             solve_queued: InlineBitset::new(),
             free_transfers: Vec::new(),
+            free_walked: Vec::new(),
+            free_pending: Vec::new(),
             #[cfg(test)]
             scanned_rows: 0,
         }
@@ -630,6 +788,8 @@ impl Reaching {
         self.selected_payload_case = None;
         self.use_case_edges = true;
         self.remaining = reaching_budget;
+        self.min_remaining = reaching_budget;
+        self.context_dependent = false;
         self.partial_write_depth = 0;
         self.crossed_entries.reset(block_count);
         if !self.selector_entries.is_empty() {
@@ -646,6 +806,46 @@ impl Reaching {
         #[cfg(test)]
         {
             self.scanned_rows = 0;
+        }
+    }
+
+    pub(super) fn record_remaining(&mut self, remaining: usize) {
+        if remaining < self.min_remaining {
+            self.min_remaining = remaining;
+        }
+    }
+
+    pub(super) fn checkout_walked(&mut self) -> InlineBitset {
+        match self.free_walked.pop() {
+            Some(mut bitset) => {
+                bitset.clear_dirty();
+                bitset
+            }
+            None => InlineBitset::new(),
+        }
+    }
+
+    pub(super) fn recycle_walked(&mut self, mut bitset: InlineBitset) {
+        if self.free_walked.len() < 32 {
+            bitset.clear_dirty();
+            self.free_walked.push(bitset);
+        }
+    }
+
+    pub(super) fn checkout_pending(&mut self) -> Vec<(BlockId, usize, usize)> {
+        match self.free_pending.pop() {
+            Some(mut pending) => {
+                pending.clear();
+                pending
+            }
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn recycle_pending(&mut self, mut pending: Vec<(BlockId, usize, usize)>) {
+        if self.free_pending.len() < 32 {
+            pending.clear();
+            self.free_pending.push(pending);
         }
     }
 
@@ -1022,5 +1222,94 @@ mod block_observations_csr_tests {
         }
         assert!(table.slots.len() >= 64);
         assert_eq!(table.lookup((b1, 0), &p1, QueryKind::Contents, None), Ok(0));
+    }
+
+    #[test]
+    fn solved_initialization_table_separates_modes_tightens_depth_and_rehashes() {
+        use super::{Initialization, QueryKind, Reached, SolvedInitialization};
+        use semantic_vocabulary::BlockId;
+
+        let mut solved = SolvedInitialization::default();
+        let b1 = BlockId::new(1).expect("b1");
+        let b2 = BlockId::new(2).expect("b2");
+        let p1 = root_lineage(10);
+        let p2 = root_lineage(20);
+
+        solved.record(
+            Initialization::Leaf,
+            (b1, usize::MAX),
+            &p1,
+            QueryKind::Contents,
+            Reached::Unknown,
+            6,
+        );
+        assert_eq!(
+            solved.lookup(
+                Initialization::Leaf,
+                (b1, usize::MAX),
+                &p1,
+                QueryKind::Contents
+            ),
+            Ok((Reached::Unknown, 6))
+        );
+        // Different initialization mode must not alias the Leaf entry.
+        assert!(
+            solved
+                .lookup(
+                    Initialization::WholeArray,
+                    (b1, usize::MAX),
+                    &p1,
+                    QueryKind::Contents,
+                )
+                .is_err()
+        );
+        // Re-recording the same key keeps the tighter depth bound.
+        solved.record(
+            Initialization::Leaf,
+            (b1, usize::MAX),
+            &p1,
+            QueryKind::Contents,
+            Reached::Unknown,
+            3,
+        );
+        assert_eq!(
+            solved.lookup(
+                Initialization::Leaf,
+                (b1, usize::MAX),
+                &p1,
+                QueryKind::Contents
+            ),
+            Ok((Reached::Unknown, 3))
+        );
+        // Exercise rehash growth and preserve earlier keys.
+        for step in 1..25usize {
+            solved.record(
+                Initialization::Discriminant,
+                (b2, step),
+                &p2,
+                QueryKind::Contents,
+                Reached::Cycle,
+                step,
+            );
+            assert_eq!(
+                solved.lookup(
+                    Initialization::Discriminant,
+                    (b2, step),
+                    &p2,
+                    QueryKind::Contents,
+                ),
+                Ok((Reached::Cycle, step))
+            );
+        }
+        assert!(solved.slots.len() >= 64);
+        assert_eq!(
+            solved.lookup(
+                Initialization::Leaf,
+                (b1, usize::MAX),
+                &p1,
+                QueryKind::Contents
+            ),
+            Ok((Reached::Unknown, 3))
+        );
     }
 }

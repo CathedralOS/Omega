@@ -328,8 +328,12 @@ impl<'a> Storage<'a> {
     ) -> Checked<(Vec<StorageUse>, Vec<CaseGoal>)> {
         let mut uses = Vec::new();
         let mut goals = Vec::new();
+        let mut reaching_pool = ReachingPool::default();
+        let mut solved_init = SolvedInitialization::default();
         let holes = self.initialization_holes(references, tables, omission_transfers)?;
-        for touch in self.touches(references, tables, false)? {
+        let touches = self.touches(references, tables, false)?;
+        let share_solved = touches.len() > 1;
+        for touch in touches {
             if self.consumes_hole(references, tables, &holes, &touch)? {
                 uses.push(StorageUse {
                     at: touch.at,
@@ -351,7 +355,7 @@ impl<'a> Storage<'a> {
                 // its vacancies together. All other whole stores consume a value.
                 let transfers_initialization = matches!(touch.at, Construct::Operation(op)
                     if tables.mutable_omission_stores.binary_search_by_key(&op, |(_, store)| *store).is_ok());
-                self.judged(
+                self.judged_with_pool(
                     references,
                     tables,
                     if transfers_initialization {
@@ -363,6 +367,8 @@ impl<'a> Storage<'a> {
                     (touch.block, touch.up_to),
                     touch.how,
                     point,
+                    &mut reaching_pool,
+                    share_solved.then_some(&mut solved_init),
                     touch.at,
                 )
             };

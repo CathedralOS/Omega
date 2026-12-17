@@ -2160,3 +2160,94 @@ fn owned_cleanup_judges_shared_and_mutable_view_payloads() {
         "mutable view cleanup must invalidate pre-drop backing facts on the cleanup edge: {stale_verdict:?}"
     );
 }
+
+#[test]
+fn solved_initialization_reuses_nested_joins_and_rejects_uninitialized_and_mutated_twins() {
+    let valid = r#"
+        data Pair [copy] {
+            a: u64;
+            b: u64;
+            c: u64;
+        }
+        machine entry(input: Pair, flag1: bool, flag2: bool, flag3: bool) -> Pair {
+            let joined: Pair = match flag1 {
+                true -> Pair { a: input.a, b: input.b, c: 1u64 },
+                false -> match flag2 {
+                    true -> Pair { a: input.a, b: 2u64, c: input.c },
+                    false -> match flag3 {
+                        true -> Pair { a: 3u64, b: input.b, c: input.c },
+                        false -> input
+                    }
+                }
+            };
+            Pair {
+                a: joined.a,
+                b: joined.b,
+                c: joined.c
+            }
+        }
+    "#;
+    let verdict = crate::judge(Ok(storage_fixture(valid))).unwrap();
+    assert!(
+        matches!(verdict, crate::RouteVerdict::Accepted(_)),
+        "nested structural join with unwritten input parameter must pass: {verdict:?}"
+    );
+
+    // Negative twin 1: vacating a moved-out non-copy record on one branch of a
+    // nested join must still be refused as Unestablished when the join reads it.
+    let uninitialized_arm = r#"
+        data Boxed {
+            a: u64;
+            b: u64;
+        }
+        machine consume(value: Boxed) -> u64 {
+            value.a
+        }
+        machine entry(flag1: bool, flag2: bool) -> u64 {
+            let item: Boxed = Boxed { a: 1u64, b: 2u64 };
+            let _: u64 = match flag1 {
+                true -> 0u64,
+                false -> match flag2 {
+                    true -> consume(move item),
+                    false -> 1u64
+                }
+            };
+            item.b
+        }
+    "#;
+    let bad_verdict = crate::judge(Ok(storage_fixture(uninitialized_arm))).unwrap();
+    assert!(
+        matches!(
+            bad_verdict,
+            crate::RouteVerdict::Rejected { ref unestablished, .. } if !unestablished.is_empty()
+        ),
+        "partially vacated storage across nested join must still refuse as Unestablished: {bad_verdict:?}"
+    );
+
+    // Negative twin 2: a mutable parameter whose field is overwritten must NOT
+    // take the unwritten-parameter shortcut and assume its entry value survived.
+    let mutated_param = r#"
+        data Counter [copy] {
+            value: u64;
+        }
+        machine require_ten(v: u64) -> u64 requires v == 10u64 { v }
+        machine entry(c: @mutable Counter, flag: bool) -> u64 requires c.value == 10u64 {
+            let _: u64 = match flag {
+                true -> {
+                    c.value = 20u64;
+                    1u64
+                },
+                false -> 0u64
+            };
+            require_ten(c.value)
+        }
+    "#;
+    let mutated_verdict = crate::judge(Ok(storage_fixture(mutated_param))).unwrap();
+    assert!(
+        matches!(
+            mutated_verdict,
+            crate::RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "mutated parameter field must not be treated as unchanged entry parameter: {mutated_verdict:?}"
+    );
+}
