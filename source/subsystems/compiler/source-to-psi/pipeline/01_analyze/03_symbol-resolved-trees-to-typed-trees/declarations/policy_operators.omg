@@ -14,6 +14,37 @@ use types/type_declarations.omg;
 
 const INVALID: u32 = 4294967295u32;
 
+// These binary signatures have one carrier parameter. Arithmetic and
+// bitwise operations return it qualified. Comparisons return plain bool.
+// Shifts have a separately bound count and cannot use this signature.
+machine comparison(
+    spelling: u8
+) -> bool {
+    spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
+}
+
+machine spelling_of(
+    op: |exprs|::BinaryOperator
+) -> u8 {
+    match op {
+        |exprs|::BinaryOperator::Add -> |semantics|::OP_ADD,
+        |exprs|::BinaryOperator::Subtract -> |semantics|::OP_SUBTRACT,
+        |exprs|::BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
+        |exprs|::BinaryOperator::Divide -> |semantics|::OP_DIVIDE,
+        |exprs|::BinaryOperator::Modulo -> |semantics|::OP_MODULO,
+        |exprs|::BinaryOperator::BitwiseAnd -> |semantics|::OP_BIT_AND,
+        |exprs|::BinaryOperator::BitwiseOr -> |semantics|::OP_BIT_OR,
+        |exprs|::BinaryOperator::BitwiseXor -> |semantics|::OP_BIT_XOR,
+        |exprs|::BinaryOperator::Equal -> |semantics|::OP_EQUAL,
+        |exprs|::BinaryOperator::NotEqual -> |semantics|::OP_NOT_EQUAL,
+        |exprs|::BinaryOperator::Less -> |semantics|::OP_LESS,
+        |exprs|::BinaryOperator::LessOrEqual -> |semantics|::OP_LESS_EQUAL,
+        |exprs|::BinaryOperator::Greater -> |semantics|::OP_GREATER,
+        |exprs|::BinaryOperator::GreaterOrEqual -> |semantics|::OP_GREATER_EQUAL,
+        _ -> 255u8
+    }
+}
+
 // The ordinary signature already checked the generic binder. Retain the
 // authored domain on each operand before leaving its source page.
 public machine retain(
@@ -31,7 +62,7 @@ public machine retain(
     let spelling: |semantics|::OperatorSpellingResult = declaration.spelling;
     transition {
         owner == 0 || index == 0 || index > typed.sym_types.length || index > typed.policy_operators.length || index > resolved.symbol_parent.length -> {},
-        !spelling.found || (spelling.op != |semantics|::OP_MULTIPLY && spelling.op != |semantics|::OP_ADD) || !declaration.is_public || declaration.generics.type_parameters.count != 1 -> {},
+        !spelling.found || (spelling.op > |semantics|::OP_BIT_XOR && !comparison(spelling.op)) || !declaration.is_public || declaration.generics.type_parameters.count != 1 -> {},
         declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
         _ -> {
             let lhs: |machines|::StateParameterNode = parameters.items[first - 1];
@@ -39,12 +70,17 @@ public machine retain(
             let left: u32 = qualification(source, references, lhs.type_reference, resolved);
             let right: u32 = qualification(source, references, rhs.type_reference, resolved);
             let result: u32 = qualification(source, references, declaration.return_type, resolved);
+            let returns_bool: bool = comparison(spelling.op);
+            let expected: u32 = match returns_bool {
+                true -> 0,
+                false -> owner
+            };
             let signature: u32 = typed.sym_types[index - 1];
             match {
                 resolved.symbol_parent[index - 1] != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
                 lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
-                result != owner || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
-                same_binder(@typed.pool, signature) -> {
+                result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
+                same_binder(@typed.pool, signature, returns_bool) -> {
                     typed.policy_operators[index - 1] = |side|::PolicyOperator {
                         owner: owner,
                         spelling: spelling.op,
@@ -60,12 +96,22 @@ public machine retain(
 
 machine same_binder(
     pool: @|side|::TypePool,
-    signature: u32
+    signature: u32,
+    returns_bool: bool
 ) -> bool {
     let first: u64 = |side|::type_data_a(pool, signature) as u64;
     let result: u32 = |side|::type_data_c(pool, signature);
-    |side|::type_kind(pool, signature) == |side|::TY_KIND_MACHINE && |side|::type_data_b(pool, signature) == 2 && |side|::type_kind(pool, result) == |side|::TY_KIND_GENERIC_PARAM
-        && first < pool.args.length && first + 1 < pool.args.length && first + 1 < (pool.args_count as u64) && pool.args[first] == result && pool.args[first + 1] == result
+    transition {
+        |side|::type_kind(pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(pool, signature) != 2 -> false,
+        first >= pool.args.length || first + 1 >= pool.args.length || first + 1 >= (pool.args_count as u64) -> false,
+        _ -> {
+            let binder: u32 = pool.args[first];
+            binder == pool.args[first + 1] && |side|::type_kind(pool, binder) == |side|::TY_KIND_GENERIC_PARAM && match returns_bool {
+                true -> result == |side|::TYPE_BOOL,
+                false -> result == binder
+            }
+        }
+    }
 }
 
 machine qualification(
@@ -139,11 +185,7 @@ public machine select(
             };
             let carrier: u32 = |side|::type_data_a(@typed.pool, qualified);
             let owner: u32 = |side|::type_data_b(@typed.pool, qualified);
-            let op: u8 = match expression.operator {
-                |exprs|::BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
-                |exprs|::BinaryOperator::Add -> |semantics|::OP_ADD,
-                _ -> 255u8
-            };
+            let op: u8 = spelling_of(expression.operator);
             let other: u32 = match lhs {
                 true -> right,
                 false -> left
@@ -152,15 +194,14 @@ public machine select(
                 true -> qualified,
                 false -> carrier
             };
-            match other == required && owner != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
+            match op != 255 && other == required && owner != 0 && |side|::type_data_b(@typed.pool, carrier) != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
                 false -> 0,
                 true -> {
                     let pattern: |side|::PolicyOperator = |side|::PolicyOperator { owner: owner, spelling: op, left: lhs, right: rhs };
                     let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
                     match target != 0 {
                         true -> {
-                            // same_binder established a single T for both operands and
-                            // the result. Specialize the selected machine on its carrier.
+                            // Specialize the one shared operand binder on the carrier.
                             let start: u32 = typed.pool.args_count;
                             transition |side|::append_type_arg(@mutable typed.pool, carrier) {
                                 false -> {
@@ -173,7 +214,10 @@ public machine select(
                                         true -> {
                                             typed.inferred_calls[slot] = applied;
                                             typed.call_targets[slot] = target;
-                                            qualified
+                                            match comparison(op) {
+                                                true -> |side|::TYPE_BOOL,
+                                                false -> qualified
+                                            }
                                         },
                                         false -> 0
                                     }

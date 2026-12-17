@@ -710,6 +710,29 @@ machine push_stmt_handles_reverse(
     }
 }
 
+// Give arguments of an unambiguous call the same destination as a
+// declared initializer. Selection and final signature checking still
+// happen after visiting all operands.
+machine argument_destination(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    work: ExprWorkItem
+) -> u32 {
+    let callee: u32 = work.direct_callee;
+    transition {
+        work.expected_type != 0 || callee == 0 || |rside|::overloaded(resolved, callee) -> work.expected_type,
+        _ -> {
+            let signature: u32 = |type_declarations|::get_sym_type(typed, callee);
+            let at: u64 = (|tside|::type_data_a(@typed.pool, signature) as u64) + (work.position as u64);
+            match |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && work.position < |tside|::type_data_b(@typed.pool, signature)
+                    && at < (typed.pool.args_count as u64) && at < typed.pool.args.length {
+                true -> typed.pool.args[at],
+                false -> 0
+            }
+        }
+    }
+}
+
 machine push_expr_handle_span(
     tables: @|trees|::SyntaxTreeTables,
     span: |rel|::PageHandleSpan,
@@ -1358,12 +1381,41 @@ machine is_builtin_numeric_policy_cast(
     }
 }
 
+// A cast destination or the other operand supplies a width. The literal
+// stays plain until an explicit cast establishes the qualification.
+machine policy_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    operand: |rel|::PageHandle,
+    actual: u32,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = operand.arena_index as u64;
+    transition {
+        actual != |tside|::TYPE_UNTYPED_INT -> actual,
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_POLICY_INTEGER -> actual,
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length -> actual,
+        _ -> {
+            let ty: u32 = |tside|::type_data_a(@typed.pool, expected);
+            let integer: |carrier|::FixedInteger = integer_carrier(@typed.pool, ty);
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } if !value.has_landing && |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && integer.width > 0 && integer_fits(value, integer) -> {
+                    typed.expr_types[id - 1] = ty;
+                    ty
+                },
+                _ -> actual
+            }
+        }
+    }
+}
+
 machine account_domain_entry_cast(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     cast: |exprs|::TableCastExpression,
     src_ty: u32,
+    expected: u32,
     slot: u64,
     span_start: u64,
     span_end: u64,
@@ -1409,7 +1461,11 @@ machine account_domain_entry_cast(
                 },
                 (resolved_sym != |rside|::SYMBOL_NONE || local) && |type_declarations|::is_policy_domain(resolved, typed, domain_sym) -> {
                     typed.membership_domains[slot] = domain_sym;
-                    |policy_casts|::account(tables, cast, src_ty, slot, span_start, span_end, typed)
+                    let operand: u32 = match cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                        true -> policy_operand(tables, cast.value, src_ty, expected, typed),
+                        false -> src_ty
+                    };
+                    |policy_casts|::account(tables, cast, operand, slot, span_start, span_end, typed)
                 },
                 builtin_policy -> {
                     let carrier_kind: u8 = |tside|::type_kind(@typed.pool, base_produced);
@@ -1840,7 +1896,6 @@ machine array_destination_type(
     requires slot < typed.expr_types.length
 {
     let element: u32 = |tside|::type_data_a(@typed.pool, expected);
-    let width: u64 = |tside|::type_data_b(@typed.pool, element) as u64;
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
     let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
@@ -1873,13 +1928,7 @@ machine array_destination_type(
             |tside|::TYPE_NONE
         },
         _ -> {
-            let integer: |carrier|::FixedInteger = |carrier|::FixedInteger {
-                sign: match |tside|::type_data_a(@typed.pool, element) == 0 {
-                    true -> |carrier|::SIGN_UNSIGNED,
-                    false -> |carrier|::SIGN_SIGNED
-                },
-                width: width
-            };
+            let integer: |carrier|::FixedInteger = integer_carrier(@typed.pool, element);
             let base: u64 = first - 1;
             walk(tables, resolved, base, count, 0, element, integer, false, typed);
             match |tside|::is_ok(typed) {
@@ -1929,7 +1978,7 @@ machine array_destination_type(
                                     |exprs|::ExpressionNode::Integer { value,.. } -> {
                                         let literal: |numbers|::IntegerLiteral = value;
                                         |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element
-                                            || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && fits(literal, integer)
+                                            || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && integer_fits(literal, integer)
                                     },
                                     _ ->
                                         actual == element || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
@@ -1955,18 +2004,31 @@ machine array_destination_type(
             }
         }
     }
+}
 
-    machine fits(
-        value: |numbers|::IntegerLiteral,
-        integer: |carrier|::FixedInteger
-    ) -> bool {
-        transition {
-            value.is_large -> false,
-            !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
-            _ -> {
-                let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
-                signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
-            }
+machine integer_carrier(
+    pool: @|tside|::TypePool,
+    element: u32
+) -> |carrier|::FixedInteger {
+    |carrier|::FixedInteger {
+        sign: match |tside|::type_data_a(pool, element) == 0 {
+            true -> |carrier|::SIGN_UNSIGNED,
+            false -> |carrier|::SIGN_SIGNED
+        },
+        width: |tside|::type_data_b(pool, element) as u64
+    }
+}
+
+machine integer_fits(
+    value: |numbers|::IntegerLiteral,
+    integer: |carrier|::FixedInteger
+) -> bool {
+    transition {
+        value.is_large -> false,
+        !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
+        _ -> {
+            let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+            signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
         }
     }
 }
@@ -4548,8 +4610,11 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            let left_ty: u32 = get_expr_type(typed, expression.left);
-                            let right_ty: u32 = get_expr_type(typed, expression.right);
+                            let lhs: u32 = get_expr_type(typed, expression.left);
+                            let rhs: u32 = get_expr_type(typed, expression.right);
+                            let left_ty: u32 = policy_operand(tables, expression.left, lhs, rhs, typed);
+                            let right_ty: u32 = policy_operand(tables, expression.right, rhs, lhs, typed);
+                            let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                             let scoped: bool = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
                             let term: u32 = match contract_embed != 0 && !scoped {
                                 true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
@@ -4557,6 +4622,7 @@ machine finish_expression_type(
                             };
                             let math: bool = term != 0;
                             match expression.operator {
+                                _ if selected != 0 -> selected,
                                 |exprs|::BinaryOperator::And ->
                                     match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
                                         true -> |tside|::TYPE_BOOL,
@@ -4587,17 +4653,7 @@ machine finish_expression_type(
                                             |tside|::TYPE_NONE
                                         }
                                     },
-                                |exprs|::BinaryOperator::Equal ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                |exprs|::BinaryOperator::NotEqual ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                |exprs|::BinaryOperator::Less ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                |exprs|::BinaryOperator::LessOrEqual ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                |exprs|::BinaryOperator::Greater ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                |exprs|::BinaryOperator::GreaterOrEqual ->
+                                _ if expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual || expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual ->
                                     |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 _ if left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
                                     |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
@@ -4655,7 +4711,6 @@ machine finish_expression_type(
                                         },
                                         false -> |tside|::unify_types(@typed.pool, left_ty, right_ty)
                                     };
-                                    let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                                     let math_arith_ty: u32 = match local_ctx.in_const_declaration && !scoped && |projections|::integer_arithmetic(expression.operator) {
                                         false -> |tside|::TYPE_NONE,
                                         true -> {
@@ -4673,7 +4728,6 @@ machine finish_expression_type(
                                         math && |projections|::integer_arithmetic(expression.operator) -> term,
                                         |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
                                         math_arith_ty != |tside|::TYPE_NONE -> math_arith_ty,
-                                        selected != 0 -> selected,
                                         |tside|::is_numeric_type(@typed.pool, unified) -> unified,
                                         _ -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
@@ -4686,7 +4740,8 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::Cast { expression } -> {
                             let src_ty: u32 = get_expr_type(typed, expression.value);
                             match |semantics|::cast_form_has_entry(expression.form) {
-                                true -> account_domain_entry_cast(source, tables, resolved, expression, src_ty, slot, span_start, span_end, typed),
+                                true ->
+                                    account_domain_entry_cast(source, tables, resolved, expression, src_ty, expected_type, slot, span_start, span_end, typed),
                                 false -> {
                                     let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
                                     let kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
@@ -5073,7 +5128,8 @@ machine drain_expr_worklist(
                                     match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
                                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                         true -> {
-                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, work.expected_type, work.index, typed);
+                                            let expected: u32 = argument_destination(resolved, typed, work);
+                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, expected, work.index, typed);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
                                                 |exprs|::ExpressionNode::Name { .. } ->
@@ -5185,10 +5241,10 @@ machine drain_expr_worklist(
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed);
                                                 },
                                                 |exprs|::ExpressionNode::Block { value } -> {
-                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.tail, work.expected_type, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.tail, expected, 0u32, typed);
                                                     push_stmt_handles_reverse(@tables.statements.block_statements[..], value.statements, 0u32, stack, typed);
                                                 },
-                                                |exprs|::ExpressionNode::Match { value } -> push_match_children(tables, value, work.expected_type, stack, typed),
+                                                |exprs|::ExpressionNode::Match { value } -> push_match_children(tables, value, expected, stack, typed),
                                                 _ -> {}
                                             };
                                         }
