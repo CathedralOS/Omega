@@ -504,15 +504,6 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
-    // Pass 3d: Specialize generic `boundary trait` methods (`Mark::record::<T>`,
-    // `CText::length::<4>`, inferred `CText::length(@value.bytes)`) at concrete call sites.
-    register_specialized_generic_boundary_methods(
-        context,
-        bootstrap_machine,
-        &root_items,
-        in_scope,
-    );
-
     // Pass 4: Plan MachineIds for every state of every registered Stage 04 specialization
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
@@ -727,6 +718,15 @@ pub(crate) fn lower_declarations_and_signatures(
             )?;
         }
     }
+
+    // Generic boundary applications belong to planned callers. Their
+    // signatures in turn determine which provider members need a plan.
+    register_specialized_generic_boundary_methods(
+        context,
+        bootstrap_machine,
+        &root_items,
+        in_scope,
+    );
 
     plan_specialized_provider_conformance_members(
         context,
@@ -3511,48 +3511,46 @@ fn register_specialized_generic_boundary_methods(
         return;
     }
 
-    let candidate_calls: Vec<(syntax_trees::expression::ExpressionHandle, u32, usize)> = context
-        .syntax
-        .expressions
-        .iter_expressions()
-        .filter_map(|(expr_handle, expr_node)| {
-            let syntax_trees::expression::ExpressionNode::Call(call) = expr_node else {
-                return None;
-            };
-            let expr_slot = context.dense_index.expression_slot(expr_handle)?;
-            let member = context
-                .resolved
-                .expression_symbol(context.dense_index, expr_handle)
-                .or_else(|| {
-                    call.callee
-                        .is_valid()
-                        .then(|| {
-                            context
-                                .resolved
-                                .expression_symbol(context.dense_index, call.callee)
-                        })
-                        .flatten()
-                });
-            let method_idx = generic_methods.iter().position(|(_, _, _, signature, _)| {
-                member.is_some_and(|symbol| {
-                    context.resolved.boundary_member(*signature) == Some(symbol)
-                })
-            })?;
-            let call_span = context.syntax.expressions.source_span(expr_handle);
-            in_scope(call_span.source_id).then_some((expr_handle, expr_slot, method_idx))
-        })
-        .collect();
-    if candidate_calls.is_empty() {
-        return;
+    // Stage 04 records calls in the caller's local expression coordinates.
+    // Index only live applications, in source order and then specialization
+    // order, so distinct callers cannot lend each other type arguments.
+    let mut callers = Vec::new();
+    let mut live = vec![false; context.prepared.specialization_count()];
+    for spec in context.machine_plans.iter().filter_map(|plan| plan.spec_id) {
+        live[spec.zero_based_index()] = true;
     }
-
-    let spec_list: Vec<Option<SpecId>> = if context.prepared.specialization_count() > 0 {
-        (0..context.prepared.specialization_count())
-            .map(|slot| Some(SpecId::from_zero_based(slot)))
-            .collect()
+    if live.is_empty() {
+        // Monomorphic inputs with no specialization table use global slots.
+        for (handle, node) in context.syntax.expressions.iter_expressions() {
+            if matches!(node, syntax_trees::expression::ExpressionNode::Call(_))
+                && let Some(slot) = context.dense_index.expression_slot(handle)
+            {
+                callers.push((slot, None));
+            }
+        }
     } else {
-        vec![None]
-    };
+        use prepared_source::side_table::PreparedCallTarget;
+        for site in &context.prepared.closed_calls {
+            if !matches!(
+                site.target,
+                PreparedCallTarget::Boundary { .. } | PreparedCallTarget::Provider { .. }
+            ) || live.get(site.caller_spec.zero_based_index()) != Some(&true)
+            {
+                continue;
+            }
+            let Some(caller) = context.prepared.specialization(site.caller_spec) else {
+                continue;
+            };
+            if site.local_expression_index < caller.body_expression_count
+                && let Some(slot) = caller
+                    .body_expression_base
+                    .checked_add(site.local_expression_index)
+            {
+                callers.push((slot, Some(site.caller_spec)));
+            }
+        }
+        callers.sort_unstable_by_key(|&(slot, spec)| (slot, spec.map(SpecId::zero_based_index)));
+    }
 
     let mut registered_specializations: Vec<(
         syntax_trees::item::StateSignatureHandle,
@@ -3561,14 +3559,48 @@ fn register_specialized_generic_boundary_methods(
         semantic_vocabulary::BoundaryMachineId,
     )> = Vec::new();
 
-    for (call_handle, call_slot, method_idx) in candidate_calls {
-        let (owner, trait_name, method_name, sig_handle, total_params) =
-            generic_methods[method_idx].clone();
-        let syntax_trees::expression::ExpressionNode::Call(call) =
-            context.syntax.expressions.expression(call_handle).clone()
+    for sites in callers.chunk_by(|a, b| a.0 == b.0) {
+        let call_slot = sites[0].0;
+        let Some(call_handle) = context
+            .dense_index
+            .expressions
+            .handle_at(call_slot as usize)
         else {
             continue;
         };
+        if !in_scope(
+            context
+                .syntax
+                .expressions
+                .source_span(call_handle)
+                .source_id,
+        ) {
+            continue;
+        }
+        let syntax_trees::expression::ExpressionNode::Call(call) =
+            context.syntax.expressions.expression(call_handle)
+        else {
+            continue;
+        };
+        let Some(member) = context
+            .resolved
+            .expression_symbol(context.dense_index, call_handle)
+            .or_else(|| {
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, call.callee)
+            })
+        else {
+            continue;
+        };
+        let Some(&(owner, ref trait_name, ref method_name, sig_handle, total_params)) =
+            generic_methods.iter().find(|(_, _, _, signature, _)| {
+                context.resolved.boundary_member(*signature) == Some(member)
+            })
+        else {
+            continue;
+        };
+        let call = call.clone();
         let arg_handles: Vec<syntax_trees::expression::ExpressionHandle> = context
             .syntax
             .expressions
@@ -3580,26 +3612,7 @@ fn register_specialized_generic_boundary_methods(
             .state_parameters(context.syntax.items.state_signature(sig_handle).parameters)
             .to_vec();
 
-        for &spec_opt in &spec_list {
-            if let Some(spec_id) = spec_opt
-                && let Some(local_idx) = context.prepared.local_expression_index(spec_id, call_slot)
-                && let Some(target) = context.prepared.closed_call_target(spec_id, local_idx)
-            {
-                let has_lowered_machine = match target {
-                    prepared_source::side_table::PreparedCallTarget::Machine {
-                        spec_id: target_spec,
-                        ..
-                    } => context
-                        .machine_plans
-                        .iter()
-                        .any(|p| p.spec_id == Some(target_spec)),
-                    prepared_source::side_table::PreparedCallTarget::Provider { .. } => false,
-                    _ => false,
-                };
-                if has_lowered_machine {
-                    continue;
-                }
-            }
+        for &(_, spec_opt) in sites {
             let caller_spec_args: Vec<u32> = spec_opt
                 .map(|s| context.prepared.specialization_type_args(s).to_vec())
                 .unwrap_or_default();
@@ -3937,8 +3950,8 @@ fn register_specialized_generic_boundary_methods(
                 let lowered = register_boundary_trait_method(
                     context,
                     bootstrap_machine,
-                    &trait_name,
-                    &method_name,
+                    trait_name,
+                    method_name,
                     sig_handle,
                     &type_args,
                     None,

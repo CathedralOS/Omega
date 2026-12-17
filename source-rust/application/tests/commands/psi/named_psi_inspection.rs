@@ -339,6 +339,42 @@ machine require_nonempty(bytes: @[u8]) crashes? Trap {
 }
 
 #[test]
+fn saved_generic_boundaries_belong_only_to_selected_callers() {
+    let project = TemporaryDirectory::create("psi-selected-boundary", false).unwrap();
+    let root = project.path();
+    std::fs::write(
+        root.join("helper.omg"),
+        r#"
+public boundary trait Pipe<T> { machine send(x: T) -> T reaches none; }
+public machine relay(x: u64) -> u64 reaches none { Pipe::<u64>::send(x) }
+public machine pure(x: u64) -> u64 { x }
+"#,
+    )
+    .unwrap();
+    for (callee, expected) in [("pure", 0), ("relay", 1)] {
+        std::fs::write(
+            root.join("main.omg"),
+            format!("use helper.omg; machine compute(x: u64) -> u64 {{ |helper|::{callee}(x) }}"),
+        )
+        .unwrap();
+        let path = root.join(format!("{callee}.psi"));
+        let output = inspect(root, "main.omg", "compute", &path);
+        assert!(output.status.success(), "{callee}: {output:?}");
+        let bytes = std::fs::read(path).unwrap();
+        let artifact = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            artifact
+                .semantic_module()
+                .interfaces
+                .boundary_machines
+                .len(),
+            expected,
+            "{callee}"
+        );
+    }
+}
+
+#[test]
 fn saved_generic_trait_defaults_keep_the_declared_method_arity() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/calls/run/trait_default_helpers");
