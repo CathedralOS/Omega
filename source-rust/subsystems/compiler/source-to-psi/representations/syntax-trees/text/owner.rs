@@ -17,19 +17,98 @@ pub trait SyntaxTextContext {
     fn source_text(&self, source: Handle<RetainedSource>) -> &str;
 }
 
+const GENERATION_INDEX_THRESHOLD: usize = 8;
+
+#[inline]
+const fn hash_generation(generation: u32) -> usize {
+    let mixed = generation.wrapping_mul(0x9e37_79b9);
+    (mixed ^ (mixed >> 16)) as usize
+}
+
+#[cold]
+#[inline(never)]
+fn missing_retained_source() -> ! {
+    panic!("retained syntax source does not belong to this forest")
+}
+
 #[derive(Clone, Default)]
 pub struct SyntaxTextOwner {
     sources: Vec<RetainedSource>,
+    /// Open-addressed power-of-2 index `(generation, one_based_source_index)` built
+    /// once `sources.len() >= GENERATION_INDEX_THRESHOLD` (`0` = empty slot).
+    generation_buckets: Vec<(u32, u32)>,
 }
 
 impl SyntaxTextOwner {
+    fn from_sorted_sources(sources: Vec<RetainedSource>) -> Self {
+        let mut owner = Self {
+            sources,
+            generation_buckets: Vec::new(),
+        };
+        if owner.sources.len() >= GENERATION_INDEX_THRESHOLD {
+            owner.rebuild_generation_buckets();
+        }
+        owner
+    }
+
+    fn rebuild_generation_buckets(&mut self) {
+        if self.sources.len() < GENERATION_INDEX_THRESHOLD {
+            self.generation_buckets.clear();
+            return;
+        }
+        let capacity = self
+            .sources
+            .len()
+            .saturating_mul(10)
+            .div_ceil(7)
+            .next_power_of_two()
+            .max(16);
+        let mask = capacity - 1;
+        let mut buckets = vec![(0u32, 0u32); capacity];
+        for (index, source) in self.sources.iter().enumerate() {
+            let one_based =
+                u32::try_from(index + 1).expect("retained syntax source count exceeds u32");
+            let mut slot = hash_generation(source.generation) & mask;
+            while buckets[slot].1 != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (source.generation, one_based);
+        }
+        self.generation_buckets = buckets;
+    }
+
+    fn index_appended_tail(&mut self, previous_len: usize) {
+        let new_len = self.sources.len();
+        if new_len < GENERATION_INDEX_THRESHOLD {
+            return;
+        }
+        if self.generation_buckets.is_empty()
+            || new_len.saturating_mul(10) >= self.generation_buckets.len().saturating_mul(7)
+        {
+            self.rebuild_generation_buckets();
+            return;
+        }
+        let mask = self.generation_buckets.len() - 1;
+        for (offset, source) in self.sources[previous_len..].iter().enumerate() {
+            let one_based = u32::try_from(previous_len + offset + 1)
+                .expect("retained syntax source count exceeds u32");
+            let mut slot = hash_generation(source.generation) & mask;
+            while self.generation_buckets[slot].1 != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.generation_buckets[slot] = (source.generation, one_based);
+        }
+    }
+
     pub fn retain(&mut self, text: Arc<str>) -> Handle<RetainedSource> {
         let generation = NEXT_SOURCE_GENERATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .expect("retained syntax source generation exhausted");
+        let previous_len = self.sources.len();
         self.sources.push(RetainedSource { generation, text });
+        self.index_appended_tail(previous_len);
         Handle::from_parts(1, generation)
     }
 
@@ -40,6 +119,7 @@ impl SyntaxTextOwner {
     pub fn adopt(&mut self, other: Self) {
         if self.sources.is_empty() {
             self.sources = other.sources;
+            self.generation_buckets = other.generation_buckets;
         } else {
             self.merge_sources(other.sources.into_iter(), std::convert::identity);
         }
@@ -62,7 +142,9 @@ impl SyntaxTextOwner {
             .last()
             .is_none_or(|last| last.generation < first_generation)
         {
+            let previous_len = self.sources.len();
             self.sources.extend(incoming.map(retain));
+            self.index_appended_tail(previous_len);
             return;
         }
 
@@ -75,7 +157,9 @@ impl SyntaxTextOwner {
                 position += 1;
             }
             if position == self.sources.len() {
+                let previous_len = self.sources.len();
                 self.sources.extend(incoming.map(retain));
+                self.index_appended_tail(previous_len);
                 return;
             }
             if self.sources[position].generation != generation {
@@ -89,6 +173,7 @@ impl SyntaxTextOwner {
             1 => {
                 self.sources
                     .insert(position, retain(incoming.next().unwrap()));
+                self.rebuild_generation_buckets();
                 return;
             }
             _ => {}
@@ -110,6 +195,7 @@ impl SyntaxTextOwner {
         merged.extend(existing);
         merged.extend(incoming.map(retain));
         self.sources = merged;
+        self.rebuild_generation_buckets();
     }
 }
 
@@ -121,16 +207,32 @@ impl SyntaxTextContext for SyntaxTextOwner {
             1,
             "invalid retained syntax source handle"
         );
+        let generation = source.generation();
         if let Some(last) = self.sources.last()
-            && last.generation == source.generation()
+            && last.generation == generation
         {
             return &last.text;
         }
-        let position = self
-            .sources
-            .binary_search_by_key(&source.generation(), |source| source.generation)
-            .expect("retained syntax source does not belong to this forest");
-        &self.sources[position].text
+        if !self.generation_buckets.is_empty() {
+            let mask = self.generation_buckets.len() - 1;
+            let mut slot = hash_generation(generation) & mask;
+            loop {
+                let (stored_generation, one_based) = self.generation_buckets[slot];
+                if one_based == 0 {
+                    missing_retained_source();
+                }
+                if stored_generation == generation {
+                    return &self.sources[(one_based - 1) as usize].text;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        for entry in &self.sources {
+            if entry.generation == generation {
+                return &entry.text;
+            }
+        }
+        missing_retained_source();
     }
 }
 
@@ -215,7 +317,53 @@ impl record_storage::Record for SyntaxTextOwner {
         if !sources.is_sorted_by_key(|source| source.generation) {
             sources.sort_unstable_by_key(|source| source.generation);
         }
-        Ok(Self { sources })
+        Ok(Self::from_sorted_sources(sources))
+    }
+}
+
+#[cfg(test)]
+mod generation_index_tests {
+    use super::*;
+
+    #[test]
+    fn open_addressed_generation_index_matches_all_sources_across_merges() {
+        let mut even = SyntaxTextOwner::default();
+        let mut odd = SyntaxTextOwner::default();
+        let mut handles = Vec::new();
+        for i in 0..48 {
+            let label = format!("file_{i:02}");
+            let handle = if i % 2 == 0 {
+                even.retain(Arc::from(label.as_str()))
+            } else {
+                odd.retain(Arc::from(label.as_str()))
+            };
+            handles.push((handle, label));
+        }
+        assert!(!even.generation_buckets.is_empty());
+        assert!(!odd.generation_buckets.is_empty());
+
+        let mut merged = even.clone();
+        merged.retain_from(&odd);
+        for (handle, label) in &handles {
+            assert_eq!(merged.source_text(*handle), label.as_str());
+        }
+
+        even.adopt(odd);
+        for (handle, label) in &handles {
+            assert_eq!(even.source_text(*handle), label.as_str());
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "does not belong to this forest")]
+    fn indexed_owner_rejects_foreign_handle() {
+        let mut owner = SyntaxTextOwner::default();
+        for i in 0..16 {
+            owner.retain(Arc::from(format!("source_{i}")));
+        }
+        let mut foreign = SyntaxTextOwner::default();
+        let missing = foreign.retain(Arc::from("foreign"));
+        let _ = owner.source_text(missing);
     }
 }
 

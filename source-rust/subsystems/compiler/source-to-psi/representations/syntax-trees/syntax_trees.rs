@@ -358,12 +358,14 @@ impl Default for SyntaxTreeTables {
 impl Deref for SyntaxTrees {
     type Target = SyntaxTreeTables;
 
+    #[inline]
     fn deref(&self) -> &Self::Target {
         &self.tables
     }
 }
 
 impl DerefMut for SyntaxTrees {
+    #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.tables
     }
@@ -376,6 +378,7 @@ impl Default for SyntaxTrees {
 }
 
 impl crate::SyntaxTextContext for SyntaxTrees {
+    #[inline]
     fn source_text(&self, source: arena::Handle<crate::RetainedSource>) -> &str {
         self.text.source_text(source)
     }

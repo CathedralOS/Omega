@@ -17,6 +17,7 @@ pub trait SyntaxRelocate {
 }
 
 impl<T> SyntaxRelocate for Handle<T> {
+    #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
         if self.generation() == relocation.from_generation {
             *self = Handle::from_parts(self.arena_index(), relocation.generation);
@@ -24,6 +25,7 @@ impl<T> SyntaxRelocate for Handle<T> {
     }
 }
 impl<T> SyntaxRelocate for HandleSpan<T> {
+    #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
         if self.is_empty() {
             *self = Self::empty();
@@ -35,6 +37,7 @@ impl<T> SyntaxRelocate for HandleSpan<T> {
     }
 }
 impl SyntaxRelocate for SourceId {
+    #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
         if *self == relocation.from_source {
             *self = relocation.source;
@@ -42,26 +45,31 @@ impl SyntaxRelocate for SourceId {
     }
 }
 impl SyntaxRelocate for SourceSpan {
+    #[inline(always)]
     fn relocate(&mut self, relocation: &PageRelocation) {
         self.source_id.relocate(relocation);
     }
 }
 impl<T: SyntaxRelocate> SyntaxRelocate for Vec<T> {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         self.as_mut_slice().relocate(relocation);
     }
 }
 impl<T: SyntaxRelocate> SyntaxRelocate for [T] {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         self.iter_mut().for_each(|value| value.relocate(relocation));
     }
 }
 impl<T: SyntaxRelocate, const N: usize> SyntaxRelocate for [T; N] {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         self.as_mut_slice().relocate(relocation);
     }
 }
 impl<T: SyntaxRelocate> SyntaxRelocate for Option<T> {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         if let Some(value) = self {
             value.relocate(relocation);
@@ -69,16 +77,19 @@ impl<T: SyntaxRelocate> SyntaxRelocate for Option<T> {
     }
 }
 impl<T: SyntaxRelocate + ?Sized> SyntaxRelocate for Box<T> {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         (**self).relocate(relocation);
     }
 }
 impl<T: SyntaxRelocate + Clone> SyntaxRelocate for Arc<T> {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         Arc::make_mut(self).relocate(relocation);
     }
 }
 impl<A: SyntaxRelocate, B: SyntaxRelocate> SyntaxRelocate for (A, B) {
+    #[inline]
     fn relocate(&mut self, relocation: &PageRelocation) {
         self.0.relocate(relocation);
         self.1.relocate(relocation);
@@ -86,6 +97,7 @@ impl<A: SyntaxRelocate, B: SyntaxRelocate> SyntaxRelocate for (A, B) {
 }
 macro_rules! coordinate_free {
         ($($kind:ty),* $(,)?) => { $(impl SyntaxRelocate for $kind {
+            #[inline(always)]
             fn relocate(&mut self, _: &PageRelocation) {}
         })* };
     }

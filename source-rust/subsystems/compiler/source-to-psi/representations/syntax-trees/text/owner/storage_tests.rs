@@ -42,6 +42,7 @@ fn duplicate_page_identity_cannot_change_its_retained_text() {
             generation: handle.generation(),
             text: Arc::from("substituted"),
         }],
+        generation_buckets: Vec::new(),
     };
     let bytes = encode(&(first, conflicting), RecordLimits::default()).unwrap();
     assert!(decode::<(SyntaxTextOwner, SyntaxTextOwner)>(&bytes, RecordLimits::default()).is_err());

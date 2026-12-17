@@ -164,6 +164,7 @@ impl TypeReferenceTable {
         self.constraints.append(constraint)
     }
 
+    #[inline]
     pub fn type_reference(&self, handle: TypeReferenceHandle) -> &TypeReferenceNode {
         self.type_references.get(handle)
     }
@@ -183,6 +184,7 @@ impl TypeReferenceTable {
         *self.type_references.get_mut(handle) = type_reference;
     }
 
+    #[inline]
     pub fn type_reference_handles(
         &self,
         span: HandleSpan<TypeReferenceHandle>,

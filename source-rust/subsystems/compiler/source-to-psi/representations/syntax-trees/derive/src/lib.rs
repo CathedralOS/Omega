@@ -126,6 +126,7 @@ pub fn derive_syntax_relocate(input: TokenStream) -> TokenStream {
     let (implementation, arguments, requirements) = input.generics.split_for_impl();
     quote! {
         impl #implementation crate::SyntaxRelocate for #name #arguments #requirements {
+            #[inline]
             #[allow(unused_variables)]
             fn relocate(&mut self, relocation: &crate::PageRelocation) {
                 match self { #(#arms)* }

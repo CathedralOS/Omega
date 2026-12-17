@@ -23,6 +23,7 @@ enum IdentifierText {
 // Retained text handles name process-wide text generations, not the
 // syntax page, so only the identifier's source span moves.
 impl crate::SyntaxRelocate for Identifier {
+    #[inline(always)]
     fn relocate(&mut self, relocation: &crate::PageRelocation) {
         crate::SyntaxRelocate::relocate(&mut self.source_span, relocation);
     }
@@ -104,6 +105,7 @@ impl Identifier {
         }
     }
 
+    #[inline]
     pub fn source_span(&self) -> SourceSpan {
         self.source_span
     }
