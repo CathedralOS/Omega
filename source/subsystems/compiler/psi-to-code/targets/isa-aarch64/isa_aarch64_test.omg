@@ -1448,38 +1448,44 @@ machine test_packed_neon_register_ops(
     let tbl2_swap: |io|::AppendBytesResult = |pnro|::encode_table_lookup_2_u8x16_reg(30u8, 29u8, 29u8, 6u8, @mutable bufs.buf_a[..]);
     assert_true(tbl2_swap.ok && tbl2_swap.next_len == 20u64);
 
-    // FP16<->FP32 (16B FPCR save/clear/cvt/restore), 8-lane FP16->FP32 (28B single FPCR control), mul-high (12B), mul-add-bytes (36B), clmul+eor3 (12B), concat (8B).
+    // FP16<->FP32 (16B FPCR save/clear/cvt/restore), 8-lane FP16->FP32 (36B single FPCR control), mul-high (12B), mul-add-bytes (36B), clmul+eor3 (12B), concat (8B).
     let f16_up: |io|::AppendBytesResult = |pnro|::encode_convert_f16_f32_reg(true, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(f16_up.ok && f16_up.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == 3577431049u32);
     // 8-lane f16x8->f32x8: non-overlapping (v1 -> v2, v3): fcvtl first, fcvtl2 second.
     let f16x8_disjoint: |io|::AppendBytesResult = |pnro|::encode_convert_f16x8_f32x8_reg(1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
-    assert_true(f16x8_disjoint.ok && f16x8_disjoint.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 0u64) == 3577431049u32 && word_at(
-        @bufs.buf_a[0u64..28u64],
+    assert_true(f16x8_disjoint.ok && f16x8_disjoint.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 0u64) == 3577431049u32 && word_at(
+        @bufs.buf_a[0u64..36u64],
         4u64
-    ) == 3019898953u32 && word_at(@bufs.buf_a[0u64..28u64], 8u64) == 3575333919u32 && word_at(@bufs.buf_a[0u64..28u64], 12u64) == |pn|::word_neon_rr(
+    ) == 3019899081u32 && word_at(@bufs.buf_a[0u64..36u64], 8u64) == 3575333919u32 && word_at(@bufs.buf_a[0u64..36u64], 12u64) == |pn|::word_neon_rr(
         237074432u32,
         2u8,
         1u8
-    ) && word_at(@bufs.buf_a[0u64..28u64], 16u64) == |pn|::word_neon_rr(1310816256u32, 3u8, 1u8) && word_at(@bufs.buf_a[0u64..28u64], 20u64) == 3019898953u32
-        && word_at(@bufs.buf_a[0u64..28u64], 24u64) == 3575333897u32);
+    ) && word_at(@bufs.buf_a[0u64..36u64], 16u64) == |pn|::word_neon_rr(1310816256u32, 3u8, 1u8) && word_at(@bufs.buf_a[0u64..36u64], 20u64) == 3575333897u32
+        && word_at(@bufs.buf_a[0u64..36u64], 24u64) == 335544323u32);
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 28u64) == word_at(@bufs.buf_a[0u64..36u64], 12u64));
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 32u64) == word_at(@bufs.buf_a[0u64..36u64], 16u64));
     // 8-lane f16x8->f32x8: low == source (v1 -> v1, v3) writes high (fcvtl2) first, then low (fcvtl).
     let f16x8_overlap_lo: |io|::AppendBytesResult = |pnro|::encode_convert_f16x8_f32x8_reg(1u8, 1u8, 3u8, @mutable bufs.buf_a[..]);
-    assert_true(f16x8_overlap_lo.ok && f16x8_overlap_lo.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 12u64) == |pn|::word_neon_rr(
+    assert_true(f16x8_overlap_lo.ok && f16x8_overlap_lo.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 12u64) == |pn|::word_neon_rr(
         1310816256u32,
         3u8,
         1u8
-    ) && word_at(@bufs.buf_a[0u64..28u64], 16u64) == |pn|::word_neon_rr(237074432u32, 1u8, 1u8));
+    ) && word_at(@bufs.buf_a[0u64..36u64], 16u64) == |pn|::word_neon_rr(237074432u32, 1u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 28u64) == word_at(@bufs.buf_a[0u64..36u64], 12u64));
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 32u64) == word_at(@bufs.buf_a[0u64..36u64], 16u64));
     // 8-lane f16x8->f32x8: high == source (v1 -> v2, v1) writes low (fcvtl) first, then high (fcvtl2).
     let f16x8_overlap_hi: |io|::AppendBytesResult = |pnro|::encode_convert_f16x8_f32x8_reg(1u8, 2u8, 1u8, @mutable bufs.buf_a[..]);
-    assert_true(f16x8_overlap_hi.ok && f16x8_overlap_hi.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 12u64) == |pn|::word_neon_rr(
+    assert_true(f16x8_overlap_hi.ok && f16x8_overlap_hi.next_len == 36u64 && word_at(@bufs.buf_a[0u64..36u64], 12u64) == |pn|::word_neon_rr(
         237074432u32,
         2u8,
         1u8
-    ) && word_at(@bufs.buf_a[0u64..28u64], 16u64) == |pn|::word_neon_rr(1310816256u32, 1u8, 1u8));
+    ) && word_at(@bufs.buf_a[0u64..36u64], 16u64) == |pn|::word_neon_rr(1310816256u32, 1u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 28u64) == word_at(@bufs.buf_a[0u64..36u64], 12u64));
+    assert_true(word_at(@bufs.buf_a[0u64..36u64], 32u64) == word_at(@bufs.buf_a[0u64..36u64], 16u64));
     // Negative twins: colliding outputs (`low == high`), out-of-range vector reg, or short output buffer fail closed.
     assert_true(!|pnro|::encode_convert_f16x8_f32x8_reg(1u8, 2u8, 2u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|pnro|::encode_convert_f16x8_f32x8_reg(32u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
-    assert_true(!|pnro|::encode_convert_f16x8_f32x8_reg(1u8, 2u8, 3u8, @mutable bufs.buf_a[0u64..24u64]).ok);
+    assert_true(!|pnro|::encode_convert_f16x8_f32x8_reg(1u8, 2u8, 3u8, @mutable bufs.buf_a[0u64..35u64]).ok);
     let mul_hi: |io|::AppendBytesResult = |pnro|::encode_mul_high_or_madd_reg(|pnro|::WideningMulKind::MulHighI16x8, 28u8, 29u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(mul_hi.ok && mul_hi.next_len == 12u64);
     let madd_b: |io|::AppendBytesResult = |pnro|::encode_mul_add_bytes_u8_i8_sat_reg(28u8, 29u8, 3u8, @mutable bufs.buf_a[..]);
