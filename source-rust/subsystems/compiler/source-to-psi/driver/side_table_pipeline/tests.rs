@@ -140,6 +140,54 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
+fn mixed_signature_publishes_the_stored_types_in_wire_order() {
+    let artifact = publish_additive_portable(
+        r#"
+data Cell [copy] { value: u64; }
+machine replace(slot: @mutable u64, next: u64, cell: Cell, flag: @bool) -> Cell {
+    $slot = match $flag { true -> next, false -> cell.value };
+    cell
+}
+machine read(cell: Cell) -> u64 { cell.value }
+machine main() {
+    mutable value: u64 = 1;
+    let flag: bool = true;
+    let cell: Cell = replace(@mutable value, 7, Cell { value: 2 }, @flag);
+    let observed: u64 = read(cell);
+}
+"#,
+        false,
+    )
+    .expect("publish mixed transport");
+    assert_sealed_psi_artifact(&artifact);
+    let view = artifact.view();
+    let module = view.module();
+    let machine = module
+        .machines
+        .iter()
+        .find(|m| m.parameter_order.len() == 4)
+        .unwrap();
+    let declaration = machine.declaration.as_ref().unwrap();
+    let storage = |index: usize| {
+        module
+            .structural_type(machine.structural_parameters[index].structural_type)
+            .unwrap()
+            .identity
+    };
+    let read = module
+        .machines
+        .iter()
+        .find(|m| m.parameter_order.len() == 1)
+        .unwrap();
+    let scalar = read.declaration.as_ref().unwrap().result_type;
+    assert_eq!(
+        declaration.parameter_types,
+        [storage(0), scalar, storage(1), storage(2)]
+    );
+    assert_eq!(declaration.result_type, storage(1));
+}
+
+#[test]
 fn publish_modular_psi_via_side_tables_emits_section6_and_opens_aligned_view() {
     let source_text = "\
 data Pair [copy] {
