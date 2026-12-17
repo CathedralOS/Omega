@@ -1128,3 +1128,234 @@ machine test_foreign_export_directory_emission()
         @mutable out_patches[..]
     ).status == |sc|::EXPORT_DIR_ERR_BUFFER_TOO_SMALL);
 }
+
+machine test_pe_import_table_emission_and_plan_validation()
+    satisfies ImagePeTests::run
+    crashes? Trap
+{
+    // Pool: "a.dll" (0..5), "b.dll" (5..10), "Sleep" (10..15), "Exit" (15..19), "bad\0x" (19..24).
+    let pool: [u8; 24] = [
+        97u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8,
+        98u8,
+        46u8,
+        100u8,
+        108u8,
+        108u8,
+        83u8,
+        108u8,
+        101u8,
+        101u8,
+        112u8,
+        69u8,
+        120u8,
+        105u8,
+        116u8,
+        98u8,
+        97u8,
+        100u8,
+        0u8,
+        120u8
+    ];
+    let lib_a: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 0u64, length: 5u64 };
+    let lib_b: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 5u64, length: 5u64 };
+    let exp_sleep: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 10u64, length: 5u64 };
+    let exp_exit: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 15u64, length: 4u64 };
+    let exp_bad: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 19u64, length: 5u64 };
+    let empty_span: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 0u64, length: 0u64 };
+
+    let specs: [|imp|::PeImportSpec; 3] = [
+        |imp|::PeImportSpec {
+            library: lib_a,
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: exp_sleep
+        },
+        |imp|::PeImportSpec {
+            library: lib_b,
+            is_ordinal: true,
+            ordinal: 7u16,
+            export_name: empty_span
+        },
+        |imp|::PeImportSpec {
+            library: lib_a,
+            is_ordinal: false,
+            ordinal: 0u16,
+            export_name: exp_exit
+        }
+    ];
+    mutable scratch_groups: [|imp|::PeLibraryGroup; 3];
+    mutable scratch_next: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable scratch_hints: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable out_iat_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable out_buf: [u8; 256];
+
+    let res: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+        @pool[..],
+        @specs[..],
+        12288u32,
+        @mutable scratch_groups[..],
+        @mutable scratch_next[..],
+        @mutable scratch_hints[..],
+        @mutable out_iat_offsets[..],
+        @mutable out_buf[..]
+    );
+    require_true(res.status == |imp|::IMPORT_TABLE_OK);
+    require_true(res.bytes_written == 172u64);
+    require_true(res.library_count == 2u64);
+    require_true(res.import_directory_rva == 12288u32 && res.import_directory_size == 60u64);
+    require_true(res.iat_rva == 12392u32 && res.iat_size == 40u64);
+    require_true(res.iat_rva % 8u32 == 0u32);
+
+    // IAT offsets per original import index: 0->104, 1->128, 2->112 (all 8-byte aligned).
+    require_true(out_iat_offsets[0u64] == 104u64 && out_iat_offsets[1u64] == 128u64 && out_iat_offsets[2u64] == 112u64);
+
+    // Descriptor 0 ("a.dll"): ILT=12352, Name=12432, IAT=12392.
+    require_true(|cb|::u32_from_le_bytes(out_buf[0u64], out_buf[1u64], out_buf[2u64], out_buf[3u64]) == 12352u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[12u64], out_buf[13u64], out_buf[14u64], out_buf[15u64]) == 12432u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[16u64], out_buf[17u64], out_buf[18u64], out_buf[19u64]) == 12392u32);
+
+    // Descriptor 1 ("b.dll"): ILT=12376, Name=12438, IAT=12416.
+    require_true(|cb|::u32_from_le_bytes(out_buf[20u64], out_buf[21u64], out_buf[22u64], out_buf[23u64]) == 12376u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[32u64], out_buf[33u64], out_buf[34u64], out_buf[35u64]) == 12438u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[36u64], out_buf[37u64], out_buf[38u64], out_buf[39u64]) == 12416u32);
+
+    // Terminating null descriptor at 40..60.
+    require_true(|cb|::u32_from_le_bytes(out_buf[40u64], out_buf[41u64], out_buf[42u64], out_buf[43u64]) == 0u32);
+    require_true(|cb|::u32_from_le_bytes(out_buf[56u64], out_buf[57u64], out_buf[58u64], out_buf[59u64]) == 0u32);
+
+    // ILT & IAT entries: import 0 = 12444, import 2 = 12452, terminator = 0, import 1 = ORDINAL_FLAG | 7, terminator = 0.
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[64u64],
+        out_buf[65u64],
+        out_buf[66u64],
+        out_buf[67u64],
+        out_buf[68u64],
+        out_buf[69u64],
+        out_buf[70u64],
+        out_buf[71u64]
+    ) == 12444u64);
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[104u64],
+        out_buf[105u64],
+        out_buf[106u64],
+        out_buf[107u64],
+        out_buf[108u64],
+        out_buf[109u64],
+        out_buf[110u64],
+        out_buf[111u64]
+    ) == 12444u64);
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[72u64],
+        out_buf[73u64],
+        out_buf[74u64],
+        out_buf[75u64],
+        out_buf[76u64],
+        out_buf[77u64],
+        out_buf[78u64],
+        out_buf[79u64]
+    ) == 12452u64);
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[112u64],
+        out_buf[113u64],
+        out_buf[114u64],
+        out_buf[115u64],
+        out_buf[116u64],
+        out_buf[117u64],
+        out_buf[118u64],
+        out_buf[119u64]
+    ) == 12452u64);
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[80u64],
+        out_buf[81u64],
+        out_buf[82u64],
+        out_buf[83u64],
+        out_buf[84u64],
+        out_buf[85u64],
+        out_buf[86u64],
+        out_buf[87u64]
+    ) == 0u64);
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[88u64],
+        out_buf[89u64],
+        out_buf[90u64],
+        out_buf[91u64],
+        out_buf[92u64],
+        out_buf[93u64],
+        out_buf[94u64],
+        out_buf[95u64]
+    ) == (|imp|::IMAGE_ORDINAL_FLAG64 | 7u64));
+    require_true(|cb|::u64_from_le_bytes(
+        out_buf[128u64],
+        out_buf[129u64],
+        out_buf[130u64],
+        out_buf[131u64],
+        out_buf[132u64],
+        out_buf[133u64],
+        out_buf[134u64],
+        out_buf[135u64]
+    ) == (|imp|::IMAGE_ORDINAL_FLAG64 | 7u64));
+
+    // DLL names and Hint/Name entries.
+    require_true(out_buf[144u64] == 97u8 && out_buf[149u64] == 0u8 && out_buf[150u64] == 98u8 && out_buf[155u64] == 0u8);
+    require_true(out_buf[156u64] == 0u8 && out_buf[157u64] == 0u8 && out_buf[158u64] == 83u8 && out_buf[163u64] == 0u8);
+    require_true(out_buf[164u64] == 0u8 && out_buf[165u64] == 0u8 && out_buf[166u64] == 69u8 && out_buf[170u64] == 0u8 && out_buf[171u64] == 0u8);
+
+    // Empty imports succeeds with zero-length table.
+    let no_specs: [|imp|::PeImportSpec; 0] = [];
+    mutable no_next: [u64; 0] = [];
+    mutable no_hints: [u64; 0] = [];
+    mutable no_iat: [u64; 0] = [];
+    let empty_res: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+        @pool[..],
+        @no_specs[..],
+        12288u32,
+        @mutable scratch_groups[..],
+        @mutable no_next[..],
+        @mutable no_hints[..],
+        @mutable no_iat[..],
+        @mutable out_buf[..]
+    );
+    require_true(empty_res.status == |imp|::IMPORT_TABLE_OK && empty_res.bytes_written == 0u64 && empty_res.import_directory_rva == 0u32);
+
+    // Negative twins: NUL byte in export name and undersized output buffer.
+    let bad_specs: [|imp|::PeImportSpec; 1] = [|imp|::PeImportSpec { library: lib_a, is_ordinal: false, ordinal: 0u16, export_name: exp_bad }];
+    mutable one_next: [u64; 1] = [0u64];
+    mutable one_hints: [u64; 1] = [0u64];
+    mutable one_iat: [u64; 1] = [0u64];
+    require_true(|imp|::emit_pe_import_table(
+        @pool[..],
+        @bad_specs[..],
+        12288u32,
+        @mutable scratch_groups[..],
+        @mutable one_next[..],
+        @mutable one_hints[..],
+        @mutable one_iat[..],
+        @mutable out_buf[..]
+    ).status == |imp|::IMPORT_TABLE_ERR_INVALID_NAME);
+
+    mutable small_buf: [u8; 100];
+    require_true(|imp|::emit_pe_import_table(
+        @pool[..],
+        @specs[..],
+        12288u32,
+        @mutable scratch_groups[..],
+        @mutable scratch_next[..],
+        @mutable scratch_hints[..],
+        @mutable out_iat_offsets[..],
+        @mutable small_buf[..]
+    ).status == |imp|::IMPORT_TABLE_ERR_BUFFER_TOO_SMALL);
+
+    // Plan validation: positive and negative twins matching install_import_thunks.
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_FOREIGN_BY_NAME, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_OK);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_FOREIGN_BY_ORDINAL, @pool[..], specs[1u64]) == |imp|::PE_IMPORT_PLAN_OK);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 10u16, |imp|::PE_LOCATOR_FOREIGN_BY_NAME, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_SUBSYSTEM);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 10u16, |imp|::PE_LOCATOR_COMPONENT, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_OK);
+    require_true(|imp|::validate_pe_import_plan(true, false, true, 3u16, |imp|::PE_LOCATOR_FOREIGN_BY_NAME, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_TARGET);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_OTHER_FOREIGN, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_LOCATOR_KIND);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_NONE, @pool[..], specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_NONE);
+    require_true(|imp|::validate_pe_import_plan(true, true, true, 3u16, |imp|::PE_LOCATOR_FOREIGN_BY_NAME, @pool[..], bad_specs[0u64]) == |imp|::PE_IMPORT_PLAN_ERR_EXPORT_NAME);
+}
