@@ -1730,8 +1730,7 @@ machine emit_result_placement(
     {
         transition policy == |voc|::POLICY_MICROSOFT_X64 {
             true -> {
-                transition shape.class_kind == |voc|::VAL_CLASS_INTEGER && shape.byte_size != 1u32 && shape.byte_size != 2u32 && shape.byte_size != 4u32
-                        && shape.byte_size != 8u32 {
+                transition shape.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(shape.byte_size) {
                     true -> append_loc(locs_out, loc_len, |voc|::loc_indirect_register(|na|::reg_x86_gpr(1u8), false, 0u32, shape.byte_size, shape.alignment)),
                     _ -> append_loc(locs_out, loc_len, |voc|::loc_register(|na|::reg_x86_gpr(0u8), 0u32, shape.byte_size))
                 }
@@ -1829,8 +1828,7 @@ machine eval_microsoft_x64(
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
 {
-    let indirect_res: bool = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && sig_result.byte_size != 1u32
-        && sig_result.byte_size != 2u32 && sig_result.byte_size != 4u32 && sig_result.byte_size != 8u32;
+    let indirect_res: bool = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(sig_result.byte_size);
     let slot_base: u64 = match indirect_res {
         true -> 1u64,
         _ -> 0u64
@@ -1920,7 +1918,7 @@ machine eval_microsoft_x64(
                                             _ -> {
                                                 let slot: u64 = slot_base + rt_idx;
                                                 let is_indir: bool = borrowed_class(shape.class_kind) || (shape.class_kind == |voc|::VAL_CLASS_INTEGER
-                                                    && shape.byte_size != 1u32 && shape.byte_size != 2u32 && shape.byte_size != 4u32 && shape.byte_size != 8u32);
+                                                    && !|voc|::is_scalar_int_width(shape.byte_size));
                                                 let loc: |voc|::ValueLocation = build_msx64_loc(shape, slot, is_indir);
                                                 locs_out[loc_len] = loc;
                                                 params_out[param_index] = |pi|::PlacementRef {
@@ -3245,19 +3243,13 @@ public machine evaluate_direct_only_call_plan(
         }
     }
 
-    machine is_scalar_int_width(
-        byte_size: u32
-    ) -> bool {
-        byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32
-    }
-
     machine aapcs64_extended_eligible(
         policy: u8,
         sig_params: @[|voc|::ValueShape],
         has_sig_result: bool,
         sig_result: |voc|::ValueShape
     ) -> bool {
-        let bad_result: bool = has_sig_result && (sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || !is_scalar_int_width(sig_result.byte_size));
+        let bad_result: bool = has_sig_result && (sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || !|voc|::is_scalar_int_width(sig_result.byte_size));
         transition !|voc|::policy_is_aapcs64(policy) || bad_result {
             true -> false,
             _ -> {
@@ -3277,7 +3269,7 @@ public machine evaluate_direct_only_call_plan(
         transition param_index < sig_params.length {
             true -> {
                 let shape: |voc|::ValueShape = sig_params[param_index];
-                let scalar_int: bool = shape.class_kind == |voc|::VAL_CLASS_INTEGER && is_scalar_int_width(shape.byte_size);
+                let scalar_int: bool = shape.class_kind == |voc|::VAL_CLASS_INTEGER && |voc|::is_scalar_int_width(shape.byte_size);
                 let pair_int: bool = (shape.class_kind == |voc|::VAL_CLASS_INTEGER || shape.class_kind == |voc|::VAL_CLASS_INTEGER_AGGREGATE)
                     && shape.byte_size == 16u32 && shape.alignment <= 8u16;
                 let is_borrowed: bool = borrowed_class(shape.class_kind);

@@ -691,7 +691,7 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     crashes? Trap
 {
     direct_call_input(bufs);
-    identity(@mutable bufs.publish_input);
+    identity(@mutable bufs.publish_input, 1);
     require_ok(compile_helper(bufs));
     require_ok(bufs.bridge_workspace.input_program.functions[0].result_kind == |abstract_calls|::RESULT_SCALAR);
     require_ok(bufs.bridge_workspace.input_program.functions[1].result_kind == |abstract_calls|::RESULT_STRUCTURAL);
@@ -713,12 +713,38 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
     bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
     require_ok(!compile_helper(bufs));
 
+    // The second field follows the first in the dense value table,
+    // even though both travel in the same physical result register.
+    direct_call_input(bufs);
+    identity(@mutable bufs.publish_input, 2);
+    bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+        width: 32
+    });
+    bufs.publish_input.ops[0].result.scalar_type = |scalar_body|::unsigned_type(32);
+    bufs.publish_input.struct_ops[2].id_b = 8;
+    bufs.publish_input.machines[0].result.scalar_type = |scalar_body|::unsigned_type(8);
+    bufs.publish_input.ops[4].result.scalar_type = |scalar_body|::unsigned_type(8);
+    require_ok(compile_helper(bufs));
+    let pair: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    let projection: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    require_ok(pair.arguments.count == 2 && pair.result_field_count == 2);
+    require_ok(projection.left_value_id == pair.result_value_id +| 1 && projection.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8);
+    let returned: |abstract_ir|::CallArgumentSpan = bufs.bridge_workspace.input_program.blocks[1].returned_fields;
+    require_ok(returned.start == 2 && returned.count == 2);
+    require_ok(bufs.bridge_workspace.input_program.arguments.values[2] == 1 && bufs.bridge_workspace.input_program.arguments.values[3] == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].result_fields.types[0] == |abstract_ir|::SCALAR_TYPE_U32);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].result_fields.types[1] == |abstract_ir|::SCALAR_TYPE_U8);
+    require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64));
+
     machine identity(
-        input: @mutable |canonical_publish|::CanonicalPublishInput
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        count: u64
     )
         crashes? Trap
+        requires count == 1 || count == 2
     {
-        record_argument(input, 1);
+        record_argument(input, count);
         require_ok(|canonical_publish|::push_structural_call(input, 4, 1, 2, 0, 0, false) == 2);
         input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
             op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,

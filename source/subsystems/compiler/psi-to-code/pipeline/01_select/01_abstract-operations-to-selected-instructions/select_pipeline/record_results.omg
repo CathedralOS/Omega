@@ -1,0 +1,213 @@
+// A direct integer result occupies one register when its aligned field
+// layout fits a word. Packing at each return and projecting at each call
+// use the same byte offsets. The wire's field order is never a bit offset.
+use {backend_calling_conventions}/vocabulary.omg as abi;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
+
+public data Layout [copy] {
+    count: u64;
+    bytes: u64;
+    alignment: u64;
+    offsets: [u8; 8];
+    types: [u8; 8];
+}
+
+public machine layout(
+    fields: @[u8]
+) -> Layout {
+    mutable plan: Layout = Layout { alignment: 1, .. };
+    transition fields.length > 0 && fields.length <= plan.types.length && place(fields, @mutable plan, 0) {
+        true -> plan,
+        false -> Layout { .. }
+    }
+
+    machine place(
+        fields: @[u8],
+        plan: @mutable Layout,
+        index: u64
+    ) -> bool
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        transition {
+            index == fields.length -> {
+                plan.bytes = align(plan.bytes, plan.alignment);
+                plan.count = index;
+                plan.bytes <= 8
+            },
+            index >= plan.types.length || index >= plan.offsets.length -> false,
+            _ -> {
+                let ty: u8 = fields[index];
+                let width: u16 = match ty == |ir|::SCALAR_TYPE_BOOL {
+                    true -> 1,
+                    false -> |ir|::integer_bits(ty)
+                };
+                let field: |abi|::OptValueShape = |abi|::shape_field_integer(width);
+                let alignment: u64 = field.shape.alignment as u64;
+                let offset: u64 = align(plan.bytes, alignment);
+                let size: u64 = field.shape.byte_size as u64;
+                transition {
+                    !field.some || size == 0 || offset >= 8 || size > 8 - offset -> false,
+                    _ -> {
+                        plan.types[index] = |ir|::integer_type(width, |ir|::signed_integer(ty));
+                        plan.offsets[index] = offset as u8;
+                        plan.bytes = offset + size;
+                        match alignment > plan.alignment {
+                            true -> {
+                                plan.alignment = alignment;
+                            },
+                            false -> {}
+                        };
+                        place(fields, plan, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine align(
+        cursor: u64,
+        alignment: u64
+    ) -> u64 {
+        transition alignment == 0 || alignment > 8 || cursor > 8 {
+            true -> 9,
+            false -> {
+                let mask: u64 = alignment - 1;
+                (cursor + mask) & (18446744073709551615u64 - mask)
+            }
+        }
+    }
+}
+
+machine shift(
+    out: @mutable |selected|::SelectedInstructionProgram,
+    opcode: u8,
+    value: u64,
+    offset: u8,
+    next: @mutable u64
+) -> u64 {
+    let scratch: u64 = $next;
+    let amount: u64 = (offset as u64) * 8;
+    transition {
+        value >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+        offset == 0 -> value,
+        amount >= 64 || scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+        !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: opcode, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch, source_left_vreg: value, immediate_value: amount, shift_amount: amount as u8,.. }) ->
+            |selected|::MAX_SELECTED_VREGS,
+        _ -> {
+            $next = scratch + 1;
+            scratch
+        }
+    }
+}
+
+// Sign extension belongs to a read. Zero extend each source before
+// shifting it into its lane so negative fields cannot fill later lanes.
+public machine pack(
+    plan: @Layout,
+    values: @[u64],
+    out: @mutable |selected|::SelectedInstructionProgram,
+    first_scratch: u64
+) -> u64 {
+    transition values.length == 0 || values.length != plan.count {
+        true -> |selected|::MAX_SELECTED_VREGS,
+        false -> combine(plan, values, out, 0, values.length, first_scratch, 0)
+    }
+
+    machine combine(
+        plan: @Layout,
+        values: @[u64],
+        out: @mutable |selected|::SelectedInstructionProgram,
+        index: u64,
+        remaining: u64,
+        start: u64,
+        previous: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> previous,
+            index >= values.length -> |selected|::MAX_SELECTED_VREGS,
+            index >= plan.types.length || index >= plan.offsets.length || values[index] >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+            _ -> {
+                mutable next: u64 = start;
+                let unsigned: u8 = |ir|::integer_type(|ir|::integer_bits(plan.types[index]), false);
+                let field: u64 = |word|::normalize(out, values[index], unsigned, @mutable next);
+                let lane: u64 = shift(out, |selected|::SEL_OP_SHL_RI, field, plan.offsets[index], @mutable next);
+                let combined: u64 = join(out, previous, lane, index == 0, @mutable next);
+                transition combined < |selected|::MAX_SELECTED_VREGS {
+                    true -> combine(plan, values, out, index + 1, remaining - 1, next, combined),
+                    false -> |selected|::MAX_SELECTED_VREGS
+                }
+            }
+        }
+    }
+
+    machine join(
+        out: @mutable |selected|::SelectedInstructionProgram,
+        previous: u64,
+        lane: u64,
+        first: bool,
+        next: @mutable u64
+    ) -> u64 {
+        let scratch: u64 = $next;
+        transition {
+            first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
+            scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+            !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch, source_left_vreg: previous, source_right_vreg: lane,.. }) ->
+                |selected|::MAX_SELECTED_VREGS,
+            _ -> {
+                $next = scratch + 1;
+                scratch
+            }
+        }
+    }
+}
+
+// The incoming register is scratch. Every projected field defines a
+// distinct dense register in declaration order.
+public machine unpack(
+    plan: @Layout,
+    out: @mutable |selected|::SelectedInstructionProgram,
+    raw: u64,
+    destination: u64
+) -> bool {
+    raw < |selected|::MAX_SELECTED_VREGS && destination <= raw && plan.count > 0 && plan.count <= raw - destination && project(
+        plan,
+        out,
+        raw,
+        destination,
+        0,
+        plan.count
+    )
+
+    machine project(
+        plan: @Layout,
+        out: @mutable |selected|::SelectedInstructionProgram,
+        raw: u64,
+        destination: u64,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= plan.types.length || index >= plan.offsets.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS ->
+                false,
+            _ -> {
+                mutable next: u64 = raw + 1;
+                let field: u64 = shift(out, |selected|::SEL_OP_SHR_U_RI, raw, plan.offsets[index], @mutable next);
+                transition field < |selected|::MAX_SELECTED_VREGS && |word|::append(
+                        out,
+                        |word|::transfer(field, destination, plan.types[index], |selected|::SEL_REG_CLASS_GPR64)
+                    ) {
+                    true -> project(plan, out, raw, destination + 1, index + 1, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}

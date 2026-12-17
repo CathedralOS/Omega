@@ -7,6 +7,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/control_flow.omg as abstract_cf;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use select_pipeline.omg as stage01;
+use record_results.omg as record;
 
 public data SelectTestBufs {
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -1228,4 +1229,39 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
     // Negative twin: signed carrier must refuse.
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+}
+
+public machine test_record_result_places_signed_and_padded_fields_in_one_register(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    let types: [u8; 3] = [
+        |abstract_ir|::SCALAR_TYPE_I8,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        |abstract_ir|::SCALAR_TYPE_U32
+    ];
+    let fields: |record|::Layout = |record|::layout(@types[..]);
+    require_ok(fields.count == 3 && fields.bytes == 8 && fields.alignment == 4);
+    require_ok(fields.offsets[0] == 0 && fields.offsets[1] == 1 && fields.offsets[2] == 4);
+    let regs: [u64; 3] = [3, 1, 2];
+    let out: @mutable |selected_ir|::SelectedInstructionProgram = @mutable bufs.selected_program;
+    let value: u64 = |record|::pack(@fields, @regs[..], out, 4);
+    require_ok(value == 10 && out.instruction_count == 7);
+    require_ok(out.instructions[0].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && out.instructions[0].source_left_vreg == 3);
+    require_ok(out.instructions[2].opcode == |selected_ir|::SEL_OP_SHL_RI && out.instructions[2].shift_amount == 8);
+    require_ok(out.instructions[5].opcode == |selected_ir|::SEL_OP_SHL_RI && out.instructions[5].shift_amount == 32);
+    require_ok(out.instructions[6].opcode == |selected_ir|::SEL_OP_OR_RR);
+    require_ok(|record|::unpack(@fields, out, value, 5));
+    require_ok(out.instruction_count == 12);
+    require_ok(out.instructions[7].opcode == |selected_ir|::SEL_OP_SEXT_I8 && out.instructions[7].destination_vreg == 5);
+    require_ok(out.instructions[8].opcode == |selected_ir|::SEL_OP_SHR_U_RI && out.instructions[8].shift_amount == 8);
+    require_ok(out.instructions[9].word_extension.bits == 1 && out.instructions[9].destination_vreg == 6);
+    require_ok(out.instructions[10].shift_amount == 32 && out.instructions[11].destination_vreg == 7);
+    require_ok(!|record|::unpack(@fields, out, value, 9));
+    require_ok(|record|::pack(@fields, @regs[..2], out, 4) == |selected_ir|::MAX_SELECTED_VREGS);
+    let large: [u8; 2] = [|abstract_ir|::SCALAR_TYPE_U8, |abstract_ir|::SCALAR_TYPE_U64];
+    let overflow: |record|::Layout = |record|::layout(@large[..]);
+    require_ok(overflow.count == 0);
 }

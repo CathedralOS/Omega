@@ -426,7 +426,8 @@ machine lower_one_scalar_op(
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
-                op.record_result.place != 0 && !|record_fields|::bind_call_result(locals, op.record_result.place, op.result.id) -> failed_scalar_op(dest_cursor),
+                op.record_result.place != 0 && !|record_fields|::bind_call_result(locals, op.record_result.place, op.result.id, op.record_result.count) ->
+                    failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
@@ -452,6 +453,7 @@ machine lower_one_scalar_op(
                             out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
                                 result_value_id: res_id,
+                                result_field_count: op.record_result.count,
                                 result_scalar_type: res_ty,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                                 call_target_id: op.callee,
@@ -654,7 +656,8 @@ machine lower_block_exit(
     arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
     locals: @|record_fields|::LocalFields,
-    bindings: @mutable |abstract_ir|::ScalarBindings
+    bindings: @mutable |abstract_ir|::ScalarBindings,
+    operands: @mutable |abstract_ir|::CallArguments
 ) -> |abstract_ir|::AdmittedBlockInput
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
 {
@@ -662,8 +665,7 @@ machine lower_block_exit(
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
         |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
-        |scalar_body|::ScalarExit::ReturnStructural { source,.. } ->
-            value_return(|record_fields|::return_register(locals, source), |abstract_calls|::RESULT_STRUCTURAL),
+        |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::Jump { successor } ->
@@ -784,7 +786,8 @@ machine translate_blocks(
                                 arguments,
                                 blk.exit,
                                 locals,
-                                @mutable out_input.bindings
+                                @mutable out_input.bindings,
+                                @mutable out_input.arguments
                             );
                             transition block.terminator_kind == 0 {
                                 true ->
@@ -844,6 +847,27 @@ machine parameter_types(
     }
 }
 
+machine result_types(
+    fields: @[|scalar_body|::ScalarType],
+    output: @mutable |abstract_calls|::RecordFields,
+    index: u64
+) -> bool
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition {
+        index == fields.length -> {
+            output.count = index;
+            true
+        },
+        index >= output.types.length -> false,
+        _ -> {
+            output.types[index] = map_scalar_type(fields[index]);
+            result_types(fields, output, index + 1)
+        }
+    }
+}
+
 machine translate_machines(
     summary: @mutable |scalar_inspection|::ScalarProgram,
     params: @mutable [|scalar_body|::ScalarValue],
@@ -894,8 +918,17 @@ machine translate_machines(
                 machine_summary.body.result.scalar_type,
                 |scalar_body|::unit_result_type()
             )));
-            transition first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params || unsupported_alpha
-                    || machine_param_base > params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length
+            let record: |inputs|::RecordResult = machine_summary.body.record_result;
+            mutable result_fields: |abstract_calls|::RecordFields;
+            let register_target: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let valid_record: bool = record.count == 0 || ((record.count == 1 || register_target) && record.first <= machine_summary.body.layout.fields.length
+                && record.count <= machine_summary.body.layout.fields.length - record.first && result_types(
+                @machine_summary.body.layout.fields[record.first..record.first + record.count],
+                @mutable result_fields,
+                0
+            ));
+            transition !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params
+                    || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length
                     || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
@@ -922,7 +955,8 @@ machine translate_machines(
                     transition !compacted || !|record_fields|::bind_parameters(@mutable locals, @summary.blocks.records) || fields > locals.layout.fields.length
                             || !|value_types|::index(
                             @mutable types,
-                            @locals.layout.fields[..fields],
+                            @locals.layout.fields[..],
+                            fields,
                             @params[machine_param_base..machine_param_base + param_count],
                             @summary.blocks.rows[first_block..first_block + block_count],
                             @summary.blocks.params[..],
@@ -974,7 +1008,8 @@ machine translate_machines(
                                         parameter_count: arity,
                                         parameter_types: parameters,
                                         result_kind: result_kind,
-                                        result_structural_type: machine_summary.body.record_result.storage,
+                                        result_structural_type: record.storage,
+                                        result_fields: result_fields,
                                         result_scalar_type: result_scalar_type,
                                         blocks_start: block_cursor,
                                         blocks_len: translated.total_blocks - block_cursor
