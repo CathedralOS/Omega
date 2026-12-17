@@ -9,6 +9,7 @@ use element_views_core.omg as evc;
 use element_views_representation.omg as evr;
 use record_construction.omg as rcon;
 use scalar_array_bindings.omg as sab;
+use scalar_array_ops.omg as sao;
 use structural_storage.omg as sstor;
 
 public trait InterpreterMemoryStorageTests {
@@ -1825,4 +1826,197 @@ public machine test_record_construction_byte_fields_move_and_resident_storage()
         all_byte_descriptors_immutable: true,
         decoded_cases_agree: true
     }) == |rcon|::RC_ERR_CLAIM_TRANSFER_MISMATCH);
+}
+
+public machine test_scalar_array_cow_resident_and_strides()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `tests.rs::payload_is_funded_before_reading_elements_and_refusal_preserves_inspection`.
+    let cow_denied: |sao|::CowWriteOutcome = |sao|::admit_packed_set_element(0u64, 2u64, true, true, 2u64, 0u64);
+    assert_true(cow_denied.status == |sao|::SAO_ERR_STORAGE_LIMIT && !cow_denied.copied_backing);
+    let cow_uniq: |sao|::CowWriteOutcome = |sao|::admit_packed_set_element(0u64, 2u64, true, true, 1u64, 0u64);
+    assert_true(cow_uniq.status == |sao|::SAO_OK && !cow_uniq.copied_backing && cow_uniq.cells_reserved == 0u64);
+    let cow_copy: |sao|::CowWriteOutcome = |sao|::admit_packed_set_element(1u64, 2u64, true, true, 2u64, 2u64);
+    assert_true(cow_copy.status == |sao|::SAO_OK && cow_copy.copied_backing && cow_copy.cells_reserved == 2u64);
+    assert_true(|sao|::admit_packed_set_element(2u64, 2u64, true, true, 1u64, 2u64).status == |sao|::SAO_ERR_MALFORMED);
+
+    // 2. Mirrors `tests.rs::resident_installation_cannot_redirect_or_change_an_established_cell`.
+    assert_true(|sao|::admit_prepare_resident_install(0u64, 2u64, false, true, true, false, false, 1u64, 0u64) == |sao|::SAO_ERR_MALFORMED);
+    assert_true(|sao|::admit_prepare_resident_install(0u64, 2u64, true, true, false, false, false, 1u64, 0u64) == |sao|::SAO_ERR_MALFORMED);
+    assert_true(|sao|::admit_prepare_resident_install(0u64, 2u64, true, true, true, false, false, 1u64, 0u64) == |sao|::SAO_OK);
+    assert_true(|sao|::admit_prepare_resident_install(0u64, 2u64, true, true, true, true, true, 1u64, 0u64) == |sao|::SAO_OK);
+    assert_true(|sao|::admit_prepare_resident_install(0u64, 2u64, true, true, true, true, false, 1u64, 0u64) == |sao|::SAO_ERR_MALFORMED);
+
+    // 3. Argument prep, snapshot funding, and 3D leaf-ordinal stride decoding.
+    assert_true(|sao|::admit_prepare_scalar_array_arg(|bsb|::BSB_ACCESS_OWNED, |bsb|::BSB_ACCESS_OWNED, |bsb|::BSB_MULT_UNRESTRICTED, false, false, true, true) == |sao|::SAO_OK);
+    assert_true(|sao|::admit_prepare_scalar_array_arg(|bsb|::BSB_ACCESS_OWNED, |bsb|::BSB_ACCESS_OWNED, |bsb|::BSB_MULT_UNRESTRICTED, true, false, true, true) == |sao|::SAO_ERR_MALFORMED);
+    assert_true(|sao|::admit_scalar_array_snapshot(true, true, true, true, false, false, 4u64, 4u64) == |sao|::SAO_OK);
+    assert_true(|sao|::admit_scalar_array_snapshot(true, true, true, true, false, false, 4u64, 3u64) == |sao|::SAO_ERR_STORAGE_LIMIT);
+
+    let c: |sao|::LeafCoords3D = |sao|::decode_leaf_indices_3d(17u64, 2u64, 3u64, 4u64);
+    assert_true(c.ok && c.i0 == 1u64 && c.i1 == 1u64 && c.i2 == 1u64);
+    assert_true(!|sao|::decode_leaf_indices_3d(24u64, 2u64, 3u64, 4u64).ok);
+}
+
+public machine test_scalar_array_packed_simd_and_clmul()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    // 1. Mirrors `tests.rs::packed_integer_lanes_wrap_shift_shuffle_and_clip_independently`.
+    let left: [i16; 8] = [32767i16, -32768i16, -3i16, -1i16, 0i16, 1i16, 254i16, 256i16];
+    let right: [i16; 8] = [1i16, 1i16, -3i16, 2i16, 4i16, 8i16, 16i16, 32i16];
+    let add_r: |sao|::LanesI16x8Outcome = |sao|::packed_binary_i16x8(|sao|::SAO_BIN_WRAP_ADD_I16X8, left, right);
+    assert_true(add_r.status == |sao|::SAO_OK && add_r.lanes[0u64] == -32768i16 && add_r.lanes[1u64] == -32767i16 && add_r.lanes[7u64] == 288i16);
+    let sub_r: |sao|::LanesI16x8Outcome = |sao|::packed_binary_i16x8(|sao|::SAO_BIN_WRAP_SUB_I16X8, left, right);
+    assert_true(sub_r.status == |sao|::SAO_OK && sub_r.lanes[0u64] == 32766i16 && sub_r.lanes[1u64] == 32767i16 && sub_r.lanes[2u64] == 0i16);
+
+    let shuf_sel: [u8; 8] = [15u8, 0u8, 15u8, 1u8, 10u8, 5u8, 8u8, 7u8];
+    let shuf_r: |sao|::LanesI16x8Outcome = |sao|::packed_shuffle_i16x8(left, right, shuf_sel);
+    assert_true(shuf_r.status == |sao|::SAO_OK && shuf_r.lanes[0u64] == 32i16 && shuf_r.lanes[1u64] == 32767i16 && shuf_r.lanes[4u64] == -3i16);
+    let bad_sel: [u8; 8] = [16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|sao|::packed_shuffle_i16x8(left, right, bad_sel).status == |sao|::SAO_ERR_MALFORMED);
+
+    let sra1: |sao|::LanesI16x8Outcome = |sao|::packed_unary_i16x8(|sao|::SAO_UN_SRA_I16X8, 1u8, left);
+    assert_true(sra1.status == |sao|::SAO_OK && sra1.lanes[0u64] == 16383i16 && sra1.lanes[1u64] == -16384i16 && sra1.lanes[2u64] == -2i16);
+    let sra15: |sao|::LanesI16x8Outcome = |sao|::packed_unary_i16x8(|sao|::SAO_UN_SRA_I16X8, 15u8, left);
+    assert_true(sra15.status == |sao|::SAO_OK && sra15.lanes[0u64] == 0i16 && sra15.lanes[1u64] == -1i16);
+    assert_true(|sao|::packed_unary_i16x8(|sao|::SAO_UN_SRA_I16X8, 16u8, left).status == |sao|::SAO_ERR_MALFORMED);
+
+    let nar: |sao|::LanesI16x8Outcome = |sao|::packed_unary_i16x8(|sao|::SAO_UN_NARROW_I16X8_TO_U8X8_SAT, 0u8, left);
+    assert_true(nar.status == |sao|::SAO_OK && nar.lanes[0u64] == 255i16 && nar.lanes[1u64] == 0i16 && nar.lanes[6u64] == 254i16 && nar.lanes[7u64] == 255i16);
+    let zext: |sao|::LanesI16x8Outcome = |sao|::packed_unary_i16x8(|sao|::SAO_UN_LOAD_I16X4_ZEXT, 0u8, left);
+    assert_true(zext.status == |sao|::SAO_OK && zext.lanes[3u64] == -1i16 && zext.lanes[4u64] == 0i16 && zext.lanes[7u64] == 0i16);
+
+    // 2. Carryless 64x64 multiply (`clmul64`) and ternary/widening kernels (`packed_ternary_widen.rs`).
+    let cm: |sao|::Clmul128 = |sao|::clmul64(5u64, 3u64);
+    assert_true(cm.lo == 15u64 && cm.hi == 0u64);
+    let cm_hi: |sao|::Clmul128 = |sao|::clmul64(9223372036854775808u64, 2u64);
+    assert_true(cm_hi.lo == 0u64 && cm_hi.hi == 1u64);
+
+    let t0: [u8; 16] = [
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8
+    ];
+    let t1: [u8; 16] = [
+        30u8,
+        31u8,
+        32u8,
+        33u8,
+        34u8,
+        35u8,
+        36u8,
+        37u8,
+        38u8,
+        39u8,
+        40u8,
+        41u8,
+        42u8,
+        43u8,
+        44u8,
+        45u8
+    ];
+    let idxs: [u8; 16] = [
+        0u8,
+        15u8,
+        16u8,
+        31u8,
+        32u8,
+        255u8,
+        1u8,
+        17u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let tbl: |sao|::LanesU8x16Outcome = |sao|::packed_table_lookup2_u8x16(t0, t1, idxs);
+    assert_true(tbl.status == |sao|::SAO_OK && tbl.lanes[0u64] == 10u8 && tbl.lanes[1u64] == 25u8 && tbl.lanes[2u64] == 30u8 && tbl.lanes[3u64] == 45u8
+        && tbl.lanes[4u64] == 0u8 && tbl.lanes[5u64] == 0u8);
+
+    let ua: [u8; 16] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        10u8,
+        10u8,
+        10u8,
+        10u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        255u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let ub: [u8; 16] = [
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        2u8,
+        2u8,
+        2u8,
+        2u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let uacc: [u32; 4] = [100u32, 0u32, 7u32, 0u32];
+    let udot: |sao|::LanesU32x4 = |sao|::packed_udot_add_u8x16_to_u32x4(ua, ub, uacc);
+    assert_true(udot.lanes[0u64] == 170u32 && udot.lanes[1u64] == 80u32 && udot.lanes[2u64] == 7u32 && udot.lanes[3u64] == 510u32);
+
+    let sb: [i8; 16] = [
+        -1i8,
+        2i8,
+        -3i8,
+        4i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8,
+        0i8
+    ];
+    let sacc: [i32; 4] = [10i32, 0i32, 0i32, 0i32];
+    let usdot: |sao|::LanesI32x4 = |sao|::packed_usdot_add_u8_i8x16_to_i32x4(ua, sb, sacc);
+    assert_true(usdot.lanes[0u64] == 20i32);
+
+    let uq_in: [u16; 8] = [0u16, 1u16, 2u16, 3u16, 510u16, 1000u16, 65535u16, 4u16];
+    let uq_ok: |sao|::LanesU8x8Outcome = |sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 1u8);
+    assert_true(uq_ok.status == |sao|::SAO_OK && uq_ok.lanes[0u64] == 0u8 && uq_ok.lanes[1u64] == 1u8 && uq_ok.lanes[2u64] == 1u8 && uq_ok.lanes[3u64] == 2u8
+        && uq_ok.lanes[4u64] == 255u8 && uq_ok.lanes[5u64] == 255u8);
+    assert_true(|sao|::packed_uqrshrn_u16x8_to_u8x8(uq_in, 9u8).status == |sao|::SAO_ERR_MALFORMED);
 }

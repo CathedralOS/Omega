@@ -1,0 +1,695 @@
+// Omega port of `source-rust/subsystems/interpreter/memory/records_and_arrays/scalar_array/`
+// (`scalar_array.rs`, `packed_ternary_widen.rs`, `tests.rs`).
+// Complements `scalar_array_bindings.omg` to complete 1:1 coverage of `records_and_arrays/`:
+// PackedScalarArrayValue copy-on-write, resident installation, snapshot & argument preparation,
+// multi-dimensional leaf-ordinal stride decoding, clmul64, and packed SIMD lane kernels.
+
+use byte_sequence_binding.omg as bsb;
+
+public const SAO_OK: u32 = 0u32;
+public const SAO_ERR_MALFORMED: u32 = 1u32;
+public const SAO_ERR_STORAGE_LIMIT: u32 = 2u32;
+
+public const SAO_BIN_WRAP_ADD_I16X8: u32 = 0u32;
+public const SAO_BIN_WRAP_SUB_I16X8: u32 = 1u32;
+public const SAO_BIN_MIN_I16X8: u32 = 2u32;
+public const SAO_BIN_MAX_I16X8: u32 = 3u32;
+public const SAO_BIN_CMP_EQ_I16X8: u32 = 4u32;
+public const SAO_BIN_SAT_ADD_I16X8: u32 = 5u32;
+public const SAO_BIN_SAT_SUB_I16X8: u32 = 6u32;
+public const SAO_BIN_CMP_GT_I16X8: u32 = 7u32;
+public const SAO_BIN_BIT_AND_I16X8: u32 = 8u32;
+public const SAO_BIN_BIT_AND_NOT_I16X8: u32 = 9u32;
+public const SAO_BIN_BIT_OR_I16X8: u32 = 10u32;
+public const SAO_BIN_BIT_XOR_I16X8: u32 = 11u32;
+public const SAO_BIN_WRAP_MUL_I16X8: u32 = 12u32;
+public const SAO_BIN_MUL_HIGH_I16X8: u32 = 13u32;
+public const SAO_BIN_MUL_HIGH_ROUND_SCALE_I16X8: u32 = 14u32;
+public const SAO_BIN_AVG_U16X8: u32 = 15u32;
+public const SAO_BIN_MUL_HIGH_U16X8: u32 = 16u32;
+public const SAO_BIN_ABS_DIFF_I16X8: u32 = 17u32;
+
+public const SAO_UN_SRA_I16X8: u32 = 0u32;
+public const SAO_UN_SHL_I16X8: u32 = 1u32;
+public const SAO_UN_SRL_I16X8: u32 = 2u32;
+public const SAO_UN_WIDEN_U8X8_TO_I16X8: u32 = 3u32;
+public const SAO_UN_NARROW_I16X8_TO_U8X8_SAT: u32 = 4u32;
+public const SAO_UN_LOAD_I16X4_ZEXT: u32 = 5u32;
+public const SAO_UN_WIDEN_U8X4_TO_I16X8: u32 = 6u32;
+public const SAO_UN_WIDEN_DUP_U8X4_TO_I16X8: u32 = 7u32;
+public const SAO_UN_NARROW_I16X8_TO_U8X4_SAT: u32 = 8u32;
+public const SAO_UN_ABS_I16X8: u32 = 9u32;
+
+public data CowWriteOutcome [copy] {
+    status: u32;
+    copied_backing: bool;
+    cells_reserved: u64;
+}
+
+public data LeafCoords3D [copy] {
+    ok: bool;
+    i0: u64;
+    i1: u64;
+    i2: u64;
+}
+
+public data Clmul128 [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data LanesI16x8Outcome [copy] {
+    status: u32;
+    lanes: [i16; 8];
+}
+
+public data LanesU8x16Outcome [copy] {
+    status: u32;
+    lanes: [u8; 16];
+}
+
+public data LanesU8x8Outcome [copy] {
+    status: u32;
+    lanes: [u8; 8];
+}
+
+public data LanesU32x4 [copy] {
+    lanes: [u32; 4];
+}
+
+public data LanesI32x4 [copy] {
+    lanes: [i32; 4];
+}
+
+// =========================================================================
+// 1. PackedScalarArrayValue CoW, Resident Install, & Strides (`scalar_array.rs`)
+// =========================================================================
+
+// Mirrors `PackedScalarArrayValue::set_element` + `mutable_storage` funding check.
+public machine admit_packed_set_element(
+    index: u64,
+    array_len: u64,
+    elem_type_matches: bool,
+    scalar_belongs_to_type: bool,
+    shared_refcount: u64,
+    remaining_cell_budget: u64
+) -> CowWriteOutcome {
+    let mal: CowWriteOutcome = CowWriteOutcome {
+        status: SAO_ERR_MALFORMED,
+        copied_backing: false,
+        cells_reserved: 0u64
+    };
+    transition {
+        index >= array_len || !elem_type_matches || !scalar_belongs_to_type || shared_refcount == 0u64 -> mal,
+        shared_refcount == 1u64 -> CowWriteOutcome { status: SAO_OK, copied_backing: false, cells_reserved: 0u64 },
+        array_len > remaining_cell_budget -> CowWriteOutcome {
+                status: SAO_ERR_STORAGE_LIMIT,
+                copied_backing: false,
+                cells_reserved: 0u64
+            },
+        _ -> CowWriteOutcome {
+                status: SAO_OK,
+                copied_backing: true,
+                cells_reserved: array_len
+            }
+    }
+}
+
+// Mirrors `PackedScalarArrayValue::prepare_resident_install`.
+public machine admit_prepare_resident_install(
+    index: u64,
+    array_len: u64,
+    incoming_is_resident: bool,
+    type_matches: bool,
+    value_matches: bool,
+    previous_is_resident: bool,
+    previous_eq_incoming: bool,
+    shared_refcount: u64,
+    remaining_cell_budget: u64
+) -> u32 {
+    let valid_resident: bool = index < array_len && incoming_is_resident && type_matches && value_matches && (!previous_is_resident || previous_eq_incoming)
+        && shared_refcount > 0u64;
+    transition {
+        !valid_resident -> SAO_ERR_MALFORMED,
+        shared_refcount > 1u64 && array_len > remaining_cell_budget -> SAO_ERR_STORAGE_LIMIT,
+        _ -> SAO_OK
+    }
+}
+
+// Mirrors `prepare_scalar_array_argument` + `scalar_array_snapshot` guards.
+public machine admit_prepare_scalar_array_arg(
+    param_access: u32,
+    arg_access: u32,
+    param_multiplicity: u32,
+    has_entry_claim: bool,
+    has_content_entry_claim: bool,
+    snapshot_ok: bool,
+    qualifications_valid: bool
+) -> u32 {
+    let ok: bool = param_access == |bsb|::BSB_ACCESS_OWNED && arg_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
+        && !has_entry_claim && !has_content_entry_claim && snapshot_ok && qualifications_valid;
+    match ok {
+        true -> SAO_OK,
+        false -> SAO_ERR_MALFORMED
+    }
+}
+
+public machine admit_scalar_array_snapshot(
+    has_leaf_shape: bool,
+    type_matches: bool,
+    len_matches_count: bool,
+    all_cell_types_match: bool,
+    slot_is_claimed: bool,
+    in_structural_values: bool,
+    count: u64,
+    remaining_cell_budget: u64
+) -> u32 {
+    let valid: bool = has_leaf_shape && type_matches && len_matches_count && all_cell_types_match && !slot_is_claimed && !in_structural_values;
+    transition {
+        !valid -> SAO_ERR_MALFORMED,
+        count > remaining_cell_budget -> SAO_ERR_STORAGE_LIMIT,
+        _ -> SAO_OK
+    }
+}
+
+// Mirrors multi-dimensional leaf-ordinal stride decoding in `visit_stored_scalar_array_elements`.
+public machine decode_leaf_indices_3d(
+    leaf_ordinal: u64,
+    dim0: u64,
+    dim1: u64,
+    dim2: u64
+) -> LeafCoords3D {
+    let fail: LeafCoords3D = LeafCoords3D { ok: false, i0: 0u64, i1: 0u64, i2: 0u64 };
+    match dim0 > 0u64 && dim1 > 0u64 && dim2 > 0u64 && dim1 <= |bsb|::BSB_U64_MAX / dim2 {
+        false -> fail,
+        true -> {
+            let stride0: u64 = dim1 *% dim2;
+            match stride0 > 0u64 && dim0 <= |bsb|::BSB_U64_MAX / stride0 {
+                false -> fail,
+                true -> {
+                    let total: u64 = dim0 *% stride0;
+                    match leaf_ordinal < total {
+                        false -> fail,
+                        true -> {
+                            let i0: u64 = leaf_ordinal / stride0;
+                            let rem0: u64 = leaf_ordinal % stride0;
+                            let i1: u64 = rem0 / dim2;
+                            let i2: u64 = rem0 % dim2;
+                            LeafCoords3D { ok: true, i0: i0, i1: i1, i2: i2 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Carryless 64x64 -> 128 Multiply (`scalar_array.rs::clmul64`)
+// =========================================================================
+
+machine clmul64_step(
+    a: u64,
+    b: u64,
+    bit: u64,
+    lo: u64,
+    hi: u64
+) -> Clmul128
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit == 64u64 {
+        true -> Clmul128 { lo: lo, hi: hi },
+        false -> {
+            let set: bool = ((b >> bit) & 1u64) != 0u64;
+            match !set {
+                true -> clmul64_step(a, b, bit + 1u64, lo, hi),
+                false ->
+                    match bit == 0u64 {
+                        true -> clmul64_step(a, b, 1u64, lo ^ a, hi),
+                        false -> {
+                            let next_lo: u64 = lo ^ (a <<% bit);
+                            let next_hi: u64 = hi ^ (a >>% (64u64 - bit));
+                            clmul64_step(a, b, bit + 1u64, next_lo, next_hi)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine clmul64(
+    a: u64,
+    b: u64
+) -> Clmul128 {
+    clmul64_step(a, b, 0u64, 0u64, 0u64)
+}
+
+// =========================================================================
+// 3. Packed i16x8 Binary & Unary Lane Kernels (`scalar_array.rs`)
+// =========================================================================
+
+machine i16_to_u16_bits(
+    v: i16
+) -> u16 {
+    match v < 0i16 {
+        true -> ((v as i32) + 65536i32) as u16,
+        false -> v as u16
+    }
+}
+
+machine u16_to_i16_bits(
+    v: u16
+) -> i16 {
+    match v >= 32768u16 {
+        true -> ((v as i32) - 65536i32) as i16,
+        false -> v as i16
+    }
+}
+
+machine clamp_i32_to_i16(
+    v: i32
+) -> i16 {
+    transition {
+        v < -32768i32 -> -32768i16,
+        v > 32767i32 -> 32767i16,
+        _ -> v as i16
+    }
+}
+
+machine clamp_i16_to_u8_lane(
+    v: i16
+) -> i16 {
+    transition {
+        v < 0i16 -> 0i16,
+        v > 255i16 -> 255i16,
+        _ -> v
+    }
+}
+
+machine eval_binary_i16_lane(
+    op: u32,
+    l: i16,
+    r: i16
+) -> i16 {
+    let lu: u32 = i16_to_u16_bits(l) as u32;
+    let ru: u32 = i16_to_u16_bits(r) as u32;
+    let li: i32 = l as i32;
+    let ri: i32 = r as i32;
+    transition {
+        op == SAO_BIN_WRAP_ADD_I16X8 -> l +% r,
+        op == SAO_BIN_WRAP_SUB_I16X8 -> l -% r,
+        op == SAO_BIN_MIN_I16X8 ->
+            match l < r {
+                true -> l,
+                false -> r
+            },
+        op == SAO_BIN_MAX_I16X8 ->
+            match l > r {
+                true -> l,
+                false -> r
+            },
+        op == SAO_BIN_CMP_EQ_I16X8 ->
+            match l == r {
+                true -> -1i16,
+                false -> 0i16
+            },
+        op == SAO_BIN_SAT_ADD_I16X8 -> clamp_i32_to_i16(li + ri),
+        op == SAO_BIN_SAT_SUB_I16X8 -> clamp_i32_to_i16(li - ri),
+        op == SAO_BIN_CMP_GT_I16X8 ->
+            match l > r {
+                true -> -1i16,
+                false -> 0i16
+            },
+        op == SAO_BIN_BIT_AND_I16X8 -> l & r,
+        op == SAO_BIN_BIT_AND_NOT_I16X8 -> u16_to_i16_bits(((lu ^ 65535u32) & ru) as u16),
+        op == SAO_BIN_BIT_OR_I16X8 -> l | r,
+        op == SAO_BIN_BIT_XOR_I16X8 -> l ^ r,
+        op == SAO_BIN_WRAP_MUL_I16X8 -> l *% r,
+        op == SAO_BIN_MUL_HIGH_I16X8 -> ((li * ri) >> 16i32) as i16,
+        op == SAO_BIN_MUL_HIGH_ROUND_SCALE_I16X8 -> {
+            let scaled: i32 = (((li * ri) >> 14i32) + 1i32) >> 1i32;
+            clamp_i32_to_i16(scaled)
+        },
+        op == SAO_BIN_AVG_U16X8 -> u16_to_i16_bits((((lu + ru) + 1u32) >> 1u32) as u16),
+        op == SAO_BIN_MUL_HIGH_U16X8 -> u16_to_i16_bits(((lu *% ru) >> 16u32) as u16),
+        op == SAO_BIN_ABS_DIFF_I16X8 -> {
+            let diff: i32 = li - ri;
+            let mag: i32 = match diff < 0i32 {
+                true -> 0i32 - diff,
+                false -> diff
+            };
+            u16_to_i16_bits((mag & 65535i32) as u16)
+        },
+        _ -> 0i16
+    }
+}
+
+machine eval_binary_i16x8_step(
+    op: u32,
+    left: @[i16],
+    right: @[i16],
+    out: @mutable [i16],
+    idx: u64
+)
+    requires left.length == 8u64 && right.length == 8u64 && out.length == 8u64 && idx <= 8u64
+    terminates by 8u64 - idx
+{
+    match idx == 8u64 {
+        true -> {},
+        false -> {
+            out[idx] = eval_binary_i16_lane(op, left[idx], right[idx]);
+            eval_binary_i16x8_step(op, left, right, out, idx + 1u64)
+        }
+    }
+}
+
+public machine packed_binary_i16x8(
+    op: u32,
+    left: [i16; 8],
+    right: [i16; 8]
+) -> LanesI16x8Outcome {
+    mutable out: [i16; 8];
+    match op > SAO_BIN_ABS_DIFF_I16X8 {
+        true -> LanesI16x8Outcome { status: SAO_ERR_MALFORMED, lanes: out },
+        false -> {
+            eval_binary_i16x8_step(op, @left[..], @right[..], @mutable out[..], 0u64);
+            LanesI16x8Outcome { status: SAO_OK, lanes: out }
+        }
+    }
+}
+
+machine shuffle_pick_lane(
+    left: @[i16],
+    right: @[i16],
+    sel: u64
+) -> i16
+    requires left.length == 8u64 && right.length == 8u64 && sel < 16u64
+{
+    match sel < 8u64 {
+        true -> left[sel],
+        false -> right[sel - 8u64]
+    }
+}
+
+machine shuffle_i16x8_step(
+    left: @[i16],
+    right: @[i16],
+    selectors: @[u8],
+    out: @mutable [i16],
+    idx: u64
+) -> u32
+    requires left.length == 8u64 && right.length == 8u64 &&
+    selectors.length == 8u64 && out.length == 8u64 && idx <= 8u64
+    terminates by 8u64 - idx
+{
+    match idx == 8u64 {
+        true -> SAO_OK,
+        false -> {
+            let sel: u64 = selectors[idx] as u64;
+            match sel < 16u64 {
+                false -> SAO_ERR_MALFORMED,
+                true -> {
+                    out[idx] = shuffle_pick_lane(left, right, sel);
+                    shuffle_i16x8_step(left, right, selectors, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PackedIntegerBinaryOperation::ShuffleI16x8`.
+public machine packed_shuffle_i16x8(
+    left: [i16; 8],
+    right: [i16; 8],
+    selectors: [u8; 8]
+) -> LanesI16x8Outcome {
+    mutable out: [i16; 8];
+    let st: u32 = shuffle_i16x8_step(@left[..], @right[..], @selectors[..], @mutable out[..], 0u64);
+    LanesI16x8Outcome { status: st, lanes: out }
+}
+
+machine eval_unary_i16_lane(
+    op: u32,
+    count: u8,
+    lane: i16
+) -> i16
+    requires count <= 15u8
+{
+    let cu16: u16 = count as u16;
+    let lu16: u16 = i16_to_u16_bits(lane);
+    transition {
+        op == SAO_UN_SRA_I16X8 -> lane >>(count as i16),
+        op == SAO_UN_SHL_I16X8 -> u16_to_i16_bits(lu16 <<% cu16),
+        op == SAO_UN_SRL_I16X8 -> u16_to_i16_bits(lu16 >>% cu16),
+        op == SAO_UN_WIDEN_U8X8_TO_I16X8 -> lane,
+        op == SAO_UN_NARROW_I16X8_TO_U8X8_SAT -> clamp_i16_to_u8_lane(lane),
+        op == SAO_UN_ABS_I16X8 ->
+            match lane < 0i16 {
+                true -> 0i16 -% lane,
+                false -> lane
+            },
+        _ -> lane
+    }
+}
+
+machine eval_unary_i16x8_step(
+    op: u32,
+    count: u8,
+    input: @[i16],
+    out: @mutable [i16],
+    idx: u64
+)
+    requires count <= 15u8 && input.length == 8u64 && out.length == 8u64 && idx <= 8u64
+    terminates by 8u64 - idx
+{
+    match idx == 8u64 {
+        true -> {},
+        false -> {
+            out[idx] = eval_unary_i16_lane(op, count, input[idx]);
+            eval_unary_i16x8_step(op, count, input, out, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `scalar_array.rs::packed_unary_lanes`.
+public machine packed_unary_i16x8(
+    op: u32,
+    count: u8,
+    input: [i16; 8]
+) -> LanesI16x8Outcome {
+    mutable out: [i16; 8];
+    let is_shift: bool = op == SAO_UN_SRA_I16X8 || op == SAO_UN_SHL_I16X8 || op == SAO_UN_SRL_I16X8;
+    transition {
+        op > SAO_UN_ABS_I16X8 || (is_shift && count > 15u8) -> LanesI16x8Outcome { status: SAO_ERR_MALFORMED, lanes: out },
+        op == SAO_UN_LOAD_I16X4_ZEXT || op == SAO_UN_WIDEN_U8X4_TO_I16X8 ->
+            LanesI16x8Outcome {
+                status: SAO_OK,
+                lanes: [
+                    input[0u64],
+                    input[1u64],
+                    input[2u64],
+                    input[3u64],
+                    0i16,
+                    0i16,
+                    0i16,
+                    0i16
+                ]
+            },
+        op == SAO_UN_WIDEN_DUP_U8X4_TO_I16X8 ->
+            LanesI16x8Outcome {
+                status: SAO_OK,
+                lanes: [
+                    input[0u64],
+                    input[0u64],
+                    input[1u64],
+                    input[1u64],
+                    input[2u64],
+                    input[2u64],
+                    input[3u64],
+                    input[3u64]
+                ]
+            },
+        op == SAO_UN_NARROW_I16X8_TO_U8X4_SAT ->
+            LanesI16x8Outcome {
+                status: SAO_OK,
+                lanes: [
+                    clamp_i16_to_u8_lane(input[0u64]),
+                    clamp_i16_to_u8_lane(input[1u64]),
+                    clamp_i16_to_u8_lane(input[2u64]),
+                    clamp_i16_to_u8_lane(input[3u64]),
+                    0i16,
+                    0i16,
+                    0i16,
+                    0i16
+                ]
+            },
+        _ -> {
+            let safe_count: u8 = match count <= 15u8 {
+                true -> count,
+                false -> 0u8
+            };
+            eval_unary_i16x8_step(op, safe_count, @input[..], @mutable out[..], 0u64);
+            LanesI16x8Outcome { status: SAO_OK, lanes: out }
+        }
+    }
+}
+
+// =========================================================================
+// 4. Packed Ternary & Widening Kernels (`packed_ternary_widen.rs`)
+// =========================================================================
+
+machine tbl2_lookup_byte(
+    t0: @[u8],
+    t1: @[u8],
+    sel: u64
+) -> u8
+    requires t0.length == 16u64 && t1.length == 16u64
+{
+    transition {
+        sel < 16u64 -> t0[sel],
+        sel < 32u64 -> t1[sel - 16u64],
+        _ -> 0u8
+    }
+}
+
+machine tbl2_u8x16_step(
+    t0: @[u8],
+    t1: @[u8],
+    indices: @[u8],
+    out: @mutable [u8],
+    idx: u64
+)
+    requires t0.length == 16u64 && t1.length == 16u64 && indices.length == 16u64 && out.length == 16u64 && idx <= 16u64
+    terminates by 16u64 - idx
+{
+    match idx == 16u64 {
+        true -> {},
+        false -> {
+            out[idx] = tbl2_lookup_byte(t0, t1, indices[idx] as u64);
+            tbl2_u8x16_step(t0, t1, indices, out, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `TableLookup2U8x16`.
+public machine packed_table_lookup2_u8x16(
+    first_table: [u8; 16],
+    second_table: [u8; 16],
+    lookup_indices: [u8; 16]
+) -> LanesU8x16Outcome {
+    mutable out: [u8; 16];
+    tbl2_u8x16_step(@first_table[..], @second_table[..], @lookup_indices[..], @mutable out[..], 0u64);
+    LanesU8x16Outcome { status: SAO_OK, lanes: out }
+}
+
+machine udot_add_step(
+    a: @[u8],
+    b: @[u8],
+    acc: @[u32],
+    out: @mutable [u32],
+    lane: u64
+)
+    requires a.length == 16u64 && b.length == 16u64 && acc.length == 4u64 && out.length == 4u64 && lane <= 4u64
+    terminates by 4u64 - lane
+{
+    match lane == 4u64 {
+        true -> {},
+        false -> {
+            let base: u64 = lane * 4u64;
+            let p0: u32 = (a[base] as u32) *% (b[base] as u32);
+            let p1: u32 = (a[base + 1u64] as u32) *% (b[base + 1u64] as u32);
+            let p2: u32 = (a[base + 2u64] as u32) *% (b[base + 2u64] as u32);
+            let p3: u32 = (a[base + 3u64] as u32) *% (b[base + 3u64] as u32);
+            out[lane] = acc[lane] +% p0 +% p1 +% p2 +% p3;
+            udot_add_step(a, b, acc, out, lane + 1u64)
+        }
+    }
+}
+
+// Mirrors `UdotAddU8x16ToU32x4`.
+public machine packed_udot_add_u8x16_to_u32x4(
+    a: [u8; 16],
+    b: [u8; 16],
+    acc: [u32; 4]
+) -> LanesU32x4 {
+    mutable out: [u32; 4];
+    udot_add_step(@a[..], @b[..], @acc[..], @mutable out[..], 0u64);
+    LanesU32x4 { lanes: out }
+}
+
+machine usdot_add_step(
+    a: @[u8],
+    b: @[i8],
+    acc: @[i32],
+    out: @mutable [i32],
+    lane: u64
+)
+    requires a.length == 16u64 && b.length == 16u64 && acc.length == 4u64 && out.length == 4u64 && lane <= 4u64
+    terminates by 4u64 - lane
+{
+    match lane == 4u64 {
+        true -> {},
+        false -> {
+            let base: u64 = lane * 4u64;
+            let p0: i32 = (a[base] as i32) *% (b[base] as i32);
+            let p1: i32 = (a[base + 1u64] as i32) *% (b[base + 1u64] as i32);
+            let p2: i32 = (a[base + 2u64] as i32) *% (b[base + 2u64] as i32);
+            let p3: i32 = (a[base + 3u64] as i32) *% (b[base + 3u64] as i32);
+            out[lane] = acc[lane] +% p0 +% p1 +% p2 +% p3;
+            usdot_add_step(a, b, acc, out, lane + 1u64)
+        }
+    }
+}
+
+// Mirrors `UsdotAddU8I8x16ToI32x4`.
+public machine packed_usdot_add_u8_i8x16_to_i32x4(
+    a: [u8; 16],
+    b: [i8; 16],
+    acc: [i32; 4]
+) -> LanesI32x4 {
+    mutable out: [i32; 4];
+    usdot_add_step(@a[..], @b[..], @acc[..], @mutable out[..], 0u64);
+    LanesI32x4 { lanes: out }
+}
+
+machine uqrshrn_step(
+    src: @[u16],
+    count: u8,
+    out: @mutable [u8],
+    idx: u64
+)
+    requires count <= 8u8 && src.length == 8u64 && out.length == 8u64 && idx <= 8u64
+    terminates by 8u64 - idx
+{
+    match idx == 8u64 {
+        true -> {},
+        false -> {
+            let x: u32 = src[idx] as u32;
+            let shifted: u32 = match count == 0u8 {
+                true -> x,
+                false -> (x + (1u32 << ((count - 1u8) as u32))) >>(count as u32)
+            };
+            out[idx] = match shifted > 255u32 {
+                true -> 255u8,
+                false -> shifted as u8
+            };
+            uqrshrn_step(src, count, out, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating` (`count <= 8`).
+public machine packed_uqrshrn_u16x8_to_u8x8(
+    src: [u16; 8],
+    count: u8
+) -> LanesU8x8Outcome {
+    mutable out: [u8; 8];
+    match count > 8u8 {
+        true -> LanesU8x8Outcome { status: SAO_ERR_MALFORMED, lanes: out },
+        false -> {
+            uqrshrn_step(@src[..], count, @mutable out[..], 0u64);
+            LanesU8x8Outcome { status: SAO_OK, lanes: out }
+        }
+    }
+}
