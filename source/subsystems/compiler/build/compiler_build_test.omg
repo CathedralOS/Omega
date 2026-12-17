@@ -8,6 +8,7 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 // planning, package-review, provider-review, and registered-tests.
 
 use compiler_build.omg as root_build;
+use compiler_build_entrypoints.omg as entrypoints;
 use {compiler_project_build}/project_build.omg;
 use {compiler_build_model}/contracts.omg as model_contracts;
 use {product_publication}/output.omg as pub_output;
@@ -279,4 +280,15 @@ public machine test_wired_compiler_build_foundation_facade()
     require_true(|root_build|::compiler_build_foundation_segment_tag_from_byte(255u8) == 0u8);
     require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 4u64) == 3u64);
     require_true(|root_build|::compiler_build_foundation_par_chunk_count(10u64, 0u64) == 0u64);
+}
+
+public machine test_wired_all_compiler_build_entrypoints()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    require_true(|entrypoints|::compiler_build_foundation_scalar_bin_valid(10u8));
+    require_true(!|entrypoints|::compiler_build_foundation_scalar_bin_valid(255u8));
+    require_true(|entrypoints|::compiler_build_foundation_chunk_count(10u64, 4u64) == 3u64);
+    require_true(|entrypoints|::compiler_build_envelope_is_ready());
+    require_true(|entrypoints|::compiler_build_verify_submodules_wired(true, 4u64) == 0u64);
 }

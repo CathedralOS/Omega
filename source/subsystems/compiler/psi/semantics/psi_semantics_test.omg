@@ -6,6 +6,7 @@ use scalars/default_integer_layouts.omg as dil;
 use psi_semantics_verifiers.omg as verifiers;
 use psi_semantics_envelope_part1.omg as env1;
 use psi_semantics_envelope_part2.omg as env2;
+use psi_semantics_entrypoints.omg as entrypoints;
 use {access_referent}/access_referent.omg as ar;
 use {control_graph}/control_graph.omg as cg;
 use {sync_model}/sync_model.omg as sm;
@@ -294,4 +295,20 @@ public machine test_wired_psi_semantics_part1_envelope()
 
     require_true(|env1|::semantics_layout_fits_at(4u64, 4u64, 8u64));
     require_true(!|env1|::semantics_layout_fits_at(5u64, 4u64, 8u64));
+}
+
+public machine test_wired_all_psi_semantics_entrypoints()
+    satisfies PsiSemanticsTests::run
+    crashes? Trap
+{
+    let p1_off: |env1|::PsiSemanticsEnvelopePart1Result = |entrypoints|::psi_semantics_validate_part1(false);
+    require_true(p1_off.status == |env1|::SEM_P1_DISABLED && p1_off.checked_subpackages == 0u64);
+    require_true(|entrypoints|::psi_semantics_admits_literal_bits(64u64));
+    require_true(!|entrypoints|::psi_semantics_admits_literal_bits(4096u64));
+
+    let p2_off: |env2|::PsiSemanticsEnvelopePart2Result = |entrypoints|::psi_semantics_validate_part2(false);
+    require_true(p2_off.status == |env2|::SEM_P2_DISABLED && p2_off.checked_subpackages == 0u64);
+
+    let spec: |env2|::PsiSemanticsPart2ClosureSpec = |entrypoints|::psi_semantics_default_part2_closure_spec();
+    require_true(spec.phase2_scalar_bit_width == 64u64);
 }

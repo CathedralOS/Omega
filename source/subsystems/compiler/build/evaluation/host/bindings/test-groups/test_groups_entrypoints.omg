@@ -1,0 +1,29 @@
+// Canonical package entrypoint facade for build/evaluation/host/bindings/test-groups.
+// Wires test_fixtures and test_groups through one package boundary.
+
+use test_fixtures.omg;
+use test_groups.omg;
+
+public machine test_groups_validate_fixture_request(
+    setting: u64,
+    path_length: u64,
+    path_is_canonical_relative: bool,
+    maximum_segment_length: u64,
+    payload_length: u64
+) -> u8 {
+    |test_fixtures|::validate_fixture_request(setting, path_length, path_is_canonical_relative, maximum_segment_length, payload_length)
+}
+
+public machine test_groups_valid_group_tag(
+    tag: @[u8]
+) -> bool {
+    |test_groups|::valid_test_group_tag(tag)
+}
+
+public machine test_groups_apply_engine_policy(
+    row: |test_groups|::TestTargetEngineRow,
+    is_native: bool,
+    policy: u8
+) -> |test_groups|::TestTargetEngineRow {
+    |test_groups|::apply_engine_policy(row, is_native, policy)
+}

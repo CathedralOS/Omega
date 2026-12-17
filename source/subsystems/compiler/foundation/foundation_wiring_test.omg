@@ -381,4 +381,6 @@ public machine test_wired_remaining_foundation_entrypoints()
     require_true(|fe|::fe_clamp_budget_workers(4u64) == 4u64);
     require_true(|fe|::fe_default_host_workers(8u64) >= 1u64);
     require_true(|fw|::foundation_clamp_budget_workers(0u64) == 1u64);
+    require_true(|fe|::fe_foundation_wiring_clamp_budget_workers(0u64) == 1u64);
+    require_true(|fe|::fe_foundation_wiring_clamp_budget_workers(4u64) == 4u64);
 }
