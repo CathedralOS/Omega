@@ -2,6 +2,7 @@
 
 use review_evidence_membership_and_acceptance.omg as ma;
 use flat_declaration_uniqueness.omg as du;
+use membership_and_acceptance_entrypoints.omg as ep;
 
 public data Bufs {
     digest: [u8; 32];
@@ -221,5 +222,19 @@ public machine test_flat_declaration_uniqueness_and_membership(
     let pkg_late_bad: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fZZ";
     require_true(|ma|::parse_owner_label(pkg_late_bad, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
     require_true(bufs.digest[0] == 0x5Au8 && bufs.digest[31] == 0xA5u8);
+    require_true(bufs.budget.depth == 0u64);
+}
+
+public machine test_wired_membership_and_acceptance_entrypoints(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
+    crashes? Trap
+{
+    let reqs: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 20u64));
+    require_true(!|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 25u64));
+    require_true(|ep|::membership_parse_canonical_u32_ordinal("42"));
+    require_true(!|ep|::membership_parse_canonical_u32_ordinal("042"));
     require_true(bufs.budget.depth == 0u64);
 }

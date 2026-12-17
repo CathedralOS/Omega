@@ -1,5 +1,6 @@
 use comparison_fingerprints.omg as fp;
 use review_rendering.omg as rend;
+use review_fingerprints_and_rendering_entrypoints.omg as ep;
 
 public trait ReviewFingerprintsAndRenderingTests {
     machine run()
@@ -424,4 +425,19 @@ public machine test_fingerprints_and_rendering_fail_closed()
     mutable resbuf: |rend|::RenderBuf = |rend|::buf_new();
     |rend|::render_resolution(@mutable resbuf, tok3(114u8, 101u8, 115u8), bad_res);
     assert_true(resbuf.overflow && resbuf.len == 0u64);
+}
+
+public machine test_wired_review_fingerprints_and_rendering_entrypoints()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+{
+    let c1: u64 = |ep|::review_fingerprints_derive_commitment(1u64, 42u64);
+    let c2: u64 = |ep|::review_fingerprints_derive_commitment(2u64, 42u64);
+    assert_true(c1 == |ep|::review_fingerprints_derive_commitment(1u64, 42u64));
+    assert_true(c1 != c2);
+
+    mutable buf: |rend|::RenderBuf = |ep|::review_rendering_buf_new();
+    assert_true(buf.len == 0u64 && !buf.overflow);
+    |ep|::review_rendering_push_byte(@mutable buf, 65u8);
+    assert_true(buf.len == 1u64 && !buf.overflow);
 }

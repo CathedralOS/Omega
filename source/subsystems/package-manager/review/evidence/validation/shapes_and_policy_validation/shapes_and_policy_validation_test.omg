@@ -1,5 +1,6 @@
 use boundary_shape_graph.omg as bsg;
 use policy_validation_helpers.omg as pvh;
+use shapes_and_policy_validation_entrypoints.omg as ep;
 
 public trait ShapesAndPolicyValidationTests {
     machine run()
@@ -184,4 +185,45 @@ public machine test_normalized_lifetime_partition_and_sorted_subset()
     require_true(|pvh|::validate_demand_group(@c_ok[..], @o_ok[..], @o_ok[..]) == 0u8);
     require_true(|pvh|::validate_demand_group(@c_bad[..], @o_ok[..], @o_ok[..]) == 2u8);
     require_true(|pvh|::validate_demand_group(@c_ok[..], @o_bad[..], @o_ok[..]) == 3u8);
+}
+
+public machine test_wired_shapes_and_policy_validation_entrypoints()
+    satisfies ShapesAndPolicyValidationTests::run
+    crashes? Trap
+{
+    let ok_part: [u32; 3] = [0u32, 1u32, 0u32];
+    let bad_part: [u32; 2] = [1u32, 0u32];
+    require_true(|ep|::shapes_is_normalized_lifetime_partition(@ok_part[..]));
+    require_true(!|ep|::shapes_is_normalized_lifetime_partition(@bad_part[..]));
+
+    mutable shapes: [|bsg|::BoundaryShape; 1];
+    shapes[0u64] = |bsg|::BoundaryShape {
+        class_tag: 0u8,
+        byte_size: 4u32,
+        alignment: 4u32,
+        elem_or_first_field: 0u64,
+        len_or_field_count: 0u64
+    };
+    mutable fields: [|bsg|::BoundaryField; 1];
+    let ok_roots: [u64; 1] = [0u64];
+    let bad_roots: [u64; 1] = [9u64];
+    mutable colors: [u8; 1];
+    mutable frames: [|bsg|::ShapeFrame; 4];
+    mutable occupied: [|bsg|::ByteRange; 4];
+    require_true(|ep|::shapes_validate_boundary_shape_graph(
+        @shapes[..],
+        @fields[0u64..0u64],
+        @ok_roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) == 0u8);
+    require_true(|ep|::shapes_validate_boundary_shape_graph(
+        @shapes[..],
+        @fields[0u64..0u64],
+        @bad_roots[..],
+        @mutable colors[..],
+        @mutable frames[..],
+        @mutable occupied[..]
+    ) != 0u8);
 }

@@ -1,5 +1,6 @@
 use candidate_projection.omg as cp;
 use package_change_assembly.omg as pca;
+use assembly_entrypoints.omg as ep;
 
 public trait ReviewCompareAssemblyTests {
     machine run()
@@ -724,4 +725,26 @@ public machine test_fail_closed_review_compare_assembly()
     assert_true(fallback_n == 2u64);
     assert_true(out[0].key_id == 10u64 && out[0].source_changed && out[0].audit_recommended);
     assert_true(out[1].key_id == 20u64 && out[1].source_association_changed && out[1].audit_recommended);
+}
+
+public machine test_wired_review_compare_assembly_entrypoints()
+    satisfies ReviewCompareAssemblyTests::run
+    crashes? Trap
+{
+    mutable reviews: [|cp|::CandidateReviewRow; 16];
+    mutable custodies: [|cp|::CustodyRow; 16];
+    let ok_proj: |cp|::ProjectionOutcome = |ep|::assembly_validate_candidate_reviews(@mutable reviews, 0u64, @mutable custodies, 0u64, 0u64, 1u64, 16u64);
+    assert_true(ok_proj.status == |cp|::PROJ_OK);
+    let bad_proj: |cp|::ProjectionOutcome = |ep|::assembly_validate_candidate_reviews(@mutable reviews, 17u64, @mutable custodies, 0u64, 0u64, 1u64, 16u64);
+    assert_true(bad_proj.status == |cp|::ERR_LIMIT_EXCEEDED);
+
+    mutable old_pkgs: [|pca|::PackageSnapshotRow; 16];
+    mutable new_pkgs: [|pca|::PackageSnapshotRow; 16];
+    old_pkgs[0u64].key_id = 10u64;
+    new_pkgs[0u64].key_id = 10u64;
+    let same_u: |pca|::UnionCountOutcome = |ep|::assembly_count_shared_sorted_packages(@old_pkgs, 1u64, @new_pkgs, 1u64);
+    assert_true(same_u.shared_count == 1u64 && same_u.union_count == 1u64);
+    new_pkgs[0u64].key_id = 20u64;
+    let diff_u: |pca|::UnionCountOutcome = |ep|::assembly_count_shared_sorted_packages(@old_pkgs, 1u64, @new_pkgs, 1u64);
+    assert_true(diff_u.shared_count == 0u64 && diff_u.union_count == 2u64);
 }

@@ -1,5 +1,6 @@
 use signature_telescope.omg as st;
 use declaration_and_boundary_validation.omg as dbv;
+use signature_and_declaration_validation_entrypoints.omg as ep;
 
 public trait SignatureAndDeclarationValidationTests {
     machine run()
@@ -285,4 +286,20 @@ public machine test_boundary_realization_lookup_and_projected_borrows()
     require_true(|dbv|::validate_data_members(@members_ok[..], @retired[..]) == 0u8);
     require_true(|dbv|::validate_data_members(@members_retired_reuse[..], @retired[..]) == 4u8);
     require_true(|dbv|::validate_data_members(@members_dup[..], @retired[..]) == 3u8);
+}
+
+public machine test_wired_signature_and_declaration_validation_entrypoints()
+    satisfies SignatureAndDeclarationValidationTests::run
+    crashes? Trap
+{
+    let retired: [u64; 1] = [100u64];
+    let members_ok: [|dbv|::DataMemberCoordinate; 1] = [|dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 200u64 }];
+    let members_bad: [|dbv|::DataMemberCoordinate; 1] = [|dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 100u64 }];
+    require_true(|ep|::signature_validate_data_members(@members_ok[..], @retired[..]) == 0u8);
+    require_true(|ep|::signature_validate_data_members(@members_bad[..], @retired[..]) == 4u8);
+
+    let lt_ok: [u32; 2] = [0u32, 1u32];
+    let lt_bad: [u32; 2] = [0u32, 2u32];
+    require_true(|ep|::signature_validate_lifetimes(@lt_ok[..], 2u64));
+    require_true(!|ep|::signature_validate_lifetimes(@lt_bad[..], 2u64));
 }

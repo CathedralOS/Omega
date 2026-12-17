@@ -1,0 +1,21 @@
+use comparison_fingerprints.omg as fp;
+use review_rendering.omg as rend;
+
+public machine review_fingerprints_derive_commitment(
+    domain: u64,
+    seed: u64
+) -> u64 {
+    |fp|::derive_commitment(domain, seed)
+}
+
+public machine review_rendering_buf_new(
+) -> |rend|::RenderBuf {
+    |rend|::buf_new()
+}
+
+public machine review_rendering_push_byte(
+    buf: @mutable |rend|::RenderBuf,
+    b: u8
+) {
+    |rend|::push_byte(buf, b);
+}

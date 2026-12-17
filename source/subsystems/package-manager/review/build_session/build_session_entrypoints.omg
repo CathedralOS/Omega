@@ -1,0 +1,20 @@
+use order.omg as ord;
+use session.omg as ses;
+
+public machine build_session_dependency_first_package_order(
+    graph: @|ord|::PackageClosureGraph,
+    out_keys: @mutable [u64]
+) -> |ord|::PackageOrderResult {
+    |ord|::dependency_first_package_order(graph, out_keys)
+}
+
+public machine build_session_create(
+) -> |ses|::PackageBuildSession {
+    |ses|::session_create()
+}
+
+public machine build_session_require_open(
+    session: @|ses|::PackageBuildSession
+) -> u8 {
+    |ses|::session_require_open(session)
+}

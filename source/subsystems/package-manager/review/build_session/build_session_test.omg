@@ -1,5 +1,6 @@
 use order.omg as ord;
 use session.omg as ses;
+use build_session_entrypoints.omg as ep;
 
 public data ReviewBuildSessionBufs {
     graph: |ord|::PackageClosureGraph;
@@ -153,4 +154,25 @@ public machine test_package_build_session_lifecycle_ceilings_and_dispose(
     assert_true(cln_ok == |ses|::SESSION_OK && !bufs.session.active && bufs.session.disposed);
     assert_true(|ses|::session_close(@mutable bufs.session, false) == |ses|::SESSION_OK);
     assert_true(|ses|::session_require_open(@bufs.session) == |ses|::SESSION_ERR_CLOSED);
+}
+
+public machine test_wired_build_session_entrypoints(
+    bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    mutable graph: |ord|::PackageClosureGraph;
+    graph.package_count = 1u64;
+    graph.root_pos = 0u64;
+    graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 42u64, edge_start: 0u64, edge_count: 0u64 };
+    mutable out_keys: [u64; 4];
+    let ok_ord: |ord|::PackageOrderResult = |ep|::build_session_dependency_first_package_order(@graph, @mutable out_keys[..]);
+    assert_true(ok_ord.status == |ord|::ORDER_OK && ok_ord.count == 1u64 && out_keys[0u64] == 42u64);
+    graph.root_pos = 5u64;
+    let bad_ord: |ord|::PackageOrderResult = |ep|::build_session_dependency_first_package_order(@graph, @mutable out_keys[..]);
+    assert_true(bad_ord.status == |ord|::ORDER_ERR_INVALID_ROOT);
+
+    bufs.session = |ep|::build_session_create();
+    assert_true(|ep|::build_session_require_open(@bufs.session) == |ses|::SESSION_OK);
 }

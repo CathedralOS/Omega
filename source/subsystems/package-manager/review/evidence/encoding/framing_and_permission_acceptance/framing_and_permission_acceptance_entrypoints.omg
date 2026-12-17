@@ -1,0 +1,18 @@
+use bounded_reader_and_escaped_atoms.omg as bre;
+use permission_acceptance_and_locators.omg as pal;
+
+public machine framing_matches_escaped_bytes(
+    raw: @[u8],
+    escaped: @[u8]
+) -> bool {
+    |bre|::matches_escaped_bytes(raw, escaped)
+}
+
+public machine framing_compare_permission_rows(
+    checked: @[|pal|::PermissionRowKey],
+    accepted: @[|pal|::PermissionRowKey],
+    checked_scratch: @mutable [|pal|::PermissionRowKey],
+    accepted_scratch: @mutable [|pal|::PermissionRowKey]
+) -> u8 {
+    |pal|::compare_permission_rows(checked, accepted, checked_scratch, accepted_scratch)
+}
