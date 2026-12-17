@@ -4,6 +4,7 @@ use descriptor_input.omg as di;
 use foreign_call_results.omg as fcr;
 use foreign_call_transport.omg as fct;
 use foreign_calls.omg as fc;
+use internal_call_publication.omg as icp;
 use internal_calls.omg as ic;
 use primitive_locals.omg as pl;
 
@@ -2755,4 +2756,312 @@ public machine test_foreign_call_scalar_result_custody_and_durable_lookup()
     bad_off.invocation_operation = 300u64;
     bad_off.norm_prov_op_0 = 300u64;
     assert_true(|fcr|::verify_foreign_scalar_result_custody(bad_off, @offsets[..]).status == |fcr|::RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET);
+}
+
+public machine test_internal_call_incoming_location_and_parameter_homes()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    let empty_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_REGISTER,
+        register_id: 2u32,
+        value_byte_offset: 0u32,
+        byte_size: 8u32,
+        stack_byte_offset: 0u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_alignment: 8u16,
+        has_copy_stack_byte_offset: false,
+        copy_stack_byte_offset: 0u32
+    };
+    let int8_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let int16_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_INTEGER,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let borrow_ref_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_BORROWED_REF,
+        byte_size: 64u32,
+        alignment: 16u16
+    };
+    let scalar_ref_shape: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_BORROWED_SCALAR_REF,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+
+    // 1. Opaque borrowed word in register (mirrors `an_opaque_borrowed_word_retains_its_incoming_pointer`).
+    let reg_locs: [|icp|::AbiLocationEntry; 1] = [empty_loc];
+    let opq_ok: |icp|::IncomingLocationOutcome = |icp|::incoming_location(
+        |icp|::ICP_ACCESS_SHARED_BORROW,
+        int8_shape,
+        @reg_locs[..],
+        0u64,
+        1u64,
+        |icp|::DECL_OPAQUE
+    );
+    assert_true(opq_ok.status == |icp|::ICP_OK && opq_ok.location_kind == |icp|::SRC_LOC_INCOMING_OPAQUE_POINTER && opq_ok.ptr_kind == |icp|::PTR_REGISTER
+        && opq_ok.register_id == 2u32);
+    // Non-opaque decl with integer shape rejected; Owned opaque with register loc rejected; substituted BorrowedRef shape rejected.
+    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, int8_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int8_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OPAQUE).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, borrow_ref_shape, @reg_locs[..], 0u64, 1u64, |icp|::DECL_OPAQUE).status == |icp|::ICP_ERR_MISMATCH);
+
+    // 2. Owned indirect register and stack pointer (mirrors `owned_indirect_location_keeps_owned_copy_meaning`).
+    let owned_reg_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_INDIRECT,
+        register_id: 0u32,
+        value_byte_offset: 0u32,
+        byte_size: 16u32,
+        stack_byte_offset: 0u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_alignment: 0u16,
+        has_copy_stack_byte_offset: true,
+        copy_stack_byte_offset: 0u32
+    };
+    let owned_stk_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_INDIRECT,
+        register_id: 0u32,
+        value_byte_offset: 0u32,
+        byte_size: 16u32,
+        stack_byte_offset: 32u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_STACK,
+        ptr_alignment: 8u16,
+        has_copy_stack_byte_offset: true,
+        copy_stack_byte_offset: 0u32
+    };
+    let scalar_ref_indirect: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_INDIRECT,
+        register_id: 0u32,
+        value_byte_offset: 0u32,
+        byte_size: 16u32,
+        stack_byte_offset: 40u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_STACK,
+        ptr_alignment: 8u16,
+        has_copy_stack_byte_offset: false,
+        copy_stack_byte_offset: 0u32
+    };
+    let all_locs: [|icp|::AbiLocationEntry; 4] = [empty_loc, owned_reg_loc, owned_stk_loc, scalar_ref_indirect];
+
+    let own_r: |icp|::IncomingLocationOutcome = |icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int16_shape, @all_locs[..], 1u64, 1u64, |icp|::DECL_OTHER);
+    assert_true(own_r.status == |icp|::ICP_OK && own_r.location_kind == |icp|::SRC_LOC_INCOMING_INDIRECT_POINTER && own_r.register_id == 0u32);
+    let own_s: |icp|::IncomingLocationOutcome = |icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int16_shape, @all_locs[..], 2u64, 1u64, |icp|::DECL_OTHER);
+    assert_true(own_s.status == |icp|::ICP_OK && own_s.location_kind == |icp|::SRC_LOC_INCOMING_INDIRECT_STACK_POINTER && own_s.stack_byte_offset == 32u32
+        && own_s.alignment == 8u16);
+    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_OWNED, int8_shape, @all_locs[..], 2u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_MISMATCH);
+
+    // Borrowed scalar reference accepts indirect copy pointer with aligned stack offset, rejects bare register.
+    let sref_ok: |icp|::IncomingLocationOutcome = |icp|::incoming_location(
+        |icp|::ICP_ACCESS_SHARED_BORROW,
+        scalar_ref_shape,
+        @all_locs[..],
+        3u64,
+        1u64,
+        |icp|::DECL_OTHER
+    );
+    assert_true(sref_ok.status == |icp|::ICP_OK && sref_ok.location_kind == |icp|::SRC_LOC_INCOMING_BORROWED_POINTER && sref_ok.stack_byte_offset == 40u32);
+    assert_true(|icp|::incoming_location(|icp|::ICP_ACCESS_SHARED_BORROW, scalar_ref_shape, @all_locs[..], 0u64, 1u64, |icp|::DECL_OTHER).status == |icp|::ICP_ERR_UNSUPPORTED);
+    assert_true(|icp|::indirect_pointer_supports_copy(|icp|::PTR_STACK, 40u32, 8u16));
+    assert_true(!|icp|::indirect_pointer_supports_copy(|icp|::PTR_STACK, 44u32, 8u16));
+
+    // 3. `source_location` and `collect_parameter_homes` (skipping inline-owned parameter).
+    let decls: [|icp|::StructuralTypeDeclRow; 2] = [
+        |icp|::StructuralTypeDeclRow { type_id: 10u64, shape_kind: |icp|::DECL_OPAQUE },
+        |icp|::StructuralTypeDeclRow { type_id: 20u64, shape_kind: |icp|::DECL_OTHER }
+    ];
+    let params: [|icp|::IncomingParamRow; 2] = [
+        |icp|::IncomingParamRow {
+            slot_id: 1u64,
+            structural_type: 20u64,
+            access: |icp|::ICP_ACCESS_OWNED,
+            shape: int8_shape,
+            loc_start: 0u64,
+            loc_len: 1u64
+        },
+        |icp|::IncomingParamRow {
+            slot_id: 2u64,
+            structural_type: 10u64,
+            access: |icp|::ICP_ACCESS_SHARED_BORROW,
+            shape: int8_shape,
+            loc_start: 0u64,
+            loc_len: 1u64
+        }
+    ];
+    assert_true(|icp|::source_location(true, @params[..], @decls[..], @all_locs[..], 2u64).status == |icp|::ICP_OK);
+    assert_true(|icp|::source_location(false, @params[..], @decls[..], @all_locs[..], 2u64).status == |icp|::ICP_ERR_MISMATCH);
+    assert_true(|icp|::source_location(true, @params[..], @decls[..], @all_locs[..], 99u64).status == |icp|::ICP_ERR_MISMATCH);
+
+    mutable homes: [|icp|::ParameterHomeRecord; 2] = [|icp|::empty_parameter_home(), |icp|::empty_parameter_home()];
+    let ph: |icp|::ParameterHomesOutcome = |icp|::collect_parameter_homes(false, true, @params[..], @all_locs[..], @decls[..], @mutable homes[..]);
+    assert_true(ph.status == |icp|::ICP_OK && ph.home_count == 1u64 && homes[0u64].slot_id == 2u64 && homes[0u64].indirect);
+    let ph_hw: |icp|::ParameterHomesOutcome = |icp|::collect_parameter_homes(true, true, @params[..], @all_locs[..], @decls[..], @mutable homes[..]);
+    assert_true(ph_hw.status == |icp|::ICP_OK && ph_hw.home_count == 0u64);
+}
+
+public machine test_internal_call_published_call_and_owned_span()
+    satisfies CallPlansTests::run
+    crashes? Trap
+{
+    let reg_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_REGISTER,
+        register_id: 1u32,
+        value_byte_offset: 0u32,
+        byte_size: 8u32,
+        stack_byte_offset: 0u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_alignment: 8u16,
+        has_copy_stack_byte_offset: false,
+        copy_stack_byte_offset: 0u32
+    };
+    let ind_loc: |icp|::AbiLocationEntry = |icp|::AbiLocationEntry {
+        kind: |icp|::LOC_INDIRECT,
+        register_id: 1u32,
+        value_byte_offset: 0u32,
+        byte_size: 16u32,
+        stack_byte_offset: 0u32,
+        alignment: 8u16,
+        ptr_kind: |icp|::PTR_REGISTER,
+        ptr_alignment: 8u16,
+        has_copy_stack_byte_offset: true,
+        copy_stack_byte_offset: 0u32
+    };
+    let locs: [|icp|::AbiLocationEntry; 2] = [reg_loc, ind_loc];
+    let int8: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let int16: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_INTEGER,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let bref: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_BORROWED_REF,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+    let sref: |icp|::ValueShapeSpec = |icp|::ValueShapeSpec {
+        class_kind: |icp|::VAL_CLASS_BORROWED_SCALAR_REF,
+        byte_size: 16u32,
+        alignment: 8u16
+    };
+
+    let decls: [|icp|::StructuralTypeDeclRow; 2] = [
+        |icp|::StructuralTypeDeclRow { type_id: 30u64, shape_kind: |icp|::DECL_BORROWED_VIEW },
+        |icp|::StructuralTypeDeclRow { type_id: 31u64, shape_kind: |icp|::DECL_OTHER }
+    ];
+    let params: [|icp|::IncomingParamRow; 1] = [|icp|::IncomingParamRow { slot_id: 5u64, structural_type: 31u64, access: |icp|::ICP_ACCESS_OWNED, shape: int8, loc_start: 0u64, loc_len: 1u64 }];
+    let bparams: [|icp|::BlockParamRow; 1] = [|icp|::BlockParamRow { block_id: 9u64, slot_id: 7u64, structural_type: 30u64, is_address_join: false }];
+
+    let base_call: |icp|::CallContractInput = |icp|::CallContractInput {
+        inline_depth: 0u64,
+        has_direct_machine_target: true,
+        owner_is_operation: true,
+        has_structural_result: false,
+        has_result_binding: true
+    };
+    // Valid published call with block-parameter BorrowedView structural argument and result binding.
+    let ok_arg: |icp|::StructuralArgRow = |icp|::StructuralArgRow {
+        is_structural: true,
+        slot_id: 7u64,
+        root_structural_type: 30u64,
+        access: |icp|::ICP_ACCESS_SHARED_BORROW,
+        shape: bref,
+        dest_shape: bref,
+        dest_loc_start: 0u64,
+        dest_loc_len: 1u64,
+        source_kind: |icp|::ARG_SRC_BLOCK_PARAMETER,
+        src_shape: bref,
+        src_loc_start: 0u64,
+        src_loc_len: 0u64,
+        src_block_id: 9u64,
+        src_slot_id: 7u64
+    };
+    let ok_args: [|icp|::StructuralArgRow; 1] = [ok_arg];
+    assert_true(|icp|::is_published_call(base_call, @ok_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+
+    // Inline depth > 0 or borrowed scalar reference or structural home or inline-owned incoming param rejects publication.
+    mutable inlined_call: |icp|::CallContractInput = base_call;
+    inlined_call.inline_depth = 1u64;
+    assert_true(!|icp|::is_published_call(inlined_call, @ok_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+
+    mutable sref_arg: |icp|::StructuralArgRow = ok_arg;
+    sref_arg.shape = sref;
+    let sref_args: [|icp|::StructuralArgRow; 1] = [sref_arg];
+    assert_true(!|icp|::is_published_call(base_call, @sref_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+
+    let inline_owned_param_arg: |icp|::StructuralArgRow = |icp|::StructuralArgRow {
+        is_structural: true,
+        slot_id: 5u64,
+        root_structural_type: 31u64,
+        access: |icp|::ICP_ACCESS_OWNED,
+        shape: int16,
+        dest_shape: int16,
+        dest_loc_start: 1u64,
+        dest_loc_len: 1u64,
+        source_kind: |icp|::ARG_SRC_ABI_BINDING,
+        src_shape: int8,
+        src_loc_start: 0u64,
+        src_loc_len: 1u64,
+        src_block_id: 0u64,
+        src_slot_id: 0u64
+    };
+    let iop_args: [|icp|::StructuralArgRow; 1] = [inline_owned_param_arg];
+    assert_true(!|icp|::is_published_call(base_call, @iop_args[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+
+    // Scalar-only call with result binding is not published; without result binding it is published.
+    let scalar_only: [|icp|::StructuralArgRow; 1] = [|icp|::StructuralArgRow { is_structural: false, slot_id: 0u64, root_structural_type: 0u64, access: 0u8, shape: int8, dest_shape: int8, dest_loc_start: 0u64, dest_loc_len: 0u64, source_kind: 0u8, src_shape: int8, src_loc_start: 0u64, src_loc_len: 0u64, src_block_id: 0u64, src_slot_id: 0u64 }];
+    assert_true(!|icp|::is_published_call(base_call, @scalar_only[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+    mutable no_res_call: |icp|::CallContractInput = base_call;
+    no_res_call.has_result_binding = false;
+    assert_true(|icp|::is_published_call(no_res_call, @scalar_only[..], @locs[..], @locs[..], true, @params[..], @locs[..], @bparams[..], @decls[..]));
+
+    // Owned argument span extraction separates extent (all non-AddressOutgoing) vs transfers (ReadTarget / WriteOutgoing).
+    let accesses: [|icp|::OwnedMemoryAccessRow; 4] = [
+        |icp|::OwnedMemoryAccessRow {
+            origin_is_operation: true,
+            origin_operation: 42u64,
+            slot_id: 7u64,
+            role: |icp|::MEM_ROLE_ADDRESS_OUTGOING,
+            instruction_id: 10u32
+        },
+        |icp|::OwnedMemoryAccessRow {
+            origin_is_operation: true,
+            origin_operation: 42u64,
+            slot_id: 7u64,
+            role: |icp|::MEM_ROLE_OTHER,
+            instruction_id: 11u32
+        },
+        |icp|::OwnedMemoryAccessRow {
+            origin_is_operation: true,
+            origin_operation: 42u64,
+            slot_id: 7u64,
+            role: |icp|::MEM_ROLE_READ_TARGET,
+            instruction_id: 12u32
+        },
+        |icp|::OwnedMemoryAccessRow {
+            origin_is_operation: true,
+            origin_operation: 42u64,
+            slot_id: 7u64,
+            role: |icp|::MEM_ROLE_WRITE_OUTGOING,
+            instruction_id: 13u32
+        }
+    ];
+    mutable ext: [u32; 4];
+    mutable tr: [u32; 4];
+    let sp: |icp|::OwnedSpanOutcome = |icp|::collect_owned_argument_span(true, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]);
+    assert_true(sp.status == |icp|::ICP_OK && sp.extent_len == 3u64 && sp.transfers_len == 2u64);
+    assert_true(ext[0u64] == 11u32 && ext[1u64] == 12u32 && ext[2u64] == 13u32);
+    assert_true(tr[0u64] == 12u32 && tr[1u64] == 13u32);
+    assert_true(|icp|::collect_owned_argument_span(false, 42u64, 7u64, @accesses[..], @mutable ext[..], @mutable tr[..]).status == |icp|::ICP_ERR_MISMATCH);
 }
