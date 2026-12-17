@@ -459,6 +459,33 @@ machine initialize_record(
     }
 }
 
+// A direct record result with one scalar carrier uses the same homes
+// as a parameter. Calls define the field and returns read its last store.
+public machine bind_call_result(
+    locals: @mutable LocalFields,
+    place: u64,
+    reg: u64
+) -> bool {
+    transition establish(locals, place, 1) {
+        false -> false,
+        true -> {
+            let field: LocalField = field_at(locals, place, 0);
+            store_field(locals, field, reg)
+        }
+    }
+}
+
+public machine return_register(
+    locals: @LocalFields,
+    place: u64
+) -> u64 {
+    mutable values: [u64; 1];
+    transition place > 0 && place <= locals.homes.length && locals.homes[place - 1].count == 1 && forward_fields(locals, place, @mutable values[..], 0) {
+        true -> values[0],
+        false -> 0
+    }
+}
+
 // Register order is the packed declaration order on both sides of
 // the call. The callee has independent slots, so writes cannot escape.
 public machine bind_parameters(

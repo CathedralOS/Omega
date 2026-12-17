@@ -266,6 +266,7 @@ public data Locals {
     parameter_fields: u64;
     retire: |sets|::PlaceSet;
     wire_base: u64;
+    result_place: u64;
     slots: [Place; |sets|::CAPACITY];
     // One bit per machine-local place. Copies, moves and cleanups can affect
     // one root without disturbing the rest of the live record set.
@@ -333,6 +334,7 @@ public machine declarations(
     locals.shared_parameters = |sets|::PlaceSet { .. };
     locals.parameter_fields = 0;
     locals.wire_base = first;
+    locals.result_place = 0;
     locals.arrival_count = 0;
     locals.count = n.value as u64;
     locals.retire = |sets|::PlaceSet { .. };
@@ -476,8 +478,15 @@ machine read_places(
             place.producer = kind.id_a;
             pos.offset = reader.offset;
             transition {
-                id.status != |codec|::CODEC_OK || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
-                    false,
+                id.status != |codec|::CODEC_OK || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK -> false,
+                // The signature declares the storage. The result place
+                // itself is never readable and has no operation producer.
+                kind.tag == |places|::PLACE_RESULT && locals.result_place == 0 -> {
+                    locals.result_place = index + 1;
+                    locals.slots[index] = Place { .. };
+                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                },
+                kind.tag != |places|::PLACE_OPERATION_RESULT -> false,
                 place.count == 0 && !describe(bytes, records, locals, kind.id_b, @mutable place) -> false,
                 _ -> {
                     locals.slots[index] = place;
@@ -526,6 +535,16 @@ machine record_index(
             index,
         _ -> records.length
     }
+}
+
+public machine result_matches(
+    records: @[|catalog|::StructuralRow],
+    storage: u64,
+    declared: u32,
+    multiplicity: u8
+) -> bool {
+    let row: u64 = record_index(records, storage, true, 0);
+    row < records.length && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
 }
 
 machine read_storage(

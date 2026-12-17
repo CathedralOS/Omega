@@ -14,6 +14,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_abstract_operations}/calls.omg as abstract_calls;
 use dense_values.omg;
 use value_types.omg;
 use zeroed_record_fields.omg as record_fields;
@@ -425,6 +426,7 @@ machine lower_one_scalar_op(
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
+                op.record_result.place != 0 && !|record_fields|::bind_call_result(locals, op.record_result.place, op.result.id) -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
@@ -627,12 +629,31 @@ machine append_bindings(
     }
 }
 
+// The register is a carrier. Retain the declared return kind through
+// Stage 00 so a record and its field cannot satisfy each other's contract.
+machine value_return(
+    value: u64,
+    kind: u8
+) -> |abstract_ir|::AdmittedBlockInput {
+    match value == 0 {
+        true -> |abstract_ir|::AdmittedBlockInput { .. },
+        false ->
+            |abstract_ir|::AdmittedBlockInput {
+                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                terminator_value_id: value,
+                terminator_return_kind: kind,
+                ..
+            }
+    }
+}
+
 machine lower_block_exit(
     table: @|scalar_body|::ScalarBlocks,
     first: u64,
     count: u64,
     arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
+    locals: @|record_fields|::LocalFields,
     bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> |abstract_ir|::AdmittedBlockInput
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first
@@ -640,13 +661,9 @@ machine lower_block_exit(
     let start: u64 = bindings.count;
     let refused: |abstract_ir|::AdmittedBlockInput = |abstract_ir|::AdmittedBlockInput { .. };
     match exit {
-        |scalar_body|::ScalarExit::Return { value,.. } ->
-            |abstract_ir|::AdmittedBlockInput {
-                terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                terminator_value_id: value,
-                terminator_return_kind: 1,
-                ..
-            },
+        |scalar_body|::ScalarExit::Return { value,.. } -> value_return(value, |abstract_calls|::RESULT_SCALAR),
+        |scalar_body|::ScalarExit::ReturnStructural { source,.. } ->
+            value_return(|record_fields|::return_register(locals, source), |abstract_calls|::RESULT_STRUCTURAL),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
         |scalar_body|::ScalarExit::Jump { successor } ->
@@ -766,6 +783,7 @@ machine translate_blocks(
                                 block_count,
                                 arguments,
                                 blk.exit,
+                                locals,
                                 @mutable out_input.bindings
                             );
                             transition block.terminator_kind == 0 {
@@ -941,9 +959,10 @@ machine translate_machines(
                                     || translated.total_ops > OP_CAPACITY {
                                 true -> translated,
                                 false -> {
-                                    let result_kind: u8 = match machine_summary.body.result.scalar_type.tag != |scalar_body|::unit_result_type().tag {
-                                        true -> 1u8,
-                                        false -> 0u8
+                                    let result_kind: u8 = match {
+                                        machine_summary.body.record_result.storage != 0 -> |abstract_calls|::RESULT_STRUCTURAL,
+                                        machine_summary.body.result.scalar_type.tag == |scalar_body|::unit_result_type().tag -> |abstract_calls|::RESULT_UNIT,
+                                        _ -> |abstract_calls|::RESULT_SCALAR
                                     };
                                     let result_scalar_type: u8 = map_scalar_type(machine_summary.body.result.scalar_type);
                                     mutable parameters: [u8; |abstract_ir|::MAX_ABSTRACT_CALL_ARGS];
