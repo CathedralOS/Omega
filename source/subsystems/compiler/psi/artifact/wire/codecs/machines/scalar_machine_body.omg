@@ -3468,19 +3468,12 @@ public machine proves_dispatch_arrival(
                     // Rust mints arrivals after all operations and exits. The
                     // single arrival must be fresh even on a path ending in Trap.
                     let prior: u64 = body.call_obligation_count +| body.crash_exit_count;
-                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| 1 && body.last_call_obligation <= prior && block_index(
+                    let slot: u64 = block_index(table, body, header.value, body.block_count);
+                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| 1 && body.last_call_obligation <= prior && header_parameter(
                         table,
-                        body,
-                        header.value,
-                        body.block_count
-                    ) < MAX_BLOCKS && only_parameter(table, body, header.value, guard.value, body.block_count) && proven_jump(
-                        table,
-                        body,
-                        ops,
-                        arguments,
-                        header.value,
-                        edge.value
-                    )
+                        slot,
+                        guard.value
+                    ) && proven_jump(table, body, ops, arguments, header.value, edge.value)
                 }
             }
         }
@@ -3537,30 +3530,20 @@ public machine proves_dispatch_arrival(
             && is_boolean(ops[b].result.scalar_type) && ops[a].constant <= 1 && ops[a].constant == ops[b].constant
     }
 
-    machine only_parameter(
+    // read_with_records already checked SSA, arity and types on every
+    // transfer. Only the indexed header binds this invariant's formal.
+    // Earlier joins can carry independent runtime arguments.
+    machine header_parameter(
         table: @ScalarBlocks,
-        body: @ScalarBodyResult,
-        header: u64,
-        formal: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            body.first_block >= MAX_BLOCKS || remaining > MAX_BLOCKS - body.first_block -> false,
-            _ -> {
-                let row: ScalarBlock = table.rows[body.first_block + remaining - 1];
+        slot: u64,
+        formal: u64
+    ) -> bool {
+        transition slot < table.count && slot < table.rows.length {
+            false -> false,
+            true -> {
+                let row: ScalarBlock = table.rows[slot];
                 let start: u64 = row.first_param;
-                let valid: bool = match row.id == header {
-                    true ->
-                        row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal && is_boolean(table.params[start].scalar_type),
-                    false -> row.param_count == 0
-                };
-                transition valid {
-                    true -> only_parameter(table, body, header, formal, remaining - 1),
-                    false -> false
-                }
+                row.param_count == 1 && start < table.param_count && start < table.params.length && table.params[start].id == formal && is_boolean(table.params[start].scalar_type)
             }
         }
     }

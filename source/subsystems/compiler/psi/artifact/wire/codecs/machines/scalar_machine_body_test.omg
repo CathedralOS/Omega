@@ -1771,6 +1771,33 @@ public machine test_dispatch_arrival()
         ..
     };
     require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @checked, @ops[..], @arguments[..]));
+    // A preceding Boolean join supplies the dispatch selector. The
+    // invariant must still name the formal on block 4, never block 1.
+    mutable joined: |body|::ScalarBodyResult = checked;
+    joined.entry_block = 5;
+    joined.block_count = 5;
+    joined.argument_end = 2;
+    let transfers: [u64; 2] = [6, 8];
+    rows.count = 5;
+    rows.param_count = 2;
+    rows.params[1] = |body|::ScalarValue { id: 4, scalar_type: flag };
+    rows.rows[0].first_param = 1;
+    rows.rows[0].param_count = 1;
+    rows.rows[4] = |body|::ScalarBlock {
+        id: 5,
+        exit: |body|::ScalarExit::Jump {
+            successor: |body|::ScalarSuccessor { edge: 6, target: 1, argument_start: 1, argument_count: 1 }
+        },
+        ..
+    };
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    proof[30] = 4;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    proof[30] = 7;
+    rows.rows[0].param_count = 0;
+    rows.rows[0].first_param = 0;
+    rows.param_count = 1;
+    rows.count = 4;
     // A checked call and a Trap exit precede the same dispatch arrival.
     mutable mixed: |body|::ScalarBodyResult = checked;
     mixed.first_call_obligation = 1;
