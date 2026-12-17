@@ -1,6 +1,5 @@
 use cleanup.omg;
 use production/boolean_edges.omg as edges;
-use production/field_projection.omg as projection;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use publish_canonical_psiart_test.omg as fixtures;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -111,24 +110,22 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     };
     input.structural_type_count = 1;
     mutable flow: |cleanup|::ParameterFlow;
-    mutable locals: [|projection|::Place; 1];
-    mutable moves: [u32; 1];
     let entry: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 0, 0, 0);
     |fixtures|::require_ok(|codec|::push_structural_call(input, 1, 1, 1, 0, 0, false) == 1);
-    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], 0, 0, 0, 5, 3, true, entry, @mutable flow));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, 0, 0, 0, 5, 3, entry, @mutable flow));
     |fixtures|::require_ok(input.block_exts[0].cleanup_count == 0 && input.block_exts[0].cleanup_count_false == 1);
     |fixtures|::require_ok(input.cleanup_action_count == 1 && input.cleanup_actions[0].place_id == 1);
 
     let middle: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 4, 0, 0);
     let next: u64 = input.op_count;
     |fixtures|::require_ok(|codec|::push_structural_call(input, 2, 1, 2, 0, 0, false) == 2);
-    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], next, 1, 0, 2, 4, true, middle, @mutable flow));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, next, 1, 0, 2, 4, middle, @mutable flow));
     |fixtures|::require_ok(input.block_exts[1].cleanup_count == 2 && input.block_exts[1].cleanup_count_false == 0);
     |fixtures|::require_ok(input.cleanup_actions[1].place_id == 2 && input.cleanup_actions[2].place_id == 1);
 
     let last: |cleanup|::BlockRoots = |cleanup|::enter(@mutable flow, 3, 0, 0);
     let end: u64 = input.op_count;
-    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], end, 2, 0, 2, 3, true, last, @mutable flow));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, end, 2, 0, 2, 3, last, @mutable flow));
     |fixtures|::require_ok(input.block_exts[2].cleanup_count == 2 && input.block_exts[2].cleanup_count_false == 2);
     |fixtures|::require_ok(input.cleanup_action_count == 5 && input.cleanup_actions[3].place_id == 2 && input.cleanup_actions[4].place_id == 1);
     |fixtures|::require_ok(!|cleanup|::carry(input, last, @mutable flow, 4));
@@ -138,7 +135,7 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges(
     mutable diamond: |cleanup|::ParameterFlow;
     |ir|::set_block_terminator(@mutable program, 2, |ir|::TERM_JUMP, 2, 0, 4, 0);
     |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_JUMP, 3, 0, 4, 0);
-    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, @locals[..], @moves[..], end, 3, 0, 2, 3, true, last, @mutable diamond));
+    |fixtures|::require_ok(|cleanup|::branch_discards(input, @program, end, 3, 0, 2, 3, last, @mutable diamond));
     let yes: |cleanup|::BlockRoots = |cleanup|::enter(@mutable diamond, 1, 0, 0);
     let no: |cleanup|::BlockRoots = |cleanup|::enter(@mutable diamond, 2, 0, 0);
     |fixtures|::require_ok(|cleanup|::carry(input, yes, @mutable diamond, 4));
