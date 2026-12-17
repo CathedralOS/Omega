@@ -4059,7 +4059,7 @@ machine translate_program(
                             false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
                         }
                     },
-                    opcode == |lowered_ir|::OP_BORROW && workspace.needs_value[inst_slot] && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, instruction.type_id)) != |typed_table|::TYPE_NONE -> {
+                    opcode == |lowered_ir|::OP_BORROW && workspace.needs_value[inst_slot] && |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, instruction.type_id)) -> {
                         let next: MachineBlockState = lend_integer(typed, program, inst_slot, inst_base, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             false -> next,
@@ -4086,7 +4086,7 @@ machine translate_program(
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
                         }
                     },
-                    |scalar_views|::handles(@typed.pool, instruction) -> {
+                    |scalar_views|::handles(typed, instruction) -> {
                         let reading: bool = opcode == |lowered_ir|::OP_DEREF;
                         let ops_before_view: u64 = workspace.input.op_count;
                         let accepted: bool = match reading {

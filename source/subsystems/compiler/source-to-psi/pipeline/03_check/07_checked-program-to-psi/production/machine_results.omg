@@ -38,8 +38,10 @@ public machine describe(
     let reference: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
     let borrow_kind: u32 = |types|::type_data_b(@typed.pool, ty);
     let supported_ref_access: bool = borrow_kind == |types|::REF_ACCESS_MUTABLE || borrow_kind == |types|::REF_ACCESS_SHARED || borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY;
-    let supported_ref_target: bool = |applied|::is_record(resolved, typed, target) || |storage|::fixed_storage_scalar(target) != |types|::TYPE_NONE
-        || |types|::type_kind(@typed.pool, target) == |types|::TY_KIND_ARRAY;
+    let supported_ref_target: bool = |applied|::is_record(resolved, typed, target) || |storage|::scalar_referent(typed, target) || |types|::type_kind(
+        @typed.pool,
+        target
+    ) == |types|::TY_KIND_ARRAY;
     transition {
         reference && |views|::shared_bytes(@typed.pool, ty) -> {
             let id: u64 = |views|::declare(@typed.pool, ty, @mutable map.ids[..], input);

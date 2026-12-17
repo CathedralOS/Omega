@@ -17,7 +17,7 @@ public machine exclusive_integer(
 ) -> bool {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
-        && target != |types|::TYPE_BOOL && |storage|::fixed_storage_scalar(target) != |types|::TYPE_NONE
+        && |storage|::fixed_integer(typed, target)
 }
 
 public machine parameter(
