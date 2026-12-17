@@ -152,7 +152,75 @@ struct QueueState {
 }
 
 /// Counts are scoped to one invocation and sorted independently of worker order.
-type EventCounts = std::collections::BTreeMap<(u64, String), usize>;
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EventCounts {
+    rows: Vec<((u64, String), usize)>,
+}
+
+impl EventCounts {
+    pub fn new() -> Self {
+        Self { rows: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.rows.clear();
+    }
+
+    pub fn get(&self, key: &(u64, String)) -> Option<&usize> {
+        self.rows
+            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .ok()
+            .map(|idx| &self.rows[idx].1)
+    }
+
+    pub fn into_keys(self) -> impl Iterator<Item = (u64, String)> {
+        self.rows.into_iter().map(|(key, _)| key)
+    }
+
+    fn add(&mut self, key: (u64, String), delta: usize) {
+        if delta == 0 {
+            return;
+        }
+        match self
+            .rows
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(idx) => self.rows[idx].1 += delta,
+            Err(idx) => self.rows.insert(idx, (key, delta)),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        for (key, count) in other.rows {
+            self.add(key, count);
+        }
+    }
+}
+
+impl IntoIterator for EventCounts {
+    type Item = ((u64, String), usize);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.rows.into_iter()
+    }
+}
+
+impl std::ops::Index<&(u64, String)> for EventCounts {
+    type Output = usize;
+
+    fn index(&self, key: &(u64, String)) -> &Self::Output {
+        self.get(key).expect("event key not found in EventCounts")
+    }
+}
 
 /// One scoped experiment per pool. Worker tasks inherit the current pool.
 /// Probe events are excluded from the published run's report.
@@ -214,10 +282,7 @@ impl Experiment {
     }
 
     pub fn publish_events(&self, captured: EventCounts) {
-        let mut events = self.0.events.lock().unwrap();
-        for (key, count) in captured {
-            *events.entry(key).or_default() += count;
-        }
+        self.0.events.lock().unwrap().merge(captured);
     }
 
     pub fn publish(&self) {
@@ -286,12 +351,12 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 if let Some(events) = trial.as_mut() {
-                    *events.entry((id, event.to_string())).or_default() += 1;
+                    events.add((id, event.to_string()), 1);
                 }
                 return;
             }
             let mut events = pool.events.lock().unwrap_or_else(|e| e.into_inner());
-            *events.entry((id, event.to_string())).or_default() += 1;
+            events.add((id, event.to_string()), 1);
         }
     });
 }
