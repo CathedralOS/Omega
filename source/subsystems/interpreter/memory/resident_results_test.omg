@@ -2,6 +2,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use engine.omg as eng;
@@ -57,7 +58,7 @@ machine release_and_return(
     bytes: @mutable [u8],
     place: u64
 ) {
-    |fixtures|::write_op_header_unit(writer, bytes, 203);
+    |fixtures|::write_op_header_unit(writer, bytes, 204);
     _ = |wire|::write_u8(writer, bytes, |ops|::OP_RELEASE_REFERENCE);
     _ = |wire|::write_id(writer, bytes, place);
     |fixtures|::write_op_trailer(writer, bytes);
@@ -98,6 +99,7 @@ machine prepare(
     b.vm.waiting.serial = 17;
     b.vm.waiting.call = |requests|::Pending {
         serial: 17,
+        scoped_reference: true,
         site: |requests|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 },
         receiver_root: 41,
         result_place: 9,
@@ -217,10 +219,34 @@ machine begin_request(
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         ..
     };
+    let consume: bool = calls.length == 2;
+    match consume {
+        false -> {},
+        true -> {
+            mutable unit: |calling|::BoundaryMachineRow = b.tables.boundary_machines[0];
+            unit.start = writer.offset;
+            unit.result_start = writer.offset;
+            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::CALL_RESULT_UNIT);
+            unit.end = writer.offset;
+            unit.boundary_id = 14;
+            unit.structural_parameter_count = 1;
+            unit.scalar_parameter_count = 0;
+            unit.result_tag = |tags|::CALL_RESULT_UNIT;
+            b.tables.boundary_machines[1] = unit;
+        }
+    };
     let start: u64 = writer.offset;
     |tests|::machine_header(@mutable writer, b);
     let blocks: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 3);
+    |fixtures|::write_block_prefix(
+        @mutable writer,
+        @mutable b.semantic[..],
+        10,
+        match consume {
+            true -> 4,
+            false -> 3
+        }
+    );
     |fixtures|::write_u64_const_op(@mutable writer, @mutable b.semantic[..], 201, 1, |fixtures|::scalar_u64_type(), 0, 0);
     |fixtures|::write_structural_result(@mutable writer, @mutable b.semantic[..], 202, 9, 22, |tags|::MULTIPLICITY_AFFINE);
     _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], 35);
@@ -231,13 +257,30 @@ machine begin_request(
     _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
     _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
     |fixtures|::write_op_trailer(@mutable writer, @mutable b.semantic[..]);
+    match consume {
+        false -> {},
+        true -> {
+            |fixtures|::write_op_header_unit(@mutable writer, @mutable b.semantic[..], 203);
+            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], 35);
+            _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 14);
+            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 1);
+            _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], 9);
+            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |tags|::ACCESS_MUTABLE_BORROW);
+            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 1);
+            _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |places|::SEG_REFERENT);
+            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+            _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+            |fixtures|::write_op_trailer(@mutable writer, @mutable b.semantic[..]);
+        }
+    };
     release_and_return(@mutable writer, @mutable b.semantic[..], release);
     |fixtures|::register_entry_machine(b, 0, blocks, writer.offset);
     b.tables.machines[0].body.start = start;
-    |fixtures|::require_ok(|tests|::launch(b, calls));
+    |fixtures|::require_ok(|tests|::launch_with(b, calls, calls.length));
     records(b);
     b.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 12);
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(calls.length, 12);
     summary.counts.structural_type_count = 3;
     summary.sections.semantic_len = writer.offset;
     b.vm.next_root_id = 41;
@@ -259,6 +302,7 @@ public machine test_scoped_reply_executes_the_indexed_release_once(
     |fixtures|::require_ok(first.scoped_reference && !first.aggregate && first.result_type == 22 && first.result_place == 9);
     |fixtures|::require_ok(first.scalar_count == 1 && first.structural_count == 0 && b.vm.tmp_scalars[0].lo == 0);
     let cost: u64 = b.vm.work.usage.total_units;
+    |fixtures|::require_ok(|st|::scoped_result_root(@b.vm) == 42);
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
     match |tests|::respond(b, @calls[..], reply) {
         |eng|::RecordStart::Requested { .. } -> {
@@ -292,4 +336,50 @@ public machine test_scoped_reply_rejects_wrong_release_identity_or_declaration(
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: last.serial, result_type: 22 };
     |fixtures|::require_ok(|tests|::refused(|tests|::respond(b, @calls[..], reply)));
     |fixtures|::require_ok(b.vm.next_root_id == 41 && !|st|::frame_get_place(@b.vm, 9).found);
+}
+
+public machine test_consumer_borrows_the_issued_record_until_its_release(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let calls: [|requests|::Site; 2] = [
+        |tests|::site(),
+        |requests|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 }
+    ];
+    |fixtures|::require_ok(|tests|::refused(begin_request(b, @calls[..], 8)));
+    let first: |requests|::Pending = |tests|::require_request(begin_request(b, @calls[..], 9));
+    let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: first.serial, result_type: 22 };
+    let second: |requests|::Pending = |tests|::require_request(|tests|::respond(b, @calls[..], reply));
+    |fixtures|::require_ok(second.serial != first.serial && second.site.boundary_id == 14 && second.structural_count == 1 && second.scalar_count == 0);
+    let operand: |st|::PlaceBinding = b.vm.tmp_places[0];
+    let carrier: |st|::PlaceLookupResult = |st|::frame_get_place(@b.vm, 9);
+    |fixtures|::require_ok(carrier.found && carrier.binding.type_id == 22 && carrier.binding.root_id == 42);
+    |fixtures|::require_ok(operand.root_id == carrier.binding.root_id && operand.type_id == 21 && operand.path.len == 0 && operand.access == |tags|::ACCESS_MUTABLE_BORROW);
+    let cost: u64 = b.vm.work.usage.total_units;
+    match |tests|::respond(b, @calls[..], |requests|::Response::Unit { serial: second.serial }) {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+    };
+    |fixtures|::require_ok(b.vm.work.usage.total_units > cost && b.vm.next_root_id == 42 && !|st|::frame_get_place(@b.vm, 9).found);
+}
+
+public machine test_release_keeps_later_places_and_rejects_a_second_release(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    _ = prepare(b, 9, 100);
+    |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 9, |st|::PlaceBinding { root_id: 42,.. }));
+    |fixtures|::require_ok(|st|::frame_set_place(@mutable b.vm, 10, |st|::PlaceBinding { root_id: 43,.. }));
+    |fixtures|::require_ok(|st|::frame_release_place(@mutable b.vm, 9));
+    |fixtures|::require_ok(!|st|::frame_release_place(@mutable b.vm, 9));
+    |fixtures|::require_ok(|st|::frame_get_place(@b.vm, 10).binding.root_id == 43 && b.vm.place_top == 2);
+    |fixtures|::require_ok(|st|::frame_release_place(@mutable b.vm, 10) && revoked(@b.vm));
 }

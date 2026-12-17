@@ -3401,8 +3401,15 @@ machine exec_op_payload(
         69u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
         111u8 -> establish_stored_reference(r, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         124u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
-        // 70, 108, 140: ReleaseReference / DecomposeStructuralValue (no-op)
-        70u8 -> cont_op(),
+        // A root release ends the carrier. A projected release leaves
+        // the enclosing place available for its remaining fields.
+        70u8 -> {
+            let place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            match place.status == |codec|::CODEC_OK && |st|::frame_release_place(vm, place.value) {
+                true -> cont_op(),
+                false -> yield_op(RunEvent::Malformed { code: 70 })
+            }
+        },
         108u8 -> cont_op(),
         140u8 -> cont_op(),
         // 45: NearestIeeeFloatFusedMultiplyAdd
@@ -6299,7 +6306,7 @@ machine stage_request(
                     let result_ok: bool = match {
                         !affine -> |requests|::accepts_result(semantic, row, tag, site.place_type),
                         !|requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity, scoped) -> false,
-                        scoped -> |resident|::immediate_release(semantic, after, remaining -| 1, site.place_id),
+                        scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place_id) != 0,
                         _ -> |aggregates|::shape(stypes, site.place_type).found
                     };
                     transition !result_ok {

@@ -111,8 +111,7 @@ public data Pending [copy] {
     structural_count: u64;
     result_tag: u8;
     aggregate: bool;
-    // A fresh mutable carrier may only be answered by executing the
-    // already indexed root release immediately following this call.
+    // A fresh mutable carrier has a matching root release in this block.
     scoped_reference: bool;
     result_scalar: u64;
     result_place: u64;
