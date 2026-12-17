@@ -1907,3 +1907,102 @@ public machine test_original_residence_owner_request_scalar_response_and_graph_n
     require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_SHARED_BORROW, false, true, false) == |orig|::RESIDENCE_ERR_MALFORMED);
     require_true(|orig|::validate_capture_graph_node(|orig|::RESIDENCE_ACCESS_SHARED_BORROW, false, false, false) == |orig|::RESIDENCE_OK);
 }
+
+public machine test_original_residence_batch_responses_roots_and_loan_attachments()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+{
+    // 1. prepare_original_storage batch response & raw-cell consistency.
+    let ok_resps: [|orig|::PrepareOriginalResponseEntry; 2] = [
+        |orig|::PrepareOriginalResponseEntry {
+            is_raw_byte_view: false,
+            values_count: 2u64,
+            backings_count: 2u64,
+            endpoints_count: 2u64,
+            access: |orig|::RESIDENCE_ACCESS_MUTABLE_BORROW,
+            owner_found: true
+        },
+        |orig|::PrepareOriginalResponseEntry {
+            is_raw_byte_view: true,
+            values_count: 1u64,
+            backings_count: 1u64,
+            endpoints_count: 0u64,
+            access: |orig|::RESIDENCE_ACCESS_SHARED_BORROW,
+            owner_found: true
+        }
+    ];
+    let existing_cells: [|orig|::RawByteCellKeyEntry; 1] = [|orig|::RawByteCellKeyEntry { namespace_id: 7u64, byte_index: 0u64, owner_backing_group_id: 100u64, backing_id: 500u64 }];
+    let staged_ok: [|orig|::RawByteCellKeyEntry; 2] = [
+        |orig|::RawByteCellKeyEntry {
+            namespace_id: 7u64,
+            byte_index: 0u64,
+            owner_backing_group_id: 100u64,
+            backing_id: 500u64
+        },
+        |orig|::RawByteCellKeyEntry {
+            namespace_id: 7u64,
+            byte_index: 1u64,
+            owner_backing_group_id: 100u64,
+            backing_id: 501u64
+        }
+    ];
+    require_true(|orig|::validate_prepare_original_storage_responses(@ok_resps[..], 2u64, @existing_cells[..], @staged_ok[..]) == |orig|::RESIDENCE_OK);
+    // Negative twin: mismatched backing_id for same (namespace, byte_index) in same batch fails closed.
+    let staged_conflict: [|orig|::RawByteCellKeyEntry; 2] = [
+        |orig|::RawByteCellKeyEntry {
+            namespace_id: 7u64,
+            byte_index: 2u64,
+            owner_backing_group_id: 100u64,
+            backing_id: 502u64
+        },
+        |orig|::RawByteCellKeyEntry {
+            namespace_id: 7u64,
+            byte_index: 2u64,
+            owner_backing_group_id: 100u64,
+            backing_id: 999u64
+        }
+    ];
+    require_true(|orig|::validate_prepare_original_storage_responses(@ok_resps[..], 2u64, @existing_cells[..], @staged_conflict[..]) == |orig|::RESIDENCE_ERR_MALFORMED);
+    // Negative twin: returned_count != requests.length fails closed.
+    require_true(|orig|::validate_prepare_original_storage_responses(@ok_resps[..], 1u64, @existing_cells[..], @staged_ok[..]) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 2. Staged original_storage_roots batch consistency.
+    let existing_roots: [|orig|::StagedOriginalRootEntry; 1] = [|orig|::StagedOriginalRootEntry { has_owner: true, owner_identity: 11u64, owner_path_hash: 0u64, namespace_id: 1u64, allocation_id: 11u64, structural_type_id: 40u64 }];
+    let staged_roots_ok: [|orig|::StagedOriginalRootEntry; 2] = [
+        |orig|::StagedOriginalRootEntry {
+            has_owner: false,
+            owner_identity: 0u64,
+            owner_path_hash: 0u64,
+            namespace_id: 0u64,
+            allocation_id: 0u64,
+            structural_type_id: 0u64
+        },
+        |orig|::StagedOriginalRootEntry {
+            has_owner: true,
+            owner_identity: 11u64,
+            owner_path_hash: 0u64,
+            namespace_id: 1u64,
+            allocation_id: 11u64,
+            structural_type_id: 40u64
+        }
+    ];
+    require_true(|orig|::validate_original_storage_roots_batch(@existing_roots[..], @staged_roots_ok[..]) == |orig|::RESIDENCE_OK);
+    // Negative twin: conflicting allocation_id for same owner fails closed.
+    let staged_roots_bad: [|orig|::StagedOriginalRootEntry; 1] = [|orig|::StagedOriginalRootEntry { has_owner: true, owner_identity: 11u64, owner_path_hash: 0u64, namespace_id: 1u64, allocation_id: 99u64, structural_type_id: 40u64 }];
+    require_true(|orig|::validate_original_storage_roots_batch(@existing_roots[..], @staged_roots_bad[..]) == |orig|::RESIDENCE_ERR_MALFORMED);
+
+    // 3. Loan buffer attachments (skips nested argument_path, attaches top-level requests).
+    let loan_reqs: [|orig|::LoanAttachmentRequest; 3] = [
+        |orig|::LoanAttachmentRequest { argument_path_is_empty: true, argument_index: 2u64 },
+        |orig|::LoanAttachmentRequest { argument_path_is_empty: false, argument_index: 99u64 },
+        |orig|::LoanAttachmentRequest { argument_path_is_empty: true, argument_index: 0u64 }
+    ];
+    let buf_args: [u64; 3] = [0u64, 1u64, 2u64];
+    mutable attached: [u64; 3] = [0u64, 0u64, 0u64];
+    let attach_ok: |orig|::LoanAttachmentResult = |orig|::validate_original_loan_buffer_attachments(@loan_reqs[..], @buf_args[..], @mutable attached[..]);
+    require_true(attach_ok.status == |orig|::RESIDENCE_OK && attach_ok.attached_count == 2u64);
+    require_true(attached[0u64] == 2u64 && attached[1u64] == 0u64);
+    // Negative twin: missing top-level buffer fails closed.
+    let missing_buf_args: [u64; 1] = [0u64];
+    require_true(|orig|::validate_original_loan_buffer_attachments(@loan_reqs[..], @missing_buf_args[..], @mutable attached[..]).status == |orig|::RESIDENCE_ERR_MALFORMED);
+}
