@@ -2021,6 +2021,7 @@ public machine publish_checked_cli_application(
                         @workspace.lowered,
                         @workspace.verdict,
                         @custody,
+                        |stage07_canonical|::CallablePurpose::Application,
                         expected as u32,
                         symbol,
                         @mutable publish_workspace.publication,

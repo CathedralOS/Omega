@@ -2821,7 +2821,10 @@ public machine publish_for_entry(
         custody,
         entry,
         |typed_table|::TYPE_NONE,
-        entry_name.length == 0,
+        match entry_name.length == 0 {
+            true -> CallablePurpose::Inspection,
+            false -> CallablePurpose::Application
+        },
         workspace,
         output
     );
@@ -2834,6 +2837,13 @@ public machine publish_for_entry(
     result
 }
 
+// A portable inspection may describe an unbound requirement. An
+// application must close it before handing the entry to execution.
+public data CallablePurpose [copy] {
+    case Inspection;
+    case Application;
+}
+
 // A callable selected by lowering may take parameters and need not be the
 // final machine. Keep this separate from nullary application name lookup.
 // The ID is local to this checked program, never a link into another module.
@@ -2843,6 +2853,7 @@ public machine publish_checked_callable(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
+    purpose: CallablePurpose,
     machine_id: u32,
     machine_symbol: u32,
     workspace: @mutable CanonicalPsiPublishWorkspace,
@@ -2852,7 +2863,7 @@ public machine publish_checked_callable(
     workspace.application_target = 0;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     transition status == CANONICAL_PUB_OK {
-        true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, false, workspace, output),
+        true -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, |typed_table|::TYPE_NONE, purpose, workspace, output),
         false -> failed_custody_result(status, 0, 0)
     }
 }
@@ -2905,7 +2916,7 @@ public machine publish_build_entry(
                 custody,
                 machine_id as u64,
                 record,
-                false,
+                CallablePurpose::Application,
                 workspace,
                 output
             );
@@ -2964,6 +2975,19 @@ public machine append_checked_callable(
     }
 }
 
+machine allows_requirements(
+    purpose: CallablePurpose,
+    catalog: @|boundary_calls|::Catalog
+) -> bool {
+    transition {
+        purpose in CallablePurpose::Inspection -> true,
+        !catalog.collect_requests || catalog.requests.refused -> false,
+        catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
+            false,
+        _ -> catalog.requests.groups.count != 0 || catalog.requests.count != 0 || catalog.requests.roots.count != 0 || catalog.requests.providers.count != 0
+    }
+}
+
 machine publish_selected(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -2972,7 +2996,7 @@ machine publish_selected(
     custody: @CanonicalPublicationCustody,
     entry_id: u64,
     receiver_type: u32,
-    default_entry: bool,
+    purpose: CallablePurpose,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
@@ -3003,7 +3027,7 @@ machine publish_selected(
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
                                                 !|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
-                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || (!default_entry && (!workspace.boundaries.collect_requests || workspace.boundaries.requests.refused || workspace.boundaries.pending_roots.count != 0 || workspace.boundaries.pending_providers.count != 0 || workspace.boundaries.pending_groups.count != 0 || workspace.boundaries.pending_native.count != 0 || (workspace.boundaries.requests.groups.count == 0 && workspace.boundaries.requests.count == 0 && workspace.boundaries.requests.roots.count == 0 && workspace.boundaries.requests.providers.count == 0)))) ->
+                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !allows_requirements(purpose, @workspace.boundaries)) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
