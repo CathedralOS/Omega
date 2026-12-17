@@ -231,54 +231,6 @@ impl<'a> Reviewer<'a> {
             .context
             .boundary(boundary)
             .ok_or_else(|| format!("reachable boundary {boundary:?} has no declaration"))?;
-        let lifecycle = self
-            .context
-            .input
-            .module()
-            .access
-            .access_lifecycle_plans
-            .iter()
-            .find(|plan| {
-                plan.boundary == boundary
-                    && matches!(
-                        plan.execution,
-                        terminal_psi::TerminalAccessLifecycleExecution::CompilerPrimitive { .. }
-                    )
-            })
-            .map(|plan| {
-                native_intrinsics::CompilerIntrinsicExecutionIdentity::AccessLifecycle(
-                    plan.operation,
-                )
-            });
-        let generated_accessor = crate::access_lifecycles::is_generated_accessor_boundary(
-            self.context.input.module(),
-            boundary,
-        )
-        .then(|| {
-            let module = self.context.input.module();
-            let requirement = module.identities.text(declaration.identity);
-            let explicitly_selected = requirement.is_some_and(|requirement| {
-                self.context
-                    .selected
-                    .selected_requirement_row(requirement)
-                    .is_some()
-            });
-            if explicitly_selected {
-                return None;
-            }
-            let demand = terminal_semantics::accessor_scalar_boundary_demand(
-                &module.types.structural_types,
-                &module.identities,
-                &module.access.access_view_plans,
-                &module.interfaces.boundary_machines,
-                boundary,
-            )
-            .ok()?;
-            Some(
-                crate::access_lifecycles::generated_accessor_intrinsic(module, boundary, &demand).1,
-            )
-        })
-        .flatten();
         let intrinsic = match declaration.declaration.as_ref().map(|row| row.execution) {
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) => Some(
                 native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation),
@@ -298,7 +250,39 @@ impl<'a> Reviewer<'a> {
             Some(terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }) => {
                 Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::ZeroedRun)
             }
-            _ => lifecycle.or(generated_accessor),
+            _ => self
+                .context
+                .primitive_lifecycle(boundary)
+                .map(native_intrinsics::CompilerIntrinsicExecutionIdentity::AccessLifecycle)
+                .or_else(|| {
+                    let module = self.context.input.module();
+                    if !crate::access_lifecycles::is_generated_accessor_boundary(module, boundary) {
+                        return None;
+                    }
+                    let requirement = module.identities.text(declaration.identity);
+                    if requirement.is_some_and(|requirement| {
+                        self.context
+                            .selected
+                            .selected_requirement_row(requirement)
+                            .is_some()
+                    }) {
+                        return None;
+                    }
+                    let demand = terminal_semantics::accessor_scalar_boundary_demand(
+                        &module.types.structural_types,
+                        &module.identities,
+                        &module.access.access_view_plans,
+                        &module.interfaces.boundary_machines,
+                        boundary,
+                    )
+                    .ok()?;
+                    Some(
+                        crate::access_lifecycles::generated_accessor_intrinsic(
+                            module, boundary, &demand,
+                        )
+                        .1,
+                    )
+                }),
         };
         if let Some(intrinsic) = intrinsic {
             let expected = TerminalMechanismIdentity::CompilerIntrinsic(intrinsic);

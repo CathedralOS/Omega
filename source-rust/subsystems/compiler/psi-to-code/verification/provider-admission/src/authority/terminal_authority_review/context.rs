@@ -53,6 +53,10 @@ pub(super) struct ReviewContext<'a> {
         BoundaryMachineId,
         &'a crate::AdmittedNativeCallableAuthority,
     )>,
+    primitive_lifecycles: Vec<(
+        BoundaryMachineId,
+        terminal_psi::TerminalAccessLifecycleOperation,
+    )>,
     pub(super) installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,
 }
 
@@ -220,6 +224,27 @@ impl<'a> ReviewContext<'a> {
         } else {
             None
         };
+        let mut primitive_lifecycles: Vec<(
+            BoundaryMachineId,
+            terminal_psi::TerminalAccessLifecycleOperation,
+        )> = input
+            .module()
+            .access
+            .access_lifecycle_plans
+            .iter()
+            .filter_map(|plan| {
+                matches!(
+                    plan.execution,
+                    terminal_psi::TerminalAccessLifecycleExecution::CompilerPrimitive { .. }
+                )
+                .then_some((plan.boundary, plan.operation))
+            })
+            .collect();
+        if primitive_lifecycles.len() > 1
+            && !primitive_lifecycles.is_sorted_by_key(|(boundary, _)| *boundary)
+        {
+            primitive_lifecycles.sort_by_key(|(boundary, _)| *boundary);
+        }
         Ok(Self {
             input,
             graph,
@@ -233,8 +258,25 @@ impl<'a> ReviewContext<'a> {
             target_profile,
             engine,
             components_by_boundary,
+            primitive_lifecycles,
             installed_interrupts,
         })
+    }
+
+    pub(super) fn primitive_lifecycle(
+        &self,
+        boundary: BoundaryMachineId,
+    ) -> Option<terminal_psi::TerminalAccessLifecycleOperation> {
+        if self.primitive_lifecycles.is_empty() {
+            return None;
+        }
+        let start = self
+            .primitive_lifecycles
+            .partition_point(|(id, _)| *id < boundary);
+        self.primitive_lifecycles
+            .get(start)
+            .filter(|(id, _)| *id == boundary)
+            .map(|(_, operation)| *operation)
     }
 
     pub(super) fn boundary(
