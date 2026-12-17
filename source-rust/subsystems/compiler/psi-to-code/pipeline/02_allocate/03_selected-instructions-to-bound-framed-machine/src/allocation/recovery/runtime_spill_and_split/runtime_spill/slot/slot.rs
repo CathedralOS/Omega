@@ -800,9 +800,10 @@ pub(crate) fn assign(
         }
         Some(first)
     }
+    const NO_WINDOW: u32 = u32::MAX;
     let mut parent: Vec<usize> = (0..definitions.len()).collect();
     let mut window_uses = Vec::new();
-    let mut window_of_end: Vec<Option<usize>> = vec![None; block_count];
+    let mut window_of_end: Vec<u32> = vec![NO_WINDOW; block_count];
     let mut state = entries.scratch();
     let mut sampled: Vec<usize> = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
@@ -865,27 +866,39 @@ pub(crate) fn assign(
             if let Some(def) = last_anchored {
                 reaching::replace(&mut state, def);
             }
-            window_of_end[block_index] = merge(&mut parent, &state);
+            window_of_end[block_index] = merge(&mut parent, &state)
+                .map(|def| {
+                    u32::try_from(def)
+                        .ok()
+                        .filter(|&slot| slot != NO_WINDOW)
+                        .expect("definition index fits in u32")
+                })
+                .unwrap_or(NO_WINDOW);
         }
     }
     for usage in &mut window_uses {
         usage.window = usage.window.map(|definition| find(&mut parent, definition));
     }
     for mapped in &mut window_of_end {
-        *mapped = mapped.map(|definition| find(&mut parent, definition));
+        if *mapped != NO_WINDOW {
+            *mapped = find(&mut parent, *mapped as usize) as u32;
+        }
     }
     // Build flat CSR definition lists per window (eliminating `Vec<Vec<usize>>`).
-    let mut window_index: Vec<usize> = vec![usize::MAX; definitions.len()];
+    let mut window_index: Vec<u32> = vec![NO_WINDOW; definitions.len()];
     let mut def_window: Vec<usize> = Vec::with_capacity(definitions.len());
     let mut window_def_counts: Vec<usize> = Vec::new();
     for definition in 0..definitions.len() {
         let root = find(&mut parent, definition);
-        let window = if window_index[root] != usize::MAX {
-            window_index[root]
+        let window = if window_index[root] != NO_WINDOW {
+            window_index[root] as usize
         } else {
             let w = window_def_counts.len();
             window_def_counts.push(0);
-            window_index[root] = w;
+            window_index[root] = u32::try_from(w)
+                .ok()
+                .filter(|&slot| slot != NO_WINDOW)
+                .expect("window index fits in u32");
             w
         };
         def_window.push(window);
@@ -915,9 +928,12 @@ pub(crate) fn assign(
     let resolve_window = |mapped: Option<usize>| -> usize {
         mapped
             .and_then(|root| window_index.get(root).copied())
-            .filter(|&w| w != usize::MAX)
+            .filter(|&w| w != NO_WINDOW)
+            .map(|w| w as usize)
             .unwrap_or(windowless)
     };
+    let resolve_end_window =
+        |mapped: u32| -> usize { resolve_window((mapped != NO_WINDOW).then_some(mapped as usize)) };
     let mut window_pos_counts = vec![0usize; window_count];
     for usage in &window_uses {
         window_pos_counts[resolve_window(usage.window)] += 1;
@@ -941,7 +957,7 @@ pub(crate) fn assign(
     let mut window_end_counts = vec![0usize; window_count];
     for (block_index, &mapped) in window_of_end.iter().enumerate() {
         if uses[block_index].end_of_block {
-            window_end_counts[resolve_window(mapped)] += 1;
+            window_end_counts[resolve_end_window(mapped)] += 1;
         }
     }
     let mut window_end_offsets = Vec::with_capacity(window_count + 1);
@@ -955,7 +971,7 @@ pub(crate) fn assign(
     let mut end_write = window_end_offsets[..window_count].to_vec();
     for (block_index, &mapped) in window_of_end.iter().enumerate() {
         if uses[block_index].end_of_block {
-            let member = resolve_window(mapped);
+            let member = resolve_end_window(mapped);
             let slot = end_write[member];
             window_end_blocks[slot] = block_index;
             end_write[member] = slot + 1;
@@ -1166,11 +1182,7 @@ pub(crate) fn assign(
     }
     for (definition, store) in assignment.stores.iter_mut().enumerate() {
         let root = find(&mut parent, definition);
-        let window = window_index
-            .get(root)
-            .copied()
-            .filter(|&w| w != usize::MAX)
-            .unwrap_or(windowless);
+        let window = resolve_window(Some(root));
         *store = window_slot[window];
     }
     for usage in &window_uses {
@@ -1187,7 +1199,7 @@ pub(crate) fn assign(
     }
     for (block_index, &mapped) in window_of_end.iter().enumerate() {
         if uses[block_index].end_of_block {
-            let window = resolve_window(mapped);
+            let window = resolve_end_window(mapped);
             assignment.loads[block_index].end_of_block = Some(window_slot[window]);
         }
     }

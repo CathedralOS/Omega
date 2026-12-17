@@ -456,19 +456,23 @@ impl IpraContext {
             .map(|c| usize::from(c.id.0))
             .max()
             .unwrap_or(0);
+        const NO_CLASS: u32 = u32::MAX;
         let class_slot_count = max_class_id + 1;
-        let mut class_order: Vec<Option<usize>> = vec![None; class_slot_count];
+        let mut class_order: Vec<u32> = vec![NO_CLASS; class_slot_count];
         for (model_idx, class) in model.classes.iter().enumerate() {
-            class_order[usize::from(class.id.0)] = Some(model_idx);
+            class_order[usize::from(class.id.0)] = u32::try_from(model_idx)
+                .ok()
+                .filter(|&slot| slot != NO_CLASS)
+                .expect("register class index fits in u32");
         }
         let mut available_offsets = Vec::with_capacity(class_slot_count + 1);
         let mut available_views = Vec::with_capacity(model.views.len());
-        for maybe_model_idx in class_order {
+        for model_idx in class_order {
             available_offsets.push(available_views.len());
-            let Some(model_idx) = maybe_model_idx else {
+            if model_idx == NO_CLASS {
                 continue;
-            };
-            let class = &model.classes[model_idx];
+            }
+            let class = &model.classes[model_idx as usize];
             let available = availability
                 .plan()
                 .classes
