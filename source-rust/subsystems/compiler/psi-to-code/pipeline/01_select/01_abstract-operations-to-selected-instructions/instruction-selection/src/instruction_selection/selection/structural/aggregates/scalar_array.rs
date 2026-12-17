@@ -23,6 +23,7 @@ pub(crate) struct ByteSliceArrayAliasPlan {
 
 const IMMUTABLE_SEQ_INLINE_BITS: usize = 256;
 const IMMUTABLE_SEQ_OVERFLOW_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn hash_place_id(place: PlaceId) -> u64 {
@@ -36,7 +37,7 @@ fn hash_place_id(place: PlaceId) -> u64 {
 struct ImmutableByteSeqSet {
     inline_words: [u64; 4],
     overflow_entries: Vec<PlaceId>,
-    overflow_slots: Option<Box<[Option<usize>]>>,
+    overflow_slots: Option<Box<[u32]>>,
     non_empty: bool,
 }
 
@@ -56,13 +57,16 @@ impl ImmutableByteSeqSet {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (hash_place_id(place) as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
-            if self.overflow_entries[entry_index] == place {
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return false;
+            }
+            if self.overflow_entries[entry_slot as usize] == place {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     fn insert(&mut self, place: PlaceId) -> bool {
@@ -102,29 +106,41 @@ impl ImmutableByteSeqSet {
         let slot_count = (self.overflow_entries.len() * 2)
             .next_power_of_two()
             .max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &entry_place) in self.overflow_entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("immutable byte seq set exceeded u32 limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "immutable byte seq set exceeded u32 limit"
+            );
             let mut slot_position = (hash_place_id(entry_place) as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.overflow_slots = Some(slots);
     }
 
     fn place_overflow_slot(&mut self, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("immutable byte seq set exceeded u32 limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "immutable byte seq set exceeded u32 limit"
+        );
         let place_hash = hash_place_id(self.overflow_entries[entry_index]);
         let Some(slots) = self.overflow_slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (place_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 }
 

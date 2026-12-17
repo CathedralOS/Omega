@@ -698,9 +698,11 @@ fn slp_hash_u64(raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+
 struct SlpUniqueList<T> {
     items: Vec<T>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl<T> Default for SlpUniqueList<T> {
@@ -733,34 +735,45 @@ impl<T: Copy + Eq> SlpUniqueList<T> {
         let mask = self.slots.len() - 1;
         let mut slot_position = slp_hash_u64(key_of(value)) & mask;
         loop {
-            match self.slots[slot_position] {
-                None => {
-                    let entry_index = self.items.len();
-                    self.items.push(value);
-                    if self.items.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
-                        self.rebuild(self.slots.len().saturating_mul(2), &key_of);
-                    } else {
-                        self.slots[slot_position] = Some(entry_index);
-                    }
-                    return;
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.items.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("SLP unique list exceeded u32 index limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "SLP unique list exceeded u32 index limit"
+                );
+                self.items.push(value);
+                if self.items.len().saturating_mul(4) >= self.slots.len().saturating_mul(3) {
+                    self.rebuild(self.slots.len().saturating_mul(2), &key_of);
+                } else {
+                    self.slots[slot_position] = next_slot;
                 }
-                Some(existing_index) if self.items[existing_index] == value => return,
-                Some(_) => {
-                    slot_position = (slot_position + 1) & mask;
-                }
+                return;
             }
+            if self.items[entry_slot as usize] == value {
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild(&mut self, capacity: usize, key_of: &impl Fn(T) -> u64) {
         let mask = capacity - 1;
-        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
         for (entry_index, &item) in self.items.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("SLP unique list exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "SLP unique list exceeded u32 index limit"
+            );
             let mut slot_position = slp_hash_u64(key_of(item)) & mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = slots;
     }
@@ -772,7 +785,7 @@ impl<T: Copy + Eq> SlpUniqueList<T> {
 
 struct PackedRegisterTable {
     entries: Vec<(VirtualRegisterId, VirtualRegisterId)>,
-    slots: Vec<Option<usize>>,
+    slots: Vec<u32>,
 }
 
 impl PackedRegisterTable {
@@ -806,31 +819,34 @@ impl PackedRegisterTable {
 
     fn insert_slot(
         entries: &[(VirtualRegisterId, VirtualRegisterId)],
-        slots: &mut [Option<usize>],
+        slots: &mut [u32],
         original: VirtualRegisterId,
         entry_index: usize,
     ) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("packed register table exceeded u32 index limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "packed register table exceeded u32 index limit"
+        );
         let mask = slots.len() - 1;
         let mut slot_position = slp_hash_u64(u64::from(original.0)) & mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    slots[slot_position] = Some(entry_index);
-                    return;
-                }
-                Some(existing_index) if entries[existing_index].0 == original => {
-                    // Preserve first-match semantics.
-                    return;
-                }
-                Some(_) => {
-                    slot_position = (slot_position + 1) & mask;
-                }
+            let existing_slot = slots[slot_position];
+            if existing_slot == EMPTY_SLOT {
+                slots[slot_position] = entry_slot;
+                return;
             }
+            if entries[existing_slot as usize].0 == original {
+                // Preserve first-match semantics.
+                return;
+            }
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
     fn rebuild(&mut self, capacity: usize) {
-        let mut slots: Vec<Option<usize>> = vec![None; capacity];
+        let mut slots: Vec<u32> = vec![EMPTY_SLOT; capacity];
         for (entry_index, &(original, _)) in self.entries.iter().enumerate() {
             Self::insert_slot(&self.entries, &mut slots, original, entry_index);
         }
@@ -847,14 +863,17 @@ impl PackedRegisterTable {
         }
         let mask = self.slots.len() - 1;
         let mut slot_position = slp_hash_u64(u64::from(original.0)) & mask;
-        while let Some(entry_index) = self.slots[slot_position] {
-            let (existing, packed) = self.entries[entry_index];
+        loop {
+            let entry_slot = self.slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return None;
+            }
+            let (existing, packed) = self.entries[entry_slot as usize];
             if existing == original {
                 return Some(packed);
             }
             slot_position = (slot_position + 1) & mask;
         }
-        None
     }
 }
 
