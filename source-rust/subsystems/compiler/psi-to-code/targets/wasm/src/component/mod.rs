@@ -90,7 +90,10 @@ pub fn emit_component_and_wit(
     }
 
     // Step 2: Emit & instantiate the indirect-call shim core module when needed.
-    let mut shim_func_core_indices: Vec<Option<u32>> = vec![None; planned.len()];
+    // `MemoryFunc` slots are filled by shim aliases below; `ScalarFunc` and
+    // `ResourceDrop` slots are filled directly in Step 3.
+    const UNASSIGNED_CORE_FUNC: u32 = u32::MAX;
+    let mut slot_core_funcs: Vec<u32> = vec![UNASSIGNED_CORE_FUNC; planned.len()];
     let mut shim_cabi_mem_core_indices = Vec::<u32>::with_capacity(cabi_mem_imports.len());
     let mut shim_table_core_idx = None;
     if total_shim_slots > 0 {
@@ -116,7 +119,8 @@ pub fn emit_component_and_wit(
                     name: format!("f{k}"),
                 },
             });
-            shim_func_core_indices[slot_idx] = Some(fn_idx);
+            debug_assert_ne!(fn_idx, UNASSIGNED_CORE_FUNC);
+            slot_core_funcs[slot_idx] = fn_idx;
         }
         for j in 0..cabi_mem_imports.len() {
             let k = mem_slot_indices.len() + j;
@@ -132,7 +136,6 @@ pub fn emit_component_and_wit(
     }
 
     // Step 3: Lower scalar WASI/custom imports and resource-drops directly into core func index space.
-    let mut direct_core_funcs: Vec<Option<u32>> = vec![None; planned.len()];
     for (slot_idx, slot) in planned.iter().enumerate() {
         match slot.kind {
             LoweringKind::ScalarFunc => {
@@ -140,11 +143,13 @@ pub fn emit_component_and_wit(
                     func_idx: slot.target_idx,
                     opts: Vec::new(),
                 });
-                direct_core_funcs[slot_idx] = Some(core_fn);
+                debug_assert_ne!(core_fn, UNASSIGNED_CORE_FUNC);
+                slot_core_funcs[slot_idx] = core_fn;
             }
             LoweringKind::ResourceDrop => {
                 let core_fn = comp.push_canonical(CanonicalDef::ResourceDrop(slot.target_idx));
-                direct_core_funcs[slot_idx] = Some(core_fn);
+                debug_assert_ne!(core_fn, UNASSIGNED_CORE_FUNC);
+                slot_core_funcs[slot_idx] = core_fn;
             }
             LoweringKind::MemoryFunc { .. } => {}
         }
@@ -153,14 +158,11 @@ pub fn emit_component_and_wit(
     // Step 4: Group core imports by their core module string into `CoreInstanceDef::FromExports`.
     let mut by_core_mod = FlatMap::<String, Vec<(String, u32)>>::new();
     for (slot_idx, slot) in planned.iter().enumerate() {
-        let core_fn_idx = match slot.kind {
-            LoweringKind::ScalarFunc | LoweringKind::ResourceDrop => {
-                direct_core_funcs[slot_idx].expect("direct core func for scalar/drop slot")
-            }
-            LoweringKind::MemoryFunc { .. } => {
-                shim_func_core_indices[slot_idx].expect("shim core func for memory slot")
-            }
-        };
+        let core_fn_idx = slot_core_funcs[slot_idx];
+        assert_ne!(
+            core_fn_idx, UNASSIGNED_CORE_FUNC,
+            "core func for planned import slot"
+        );
         by_core_mod
             .or_insert_with(slot.module.clone(), Vec::new)
             .push((slot.name.clone(), core_fn_idx));
