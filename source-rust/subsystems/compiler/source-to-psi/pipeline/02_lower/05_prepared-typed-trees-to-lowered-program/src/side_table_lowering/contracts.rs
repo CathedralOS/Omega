@@ -4251,7 +4251,7 @@ fn type_param_bindings_from_type_params(
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
         if matches!(param.kind, TypeParameterKind::Value { .. })
             || (matches!(param.kind, TypeParameterKind::Const { .. })
-                && (raw_arg & 0xc000_0000) != 0x4000_0000)
+                && (raw_arg & 0x4000_0000) == 0)
         {
             continue;
         }
@@ -4833,7 +4833,7 @@ fn try_eval_carrier_or_bounds_member(
     None
 }
 
-fn fnv1a_static_tag(name: &str) -> u32 {
+pub(super) fn fnv1a_static_tag(name: &str) -> u32 {
     let mut hash: u32 = 2_166_136_261;
     for byte in name.as_bytes() {
         hash ^= u32::from(*byte);
@@ -5042,25 +5042,15 @@ fn try_lower_callback_contract_call(
     let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
-    let callee_const_params: Vec<String> = context
-        .syntax
-        .items
-        .type_parameters(callee_machine.type_parameters)
-        .iter()
-        .filter(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
-        .map(|param| param.name.as_str(context.syntax).to_owned())
-        .collect();
-    for (idx, callee_const_name) in callee_const_params.into_iter().enumerate() {
-        if !inlined_scope
-            .const_bindings
-            .iter()
-            .any(|(name, _, _)| *name == callee_const_name)
-            && let Some((_, term, ty)) = scope.const_bindings.get(idx)
-        {
-            inlined_scope
-                .const_bindings
-                .push((callee_const_name, term.clone(), *ty));
-        }
+    if let Some(selected) = prepared_source::side_table::decode_spec_callable(raw_arg) {
+        let arguments = context.prepared.specialization_type_args(selected);
+        let parameters = callee_machine.type_parameters;
+        inlined_scope.const_bindings =
+            const_bindings_from_type_params(context, parameters, arguments);
+        inlined_scope.composite_const_bindings =
+            composite_const_bindings_from_type_params(context, parameters, arguments);
+        inlined_scope.type_param_bindings =
+            type_param_bindings_from_type_params(context, parameters, arguments);
     }
     let mut parts = Vec::new();
     let mut all_contracts: Vec<CapabilityContract> = context

@@ -1451,6 +1451,8 @@ fn lower_from_side_tables_internal(
         &context.records,
         &context.callables,
         &context.boundaries,
+        &context.field_openings,
+        &context.package_schemas,
         publication,
     )?;
 
@@ -1718,6 +1720,20 @@ fn lower_from_side_tables_internal(
                 && !machine_decl.is_public
                 && matches!(plan.source, self::context::MachineSource::Item(_))
             {
+                if signature
+                    .parameters
+                    .iter()
+                    .any(|ty| matches!(ty, crate::ValueType::Record(..)))
+                    && let Some(body) = bodies.get(machine_id)
+                {
+                    crate::read::services::projected_invocations(
+                        machine_id,
+                        signature,
+                        body,
+                        &context.records,
+                        &mut invocations,
+                    )?;
+                }
                 // Private non-conformance machines without an explicit `invokes` clause
                 // infer callable-parameter invocations from their callable parameters
                 // (`Ceiling::Inferred` in Stage 06).

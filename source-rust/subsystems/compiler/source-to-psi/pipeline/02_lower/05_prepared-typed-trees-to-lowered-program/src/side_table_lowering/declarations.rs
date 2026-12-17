@@ -1751,6 +1751,52 @@ impl ReachableProgramInfo {
     }
 }
 
+/// Only an operator trait bound to the selected const argument can justify
+/// an index equality. Reachability and index matching must agree on its owner.
+pub(super) fn operator_supplier<'syntax>(
+    syntax: &'syntax syntax_trees::SyntaxTrees,
+    parameter: &syntax_trees::item::TypeParameter,
+    argument: u32,
+) -> Option<(ItemHandle, &'syntax syntax_trees::item::TraitDefinition)> {
+    if argument & 0xc000_0000 != 0x4000_0000 {
+        return None;
+    }
+    let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
+        return None;
+    };
+    let syntax_trees::types::TypeReferenceNode::Named(bound) =
+        syntax.type_references.type_reference(type_reference)
+    else {
+        return None;
+    };
+    let mut definitions = syntax.root_items().filter_map(|item| match item {
+        Item::Trait(definition) if definition.name.as_str(syntax) == bound.as_str(syntax) => {
+            Some(definition)
+        }
+        _ => None,
+    });
+    let definition = definitions.next()?;
+    if definitions.next().is_some()
+        || !syntax
+            .items
+            .state_signatures(definition.machines)
+            .iter()
+            .any(|&method| syntax.items.state_signature(method).spelling.is_some())
+    {
+        return None;
+    }
+    let mut conformances = syntax.root_item_handles().iter().copied().filter(|&handle| {
+        matches!(syntax.items.item(handle), Item::Conformance(conf)
+            if conf.trait_name.as_str(syntax) == definition.name.as_str(syntax)
+                && conf.alias.as_ref().is_some_and(|alias| super::contracts::fnv1a_static_tag(alias.as_str(syntax)) == argument))
+    });
+    let conformance = conformances.next()?;
+    conformances
+        .next()
+        .is_none()
+        .then_some((conformance, definition))
+}
+
 fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
     entry_spec: Option<SpecId>,
@@ -1915,7 +1961,29 @@ fn collect_reachable_machine_sources(
             if context.machine_source_for_symbol(spec_entry.declaration_symbol_id) != Some(source) {
                 continue;
             }
-            for &raw_arg in context.prepared.specialization_type_args(spec_id) {
+            let parameters = context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters);
+            for (position, &raw_arg) in context
+                .prepared
+                .specialization_type_args(spec_id)
+                .iter()
+                .enumerate()
+            {
+                // Even erased operator calls need the selected supplier's law checked.
+                if let Some((selected, _)) = parameters
+                    .get(position)
+                    .and_then(|parameter| operator_supplier(context.syntax, parameter, raw_arg))
+                {
+                    for &(_, candidate) in all_sources {
+                        if matches!(candidate, MachineSource::ConformanceMember { conformance_item, .. }
+                            if conformance_item == selected)
+                        {
+                            enqueue(candidate, &mut reachable, &mut worklist);
+                        }
+                    }
+                }
                 if (raw_arg & 0x4000_0000) != 0
                     && let Some(cb_decl) =
                         super::contracts::find_machine_by_fnv_tag(context, raw_arg)

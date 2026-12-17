@@ -1,6 +1,9 @@
 //! Stage 05 machine body lowering directly from frozen `SyntaxTrees` and Stage 02–04
 //! additive side-tables into `crate::body::Body` (zero AST cloning).
 
+mod domain_indices;
+mod packages;
+
 use arena::{Handle, IdTable};
 use language_core::sealed_intrinsics::CollectionPrimitive;
 use prepared_source::side_table::{PreparedConstValue, SpecId};
@@ -162,6 +165,8 @@ pub(crate) struct SlotScope {
     borrowed_slots: Vec<Option<language_core::ReferenceAccess>>,
     homed_slots: Vec<bool>,
     slot_domains: Vec<Option<String>>,
+    markers: Vec<(usize, domain_indices::Marker)>,
+    openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
@@ -180,6 +185,8 @@ impl SlotScope {
         self.homed_slots.clear();
         self.homed_slots.resize(signature.parameters.len(), false);
         self.slot_domains.clear();
+        self.markers.clear();
+        self.openings.clear();
         self.slot_domains.resize(signature.parameters.len(), None);
         self.symbol_slots.clear();
         self.name_slots.clear();
@@ -1439,12 +1446,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.scope.mark_borrowed(slot, access);
                 }
 
+                let indexed = self.bind_marker(
+                    slot,
+                    local.type_reference,
+                    local.is_mutable,
+                    local.initial_value,
+                )?;
                 if local.initial_value.is_valid() {
-                    let mut init_expr = self.lower_expression_into(
-                        local.initial_value,
-                        local.type_reference,
-                        Some(value_type),
-                    )?;
+                    let mut init_expr = match indexed {
+                        Some(value) => value,
+                        None => self.lower_expression_into(
+                            local.initial_value,
+                            local.type_reference,
+                            Some(value_type),
+                        )?,
+                    };
                     if let ValueType::Record(record, ..) = value_type
                         && self
                             .context
@@ -2396,6 +2412,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
             expected
+        } else if matches!(&node, ExpressionNode::Member(member) if self.package_receiver(member.receiver))
+        {
+            // The stored schema owns the binder. Only the receiver can open it.
+            None
         } else if matches!(node, ExpressionNode::Call(_)) {
             self.expression_value_type(handle).ok().flatten()
         } else {
@@ -2935,6 +2955,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(symbol_id) = symbol {
                     // 1. Local or formal slot bound by Stage 02 SymbolId.
                     if let Some(slot) = self.scope.lookup_symbol(symbol_id.raw()) {
+                        if self.scope.markers.iter().any(|(bound, _)| *bound == slot) {
+                            return Err(self.index_error());
+                        }
                         let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
                             call_context: None,
@@ -2982,6 +3005,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(substituted.clone());
                     }
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
+                        if self.scope.markers.iter().any(|(bound, _)| *bound == slot) {
+                            return Err(self.index_error());
+                        }
                         let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
                             call_context: None,
@@ -3569,6 +3595,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Cast(cast) => {
+                if !cast.semantic_domain_arguments.is_empty()
+                    && let Some(name) = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .last()
+                    && self
+                        .context
+                        .domain_definition_by_name(name.as_str(self.context.syntax))
+                        .is_some_and(|domain| domain.facts.is_empty())
+                {
+                    return self.remove_marker(&cast);
+                }
                 if let Some(recast_access) = cast.form.recast_access() {
                     let operand = self.lower_expression(cast.value)?;
                     let (place, home, window) = match operand.kind {
@@ -3772,34 +3812,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 result: qualified,
                                 source,
                             });
-                        }
-                    }
-                    // Parameterized marker domains without `requires` facts (e.g.
-                    // `domain<T, const I: u64> T::Indexed<I>;`) carry type-indexed domain identity
-                    // that must be checked before erasure; fail closed instead of dropping them.
-                    if !cast.semantic_domain.is_empty()
-                        && !cast.semantic_domain_arguments.is_empty()
-                    {
-                        let domain_name = self
-                            .context
-                            .syntax
-                            .expressions
-                            .identifier_path_members(cast.semantic_domain)
-                            .last()
-                            .map(|ident| ident.as_str(self.context.syntax))
-                            .unwrap_or("");
-                        if self
-                            .context
-                            .domain_definition_by_name(domain_name)
-                            .is_some_and(|def| def.facts.is_empty())
-                        {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "parameterized marker domain cast requires domain-index tracking",
-                                ),
-                            ));
                         }
                     }
                     // Domain exit cast (`as -Domain`), predicate-free domain entry, or identity
@@ -4168,6 +4180,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Call("unresolved call target in PreparedSideTable"),
                         ));
                     };
+                    let field_source = self.origin_for_expression(call.callee);
+                    let field_ty =
+                        self.opened_field(recv_rec_id, &base_recv, field_ty, field_source)?;
                     let ValueType::Scalar(ScalarType::Callable(contract), _) = field_ty else {
                         return Err(refuse(
                             self.machine_id,
@@ -4184,7 +4199,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 field: field_index,
                             },
                             result: Some(field_ty),
-                            source,
+                            source: field_source,
                         }),
                         contract,
                     }
@@ -4718,11 +4733,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         None
                     };
+                    let package_witnesses =
+                        self.package_arguments(record_id, &mut fields, source)?;
                     Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::Record {
                             mutable_omission,
-                            package_witnesses: Vec::new(),
+                            package_witnesses,
                             fields,
                             erased,
                         },
@@ -4934,6 +4951,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .get(record_id)
                     .and_then(|record| record.fields().get(field_index))
                     .map(|field| field.value_type)
+                    .map(|stored| self.opened_field(record_id, &base, stored, source))
+                    .transpose()?
                     .or(result_type);
                 Ok(Expression {
                     call_context: None,
