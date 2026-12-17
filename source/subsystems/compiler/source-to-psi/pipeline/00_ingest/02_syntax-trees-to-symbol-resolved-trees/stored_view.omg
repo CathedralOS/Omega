@@ -164,21 +164,22 @@ machine stored_field(
                     remaining == 2 && arguments.count == 0 && forwarded(source, table, previous, spelling, base_name, lifetime_arguments),
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let span: |rel|::SyntaxSpan = lifetime.source_span.span;
-                    let slice: u64 = referee.arena_index as u64;
+                    let slice: u64 = (referee.arena_index as u64) -| 1;
                     transition {
                         access != |semantics|::REF_SHARED || !follows(previous, lifetime, source.length) -> false,
                         !matches(source, spelling, span) -> false,
-                        referee.generation != handle.generation || slice == 0 || slice > table.count || slice > table.nodes.length -> false,
+                        referee.generation != handle.generation || referee.arena_index == 0 || slice >= table.count -> false,
+                        slice >= table.nodes.length -> false,
                         _ -> {
-                            transition table.nodes[slice - 1] {
+                            transition table.nodes[slice] {
                                 |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
                                     remaining == 2 && qualified_slice(table, base_type, constraints, handle.generation),
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
-                                    let element: u64 = element_type.arena_index as u64;
+                                    let element: u64 = (element_type.arena_index as u64) -| 1;
                                     transition {
-                                        element_type.generation != handle.generation || element == 0 || element > table.count || element > table.nodes.length ->
-                                            false,
-                                        table.nodes[element - 1] in |types|::TypeReferenceNode::Named -> true,
+                                        element_type.generation != handle.generation || element_type.arena_index == 0 || element >= table.count -> false,
+                                        element >= table.nodes.length -> false,
+                                        table.nodes[element] in |types|::TypeReferenceNode::Named -> true,
                                         _ -> stored_field(source, table, element_type, spelling, lifetime, remaining - 1)
                                     }
                                 },
