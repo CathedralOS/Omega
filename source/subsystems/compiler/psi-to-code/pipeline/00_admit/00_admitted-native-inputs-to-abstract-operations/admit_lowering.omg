@@ -1,5 +1,5 @@
 // Canonical Stage 00 `00_admitted-native-inputs-to-abstract-operations`
-// orchestration module composing all 14 modular Stage 00 sub-packages.
+// orchestration module composing all 16 modular Stage 00 sub-packages.
 
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
 use {admit_callback_storage_and_signatures}/callback_storage_and_signatures.omg as s0_css;
@@ -8,9 +8,11 @@ use {admit_calling_policy_selection}/calling_policy_selection.omg as s0_cps;
 use {native_execution_scope}/execution_scope.omg as s0_es;
 use {admit_folded_entry_and_settlements}/folded_entry_and_settlements.omg as s0_fes;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as s0_msl;
+use {admit_native_bindings}/plans.omg as s0_nb;
 use {admit_native_execution_and_exports}/native_execution_and_exports.omg as s0_nee;
 use {admit_program_entry}/program_entry.omg as s0_pe;
 use {admit_provider_rows_and_review}/provider_rows_and_review.omg as s0_prr;
+use {admit_published_application}/published_application.omg as s0_pa;
 use {admit_scalar_completion_and_custody}/scalar_completion_and_custody.omg as s0_scc;
 use {admit_selected_input_and_loop_lengths}/selected_input_and_loop_lengths.omg as s0_sill;
 use {admit_storage_lowering}/storage_lowering.omg as s0_sl;
@@ -91,6 +93,7 @@ public machine validate_stage00_admit_envelope(
                             let roster_s: u64 = |s0_cps|::validate_calling_policy_roster(@empty_reqs[..]);
                             let empty_bodies: [|s0_fes|::BoundaryImplementationRecord; 0] = [];
                             _ = |s0_fes|::verify_selected_logical_body_agreement(@empty_bodies[..], @empty_bodies[..]);
+                            _ = |s0_nb|::target_supports_linux_syscall(|s0_nb|::TARGET_LINUX_X86_64);
                             let empty_slot: |s0_nee|::ExternalBindingSlot;
                             let empty_slots: [|s0_nee|::ExternalBindingSlot; 0] = [];
                             _ = |s0_nee|::classify_direct_external_binding_merge(empty_slot, @empty_slots[..]);
@@ -98,6 +101,7 @@ public machine validate_stage00_admit_envelope(
                             _ = |s0_pe|::validate_entry_result(empty_header);
                             let empty_method: |s0_prr|::ServiceSchemaMethodRecord;
                             _ = |s0_prr|::calling_custody_valid(empty_method);
+                            _ = |s0_pa|::classify_artifact_authorization(true, false);
                             let empty_props: [|s0_scc|::ProviderProposalCustody; 0] = [];
                             _ = |s0_scc|::validate_product_scalar_extend(1u64, 1u64, 2u64, 2u64, @empty_props[..], @empty_props[..], false);
                             let empty_entry_check: |s0_sill|::ExecutableEntryCheck;

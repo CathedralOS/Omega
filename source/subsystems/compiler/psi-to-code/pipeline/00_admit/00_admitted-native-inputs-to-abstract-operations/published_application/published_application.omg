@@ -1,0 +1,325 @@
+// 1:1 Omega port of:
+// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/published_application/published_application.rs
+// - source-rust/.../00_admitted-native-inputs-to-abstract-operations/src/published_application/program_entry.rs
+//
+// Foreign shared-library export resolution, data-only anchor selection,
+// published native entry validation, active callback/interrupt root gating,
+// component export binding, and artifact authorization classification.
+
+public const MATCH_NONE: u8 = 0u8;
+public const MATCH_UNIQUE: u8 = 1u8;
+public const MATCH_AMBIGUOUS: u8 = 2u8;
+
+public const EXPORT_OK_DATA: u64 = 0u64;
+public const EXPORT_OK_FUNCTION: u64 = 1u64;
+public const EXPORT_ERR_AMBIGUOUS_BOTH: u64 = 2u64;
+public const EXPORT_ERR_UNRESOLVED: u64 = 3u64;
+
+public const ENTRY_OK: u64 = 0u64;
+public const ENTRY_ERR_PROGRAM_MISMATCH: u64 = 1u64;
+public const ENTRY_ERR_TARGET_MISMATCH: u64 = 2u64;
+public const ENTRY_ERR_MISSING_PUBLICATION: u64 = 3u64;
+
+public const CALLBACK_SKIP: u64 = 0u64;
+public const CALLBACK_ADMIT_INTERRUPT_HELPER: u64 = 1u64;
+public const CALLBACK_ADMIT_BOUNDARY_ENTRY: u64 = 2u64;
+public const CALLBACK_ERR_MISSING_COMPOSITION_ROOT: u64 = 3u64;
+
+public const COMPONENT_OK: u64 = 0u64;
+public const COMPONENT_ERR_PROVIDER_MISMATCH: u64 = 1u64;
+public const COMPONENT_ERR_MISSING_DECLARATION: u64 = 2u64;
+
+public const AUTH_REUSE_ORIGINAL: u8 = 0u8;
+public const AUTH_CONTAINED_FOLDED: u8 = 1u8;
+public const AUTH_HOST_FOLDED: u8 = 2u8;
+
+public data ExportMatchState [copy] {
+    kind: u8;
+    matched_id: u64;
+}
+
+public data ExportedDataCandidate [copy] {
+    target_hash: u64;
+    declaration_path_hash: u64;
+    leaf_name_hash: u64;
+    data_id: u64;
+}
+
+public data MachineExportCandidate [copy] {
+    machine_id: u64;
+    has_exact_name: bool;
+    exact_name_hash: u64;
+    leaf_name_hash: u64;
+    is_explicit_data_anchor: bool;
+    is_unit_zero_param: bool;
+}
+
+public data ExportResolution [copy] {
+    status: u64;
+    resolved_id: u64;
+}
+
+public data AnchorSelection [copy] {
+    found: bool;
+    machine_id: u64;
+}
+
+public data PublishedEntryCheck [copy] {
+    has_publication_metadata: bool;
+    has_target_profile: bool;
+    realization_program_matches: bool;
+    nomination_program_matches: bool;
+    nomination_target_matches: bool;
+}
+
+public data CallbackActivationInput [copy] {
+    operation_reached: bool;
+    is_installed_interrupt_registrar: bool;
+    entry_admitted: bool;
+    has_boundary: bool;
+}
+
+public machine export_match_none(
+) -> ExportMatchState {
+    ExportMatchState { kind: MATCH_NONE, matched_id: 0u64 }
+}
+
+// 1:1 with `ExportMatch::record`.
+public machine export_match_record(
+    current: ExportMatchState,
+    value_id: u64
+) -> ExportMatchState {
+    match current.kind == MATCH_NONE {
+        true -> ExportMatchState { kind: MATCH_UNIQUE, matched_id: value_id },
+        false -> ExportMatchState { kind: MATCH_AMBIGUOUS, matched_id: 0u64 }
+    }
+}
+
+// 1:1 with foreign shared-library export resolution in `prepare_published_application`.
+public machine resolve_shared_library_export(
+    target_hash: u64,
+    path_hash: u64,
+    lookup_path_hash: u64,
+    leaf_hash: u64,
+    path_is_unqualified: bool,
+    lookup_is_unqualified: bool,
+    data_rows: @[ExportedDataCandidate],
+    data_count: u64,
+    machines: @[MachineExportCandidate],
+    machine_count: u64
+) -> ExportResolution
+    requires data_count <= data_rows.length && machine_count <= machines.length
+{
+    let matched_data: ExportMatchState = scan_data(target_hash, path_hash, leaf_hash, path_is_unqualified, data_rows, data_count, 0u64, export_match_none());
+    let exact_machine: ExportMatchState = scan_machines_exact(path_hash, lookup_path_hash, machines, machine_count, 0u64, export_match_none());
+    let matched_machine: ExportMatchState = match exact_machine.kind == MATCH_NONE {
+        true -> scan_machines_leaf(leaf_hash, lookup_is_unqualified, machines, machine_count, 0u64, export_match_none()),
+        false -> exact_machine
+    };
+    match matched_data.kind == MATCH_UNIQUE && matched_machine.kind == MATCH_NONE {
+        true -> ExportResolution { status: EXPORT_OK_DATA, resolved_id: matched_data.matched_id },
+        false ->
+            match matched_data.kind == MATCH_NONE && matched_machine.kind == MATCH_UNIQUE {
+                true -> ExportResolution {
+                        status: EXPORT_OK_FUNCTION,
+                        resolved_id: matched_machine.matched_id
+                    },
+                false ->
+                    match matched_data.kind != MATCH_NONE && matched_machine.kind != MATCH_NONE {
+                        true -> ExportResolution { status: EXPORT_ERR_AMBIGUOUS_BOTH, resolved_id: 0u64 },
+                        false -> ExportResolution { status: EXPORT_ERR_UNRESOLVED, resolved_id: 0u64 }
+                    }
+            }
+    }
+
+    machine scan_data(
+        target_hash: u64,
+        path_hash: u64,
+        leaf_hash: u64,
+        path_is_unqualified: bool,
+        rows: @[ExportedDataCandidate],
+        count: u64,
+        index: u64,
+        acc: ExportMatchState
+    ) -> ExportMatchState
+        requires count <= rows.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> acc,
+            true -> {
+                let row: ExportedDataCandidate = rows[index];
+                let hit: bool = row.target_hash == target_hash && (row.declaration_path_hash == path_hash || (path_is_unqualified && row.leaf_name_hash == leaf_hash));
+                let next_acc: ExportMatchState = match hit {
+                    true -> export_match_record(acc, row.data_id),
+                    false -> acc
+                };
+                scan_data(target_hash, path_hash, leaf_hash, path_is_unqualified, rows, count, index + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine scan_machines_exact(
+        path_hash: u64,
+        lookup_path_hash: u64,
+        machines: @[MachineExportCandidate],
+        count: u64,
+        index: u64,
+        acc: ExportMatchState
+    ) -> ExportMatchState
+        requires count <= machines.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> acc,
+            true -> {
+                let m: MachineExportCandidate = machines[index];
+                let hit: bool = m.has_exact_name && (m.exact_name_hash == path_hash || m.exact_name_hash == lookup_path_hash);
+                let next_acc: ExportMatchState = match hit {
+                    true -> export_match_record(acc, m.machine_id),
+                    false -> acc
+                };
+                scan_machines_exact(path_hash, lookup_path_hash, machines, count, index + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine scan_machines_leaf(
+        leaf_hash: u64,
+        lookup_is_unqualified: bool,
+        machines: @[MachineExportCandidate],
+        count: u64,
+        index: u64,
+        acc: ExportMatchState
+    ) -> ExportMatchState
+        requires count <= machines.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> acc,
+            true -> {
+                let m: MachineExportCandidate = machines[index];
+                let hit: bool = m.has_exact_name && lookup_is_unqualified && m.leaf_name_hash == leaf_hash;
+                let next_acc: ExportMatchState = match hit {
+                    true -> export_match_record(acc, m.machine_id),
+                    false -> acc
+                };
+                scan_machines_leaf(leaf_hash, lookup_is_unqualified, machines, count, index + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+// 1:1 with data-only foreign shared library anchor selection in `prepare_published_application`:
+// explicit `@foreign-shared-library-data-anchor` > first unit zero-param machine > first machine.
+public machine select_data_only_library_anchor(
+    machines: @[MachineExportCandidate],
+    machine_count: u64
+) -> AnchorSelection
+    requires machine_count <= machines.length
+{
+    match machine_count == 0u64 {
+        true -> AnchorSelection { found: false, machine_id: 0u64 },
+        false -> scan_anchor(machines, machine_count, 0u64, false, 0u64)
+    }
+
+    machine scan_anchor(
+        machines: @[MachineExportCandidate],
+        count: u64,
+        index: u64,
+        has_unit_zero: bool,
+        unit_zero_id: u64
+    ) -> AnchorSelection
+        requires count > 0u64 && count <= machines.length && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false ->
+                match has_unit_zero {
+                    true -> AnchorSelection { found: true, machine_id: unit_zero_id },
+                    false -> AnchorSelection { found: true, machine_id: machines[0u64].machine_id }
+                },
+            true -> {
+                let m: MachineExportCandidate = machines[index];
+                match m.is_explicit_data_anchor {
+                    true -> AnchorSelection { found: true, machine_id: m.machine_id },
+                    false ->
+                        match !has_unit_zero && m.is_unit_zero_param {
+                            true -> scan_anchor(machines, count, index + 1u64, true, m.machine_id),
+                            false -> scan_anchor(machines, count, index + 1u64, has_unit_zero, unit_zero_id)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `PublishedNativeEntry::for_program`.
+public machine validate_published_native_entry(
+    check: PublishedEntryCheck
+) -> u64 {
+    match !check.has_publication_metadata {
+        true -> ENTRY_ERR_MISSING_PUBLICATION,
+        false ->
+            match !check.has_target_profile {
+                true -> ENTRY_ERR_TARGET_MISMATCH,
+                false ->
+                    match !check.realization_program_matches || !check.nomination_program_matches {
+                        true -> ENTRY_ERR_PROGRAM_MISMATCH,
+                        false ->
+                            match !check.nomination_target_matches {
+                                true -> ENTRY_ERR_TARGET_MISMATCH,
+                                false -> ENTRY_OK
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 with callback / installed-interrupt root activation in `prepare_published_application`.
+public machine classify_callback_activation(
+    input: CallbackActivationInput
+) -> u64 {
+    match !input.operation_reached {
+        true -> CALLBACK_SKIP,
+        false ->
+            match input.is_installed_interrupt_registrar {
+                true -> CALLBACK_ADMIT_INTERRUPT_HELPER,
+                false ->
+                    match input.entry_admitted && input.has_boundary {
+                        true -> CALLBACK_ADMIT_BOUNDARY_ENTRY,
+                        false -> CALLBACK_ERR_MISSING_COMPOSITION_ROOT
+                    }
+            }
+    }
+}
+
+// 1:1 with `bind_component_export` guard.
+public machine validate_component_export_binding(
+    provider_matches_artifact: bool,
+    has_checked_declaration: bool
+) -> u64 {
+    match !provider_matches_artifact {
+        true -> COMPONENT_ERR_PROVIDER_MISMATCH,
+        false ->
+            match !has_checked_declaration {
+                true -> COMPONENT_ERR_MISSING_DECLARATION,
+                false -> COMPONENT_OK
+            }
+    }
+}
+
+// 1:1 with artifact authorization selection in `project_root`.
+public machine classify_artifact_authorization(
+    same_artifact_ptr: bool,
+    original_is_contained: bool
+) -> u8 {
+    match same_artifact_ptr {
+        true -> AUTH_REUSE_ORIGINAL,
+        false ->
+            match original_is_contained {
+                true -> AUTH_CONTAINED_FOLDED,
+                false -> AUTH_HOST_FOLDED
+            }
+    }
+}
