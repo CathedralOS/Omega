@@ -94,6 +94,7 @@ fn lookup_git_tree_entry(entries: &[GitTreeEntry], target: &[u8]) -> Result<usiz
 }
 
 const UNIQUE_BYTES_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 #[inline]
 fn hash_byte_slice(bytes: &[u8]) -> u64 {
@@ -110,7 +111,7 @@ fn hash_byte_slice(bytes: &[u8]) -> u64 {
 #[derive(Default)]
 pub(crate) struct UniqueByteSliceSet<'a> {
     entries: Vec<(u64, &'a [u8])>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'a> UniqueByteSliceSet<'a> {
@@ -130,14 +131,17 @@ impl<'a> UniqueByteSliceSet<'a> {
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while let Some(entry_index) = slots[slot_position] {
-            let (entry_hash, existing) = self.entries[entry_index];
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                return false;
+            }
+            let (entry_hash, existing) = self.entries[entry_slot as usize];
             if entry_hash == key_hash && existing == slice {
                 return true;
             }
             slot_position = (slot_position + 1) & slot_mask;
         }
-        false
     }
 
     pub(crate) fn insert_bytes(&mut self, slice: &'a [u8]) -> bool {
@@ -165,29 +169,41 @@ impl<'a> UniqueByteSliceSet<'a> {
 
     fn rehash(&mut self) {
         let slot_count = (self.entries.len() * 2).next_power_of_two().max(32);
-        let mut slots = vec![None; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
         let slot_mask = slot_count - 1;
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("unique byte slice set exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "unique byte slice set exceeded u32 index limit"
+            );
             let mut slot_position = (entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
 
     fn place_slot(&mut self, entry_index: usize) {
+        let entry_slot =
+            u32::try_from(entry_index).expect("unique byte slice set exceeded u32 index limit");
+        assert!(
+            entry_slot != EMPTY_SLOT,
+            "unique byte slice set exceeded u32 index limit"
+        );
         let key_hash = self.entries[entry_index].0;
         let Some(slots) = self.slots.as_deref_mut() else {
             return;
         };
         let slot_mask = slots.len() - 1;
         let mut slot_position = (key_hash as usize) & slot_mask;
-        while slots[slot_position].is_some() {
+        while slots[slot_position] != EMPTY_SLOT {
             slot_position = (slot_position + 1) & slot_mask;
         }
-        slots[slot_position] = Some(entry_index);
+        slots[slot_position] = entry_slot;
     }
 }
 

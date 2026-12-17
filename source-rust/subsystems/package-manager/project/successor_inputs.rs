@@ -58,10 +58,11 @@ fn lookup_prepared_request(
 }
 
 const UNIQUE_ALIAS_INLINE_LIMIT: usize = 16;
+const EMPTY_SLOT: u32 = u32::MAX;
 
 struct UniqueAliasSet<'a> {
     entries: Vec<(u64, AliasRef<'a>)>,
-    slots: Option<Box<[Option<usize>]>>,
+    slots: Option<Box<[u32]>>,
 }
 
 impl<'a> UniqueAliasSet<'a> {
@@ -104,33 +105,42 @@ impl<'a> UniqueAliasSet<'a> {
         let slot_mask = slots.len() - 1;
         let mut slot_position = (name_hash as usize) & slot_mask;
         loop {
-            match slots[slot_position] {
-                None => {
-                    let entry_index = self.entries.len();
-                    self.entries.push((name_hash, alias_ref));
-                    slots[slot_position] = Some(entry_index);
-                    return true;
-                }
-                Some(existing_index) => {
-                    let (existing_hash, existing_ref) = self.entries[existing_index];
-                    if existing_hash == name_hash && existing_ref.as_str(settled) == name {
-                        return false;
-                    }
-                    slot_position = (slot_position + 1) & slot_mask;
-                }
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SLOT {
+                let entry_index = self.entries.len();
+                let next_slot =
+                    u32::try_from(entry_index).expect("unique alias set exceeded u32 index limit");
+                assert!(
+                    next_slot != EMPTY_SLOT,
+                    "unique alias set exceeded u32 index limit"
+                );
+                self.entries.push((name_hash, alias_ref));
+                slots[slot_position] = next_slot;
+                return true;
             }
+            let (existing_hash, existing_ref) = self.entries[entry_slot as usize];
+            if existing_hash == name_hash && existing_ref.as_str(settled) == name {
+                return false;
+            }
+            slot_position = (slot_position + 1) & slot_mask;
         }
     }
 
     fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut slots = vec![None; slot_capacity].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_capacity].into_boxed_slice();
         let slot_mask = slot_capacity - 1;
         for (entry_index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("unique alias set exceeded u32 index limit");
+            assert!(
+                entry_slot != EMPTY_SLOT,
+                "unique alias set exceeded u32 index limit"
+            );
             let mut slot_position = (entry_hash as usize) & slot_mask;
-            while slots[slot_position].is_some() {
+            while slots[slot_position] != EMPTY_SLOT {
                 slot_position = (slot_position + 1) & slot_mask;
             }
-            slots[slot_position] = Some(entry_index);
+            slots[slot_position] = entry_slot;
         }
         self.slots = Some(slots);
     }
