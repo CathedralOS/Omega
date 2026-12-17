@@ -40,12 +40,14 @@ public data DesignatedOperands [copy] {
 public data SourceFormCorrespondence [copy] {
     has_generic_callable: bool;
     generic_callable_symbol: u32;
+    mathematical_bodies_len: u64;
     records_len: u64;
     review_requirements_len: u64;
     boundary_signatures_len: u64;
     designated_len: u64;
     readiness_len: u64;
     calls_len: u64;
+    dependency_calls_len: u64;
     constructions_len: u64;
     folded_calls_len: u64;
     has_selection_questions: bool;
@@ -55,4 +57,34 @@ public data SourceCorrespondence [copy] {
     used_mutable_stubs: bool;
     entries_len: u64;
     forms_len: u64;
+}
+
+// Exact `(arena_index, generation)` symbol owner identity retained for
+// mathematical bodies and source-free correspondence (`correspondence.rs`).
+public data SymbolOwnerKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public const NODE_SLOT_EXPRESSION: u8 = 0u8;
+public const NODE_SLOT_STATEMENT: u8 = 1u8;
+
+public data SourceFreeNodeSlot [copy] {
+    kind: u8;
+    slot_index: u32;
+}
+
+public data SourceFreeCallSummary [copy] {
+    machine_id: u64;
+    source_member_id: u64;
+    site_id: u64;
+    owner: SymbolOwnerKey;
+    slot: SourceFreeNodeSlot;
+}
+
+public data SourceFreeConstructionSummary [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    owner: SymbolOwnerKey;
+    slot: SourceFreeNodeSlot;
 }
