@@ -114,6 +114,7 @@ public data CanonicalPsiPublishWorkspace {
     reopen: |report|::ReopenWorkspace;
     input: |canonical_publish|::CanonicalPublishInput;
     layout: |boolean_edges|::Layout;
+    ownership: |cleanup|::ParameterFlow;
     storage_types: |storage|::TypeMap;
     boundaries: |boundary_calls|::Catalog;
     callbacks: |callbacks|::Bindings;
@@ -139,6 +140,7 @@ data MachineBlockState [copy] {
     machine_id: u64;
     next_obligation_id: u64;
     first_op: u64;
+    first_storage: u64;
     first_block: u64;
     segment_op: u64;
     segment_param: u64;
@@ -3030,6 +3032,7 @@ machine translate_program(
                                         transition !blocks_in_range {
                                             true -> CANONICAL_PUB_INVALID_CFG,
                                             false -> {
+                                                workspace.ownership = |cleanup|::ParameterFlow { .. };
                                                 let first_output_block: u64 = workspace.input.blocks.count;
                                                 let emitted_blocks: u64 = |boolean_edges|::plan(program, block_start, block_count, @mutable workspace.layout);
                                                 transition emitted_blocks == 0 || first_output_block > |scalar_body|::MAX_BLOCKS || emitted_blocks > |scalar_body|::MAX_BLOCKS - first_output_block {
@@ -3051,6 +3054,7 @@ machine translate_program(
                                                             next_obligation_id: 1,
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
+                                                            first_storage: first_storage,
                                                             first_op: workspace.input.op_count,
                                                             first_block: first_output_block,
                                                             segment_op: 0,
@@ -3369,11 +3373,17 @@ machine translate_program(
                 }
             },
             true -> {
-                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS {
+                transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || block_offset >= |scalar_body|::MAX_BLOCKS {
                     true -> block_state_error(CANONICAL_PUB_CAPACITY),
                     false -> {
                         let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + block_offset];
                         let source_first_op: u64 = workspace.input.op_count;
+                        let roots: |cleanup|::BlockRoots = |cleanup|::enter(
+                            @mutable workspace.ownership,
+                            block_offset,
+                            state.first_storage,
+                            workspace.input.struct_arg_count
+                        );
                         let inst_base: u64 = lowered_block.inst_start as u64;
                         let inst_count: u64 = lowered_block.inst_count as u64;
                         // An earlier block need not dominate this one.
@@ -3432,6 +3442,7 @@ machine translate_program(
                                         };
                                         transition valid && |cleanup|::return_discards(
                                                 @mutable workspace.input,
+                                                roots,
                                                 source_first_op,
                                                 output_block_slot,
                                                 shape.storage != 0
@@ -3500,7 +3511,12 @@ machine translate_program(
                                                     true -> lookup_remapped_type(@workspace.val_types[..], lowered_block.term_val_a),
                                                     false -> |scalar_body|::unknown_type()
                                                 };
-                                                transition has_jump_arg && (jump_value == 0u64 || !|storage|::value_scalar(jump_type)) {
+                                                transition (has_jump_arg && (jump_value == 0u64 || !|storage|::value_scalar(jump_type))) || !|cleanup|::carry(
+                                                        @workspace.input,
+                                                        roots,
+                                                        @mutable workspace.ownership,
+                                                        target_block
+                                                    ) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                                     false -> {
                                                         let arg_start: u64 = workspace.input.arg_count;
@@ -3571,7 +3587,9 @@ machine translate_program(
                                         transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
-                                                transition true_target == 0u64 || false_target == 0u64 || !|cleanup|::branch_discards(
+                                                transition !|cleanup|::carry(@workspace.input, roots, @mutable workspace.ownership, true_target)
+                                                        || !|cleanup|::carry(@workspace.input, roots, @mutable workspace.ownership, false_target)
+                                                        || !|cleanup|::branch_discards(
                                                         @mutable workspace.input,
                                                         program,
                                                         @workspace.local_places[..],
