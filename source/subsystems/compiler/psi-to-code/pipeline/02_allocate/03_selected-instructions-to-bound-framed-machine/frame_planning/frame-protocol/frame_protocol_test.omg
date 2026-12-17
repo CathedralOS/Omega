@@ -55,6 +55,7 @@ machine empty_stack_fn(
     |sd|::PhysicalStackFunctionOut {
         machine_id: 0u32,
         local_peak_bytes: 0u64,
+        has_hosted_instruction: false,
         calls_start: 0u64,
         calls_count: 0u64,
         foreign_calls_start: 0u64,
@@ -1088,4 +1089,118 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
     expect(inputs.rows[15].bytes == 1 && inputs.rows[16].bytes == 2 && inputs.rows[17].bytes == 4 && inputs.rows[18].bytes == 8);
     expect(inputs.stack_bytes == 16);
     expect(|fp|::direct_inputs(|fp|::ABI_AAPCS64, @bits[..15], @mutable inputs) && inputs.stack_bytes == 0);
+}
+
+// Mirrors Rust `frame_planning/stack_demand/physical.rs` (`158641cac`):
+// an AArch64 `CpuFeatureProbe` retains its save-area temporary bytes in
+// `local_peak_bytes` AND sets `has_hosted_instruction = true`; sibling
+// non-probe functions and x86-64 probes keep `has_hosted_instruction = false`.
+public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    let fns: [|sd|::StackFunctionIn; 2] = [
+        |sd|::StackFunctionIn {
+            machine_id: 1u32,
+            layout_machine_id: 1u32,
+            allocated_machine_id: 1u32,
+            frame_size_bytes: 32u64,
+            red_zone_resident_bytes: 0u64,
+            max_temporary_bytes: 688u32,
+            insts_start: 0u64,
+            insts_count: 2u64,
+            contracts_start: 0u64,
+            contracts_count: 0u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        },
+        |sd|::StackFunctionIn {
+            machine_id: 2u32,
+            layout_machine_id: 2u32,
+            allocated_machine_id: 2u32,
+            frame_size_bytes: 48u64,
+            red_zone_resident_bytes: 0u64,
+            max_temporary_bytes: 0u32,
+            insts_start: 2u64,
+            insts_count: 1u64,
+            contracts_start: 0u64,
+            contracts_count: 0u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        }
+    ];
+    let insts: [|sd|::SelectedInstRow; 3] = [
+        |sd|::SelectedInstRow {
+            inst_id: 10u32,
+            call_kind: |sd|::INST_CALL_NONE,
+            selected_target_or_contract: 0u32
+        },
+        |sd|::SelectedInstRow {
+            inst_id: 11u32,
+            call_kind: |sd|::INST_CPU_FEATURE_PROBE,
+            selected_target_or_contract: 0u32
+        },
+        |sd|::SelectedInstRow {
+            inst_id: 20u32,
+            call_kind: |sd|::INST_CALL_NONE,
+            selected_target_or_contract: 0u32
+        }
+    ];
+    let no_contracts: [|sd|::CallContractRow; 0] = [];
+    let no_reached: [u32; 0] = [];
+    let no_invs: [|sd|::CallableInvocationRow; 0] = [];
+    let no_targets: [u32; 0] = [];
+    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
+    let no_cbs: [|sd|::ForeignCallbackRow; 0] = [];
+    let zf: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
+    mutable out_fns: [|sd|::PhysicalStackFunctionOut; 2] = [zf, zf];
+    mutable out_calls: [|sd|::PhysicalStackCallOut; 1] = [empty_stack_call()];
+    mutable out_foreign: [|sd|::PhysicalForeignCallOut; 1] = [empty_foreign_call()];
+    mutable out_cbs: [u32; 1] = [0u32];
+
+    let a64_res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_AARCH64,
+        2u64,
+        @fns[..],
+        @insts[..],
+        @no_contracts[..],
+        @no_reached[..],
+        0u64,
+        @no_invs[..],
+        0u64,
+        @no_targets[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @mutable out_fns[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..],
+        @mutable out_cbs[..]
+    );
+    expect(a64_res.status == |sd|::STACK_OK && a64_res.function_count == 2u64);
+    expect(out_fns[0u64].local_peak_bytes == 720u64 && out_fns[0u64].has_hosted_instruction);
+    expect(out_fns[1u64].local_peak_bytes == 48u64 && !out_fns[1u64].has_hosted_instruction);
+
+    let x64_res: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_X86_64,
+        2u64,
+        @fns[..],
+        @insts[..],
+        @no_contracts[..],
+        @no_reached[..],
+        0u64,
+        @no_invs[..],
+        0u64,
+        @no_targets[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @mutable out_fns[..],
+        @mutable out_calls[..],
+        @mutable out_foreign[..],
+        @mutable out_cbs[..]
+    );
+    expect(x64_res.status == |sd|::STACK_OK && x64_res.function_count == 2u64);
+    expect(out_fns[0u64].local_peak_bytes == 720u64 && !out_fns[0u64].has_hosted_instruction);
+    expect(out_fns[1u64].local_peak_bytes == 48u64 && !out_fns[1u64].has_hosted_instruction);
 }

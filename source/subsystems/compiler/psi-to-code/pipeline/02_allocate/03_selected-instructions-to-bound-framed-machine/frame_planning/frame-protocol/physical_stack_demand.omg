@@ -16,6 +16,7 @@ public const INST_CALL_DIRECT: u8 = 1u8;
 public const INST_CALL_CALLABLE: u8 = 2u8;
 public const INST_TAIL_CALL_DIRECT: u8 = 3u8;
 public const INST_TAIL_CALL_CALLABLE: u8 = 4u8;
+public const INST_CPU_FEATURE_PROBE: u8 = 5u8;
 
 // Retained call contract target kinds.
 public const CONTRACT_TARGET_MACHINE: u8 = 1u8;
@@ -130,6 +131,7 @@ public data PhysicalForeignCallOut [copy] {
 public data PhysicalStackFunctionOut [copy] {
     machine_id: u32;
     local_peak_bytes: u64;
+    has_hosted_instruction: bool;
     calls_start: u64;
     calls_count: u64;
     foreign_calls_start: u64;
@@ -559,6 +561,29 @@ machine roster_contains_inst(
     }
 }
 
+machine roster_has_cpu_feature_probe(
+    i: u64,
+    count: u64,
+    insts_start: u64,
+    all_insts: @[SelectedInstRow]
+) -> bool
+    requires i <= count
+    requires insts_start <= all_insts.length
+    requires count <= all_insts.length - insts_start
+    terminates by count - i
+{
+    match i >= count {
+        true -> false,
+        false -> {
+            let row: SelectedInstRow = all_insts[insts_start + i];
+            match row.call_kind == INST_CPU_FEATURE_PROBE {
+                true -> true,
+                false -> roster_has_cpu_feature_probe(i + 1u64, count, insts_start, all_insts)
+            }
+        }
+    }
+}
+
 machine find_callable_invocation(
     i: u64,
     count: u64,
@@ -700,7 +725,7 @@ machine scan_function_insts(
             },
         false -> {
             let inst: SelectedInstRow = all_insts[insts_start + i];
-            match inst.call_kind == INST_CALL_NONE {
+            match inst.call_kind == INST_CALL_NONE || inst.call_kind == INST_CPU_FEATURE_PROBE {
                 true ->
                     scan_function_insts(
                         i + 1u64,
@@ -1223,6 +1248,7 @@ machine scan_foreign_calls(
 machine project_functions_loop(
     fn_idx: u64,
     fn_count: u64,
+    is_aarch64: bool,
     linkage: u32,
     functions_sorted: bool,
     reached_sorted: bool,
@@ -1394,9 +1420,14 @@ machine project_functions_loop(
                                                                 total_callbacks: cb_cursor
                                                             },
                                                         false -> {
+                                                            let hosted_probe: bool = match is_aarch64 {
+                                                                true -> roster_has_cpu_feature_probe(0u64, f.insts_count, f.insts_start, all_insts),
+                                                                false -> false
+                                                            };
                                                             out_functions[fn_idx] = PhysicalStackFunctionOut {
                                                                 machine_id: f.machine_id,
                                                                 local_peak_bytes: inst_res.local_peak as u64,
+                                                                has_hosted_instruction: hosted_probe,
                                                                 calls_start: calls_cursor,
                                                                 calls_count: inst_res.calls_cursor - calls_cursor,
                                                                 foreign_calls_start: foreign_cursor,
@@ -1405,6 +1436,7 @@ machine project_functions_loop(
                                                             project_functions_loop(
                                                                 fn_idx + 1u64,
                                                                 fn_count,
+                                                                is_aarch64,
                                                                 linkage,
                                                                 functions_sorted,
                                                                 reached_sorted,
@@ -1485,12 +1517,14 @@ public machine plan_physical_stack_program_for_entry(
                         total_callbacks: 0u64
                     },
                 false -> {
+                    let is_aarch64: bool = arch == ARCH_AARCH64;
                     let linkage: u32 = architecture_linkage_bytes(arch);
                     let functions_sorted: bool = functions_are_sorted(fn_count, functions);
                     let reached_sorted: bool = u32_slice_is_sorted(reached_count, reached_machines);
                     project_functions_loop(
                         0u64,
                         fn_count,
+                        is_aarch64,
                         linkage,
                         functions_sorted,
                         reached_sorted,
