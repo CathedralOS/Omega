@@ -377,3 +377,227 @@ public machine test_calling_policy_selection_and_schema_custody()
     };
     require_ok(|pe|::admit_entry_schema(unauth) == |pe|::VERDICT_SCHEMA_CUSTODY);
 }
+
+public machine test_calling_plans_attachment_and_physical_adapter_binding()
+    satisfies ProgramEntryTests::run
+    crashes? Trap
+{
+    let good_sem: |pe|::CallingApplicationCheck = |pe|::CallingApplicationCheck {
+        target_id: 7u32,
+        requirement_identity_id: 100u32,
+        commitment_nonzero: true,
+        report_fingerprint: 12345u64,
+        commitment_matches_recomputed: true
+    };
+    let good_phys: |pe|::CallingApplicationCheck = |pe|::CallingApplicationCheck {
+        target_id: 7u32,
+        requirement_identity_id: 200u32,
+        commitment_nonzero: true,
+        report_fingerprint: 67890u64,
+        commitment_matches_recomputed: true
+    };
+    let bad_phys_commit: |pe|::CallingApplicationCheck = |pe|::CallingApplicationCheck {
+        target_id: 7u32,
+        requirement_identity_id: 200u32,
+        commitment_nonzero: true,
+        report_fingerprint: 67890u64,
+        commitment_matches_recomputed: false
+    };
+    let wrong_target_phys: |pe|::CallingApplicationCheck = |pe|::CallingApplicationCheck {
+        target_id: 8u32,
+        requirement_identity_id: 200u32,
+        commitment_nonzero: true,
+        report_fingerprint: 67890u64,
+        commitment_matches_recomputed: true
+    };
+
+    let valid_plans: |pe|::EntryCallingPlansCheck = |pe|::EntryCallingPlansCheck {
+        expected_slot_id: 1u32,
+        expected_native_target_id: 7u32,
+        storage_slot_id: 1u32,
+        storage_has_semantic_identity: true,
+        storage_semantic_identity_id: 100u32,
+        storage_has_physical_contract: true,
+        physical_contract_has_requirement_identity: true,
+        physical_contract_requirement_id: 200u32,
+        semantic_app: good_sem,
+        physical_app: good_phys
+    };
+    require_ok(|pe|::validate_entry_calling_plans(valid_plans) == |pe|::VERDICT_OK);
+
+    let wrong_target: |pe|::EntryCallingPlansCheck = |pe|::EntryCallingPlansCheck {
+        expected_slot_id: 1u32,
+        expected_native_target_id: 7u32,
+        storage_slot_id: 1u32,
+        storage_has_semantic_identity: true,
+        storage_semantic_identity_id: 100u32,
+        storage_has_physical_contract: true,
+        physical_contract_has_requirement_identity: true,
+        physical_contract_requirement_id: 200u32,
+        semantic_app: good_sem,
+        physical_app: wrong_target_phys
+    };
+    require_ok(|pe|::validate_entry_calling_plans(wrong_target) == |pe|::VERDICT_ARRIVAL_TARGET_MISMATCH);
+
+    let missing_phys_contract: |pe|::EntryCallingPlansCheck = |pe|::EntryCallingPlansCheck {
+        expected_slot_id: 1u32,
+        expected_native_target_id: 7u32,
+        storage_slot_id: 1u32,
+        storage_has_semantic_identity: true,
+        storage_semantic_identity_id: 100u32,
+        storage_has_physical_contract: false,
+        physical_contract_has_requirement_identity: false,
+        physical_contract_requirement_id: 0u32,
+        semantic_app: good_sem,
+        physical_app: good_phys
+    };
+    require_ok(|pe|::validate_entry_calling_plans(missing_phys_contract) == |pe|::VERDICT_STORAGE_MISSING_PHYSICAL_CONTRACT);
+
+    let req_mismatch: |pe|::EntryCallingPlansCheck = |pe|::EntryCallingPlansCheck {
+        expected_slot_id: 1u32,
+        expected_native_target_id: 7u32,
+        storage_slot_id: 1u32,
+        storage_has_semantic_identity: true,
+        storage_semantic_identity_id: 100u32,
+        storage_has_physical_contract: true,
+        physical_contract_has_requirement_identity: true,
+        physical_contract_requirement_id: 201u32,
+        semantic_app: good_sem,
+        physical_app: good_phys
+    };
+    require_ok(|pe|::validate_entry_calling_plans(req_mismatch) == |pe|::VERDICT_ARRIVAL_REQUIREMENT_MISMATCH);
+
+    let bad_app: |pe|::EntryCallingPlansCheck = |pe|::EntryCallingPlansCheck {
+        expected_slot_id: 1u32,
+        expected_native_target_id: 7u32,
+        storage_slot_id: 1u32,
+        storage_has_semantic_identity: true,
+        storage_semantic_identity_id: 100u32,
+        storage_has_physical_contract: true,
+        physical_contract_has_requirement_identity: true,
+        physical_contract_requirement_id: 200u32,
+        semantic_app: good_sem,
+        physical_app: bad_phys_commit
+    };
+    require_ok(|pe|::validate_entry_calling_plans(bad_app) == |pe|::VERDICT_CALLING_APPLICATION_INVALID);
+
+    // Physical adapter binding: UEFI physical and missing calling plans return Ok(not found).
+    let good_row: |pe|::PhysicalAdapterRow = |pe|::PhysicalAdapterRow {
+        requirement_identity_id: 200u32,
+        has_selecting_owner: true,
+        explicit_source_choice_count: 1u32,
+        is_checked_adapter_binding: true,
+        header_present: true,
+        supplies_checked_body: true,
+        type_parameter_count: 0u32,
+        exact_requirement_row_found: true,
+        canonical_realization_count: 1u32,
+        candidate_machine_present: true,
+        has_nominal_declaration: true,
+        adapter_declaration_id: 0u32
+    };
+    let unrelated_row: |pe|::PhysicalAdapterRow = |pe|::PhysicalAdapterRow {
+        requirement_identity_id: 999u32,
+        has_selecting_owner: false,
+        explicit_source_choice_count: 0u32,
+        is_checked_adapter_binding: false,
+        header_present: false,
+        supplies_checked_body: false,
+        type_parameter_count: 2u32,
+        exact_requirement_row_found: false,
+        canonical_realization_count: 0u32,
+        candidate_machine_present: false,
+        has_nominal_declaration: false,
+        adapter_declaration_id: 99u32
+    };
+    let single_rows: [|pe|::PhysicalAdapterRow; 2] = [unrelated_row, good_row];
+    let uefi_skip: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(
+        |pe|::SCHEMA_UEFI_PHYSICAL,
+        true,
+        false,
+        false,
+        200u32,
+        @single_rows[..]
+    );
+    require_ok(uefi_skip.verdict == |pe|::VERDICT_OK && !uefi_skip.found);
+
+    // Unique valid row binds cleanly even when adapter_declaration_id == 0u32.
+    let bound_ok: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @single_rows[..]);
+    require_ok(bound_ok.verdict == |pe|::VERDICT_OK && bound_ok.found && bound_ok.adapter_declaration_id == 0u32);
+
+    // Two matching physical adapters refuse competing.
+    let competing_rows: [|pe|::PhysicalAdapterRow; 2] = [good_row, good_row];
+    let competing_res: |pe|::PhysicalAdapterBindingOutcome = |pe|::bind_physical_entry_adapter(
+        |pe|::SCHEMA_HOSTED_UNIT,
+        true,
+        true,
+        true,
+        200u32,
+        @competing_rows[..]
+    );
+    require_ok(competing_res.verdict == |pe|::VERDICT_ADAPTER_COMPETING);
+
+    // Non-unique explicit source choice and parameterized adapter refuse fail-closed.
+    let bad_choice_row: |pe|::PhysicalAdapterRow = |pe|::PhysicalAdapterRow {
+        requirement_identity_id: 200u32,
+        has_selecting_owner: true,
+        explicit_source_choice_count: 2u32,
+        is_checked_adapter_binding: true,
+        header_present: true,
+        supplies_checked_body: true,
+        type_parameter_count: 0u32,
+        exact_requirement_row_found: true,
+        canonical_realization_count: 1u32,
+        candidate_machine_present: true,
+        has_nominal_declaration: true,
+        adapter_declaration_id: 5u32
+    };
+    let bad_choice_arr: [|pe|::PhysicalAdapterRow; 1] = [bad_choice_row];
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @bad_choice_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NON_UNIQUE_CHOICE);
+
+    let generic_adapter_row: |pe|::PhysicalAdapterRow = |pe|::PhysicalAdapterRow {
+        requirement_identity_id: 200u32,
+        has_selecting_owner: true,
+        explicit_source_choice_count: 1u32,
+        is_checked_adapter_binding: true,
+        header_present: true,
+        supplies_checked_body: true,
+        type_parameter_count: 1u32,
+        exact_requirement_row_found: true,
+        canonical_realization_count: 1u32,
+        candidate_machine_present: true,
+        has_nominal_declaration: true,
+        adapter_declaration_id: 5u32
+    };
+    let generic_arr: [|pe|::PhysicalAdapterRow; 1] = [generic_adapter_row];
+    require_ok(|pe|::bind_physical_entry_adapter(|pe|::SCHEMA_HOSTED_UNIT, true, true, true, 200u32, @generic_arr[..]).verdict == |pe|::VERDICT_ADAPTER_NO_CHECKED_BODY);
+
+    // Published entry identity validation positive and negative twins.
+    let all_ids_ok: |pe|::PublishedEntryIdentityCheck = |pe|::PublishedEntryIdentityCheck {
+        has_machine: true,
+        has_checked_declaration: true,
+        has_nominal_declaration_identity: true,
+        has_checked_callable_identity: true,
+        has_checked_state_identity: true,
+        has_declaring_schema_identity: true,
+        has_physical_arrival_requirement: true,
+        has_semantic_requirement_identity: true,
+        has_physical_requirement_identity: true,
+        has_root_application_identity: true
+    };
+    require_ok(|pe|::validate_published_entry_identities(all_ids_ok) == |pe|::VERDICT_OK);
+
+    let missing_root_id: |pe|::PublishedEntryIdentityCheck = |pe|::PublishedEntryIdentityCheck {
+        has_machine: true,
+        has_checked_declaration: true,
+        has_nominal_declaration_identity: true,
+        has_checked_callable_identity: true,
+        has_checked_state_identity: true,
+        has_declaring_schema_identity: true,
+        has_physical_arrival_requirement: true,
+        has_semantic_requirement_identity: true,
+        has_physical_requirement_identity: true,
+        has_root_application_identity: false
+    };
+    require_ok(|pe|::validate_published_entry_identities(missing_root_id) == |pe|::VERDICT_PUBLISHED_IDENTITY_MISSING);
+}
