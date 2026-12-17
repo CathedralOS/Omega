@@ -1,11 +1,15 @@
 // Keep caller spellings in the command arena. A selection names work to
 // plan after the project pair is observed. It grants no source access.
+use driver/source_policy.omg as policy;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;
 use {package_manager_review_inspect}/source_request.omg as source;
 use {package_manager_transaction_primitives}/planning_selection.omg as planning;
+
+const GIT_LOCATOR_BYTE_LIMIT: u64 = 4096u64;
+const GIT_REVISION_BYTE_LIMIT: u64 = 1024u64;
 
 public data Field [copy] {
     case Positional;
@@ -111,21 +115,104 @@ public machine retain(
     }
 }
 
-// The next phase owns Git request validation, declaration edits and
-// accepted-graph selection. None of these cases authorizes publication.
+// The next phase owns declaration edits and accepted-graph selection.
+// None of these cases authorizes publication.
 public data Plan [copy] {
     case InvalidArguments;
     case InvalidAlias;
+    case InvalidPackageName;
     case LocalMember;
     case LocalRevision;
     case EmptyLocator;
     case UnsupportedFileUrl;
+    case GitLocatorTooLong;
+    case InvalidGitLocator(status: u8);
+    case GitRevisionTooLong;
+    case InvalidGitRevision;
     case RevisionNeedsOneSelection;
     case MissingAcceptedGraph;
     case RefreshAll;
     case SelectUpdates;
     case GitRequest;
     case LocalRequest(location: |views|::FieldSpan);
+}
+
+machine is_ascii_whitespace(
+    byte_value: u8
+) -> bool {
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 11u8 || byte_value == 12u8
+}
+
+machine has_surrounding_whitespace(
+    locator_bytes: @[u8]
+) -> bool {
+    transition locator_bytes.length == 0u64 {
+        true -> false,
+        false -> is_ascii_whitespace(locator_bytes[0u64]) || is_ascii_whitespace(locator_bytes[locator_bytes.length - 1u64])
+    }
+}
+
+machine is_valid_git_revision_byte(
+    byte_value: u8
+) -> bool {
+    (byte_value >= 48u8 && byte_value <= 57u8) || (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 47u8
+        || byte_value == 46u8 || byte_value == 95u8 || byte_value == 45u8
+}
+
+machine ends_with_dot_lock(
+    revision_bytes: @[u8],
+    prefix_end: u64
+) -> bool
+    requires prefix_end <= revision_bytes.length
+{
+    transition prefix_end < 5u64 {
+        true -> false,
+        false ->
+            revision_bytes[prefix_end - 5u64] == 46u8 && revision_bytes[prefix_end - 4u64] == 108u8 && revision_bytes[prefix_end - 3u64] == 111u8
+                && revision_bytes[prefix_end - 2u64] == 99u8 && revision_bytes[prefix_end - 1u64] == 107u8
+    }
+}
+
+machine scan_git_revision_loop(
+    revision_bytes: @[u8],
+    byte_index: u64,
+    previous_byte: u8
+) -> bool
+    requires byte_index <= revision_bytes.length
+    terminates by revision_bytes.length - byte_index
+{
+    transition byte_index < revision_bytes.length {
+        false -> !ends_with_dot_lock(revision_bytes, revision_bytes.length),
+        true -> {
+            let current_byte: u8 = revision_bytes[byte_index];
+            transition !is_valid_git_revision_byte(current_byte) {
+                true -> false,
+                false -> {
+                    transition {
+                        current_byte == 47u8 && (previous_byte == 47u8 || ends_with_dot_lock(revision_bytes, byte_index)) -> false,
+                        current_byte == 46u8 && (previous_byte == 46u8 || previous_byte == 47u8) -> false,
+                        _ -> scan_git_revision_loop(revision_bytes, byte_index + 1u64, current_byte)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_valid_git_revision(
+    revision_bytes: @[u8]
+) -> bool {
+    transition revision_bytes.length == 0u64 || revision_bytes.length > GIT_REVISION_BYTE_LIMIT {
+        true -> false,
+        false -> {
+            let first_byte: u8 = revision_bytes[0u64];
+            let last_byte: u8 = revision_bytes[revision_bytes.length - 1u64];
+            transition first_byte == 45u8 || first_byte == 47u8 || first_byte == 46u8 || last_byte == 47u8 || last_byte == 46u8 {
+                true -> false,
+                false -> scan_git_revision_loop(revision_bytes, 0u64, 0u8)
+            }
+        }
+    }
 }
 
 // Mirrors transaction/planning.rs. A named update selects only from an
@@ -164,17 +251,49 @@ machine install(
 ) -> Plan {
     transition span.offset <= bytes.length && span.length <= bytes.length - span.offset {
         false -> Plan::InvalidArguments,
-        true -> source_request(selection, @bytes[span.offset..span.offset + span.length], span.offset)
+        true -> source_request(selection, @bytes[span.offset..span.offset + span.length], span.offset, bytes)
+    }
+}
+
+machine validate_git_install_request(
+    selection: @Selection,
+    locator: @[u8],
+    bytes: @[u8]
+) -> Plan {
+    let member_span: |views|::FieldSpan = selection.member;
+    let revision_span: |views|::FieldSpan = selection.revision;
+    transition {
+        member_span.offset > bytes.length || member_span.length > bytes.length - member_span.offset -> Plan::InvalidArguments,
+        member_span.length > 0u64 && !|identity|::is_snake_case(@bytes[member_span.offset..member_span.offset + member_span.length]) -> Plan::InvalidPackageName,
+        locator.length == 0u64 -> Plan::EmptyLocator,
+        locator.length > GIT_LOCATOR_BYTE_LIMIT -> Plan::GitLocatorTooLong,
+        has_surrounding_whitespace(locator) -> Plan::InvalidGitLocator { status: |policy|::GIT_LOCATOR_MALFORMED },
+        _ -> {
+            let locator_summary: |policy|::GitLocatorPolicySummary = |policy|::validate_git_source_locator(locator);
+            transition locator_summary.status != |policy|::GIT_LOCATOR_OK {
+                true -> Plan::InvalidGitLocator { status: locator_summary.status },
+                false -> {
+                    transition {
+                        revision_span.offset > bytes.length || revision_span.length > bytes.length - revision_span.offset -> Plan::InvalidArguments,
+                        revision_span.length == 0u64 -> Plan::GitRequest,
+                        revision_span.length > GIT_REVISION_BYTE_LIMIT -> Plan::GitRevisionTooLong,
+                        !is_valid_git_revision(@bytes[revision_span.offset..revision_span.offset + revision_span.length]) -> Plan::InvalidGitRevision,
+                        _ -> Plan::GitRequest
+                    }
+                }
+            }
+        }
     }
 }
 
 machine source_request(
     selection: @Selection,
     locator: @[u8],
-    start: u64
+    start: u64,
+    bytes: @[u8]
 ) -> Plan {
     transition {
-        |planning|::is_network_source(locator) -> Plan::GitRequest,
+        |planning|::is_network_source(locator) -> validate_git_install_request(selection, locator, bytes),
         selection.member.length > 0 -> Plan::LocalMember,
         _ -> {
             let parsed: |source|::ParsedSourceRequest = |source|::parse_package_source_request(|source|::ADAPTER_LOCAL, locator, selection.revision.length > 0);
