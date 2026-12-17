@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_call_closure_traversal_and_fail_closed()
+public machine test_call_closure_traversal_and_fail_closed()
     satisfies CallClosureAndProvidersTests::run
     crashes? Trap
 {
@@ -79,7 +79,7 @@ machine test_call_closure_traversal_and_fail_closed()
     require_true(bad_res.status == |ccp|::CLOSURE_UNANALYZABLE);
 }
 
-machine test_service_names_provider_masking_and_binder_renaming()
+public machine test_service_names_provider_masking_and_binder_renaming()
     satisfies CallClosureAndProvidersTests::run
     crashes? Trap
 {

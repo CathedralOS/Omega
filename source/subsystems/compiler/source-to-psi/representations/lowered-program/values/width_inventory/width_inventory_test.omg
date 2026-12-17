@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_dense_and_sparse_catalog_lookups()
+public machine test_dense_and_sparse_catalog_lookups()
     satisfies WidthInventoryTests::run
     crashes? Trap
 {
@@ -42,7 +42,7 @@ machine test_dense_and_sparse_catalog_lookups()
     require_true(miss.kind == |wi|::LOOKUP_MISSING);
 }
 
-machine test_symbolic_propagation_owner_check_and_carriers()
+public machine test_symbolic_propagation_owner_check_and_carriers()
     satisfies WidthInventoryTests::run
     crashes? Trap
 {

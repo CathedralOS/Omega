@@ -43,7 +43,7 @@ machine operand(
     usage(offset, |qualifiers|::QualifierUse::RootOperand { schema: |rel|::PageHandle { .. } })
 }
 
-machine test_revisited_qualifiers_keep_their_role()
+public machine test_revisited_qualifiers_keep_their_role()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
@@ -60,7 +60,7 @@ machine test_revisited_qualifiers_keep_their_role()
     check(|qualifiers|::alias_at(@uses[..], 20).end == 0);
 }
 
-machine test_root_scan_requirements_fast_paths()
+public machine test_root_scan_requirements_fast_paths()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
@@ -80,7 +80,7 @@ machine test_root_scan_requirements_fast_paths()
     check(mixed.needs_description_apis && mixed.needs_root_operand_traits);
 }
 
-machine test_unresolved_root_operand_range_precheck()
+public machine test_unresolved_root_operand_range_precheck()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
@@ -120,7 +120,7 @@ machine test_unresolved_root_operand_range_precheck()
     check(uses[13].role in |qualifiers|::QualifierUse::Host);
 }
 
-machine test_declaration_closure_and_body_attribution()
+public machine test_declaration_closure_and_body_attribution()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
@@ -142,7 +142,7 @@ machine test_declaration_closure_and_body_attribution()
     check(uses[4].declaration.start == 80 && !uses[4].in_machine_body);
 }
 
-machine test_file_qualifier_role_resolution()
+public machine test_file_qualifier_role_resolution()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine test_file_qualifier_role_resolution()
     check(|qualifiers|::resolve_file_qualifier_role(bound, false, false, true) in |imports|::FileQualifierRole::Code);
 }
 
-machine test_import_spans_preserve_owners_and_source_order()
+public machine test_import_spans_preserve_owners_and_source_order()
     satisfies Stage01FileQualifiersTests::run
     crashes? Trap
 {

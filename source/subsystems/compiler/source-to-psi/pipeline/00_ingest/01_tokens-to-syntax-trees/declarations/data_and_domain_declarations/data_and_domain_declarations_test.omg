@@ -26,7 +26,7 @@ machine assert_true(
     }
 }
 
-machine test_data_member_introducer_classification()
+public machine test_data_member_introducer_classification()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -85,7 +85,7 @@ machine test_data_member_introducer_classification()
     ) == |data_identity_and_members|::MEMBER_ACTION_CASE_MEMBER);
 }
 
-machine test_data_identity_mode_validation()
+public machine test_data_identity_mode_validation()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -108,7 +108,7 @@ machine test_data_identity_mode_validation()
     assert_true(|data_identity_and_members|::validate(duplicate, 1) in |data_identity_and_members|::Verdict::Duplicate);
 }
 
-machine test_domain_fact_boundaries()
+public machine test_domain_fact_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -133,7 +133,7 @@ machine test_domain_fact_boundaries()
     assert_true(!|rules|::domain_requires_terminator(@invalid[..], "", false, false));
 }
 
-machine test_domain_access_policy()
+public machine test_domain_access_policy()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -152,7 +152,7 @@ machine test_domain_access_policy()
     assert_true(|rules|::classify_domain_access_policy(@name[..0u64], "", false, false) in |rules|::DomainAccess::ExpectedSemicolon);
 }
 
-machine test_capability_contract_and_state_boundaries()
+public machine test_capability_contract_and_state_boundaries()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -182,7 +182,7 @@ machine test_capability_contract_and_state_boundaries()
     assert_true(!|rules|::stops_capability_state(@name[..1u64], "", true));
 }
 
-machine test_import_packed_contracts()
+public machine test_import_packed_contracts()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -199,7 +199,7 @@ machine test_import_packed_contracts()
     assert_true(!|imports|::is_packed_contract_import_path("", ""));
 }
 
-machine test_file_aliases_follow_spelling_then_source_order()
+public machine test_file_aliases_follow_spelling_then_source_order()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {
@@ -213,7 +213,7 @@ machine test_file_aliases_follow_spelling_then_source_order()
     assert_true(|imports|::check_file_aliases(source, @starts[1..4], @lengths[1..4]).length == 0);
 }
 
-machine test_file_aliases_use_the_entire_file_slice()
+public machine test_file_aliases_use_the_entire_file_slice()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap
 {

@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_identity_ordering_and_post_check_planning()
+public machine test_identity_ordering_and_post_check_planning()
     satisfies StaticOperandBindingTests::run
     crashes? Trap
 {
@@ -159,7 +159,7 @@ machine test_identity_ordering_and_post_check_planning()
         && bad_nom_plan.status == |sob|::BIND_DEFECT_LOST_DECL && empty_plan.status == |sob|::BIND_OK && !empty_plan.needs_bindings_table);
 }
 
-machine test_bounds_nominal_lifetimes_and_requirement_prep()
+public machine test_bounds_nominal_lifetimes_and_requirement_prep()
     satisfies StaticOperandBindingTests::run
     crashes? Trap
 {
@@ -308,7 +308,7 @@ machine test_bounds_nominal_lifetimes_and_requirement_prep()
         && req_bad_arity == |sob|::BIND_UNSERVED_PARAM_ARITY && req_open == |sob|::BIND_SKIPPED_OPEN_OR_UNCHANGED);
 }
 
-machine test_owner_lifetime_match_and_fast_paths()
+public machine test_owner_lifetime_match_and_fast_paths()
     satisfies StaticOperandBindingTests::run
     crashes? Trap
 {

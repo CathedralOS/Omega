@@ -23,7 +23,7 @@ machine assert_true(
     }
 }
 
-machine test_bare_binding_uses_the_bounded_arm()
+public machine test_bare_binding_uses_the_bounded_arm()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
@@ -61,7 +61,7 @@ machine test_bare_binding_uses_the_bounded_arm()
     assert_true(!|patterns|::is_bare_binding_pattern_head(@invalid[..], "count"));
 }
 
-machine test_membership_connectors_and_static_argument_terminators()
+public machine test_membership_connectors_and_static_argument_terminators()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
@@ -82,7 +82,7 @@ machine test_membership_connectors_and_static_argument_terminators()
     assert_true(!|patterns|::is_static_argument_terminator(|tokens|::KIND_STRING_LITERAL));
 }
 
-machine test_binding_shadow_retention_count()
+public machine test_binding_shadow_retention_count()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
@@ -102,7 +102,7 @@ machine test_binding_shadow_retention_count()
     assert_true(|binding_rewrite|::count_unshadowed_bindings(source, @outer[..], @shadows[0u64..0u64]) == 4u64);
 }
 
-machine test_rewrite_expression_fast_path_classification()
+public machine test_rewrite_expression_fast_path_classification()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
@@ -116,7 +116,7 @@ machine test_rewrite_expression_fast_path_classification()
     assert_true(|binding_rewrite|::classify_rewrite_expression_action(1u64, 0u64, |binding_rewrite|::REWRITE_NODE_COMPOUND, 0u32, false, false, false) == |binding_rewrite|::REWRITE_ACTION_DESCEND_COPY_ON_CHANGE);
 }
 
-machine test_call_copy_on_change_allocation_gate()
+public machine test_call_copy_on_change_allocation_gate()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {
@@ -127,7 +127,7 @@ machine test_call_copy_on_change_allocation_gate()
     assert_true(|binding_rewrite|::call_needs_rewrite_allocation(1u32, 1u32, true, 2u32, 2u32, true));
 }
 
-machine test_block_local_shadow_and_early_stop()
+public machine test_block_local_shadow_and_early_stop()
     satisfies Stage01PatternsAndMembershipTests::run
     crashes? Trap
 {

@@ -21,7 +21,7 @@ machine require_true(
     }
 }
 
-machine test_formal_columns_check_the_last_observation()
+public machine test_formal_columns_check_the_last_observation()
     satisfies ContractsAndMathTests::run
     crashes? Trap
 {
@@ -43,7 +43,7 @@ machine test_formal_columns_check_the_last_observation()
     require_true(|cm|::assign_formal_value_columns(@shapes[0u64..0u64], true, @mutable columns[0u64..0u64]));
 }
 
-machine test_formal_columns_boundary_lanes_and_record_instances()
+public machine test_formal_columns_boundary_lanes_and_record_instances()
     satisfies ContractsAndMathTests::run
     crashes? Trap
 {
@@ -125,7 +125,7 @@ machine test_formal_columns_boundary_lanes_and_record_instances()
     require_true(!|cm|::select_unique_static_record_instance(@ambig_rows[..], 2u32, 3u32, 3u32, 7u64).found);
 }
 
-machine test_operand_law_classification()
+public machine test_operand_law_classification()
     satisfies ContractsAndMathTests::run
     crashes? Trap
 {

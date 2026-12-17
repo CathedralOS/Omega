@@ -19,7 +19,7 @@ machine assert_true(
     }
 }
 
-machine test_judgment_witness_retry_and_span_dedup()
+public machine test_judgment_witness_retry_and_span_dedup()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
@@ -136,7 +136,7 @@ machine test_judgment_witness_retry_and_span_dedup()
     assert_true(|publication|::optimization_recheck_becomes_defect(true, false, |publication|::RECHECK_OTHER));
 }
 
-machine test_advisory_grouping_and_dedup()
+public machine test_advisory_grouping_and_dedup()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
@@ -165,7 +165,7 @@ machine test_advisory_grouping_and_dedup()
     assert_true(out[4u64].message_id == 12u64);
 }
 
-machine test_mathematical_carrier_publication_and_sort_guard()
+public machine test_mathematical_carrier_publication_and_sort_guard()
     satisfies Stage06PublicationTests::run
     crashes? Trap
 {
