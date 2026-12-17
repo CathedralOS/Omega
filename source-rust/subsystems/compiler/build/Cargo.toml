@@ -9,7 +9,13 @@ path = "project_build.rs"
 
 [features]
 default = ["legacy-typed-trees"]
-legacy-typed-trees = ["package-compilation/legacy-typed-trees"]
+legacy-typed-trees = [
+    "compiler/legacy-typed-trees",
+    "package-compilation/legacy-typed-trees",
+    "provider-choice-inputs/legacy-typed-trees",
+    "source-compiler/legacy-typed-trees",
+    "source-completion-accounting/legacy-typed-trees",
+]
 
 [dependencies]
 access-vocabulary = { path = "../psi/access/policies" }
@@ -25,18 +31,18 @@ psi-authorization = { path = "../psi/artifact/authorization" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-provider-choice-inputs = { path = "../source-to-psi/representations/provider-choice-inputs" }
+provider-choice-inputs = { path = "../source-to-psi/representations/provider-choice-inputs", default-features = false }
 retained-product-selections = { path = "../source-to-psi/representations/retained-product-selections" }
 review-evidence = { path = "../../package-manager/review/evidence" }
 runtime-abi = { path = "../psi-to-code/targets/runtime-abi" }
 record-storage = { path = "../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 installation-conditions = { path = "../psi-to-code/verification/installation-admission/conditions" }
-source-completion-accounting = { path = "../source-to-psi/representations/evaluation-receipts" }
+source-completion-accounting = { path = "../source-to-psi/representations/evaluation-receipts", default-features = false }
 source-declarations = { path = "../source-to-psi/representations/symbol-resolved-trees/declarations" }
-source-compiler = { path = "../source-to-psi" }
+source-compiler = { path = "../source-to-psi", default-features = false }
 artifacts = { path = "../foundation/measurements" }
-package-compilation = { path = "inputs" }
+package-compilation = { path = "inputs", default-features = false }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-interpreter = { path = "../../interpreter" }
 terminal-runtime = { path = "../../interpreter/host" }
@@ -44,7 +50,7 @@ terminal-work = { path = "../psi/semantics/work" }
 target = { path = "../psi-to-code/targets/target" }
 target-vocabulary = { path = "../psi-to-code/representations/target-operations/target-vocabulary" }
 product-publication = { path = "publication" }
-compiler = { path = ".." }
+compiler = { path = "..", default-features = false }
 diagnostics = { path = "../../../foundation/diagnostics" }
 platform-custody = { path = "../../../foundation/filesystem" }
 direct-boundary-bindings = { path = "../psi-to-code/verification/provider-correspondence/direct-boundaries" }

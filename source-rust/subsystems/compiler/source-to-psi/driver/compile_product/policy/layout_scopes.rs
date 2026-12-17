@@ -1,7 +1,7 @@
 use super::super::bindings::native_binding_declarations::NativeBindingSelection;
-use super::super::entries::entry_contracts::{
-    selected_program_entry_schema_symbol, selected_program_entry_schema_symbol_from_side_tables,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use super::super::entries::entry_contracts::selected_program_entry_schema_symbol;
+use super::super::entries::entry_contracts::selected_program_entry_schema_symbol_from_side_tables;
 use super::super::entries::entry_roots::SideTableRootBinding;
 use super::super::entries::source_targets::{SourceTarget, target_named, target_owner};
 use super::super::providers::provider_settlement::ChosenDefaultLayout;

@@ -1,5 +1,7 @@
 //! Execute a source-authenticated call using the common Build interpreter and its actual sponsor.
+#[cfg(feature = "legacy-typed-trees")]
 use super::target::{InvocationTarget, complete_invocation_scalar_applications};
+#[cfg(feature = "legacy-typed-trees")]
 use super::{PreparedBuildMachineEntry, source_selection};
 use crate::compile_time_invocations::{BuildTimeValue, SourceCompletionAccounting};
 use checked_program_to_psi as production;
@@ -9,6 +11,7 @@ use std::sync::Arc;
 
 // execution_requirements sorts and deduplicates applications and emits
 // conditions once per declaration, in ID order. Reuse either allocation.
+#[cfg(feature = "legacy-typed-trees")]
 fn merge_requested_scalars(
     mut applications: Vec<ScalarApplicationId>,
     mut entry_conditions: Vec<ScalarApplicationId>,
@@ -26,6 +29,7 @@ fn merge_requested_scalars(
     applications
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PreparedBuildMachineEntry {
     pub fn invoke_recorded(
         &self,
@@ -392,6 +396,7 @@ pub(crate) fn pure_terminal_invocation_account()
         .map_err(|error| format!("pure invocation account: {error:?}"))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn map_terminal_interpret_error(
     context: &str,
     error: terminal_interpreter::TerminalInterpretError,
@@ -404,7 +409,7 @@ fn map_terminal_interpret_error(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
 

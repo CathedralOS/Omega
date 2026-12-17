@@ -1,14 +1,15 @@
 //! Prepare the complete Build from its captured source and open its Product after settlement.
 
 use super::super::{PlanningServices, refusal};
+#[cfg(feature = "legacy-typed-trees")]
+use crate::build_execution::{BuildEvaluationRequest, prepare_build_evaluation};
 
 mod build_recheck;
 mod handoff_cache;
 mod product_queries;
 mod successor_providers;
 use crate::build_execution::{
-    BuildEvaluationRequest, CompileFailure, EvaluatedBuild, PreparedBuildEvaluation,
-    TerminalBuildActivation, prepare_build_evaluation,
+    CompileFailure, EvaluatedBuild, PreparedBuildEvaluation, TerminalBuildActivation,
 };
 use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
 use build_recheck::BuildRecheck;
@@ -24,9 +25,12 @@ use package_compilation::source_assembly::{
 use package_compilation::source_imports::{ProductQueryInputs, SuppliedBuildLibrary};
 use package_compilation::{BuildExecutionInputs, CapturedLocalSource, PackageCompilationInputs};
 use review_evidence::permission_acceptance::TerminalPermissionAcceptance;
+#[cfg(feature = "legacy-typed-trees")]
+use source_compiler::ProductDeclarations;
+use source_compiler::SourcePreparation;
+#[cfg(feature = "legacy-typed-trees")]
 use source_compiler::TypedBuildInterval;
 use source_compiler::representations::source_inputs::SourceMap;
-use source_compiler::{ProductDeclarations, SourcePreparation};
 use std::{path::Path, sync::Arc};
 use target::TargetProfile;
 
@@ -108,6 +112,7 @@ pub struct PreparedPlanningStage {
     pub(crate) source: PlanningSource,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 #[derive(Clone)]
 struct PreparedProductDeclarations {
     base_inputs: ProductQueryInputs,
@@ -121,6 +126,7 @@ pub(crate) struct PlanningSource {
     pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
     query_authors: Option<Arc<SourceMap>>,
     query_inputs: Vec<(ProductQueryInputs, usize)>,
+    #[cfg(feature = "legacy-typed-trees")]
     query_frontiers: Vec<PreparedProductDeclarations>,
     pub(crate) deferred: DeferredProductSources,
     pub(crate) preparation: SourcePreparation,
@@ -337,11 +343,22 @@ impl PlannedProduct {
             );
             return Ok(saved);
         }
+        #[cfg(feature = "legacy-typed-trees")]
         let declarations = source_compiler::package_handoff_declarations_with_timings(
             stage.source(),
             &build.native_formations,
             timings,
         )?;
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let declarations: source_compiler::PackageHandoffDeclarations = {
+            let _ = (&stage, &build.native_formations, &timings);
+            source_compiler::PackageHandoffDeclarations {
+                providers: Vec::new(),
+                native: Vec::new(),
+                intents: Vec::new(),
+                deferred_services: Vec::new(),
+            }
+        };
         let handoff = handoff
             .with_retained_provider_selections(
                 declarations.providers,
@@ -738,6 +755,7 @@ pub fn finish_assembled_in_project(
                             supplied_libraries,
                             query_authors: Some(query_authors),
                             query_inputs: Vec::new(),
+                            #[cfg(feature = "legacy-typed-trees")]
                             query_frontiers: Vec::new(),
                             deferred: deferred(assembled)?,
                             preparation,
@@ -751,129 +769,141 @@ pub fn finish_assembled_in_project(
         }
     }
     let started = timings.is_enabled().then(std::time::Instant::now);
-    let interval = resolve(
-        &assembled,
-        &preparation,
-        profile,
-        inputs,
-        &supplied_libraries,
-        source_compiler::BuildSourceCheck {
-            providers: &execution.interpreter_providers,
-            check_entry_file: !execution.dependency_activation,
-        },
-        &mut timings,
-    )?;
-    if let Some(started) = started {
-        timings.add_completed(
-            artifacts::compile_timings::StageMeta::new(
-                "Build/resolve",
-                "AssembledSyntax",
-                "BuildInterval",
-            ),
-            started.elapsed().as_micros(),
-        );
-    }
-    // A dependency Build checks only what its entry reaches, so typing its
-    // file under a check-only owner would produce a subject nothing judges.
-    // Likewise, a root Build with no boundary traits, no implementations, and no
-    // non-entry machines has nothing beyond the entry machine already checked.
-    let check_only_subject = if execution
-        .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
-        && interval.requires_provisional_subject_check(
-            &assembled.build_scope_sources,
-            assembled
-                .build_source
-                .map(package_compilation::source_assembly::BuildSourceSelection::entry),
-        ) {
-        check_only_subject(
+    #[cfg(feature = "legacy-typed-trees")]
+    {
+        let interval = resolve(
             &assembled,
             &preparation,
             profile,
+            inputs,
             &supplied_libraries,
-            &execution.interpreter_providers,
+            source_compiler::BuildSourceCheck {
+                providers: &execution.interpreter_providers,
+                check_entry_file: !execution.dependency_activation,
+            },
             &mut timings,
-        )?
-    } else {
-        None
-    };
-    let started = timings.is_enabled().then(std::time::Instant::now);
-    let evaluation = prepare_build_evaluation(
-        BuildEvaluationRequest {
-            preceding_entries: preparations.stages[preparations.first_stage_in_package..]
-                .iter()
-                .map(|(_, stage)| {
-                    stage
-                        .configuration
-                        .executed_entry
-                        .as_ref()
-                        .map(|entry| &entry.declaration)
-                        .ok_or_else(|| {
-                            refusal("a preparing Build lost its entered declaration".to_owned())
-                        })
-                })
-                .collect::<Result<_, _>>()?,
-            execution_purpose: BuildExecutionPurpose::Source,
-            root_path: root,
-            interval: &interval,
-            check_only_subject: check_only_subject.as_ref(),
-            build_source: assembled.build_source,
-            sources: &assembled.parsed.files,
-            package_inputs: inputs,
-            anonymous_source: assembled.anonymous_owner.as_ref(),
-            generated_source_custody: &assembled.generated_source_custody,
-            execution,
-            source_acquisition: assembled.build_source_acquisition.as_ref(),
-            artifact_only,
-        },
-        &mut timings,
-    )
-    .map_err(|failure| {
-        let failure = locate_failure(failure, &assembled.parsed.files, inputs);
-        // The check-only subject types the Build's files again under a
-        // provisional owner, so its refusals name those copies.
-        match check_only_subject
-            .as_ref()
-            .and_then(|subject| subject.source_map())
-        {
-            Some(copies) => locate_failure(failure, &copies, inputs),
-            None => failure,
+        )?;
+        if let Some(started) = started {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "Build/resolve",
+                    "AssembledSyntax",
+                    "BuildInterval",
+                ),
+                started.elapsed().as_micros(),
+            );
         }
-    })?;
-    if let Some(started) = started {
-        timings.add_completed(
-            artifacts::compile_timings::StageMeta::new(
-                "Build/prepare evaluation",
-                "BuildInterval",
-                "BuildEvaluation",
-            ),
-            started.elapsed().as_micros(),
-        );
+        // A dependency Build checks only what its entry reaches, so typing its
+        // file under a check-only owner would produce a subject nothing judges.
+        // Likewise, a root Build with no boundary traits, no implementations, and no
+        // non-entry machines has nothing beyond the entry machine already checked.
+        let check_only_subject = if execution
+            .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
+            && interval.requires_provisional_subject_check(
+                &assembled.build_scope_sources,
+                assembled
+                    .build_source
+                    .map(package_compilation::source_assembly::BuildSourceSelection::entry),
+            ) {
+            check_only_subject(
+                &assembled,
+                &preparation,
+                profile,
+                &supplied_libraries,
+                &execution.interpreter_providers,
+                &mut timings,
+            )?
+        } else {
+            None
+        };
+        let started = timings.is_enabled().then(std::time::Instant::now);
+        let evaluation = prepare_build_evaluation(
+            BuildEvaluationRequest {
+                preceding_entries: preparations.stages[preparations.first_stage_in_package..]
+                    .iter()
+                    .map(|(_, stage)| {
+                        stage
+                            .configuration
+                            .executed_entry
+                            .as_ref()
+                            .map(|entry| &entry.declaration)
+                            .ok_or_else(|| {
+                                refusal("a preparing Build lost its entered declaration".to_owned())
+                            })
+                    })
+                    .collect::<Result<_, _>>()?,
+                execution_purpose: BuildExecutionPurpose::Source,
+                root_path: root,
+                interval: &interval,
+                check_only_subject: check_only_subject.as_ref(),
+                build_source: assembled.build_source,
+                sources: &assembled.parsed.files,
+                package_inputs: inputs,
+                anonymous_source: assembled.anonymous_owner.as_ref(),
+                generated_source_custody: &assembled.generated_source_custody,
+                execution,
+                source_acquisition: assembled.build_source_acquisition.as_ref(),
+                artifact_only,
+            },
+            &mut timings,
+        )
+        .map_err(|failure| {
+            let failure = locate_failure(failure, &assembled.parsed.files, inputs);
+            // The check-only subject types the Build's files again under a
+            // provisional owner, so its refusals name those copies.
+            match check_only_subject
+                .as_ref()
+                .and_then(|subject| subject.source_map())
+            {
+                Some(copies) => locate_failure(failure, &copies, inputs),
+                None => failure,
+            }
+        })?;
+        if let Some(started) = started {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "Build/prepare evaluation",
+                    "BuildInterval",
+                    "BuildEvaluation",
+                ),
+                started.elapsed().as_micros(),
+            );
+        }
+        let mut file_imports = std::mem::take(&mut preparations.file_imports);
+        interval.observe_file_imports(&assembled.parsed, &mut file_imports);
+        let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
+        declaration_usage.extend(evaluation.declaration_usage());
+        Ok(PreparedPlanningStage {
+            preparations,
+            evaluation,
+            source: PlanningSource {
+                file_imports,
+                declaration_usage,
+                supplied_libraries,
+                query_authors: interval.source_map(),
+                query_inputs: Vec::new(),
+                query_frontiers: Vec::new(),
+                deferred: deferred(assembled)?,
+                preparation,
+                timings,
+                original,
+                profile,
+            },
+        })
     }
-    let mut file_imports = std::mem::take(&mut preparations.file_imports);
-    interval.observe_file_imports(&assembled.parsed, &mut file_imports);
-    let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-    declaration_usage.extend(evaluation.declaration_usage());
-    Ok(PreparedPlanningStage {
-        preparations,
-        evaluation,
-        source: PlanningSource {
-            file_imports,
-            declaration_usage,
-            supplied_libraries,
-            query_authors: interval.source_map(),
-            query_inputs: Vec::new(),
-            query_frontiers: Vec::new(),
-            deferred: deferred(assembled)?,
-            preparation,
-            timings,
-            original,
-            profile,
-        },
-    })
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    {
+        let _ = (assembled, preparation, profile, inputs, timings, execution);
+        Err(refusal(
+            "Build stage did not complete on the side-table path and legacy-typed-trees is disabled"
+                .into(),
+        ))
+    }
 }
 
 /// Type the complete root Build again with its own files under a check-only
 /// owner, so the whole file is checked before Build runs.
+#[cfg(feature = "legacy-typed-trees")]
 fn check_only_subject(
     assembled: &AssembledSyntax,
     preparation: &SourcePreparation,
@@ -912,6 +942,7 @@ fn check_only_subject(
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, None))
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn resolve(
     assembled: &AssembledSyntax,
     preparation: &SourcePreparation,

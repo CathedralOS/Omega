@@ -15,9 +15,9 @@ dependency requests were joined by the coordinator (`source_join`), settles
 filesystem observations and build logs, and assembles `ComputedBuildConfig`.
 */
 
-use crate::build_execution::{
-    AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild,
-};
+#[cfg(feature = "legacy-typed-trees")]
+use crate::build_execution::AdmittedBuildProgram;
+use crate::build_execution::{BuildConfig, ComputedBuildConfig, ReturnedBuild};
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use diagnostics::Diagnostic;
@@ -45,6 +45,7 @@ pub struct PreparedBuildExecution {
 
 impl PreparedBuildExecution {
     #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn prepare(
         admitted: AdmittedBuildProgram,
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
@@ -144,6 +145,7 @@ impl PreparedBuildExecution {
         }
         self.host_issued = true;
         match (&self.accepted, &self.machine) {
+            #[cfg(feature = "legacy-typed-trees")]
             (
                 super::AcceptedBuildOwner::Legacy(accepted),
                 super::HostBuildMachine::Legacy(machine),
@@ -308,6 +310,7 @@ impl PreparedBuildExecution {
             &self.accepted,
             &self.machine,
         ) {
+            #[cfg(feature = "legacy-typed-trees")]
             (
                 super::AcceptedBuildOwner::Legacy(accepted),
                 super::HostBuildMachine::Legacy(machine),

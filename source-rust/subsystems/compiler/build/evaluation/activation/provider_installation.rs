@@ -19,6 +19,7 @@ use terminal_psi::TargetMachineCallable;
 
 /// Resolve each authored backing in its own file's Build scope. The host supplies the
 /// Product that owns the declaration, and its candidate must satisfy this exact requirement.
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn check_backings(
     accepted: &source_compiler::publication::AcceptedTerminalSource,
     produced: &source_compiler::publication::ProducedTerminalProgram,

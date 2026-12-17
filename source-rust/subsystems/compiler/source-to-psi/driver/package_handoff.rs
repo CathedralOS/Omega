@@ -1,4 +1,5 @@
 //! Bind the returned Build's selections to the dependency's own Product declarations.
+#[cfg(feature = "legacy-typed-trees")]
 use crate::compile_product::provider_declarations::capture_provider_selection;
 use crate::{StageSource, declaration_selection};
 use declaration_selection::{CapturedNativeIntent, NativeBindingFormation};
@@ -117,6 +118,7 @@ impl InterpretedProviderSelections {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl crate::ProductDeclarations {
     /// Resolve the predecessor's executed selections with its original authors
     /// and the exact files and registered packages granted to its product.
@@ -167,6 +169,7 @@ fn capture_providers<'a>(
         .collect()
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub fn package_handoff_declarations_with_timings(
     source: StageSource<'_>,
     formations: &[NativeBindingFormation],

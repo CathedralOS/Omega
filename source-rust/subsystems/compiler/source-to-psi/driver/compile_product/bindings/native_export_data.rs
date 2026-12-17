@@ -1333,6 +1333,7 @@ fn resolve_private_callback_machine_from_providers(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 struct LayoutByteEncoder<'a> {
     typed: &'a TypedTrees,
     target: ProductTarget,
@@ -1346,6 +1347,7 @@ struct LayoutByteEncoder<'a> {
     callback_roots: &'a mut Vec<SymbolHandle>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl LayoutByteEncoder<'_> {
     fn encode_plan_laid_storage(
         &mut self,
@@ -2052,7 +2054,7 @@ impl LayoutByteEncoder<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use bignum::BigInt;

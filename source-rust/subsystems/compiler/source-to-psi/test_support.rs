@@ -8,8 +8,11 @@ pub use symbol_resolved_trees_to_typed_trees as typing;
 pub use syntax_trees_to_symbol_resolved_trees as resolution;
 pub use typed_trees_to_prepared_typed_trees as preparation;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub use crate::compile_product::layout_scopes::layout_target_scopes;
+#[cfg(feature = "legacy-typed-trees")]
 pub use crate::driver::judge_lowered_source::{FrozenSource, judge_terminal_source};
+#[cfg(feature = "legacy-typed-trees")]
 pub use crate::driver::prepare_typed_source::SourcePreparationRequest;
 pub use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 
@@ -22,6 +25,7 @@ pub fn type_authored_source_for_test(
 }
 
 /// Inspect the frozen program and its preparation diagnostics.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn prepare_source_for_test(
     request: SourcePreparationRequest<'_>,
 ) -> Result<FrozenSource, crate::driver::prepare_typed_source::SourcePreparationFailure> {

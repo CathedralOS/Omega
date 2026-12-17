@@ -258,6 +258,7 @@ struct AuthoredFormation<'request> {
     request: &'request ProductDeclarationRequest,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'request> AuthoredFormations<'request> {
     fn new(
         typed: &TypedTrees,
@@ -423,6 +424,7 @@ struct ServiceClosure {
     reached: Vec<ServiceReachId>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ServiceClosure {
     fn collect(&mut self, typed: &TypedTrees, root: ServiceReachId) -> Option<&[ServiceReachId]> {
         self.pending.clear();
@@ -782,7 +784,7 @@ fn build_requests_any(
             .any(|event| operations.contains(&event.request.operation))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::admit;
     use crate::declaration_selection::{BuildOperation, ProductDeclarationRequest};

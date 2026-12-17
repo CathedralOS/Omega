@@ -220,6 +220,7 @@ impl SideTableProductRoots {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) enum CohortTestBinding {
     Direct(RootBinding),
     Applied {
@@ -228,6 +229,7 @@ pub(crate) enum CohortTestBinding {
     },
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) enum ProductRoots {
     Direct(Vec<RootBinding>),
     Applied {
@@ -240,6 +242,7 @@ pub(crate) enum ProductRoots {
     },
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ProductRoots {
     /// An applied entry has no executable declaration until stage 04 closes it.
     pub(in super::super) fn direct(&self) -> &[RootBinding] {
@@ -402,6 +405,7 @@ fn binding_for(
 
 /// Attribute a normal return to the selected satisfier only when the checked
 /// entry invokes that exact machine on every path that can return normally.
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn check_test_invocation(
     publication: &crate::driver::judge_lowered_source::SourcePublication,
     test: &RootBinding,
@@ -419,6 +423,7 @@ pub(in super::super) fn check_test_invocation(
     check_test_invocation_at_entry(publication, test, application, entry)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(in super::super) fn check_test_invocation_symbol(
     publication: &crate::driver::judge_lowered_source::SourcePublication,
     test: &RootBinding,
@@ -435,6 +440,7 @@ pub(in super::super) fn check_test_invocation_symbol(
     check_test_invocation_at_entry(publication, test, application, entry)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn check_test_invocation_at_entry(
     publication: &crate::driver::judge_lowered_source::SourcePublication,
     test: &RootBinding,
@@ -484,7 +490,7 @@ fn check_test_invocation_at_entry(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::{CohortTestBinding, ProductRoots};
     use crate::RootBinding;

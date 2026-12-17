@@ -8,10 +8,13 @@ pub(crate) use source_completion_accounting::{
     PureTerminalEvaluationOutcome, PureTerminalEvaluationReceipt,
 };
 pub use source_symbol_table::source_inputs::InvocationSourceConsent;
+#[cfg(feature = "legacy-typed-trees")]
 mod demand_order;
+#[cfg(feature = "legacy-typed-trees")]
 mod demanded_values;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 pub(crate) use demanded_values::EvaluatedValues;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use demanded_values::{ConstantProviderInputs, ValueDemand};
 #[path = "domain_access_plans/domain_access_plans.rs"]
 mod domain_access_plans;
@@ -20,17 +23,22 @@ mod fixed_layouts;
 mod frontier;
 pub(crate) use frontier::{DeferredRequestFrontier, PreCheckEvaluation};
 
+#[cfg(feature = "legacy-typed-trees")]
 mod demands;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use demands::{demanded_declarations, from_supplied_roots};
 
 #[path = "constants/constants.rs"]
 mod constants;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use constants::validate_constant_evaluations;
 
 #[path = "calls/calls.rs"]
 mod calls;
 pub(crate) mod side_table;
+#[cfg(feature = "legacy-typed-trees")]
 mod typed_invocation;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use calls::{
     InvocationTarget, PlannedCall, PreparedBuildMachineEntry, PreparedBuildMachineProgram,
 };
@@ -43,11 +51,14 @@ pub use side_table::{
     settle_side_table_demands, validate_layout_from_side_tables,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use calls::invocation_error;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 pub(crate) use demanded_values::evaluate_demanded_values;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use demanded_values::{LayoutStorageCandidates, reflect_callable_targets};
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use demanded_values::{
     evaluate_demanded_values_with_timings, evaluate_specialized_const_arguments,
     evaluate_specialized_layouts,

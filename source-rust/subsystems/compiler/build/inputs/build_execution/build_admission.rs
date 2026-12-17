@@ -54,6 +54,7 @@ pub fn select_build_machine_from_entries<Id: Copy>(
 
 /// Select the unique admitted Build entry machine from a [`TypedBuildInterval`]
 /// without requiring callers to inspect `TypedTrees`.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn select_build_machine_from_interval(
     interval: &source_compiler::TypedBuildInterval,
     entry: crate::source_assembly::BuildSourceSelection,

@@ -9,7 +9,7 @@ path = "inputs.rs"
 
 [features]
 default = ["legacy-typed-trees"]
-legacy-typed-trees = []
+legacy-typed-trees = ["source-compiler/legacy-typed-trees"]
 
 [dependencies]
 build-providers = { path = "../providers" }
@@ -31,7 +31,7 @@ artifacts = { path = "../../foundation/measurements" }
 optimization-selections = { path = "../../foundation/optimization-selections" }
 arena = { path = "../../../../foundation/arena" }
 symbols = { path = "../../foundation/declaration-identity" }
-source-compiler = { path = "../../source-to-psi" }
+source-compiler = { path = "../../source-to-psi", default-features = false }
 platform-custody = { path = "../../../../foundation/filesystem" }
 target = { path = "../../psi-to-code/targets/target" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }

@@ -348,7 +348,7 @@ pub fn collect_root_bindings(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
 

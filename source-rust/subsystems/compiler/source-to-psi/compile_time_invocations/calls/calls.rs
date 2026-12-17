@@ -1,27 +1,45 @@
 //! Prepare the actual source call, with its complete arguments and selected body,
 //! through ordinary typed preparation and the checked program publisher.
+#[cfg(feature = "legacy-typed-trees")]
 use crate::driver::judge_lowered_source;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use checked_program_to_psi as production;
+#[cfg(feature = "legacy-typed-trees")]
 use declaration_scope::PackageDeclarationScope;
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::{Diagnostic, DriverRefusalKind};
+#[cfg(feature = "legacy-typed-trees")]
 use source_completion_accounting::SourceInvocationInputs;
+#[cfg(feature = "legacy-typed-trees")]
 use std::sync::Arc;
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 mod arguments;
 mod execution;
+#[cfg(feature = "legacy-typed-trees")]
 mod round_callers;
+#[cfg(feature = "legacy-typed-trees")]
 mod schema_input;
 pub(crate) mod side_table;
+#[cfg(feature = "legacy-typed-trees")]
 mod source_selection;
+#[cfg(feature = "legacy-typed-trees")]
 mod target;
+#[cfg(feature = "legacy-typed-trees")]
 mod typed_call;
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) use round_callers::PlannedCall;
+#[cfg(feature = "legacy-typed-trees")]
 use round_callers::{PlannedCallee, RoundCallers};
+#[cfg(feature = "legacy-typed-trees")]
 pub use target::InvocationTarget;
 
 /// The input source is retained as metadata, never as a checked-program witness.
+#[cfg(feature = "legacy-typed-trees")]
 pub struct PreparedBuildMachineProgram {
     source: Arc<TypedTrees>,
     publication: terminal_codec::TerminalPublication,
@@ -42,6 +60,7 @@ pub struct PreparedBuildMachineProgram {
     dependencies_machine_count: usize,
 }
 #[derive(Clone)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct PreparedBuildMachineEntry {
     entry: semantic_vocabulary::MachineId,
     source: Arc<TypedTrees>,
@@ -57,6 +76,7 @@ pub struct PreparedBuildMachineEntry {
     arguments: Arc<[crate::compile_time_invocations::BuildTimeValue]>,
     input_values: Arc<[crate::compile_time_invocations::BuildTimeValue]>,
 }
+#[cfg(feature = "legacy-typed-trees")]
 impl PreparedBuildMachineEntry {
     /// The physical callee in the accepted invocation's source.
     pub const fn symbol(&self) -> SymbolHandle {
@@ -126,12 +146,14 @@ impl PreparedBuildMachineEntry {
             .map_err(|errors| diagnostics::join_messages(&errors))
     }
 }
+#[cfg(feature = "legacy-typed-trees")]
 pub(crate) fn invocation_error(reason: impl Into<String>) -> Vec<Diagnostic> {
     vec![
         Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
     ]
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl PreparedBuildMachineProgram {
     #[cfg(test)]
     pub fn prepare(

@@ -2,6 +2,7 @@
 //! source invocation. Stage 04 can then issue the typed snapshot consumed by
 //! lowering. The verdict comes from checking that particular lowering.
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::driver::judge_lowered_source::{FrozenSource, JudgedSource, SettledSource};
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
 use diagnostics::{Diagnostic, DriverRefusalKind};
@@ -27,6 +28,7 @@ pub struct SourceAdmission<'request> {
     /// this Build's executed requests (`collect_opaque_representations`).
     pub representations: &'request [OpaqueRepresentationSelection],
     pub layout_scopes: &'request [crate::compile_time_invocations::FixedLayoutTargetScope],
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) constant_providers:
         crate::compile_time_invocations::ConstantProviderInputs<'request>,
     pub layout_selection_authority: Option<Arc<declaration_scope::PackageDeclarationScope>>,
@@ -277,6 +279,7 @@ impl SideTablePreparationRequest {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'request> SourcePreparationRequest<'request> {
     /// Complete preparation and let the lowered-form checker judge this exact
     /// request. Build execution receives the accepted program and actual costs.
@@ -447,7 +450,7 @@ impl<'request> SourcePreparationRequest<'request> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::{SourceAdmission, SourcePreparationRequest};
 

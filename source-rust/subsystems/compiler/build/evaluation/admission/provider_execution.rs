@@ -186,7 +186,7 @@ impl BuildProviderScope {
             .or_else(|| self.supplied_scope.clone())
     }
 
-    #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn admit(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,

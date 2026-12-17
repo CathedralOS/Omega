@@ -1,6 +1,8 @@
+#[cfg(feature = "legacy-typed-trees")]
+use crate::compile_product::provider_declarations::collect_product_provider_selections;
 use crate::compile_product::provider_declarations::{
     ProviderPlanningContext, ProviderSelection, SideTableProviderSelection,
-    collect_product_provider_selections, collect_product_provider_selections_from_side_tables,
+    collect_product_provider_selections_from_side_tables,
 };
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
@@ -392,7 +394,7 @@ pub(in super::super) fn has_product_application(request: &ProductDeclarationRequ
         .any(|operand| operand.application.is_some())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
 mod tests {
     use super::*;
     use crate::declaration_selection::ProductDeclarationOperand;

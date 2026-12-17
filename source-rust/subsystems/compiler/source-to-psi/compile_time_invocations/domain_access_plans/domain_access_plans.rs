@@ -31,35 +31,50 @@
 //! application already carries a deferred refusal stays refused where it is
 //! demanded.
 
+#[cfg(feature = "legacy-typed-trees")]
 mod demanded;
+#[cfg(feature = "legacy-typed-trees")]
 mod reflection;
+#[cfg(feature = "legacy-typed-trees")]
 use reflection::{
     Description, authenticated_route, callable_descriptions_for_sites, collect_callable_sites_from,
     core_reflection_data, subject_schema, symbol_dependency_scope, type_schema_identity,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 mod legacy_returned_plan;
 mod returned_plan;
 pub(crate) mod side_table;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+#[cfg(feature = "legacy-typed-trees")]
 mod tests;
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::domain::{
     AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance, DomainIssuance,
 };
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::expression::ExpressionHandle;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::references::ComputationDependencyRows;
+#[cfg(feature = "legacy-typed-trees")]
 use diagnostics::{Diagnostic, DriverRefusalKind};
+#[cfg(feature = "legacy-typed-trees")]
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 use super::demanded_values::{DemandedValues, JudgedCall, RoundDemand, RoundProgram};
+#[cfg(feature = "legacy-typed-trees")]
 use crate::compile_time_invocations::{
     InvocationTarget, PlannedCall, PreparedBuildMachineProgram, SourceCompletionAccounting,
 };
 
 /// One policy-governed domain whose plan has not been evaluated.
+#[cfg(feature = "legacy-typed-trees")]
 struct Demand {
     /// Built and consumed in the same immutable round.
     call: Option<Result<DomainCall, String>>,
@@ -72,6 +87,7 @@ struct Demand {
     roots: Vec<SymbolHandle>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn policy_roots(
     program: &TypedTrees,
     selection: &crate::source_state::expression::StaticMachineArgument,
@@ -109,6 +125,7 @@ fn policy_roots(
 }
 
 #[derive(Default)]
+#[cfg(feature = "legacy-typed-trees")]
 struct CallableSiteInventory {
     targets_loaded: bool,
     callable_targets: Vec<SymbolHandle>,
@@ -118,6 +135,7 @@ struct CallableSiteInventory {
     described: Option<usize>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl CallableSiteInventory {
     fn descriptions(
         &mut self,
@@ -149,17 +167,20 @@ impl CallableSiteInventory {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 enum DomainEvaluationFailure {
     Unjudged(String),
     Fatal(Vec<Diagnostic>),
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl From<String> for DomainEvaluationFailure {
     fn from(reason: String) -> Self {
         Self::Unjudged(reason)
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl From<&str> for DomainEvaluationFailure {
     fn from(reason: &str) -> Self {
         Self::Unjudged(reason.to_owned())
@@ -167,6 +188,7 @@ impl From<&str> for DomainEvaluationFailure {
 }
 
 /// The access plans of the policy-governed domains a request demands.
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) struct AccessPlans {
     demands: Vec<Demand>,
     /// Lazy `reflect::callable` site index and descriptions, built only when
@@ -174,6 +196,7 @@ pub(super) struct AccessPlans {
     site_inventory: CallableSiteInventory,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl AccessPlans {
     pub(super) fn demanded(
         program: &TypedTrees,
@@ -213,6 +236,7 @@ impl AccessPlans {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl DemandedValues for AccessPlans {
     fn len(&self) -> usize {
         self.demands.len()
@@ -323,6 +347,7 @@ impl DemandedValues for AccessPlans {
 
 /// The call that plans one domain's access, with what its result is
 /// checked against.
+#[cfg(feature = "legacy-typed-trees")]
 struct DomainCall {
     plan: PlannedCall,
     implementation: SymbolHandle,
@@ -334,7 +359,8 @@ struct DomainCall {
 
 /// Names the `plan` call of `domain`'s selected policy, with the domain
 /// subject's schema as its argument.
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+#[cfg(feature = "legacy-typed-trees")]
 fn domain_call(
     typed: &TypedTrees,
     prepared: &PreparedBuildMachineProgram,
@@ -351,6 +377,7 @@ fn domain_call(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn domain_call_with_schema(
     typed: &TypedTrees,
     prepared: &PreparedBuildMachineProgram,
@@ -399,6 +426,7 @@ fn domain_call_with_schema(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn evaluate_domain(
     typed: &TypedTrees,
     round_number: usize,
@@ -484,6 +512,7 @@ fn evaluate_domain(
     })
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn policy_identity(
     typed: &TypedTrees,
     author: SymbolHandle,

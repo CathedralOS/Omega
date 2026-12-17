@@ -108,7 +108,13 @@ impl ProductStage<'_> {
             ..Default::default()
         };
         let t_discover = Instant::now();
+        #[cfg(feature = "legacy-typed-trees")]
         let discovered = RegisteredTests::discover(self.source(), target, disabled, selection)?;
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        let discovered: Option<RegisteredTests<'_>> = {
+            let _ = (disabled, selection);
+            None
+        };
         plan.stats.discover = t_discover.elapsed();
         if let Some(mut suite) = discovered {
             plan.typing_checkpoint = Some(suite.typing_checkpoint());

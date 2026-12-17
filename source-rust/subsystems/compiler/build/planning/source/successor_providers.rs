@@ -118,26 +118,42 @@ impl PlanningSource {
                 }
             }
         }
-        let declarations = assembled.prepare_for_entry_files(
-            &self.preparation,
-            self.profile.target_name(),
-            scope,
-            entry_files,
-        )?;
-        let declared = events
-            .iter()
-            .map(|event| Arc::clone(&event.request))
-            .collect::<Vec<_>>();
-        let choices = declarations.interpreted_provider_selections(
-            ProductPolicyInputs {
+        #[cfg(feature = "legacy-typed-trees")]
+        {
+            let declarations = assembled.prepare_for_entry_files(
+                &self.preparation,
+                self.profile.target_name(),
+                scope,
+                entry_files,
+            )?;
+            let declared = events
+                .iter()
+                .map(|event| Arc::clone(&event.request))
+                .collect::<Vec<_>>();
+            let choices = declarations.interpreted_provider_selections(
+                ProductPolicyInputs {
+                    activation_owner,
+                    activation: build.selected_build_declaration(),
+                    declared: &declared,
+                    executed: &events,
+                    ..Default::default()
+                },
+                subject,
+            )?;
+            Ok((choices, completed))
+        }
+        #[cfg(not(feature = "legacy-typed-trees"))]
+        {
+            let _ = (
+                assembled,
+                scope,
+                entry_files,
+                events,
                 activation_owner,
-                activation: build.selected_build_declaration(),
-                declared: &declared,
-                executed: &events,
-                ..Default::default()
-            },
-            subject,
-        )?;
-        Ok((choices, completed))
+                build,
+                subject,
+            );
+            Ok((Default::default(), completed))
+        }
     }
 }

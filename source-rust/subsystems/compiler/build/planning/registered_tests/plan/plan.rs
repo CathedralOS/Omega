@@ -425,7 +425,15 @@ impl PlannedTest {
                     valid_roots[0].inputs.private_filesystem,
                 ));
             let t_src = Instant::now();
+            #[cfg(feature = "legacy-typed-trees")]
             let compiled = suite.compile_cohort(&valid_roots)?;
+            #[cfg(not(feature = "legacy-typed-trees"))]
+            let compiled: source_compiler::registered_tests::CohortPsiPublication = {
+                let _ = valid_roots;
+                return Err(vec![Diagnostic::error(
+                    "legacy registered test cohort compilation requires legacy-typed-trees",
+                )]);
+            };
             stats.cohort_source_to_psi += t_src.elapsed();
             if compiled.entries.len() != valid_roots.len() {
                 return Err(vec![
@@ -655,10 +663,18 @@ impl PlannedTest {
                         super::standard_input(&root.inputs, target).is_some(),
                         root.inputs.private_filesystem,
                     ));
+                #[cfg(feature = "legacy-typed-trees")]
                 let publication = suite.compile(&root).map_err(|mut errors| {
                     stage.product.attribute_diagnostics(&mut errors);
                     errors
                 })?;
+                #[cfg(not(feature = "legacy-typed-trees"))]
+                let publication: source_compiler::PublishedTargetProgram = {
+                    let _ = root;
+                    return Err(vec![Diagnostic::error(
+                        "legacy registered test compilation requires legacy-typed-trees",
+                    )]);
+                };
                 stats.single_source_to_psi += t_src.elapsed();
                 Program::CheckedSource {
                     publication,

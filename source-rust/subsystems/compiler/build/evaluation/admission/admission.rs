@@ -28,8 +28,8 @@ use psi_authorization::selection_questions::SelectionAuthorities;
 #[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 #[must_use = "an admitted build program must prepare its execution"]
-#[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
 pub(crate) struct AdmittedBuildProgram {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs:
@@ -48,6 +48,7 @@ pub(crate) struct AdmittedBuildProgram {
 }
 
 #[cfg_attr(not(feature = "legacy-typed-trees"), allow(dead_code))]
+#[cfg(feature = "legacy-typed-trees")]
 impl AdmittedBuildProgram {
     pub fn restricted_build_requests(&self) -> Vec<RestrictedBuildRequest> {
         let mut requests = self.filesystem_scope.restricted_build_requests(

@@ -35,6 +35,7 @@ pub struct NativeBindingInputs<'a> {
 }
 
 impl NativeBindingInputs<'_> {
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn resolve(
         &self,
         typed: &mut TypedTrees,

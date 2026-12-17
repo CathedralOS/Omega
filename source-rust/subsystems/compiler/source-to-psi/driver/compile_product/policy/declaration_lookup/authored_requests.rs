@@ -218,11 +218,13 @@ fn authored_owner(
     Ok(owner)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct DeclaredRequest<'request> {
     pub request: &'request ProductDeclarationRequest,
     pub author: SymbolHandle,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct AuthoredRequests<'program, 'request> {
     typed: &'program TypedTrees,
     authors: ProductRequestAuthors<'program>,
@@ -230,6 +232,7 @@ pub struct AuthoredRequests<'program, 'request> {
     pub(super) rows: Vec<DeclaredRequest<'request>>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl<'program, 'request> AuthoredRequests<'program, 'request> {
     pub fn rows(&self) -> &[DeclaredRequest<'request>] {
         &self.rows

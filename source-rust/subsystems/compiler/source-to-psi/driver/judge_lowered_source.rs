@@ -248,11 +248,13 @@ impl FrozenSource {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub struct JudgedSource {
     pub accepted: production::AcceptedTerminalSource,
     pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn judge_selected_source(
     source: PreparedTypedTrees,
     compilation: TerminalSourceCompilation<'_>,
@@ -328,6 +330,7 @@ fn judge_selected_source(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "legacy-typed-trees")]
 pub fn judge_terminal_source(
     source: PreparedTypedTrees,
     compilation: TerminalSourceCompilation<'_>,
@@ -341,6 +344,7 @@ pub fn judge_terminal_source(
     )
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn judge_terminal_source_with_timings(
     source: PreparedTypedTrees,
     compilation: TerminalSourceCompilation<'_>,
@@ -378,6 +382,7 @@ pub(super) fn judge_terminal_source_with_timings(
 
 #[derive(Debug)]
 enum PublicationKind {
+    #[cfg(feature = "legacy-typed-trees")]
     Legacy(checked_program_to_psi::SourcePublication),
     SideTable {
         stats: crate::driver::frontend_stats::FrontendStageStats,
@@ -407,10 +412,12 @@ impl SourcePublication {
     ) -> Option<crate::driver::frontend_stats::FrontendStageStats> {
         match &self.kind {
             PublicationKind::SideTable { stats } => Some(*stats),
+            #[cfg(feature = "legacy-typed-trees")]
             PublicationKind::Legacy(_) => None,
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub(crate) fn as_legacy(
         &self,
     ) -> Result<&checked_program_to_psi::SourcePublication, Vec<Diagnostic>> {
@@ -422,22 +429,27 @@ impl SourcePublication {
         }
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn accepted(&self) -> Result<&AcceptedTerminalSource, Vec<Diagnostic>> {
         self.as_legacy()?.accepted()
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn roster(&self) -> Result<&SourceCompilationRoster, Vec<Diagnostic>> {
         self.as_legacy()?.roster()
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn unpublished_roster(&self) -> Result<&SourceCompilationRoster, Vec<Diagnostic>> {
         self.as_legacy()?.unpublished_roster()
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn optimizations(&self) -> Result<&PsiOptimizationSelections, Vec<Diagnostic>> {
         Ok(self.as_legacy()?.optimizations())
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn publish(
         &self,
         optimizations: &PsiOptimizationSelections,
@@ -447,6 +459,7 @@ impl SourcePublication {
         self.as_legacy()?.publish(optimizations, authority, timings)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn review_package(
         &self,
         optimizations: &PsiOptimizationSelections,
@@ -457,6 +470,7 @@ impl SourcePublication {
             .review_package(optimizations, authority, timings)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn prepare_provider_demand(
         &self,
         target: Option<&str>,
@@ -478,6 +492,7 @@ impl SourcePublication {
             numeric_support,
         )
     }
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn lower_product(
         source: PreparedTypedTrees,
         roster: SourceCompilationRoster,
@@ -513,6 +528,7 @@ impl SourcePublication {
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     fn lower_product_concrete_witnesses(
         source: PreparedTypedTrees,
         roster: SourceCompilationRoster,
@@ -552,6 +568,7 @@ impl SourcePublication {
 
     /// Lower only the closure of `roster`, for provider settlement to read
     /// before the driver decides to keep it (`complete_lowering`).
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn lower_closure<'source>(
         source: &'source PreparedTypedTrees,
         roster: SourceCompilationRoster,
@@ -619,6 +636,7 @@ impl SourcePublication {
             .unwrap_or_else(|never| match never {})
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn judge_lowered(
         lowered: LoweredSourcePublication,
         optimizations: PsiOptimizationSelections,
@@ -952,6 +970,7 @@ impl SourcePublication {
         Ok(advisories)
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn judge_lowered_with_policy(
         lowered: LoweredSourcePublication,
         optimizations: PsiOptimizationSelections,
@@ -1066,6 +1085,7 @@ impl SourcePublication {
         })
     }
 
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn judge(
         source: PreparedTypedTrees,
         roster: SourceCompilationRoster,
@@ -1090,6 +1110,7 @@ impl SourcePublication {
         authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
         timings: &mut CompileTimings,
     ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+        #[cfg(feature = "legacy-typed-trees")]
         if let PublicationKind::Legacy(publication) = &self.kind {
             publication.check_selections(authority, timings)?;
         }
@@ -1098,6 +1119,7 @@ impl SourcePublication {
 }
 
 #[cfg(test)]
+#[cfg(feature = "legacy-typed-trees")]
 fn judge_authored_product_with_roster(
     source: &str,
     entry: &str,
@@ -1149,6 +1171,7 @@ fn judge_authored_product_with_roster(
 }
 
 #[cfg(test)]
+#[cfg(feature = "legacy-typed-trees")]
 fn judge_authored_product(
     source: &str,
     entry: &str,
@@ -1157,6 +1180,7 @@ fn judge_authored_product(
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
     let declarations = r"
         use {omega}/language/core/concurrency/activation.omg;
@@ -1203,6 +1227,7 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
     let source = include_str!("../tests/fixtures/access/run/returned_worker_extent/main.omg");
     judge_authored_product(source, "main")
@@ -1220,6 +1245,7 @@ fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
     let source = r"
         data Optional<Item> { case None; case Some(value: Item); }
@@ -1238,6 +1264,7 @@ fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
 use {omega}/language/core/float/float_operations.omg;
@@ -1262,6 +1289,7 @@ machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_float_meaning_wrapper_must_hold_before_call_arguments_are_supplied() {
     let judge = |body: &str, other: &str, entry: &str| {
         // Both implementations compute the same result at the sole call.
@@ -1305,6 +1333,7 @@ use {omega}/language/core/proof/foundation.omg as proof;
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn a_float_meaning_equation_keeps_the_precision_of_its_materialized_format() {
     let source = r"
 use {omega}/language/core/float/float_meaning.omg;
@@ -1331,6 +1360,7 @@ use {omega}/language/core/proof/foundation.omg as proof;
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn an_open_schema_retains_the_subjects_type_parameters_even_when_a_field_does_not_use_them() {
     use typed_trees::reflection::{SchemaNode, SemanticSchemaGraph, construction};
     use typed_trees::{expression::ExpressionNode, references::StaticArgumentCall};
@@ -1447,6 +1477,7 @@ machine other<Balance, Marker>() {}
 }
 
 #[test]
+#[cfg(feature = "legacy-typed-trees")]
 fn an_open_schema_is_checked_in_its_helper_and_at_two_applications() {
     let project = crate::test_support::fixture_repository::root()
         .join("source-rust/application/tests/fixtures/reflection/run/field_enumeration/main.omg");

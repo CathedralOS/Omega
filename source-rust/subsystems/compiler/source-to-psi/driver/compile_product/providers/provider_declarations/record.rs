@@ -378,6 +378,7 @@ pub(crate) fn evaluate_provider_request_constants(
     evaluate_computed_provider_constants(typed, scope, &candidates, accounting)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn for_slot(
     context: ProviderPlanningContext<'_>,
     slot: &ProviderSelectionIdentity,

@@ -7,12 +7,18 @@
 mod driver;
 mod inspection;
 
+#[cfg(feature = "legacy-typed-trees")]
 pub use compile_product::ProductDeclarations;
+#[cfg(feature = "legacy-typed-trees")]
+pub use driver::compile_build::TypedBuildInterval;
+#[cfg(feature = "legacy-typed-trees")]
 pub use driver::compile_build::{
-    BuildInvocationJudgment, BuildSourceCheck, BuildStageSource, CheckedBuildInvocation,
-    PendingBuildImport, PreparedBuildInvocation, ProductDeclarationFrontier,
+    BuildInvocationJudgment, CheckedBuildInvocation, PreparedBuildInvocation,
+};
+pub use driver::compile_build::{
+    BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, SideTableBuildInterval, SideTableBuildInvocation,
-    SideTableBuildJudgment, TypedBuildInterval,
+    SideTableBuildJudgment,
 };
 pub use driver::core_store::{
     CoreArtifactBackend, backend as core_artifact_backend, register_core_artifact_backend,
@@ -22,10 +28,9 @@ pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
 };
-pub use driver::package_handoff::{
-    InterpretedProviderSelections, PackageHandoffDeclarations,
-    package_handoff_declarations_with_timings,
-};
+#[cfg(feature = "legacy-typed-trees")]
+pub use driver::package_handoff::package_handoff_declarations_with_timings;
+pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,
     RetainedSourceParse, SourceImport, SourceImportTarget, SourceInput, SourceItems, SourceSyntax,
@@ -164,35 +169,49 @@ pub fn check_with_retained_typing_and_declaration_usage(
     {
         return Ok(compiled.advisories);
     }
-    let (product, resolved) = match retained {
-        Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
-        None => source.resolve(timings)?,
-    };
-    match compile_product::check_product_source(
-        resolved,
-        product.clone(),
-        &mut Default::default(),
-        timings,
-    )? {
-        compile_product::CheckProductOutcome::Checked {
-            advisories,
-            declaration_usage: observed,
-        } => {
-            if let Some(declaration_usage) = declaration_usage {
-                declaration_usage.extend(&observed);
+    #[cfg(feature = "legacy-typed-trees")]
+    {
+        let (product, resolved) = match retained {
+            Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
+            None => source.resolve(timings)?,
+        };
+        match compile_product::check_product_source(
+            resolved,
+            product.clone(),
+            &mut Default::default(),
+            timings,
+        )? {
+            compile_product::CheckProductOutcome::Checked {
+                advisories,
+                declaration_usage: observed,
+            } => {
+                if let Some(declaration_usage) = declaration_usage {
+                    declaration_usage.extend(&observed);
+                }
+                Ok(advisories)
             }
-            Ok(advisories)
-        }
-        compile_product::CheckProductOutcome::Full(checked) => {
-            checked.admit_dependency_uses()?;
-            if let Some(declaration_usage) = declaration_usage {
-                declaration_usage.extend(&checked.declaration_usage);
+            compile_product::CheckProductOutcome::Full(checked) => {
+                checked.admit_dependency_uses()?;
+                if let Some(declaration_usage) = declaration_usage {
+                    declaration_usage.extend(&checked.declaration_usage);
+                }
+                checked.terminal_publication.check(
+                    product.declaration_scope.as_deref().map(|scope| scope as _),
+                    timings,
+                )
             }
-            checked.terminal_publication.check(
-                product.declaration_scope.as_deref().map(|scope| scope as _),
-                timings,
-            )
         }
+    }
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    {
+        let _ = retained;
+        let compiled = SideTablePipelineRequest::compile_stage_product(
+            &source,
+            None,
+            declaration_usage,
+            timings,
+        )?;
+        Ok(compiled.advisories)
     }
 }
 
@@ -484,6 +503,7 @@ impl CheckedPackageDeclarations {
     pub fn root_grants(&self) -> &[symbols::root_grants::AuthoredRootGrant] {
         &self.root_grants
     }
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn accepted(&self) -> Result<&publication::AcceptedTerminalSource, Vec<Diagnostic>> {
         self.publication.accepted()
     }
@@ -502,6 +522,17 @@ pub struct SuppliedProviderDeclaration {
 }
 
 impl CheckedPackageDeclarations {
+    #[cfg(not(feature = "legacy-typed-trees"))]
+    pub fn supplied_declarations(
+        &self,
+        _target: &str,
+    ) -> Result<Vec<SuppliedProviderDeclaration>, Vec<Diagnostic>> {
+        Err(vec![Diagnostic::error(
+            "source-free side-table publication does not retain legacy TypedTrees publication state",
+        )])
+    }
+
+    #[cfg(feature = "legacy-typed-trees")]
     pub fn supplied_declarations(
         &self,
         target: &str,

@@ -1,34 +1,50 @@
 //! Validate evaluated named constants against their source calls and canonical values.
+#[cfg(feature = "legacy-typed-trees")]
 mod arguments;
+#[cfg(feature = "legacy-typed-trees")]
 mod initializers;
+#[cfg(feature = "legacy-typed-trees")]
 mod providers;
 pub(crate) mod side_table;
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) use arguments::Arguments;
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) use initializers::{Initializers, retain_evaluation_entries};
 
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::TypedTrees;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::data::DataField;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::expression::ExpressionHandle;
+#[cfg(feature = "legacy-typed-trees")]
 use crate::source_state::references::{DeclarationSelection, TypedReferences};
+#[cfg(feature = "legacy-typed-trees")]
 use application_identity::const_value::DecodedCanonicalConstValue;
+#[cfg(feature = "legacy-typed-trees")]
 use symbols::SymbolHandle;
 
+#[cfg(feature = "legacy-typed-trees")]
 use build_model::values::BuildTimeValue;
+#[cfg(feature = "legacy-typed-trees")]
 use source_completion_accounting::{
     PureEvaluationRecord, PureTerminalEvaluationReceipt, SourceCompletionAccounting,
 };
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn key(symbol: SymbolHandle) -> (u32, u64) {
     (symbol.arena_index(), u64::from(symbol.generation()))
 }
 
 // Sorted symbol lists keep full arena handles (including generation), so local
 // arrays index into those lists rather than by global symbol ID.
+#[cfg(feature = "legacy-typed-trees")]
 fn family_position(family: &[SymbolHandle], symbol: SymbolHandle) -> Option<usize> {
     family
         .binary_search_by_key(&key(symbol), |symbol| key(*symbol))
         .ok()
 }
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn insert(family: &mut Vec<SymbolHandle>, symbol: SymbolHandle) -> bool {
     let target_key = key(symbol);
     if let Some(&last_symbol) = family.last() {
@@ -49,6 +65,7 @@ pub(super) fn insert(family: &mut Vec<SymbolHandle>, symbol: SymbolHandle) -> bo
         }
     }
 }
+#[cfg(feature = "legacy-typed-trees")]
 fn insert_expression(family: &mut Vec<ExpressionHandle>, expression: ExpressionHandle) -> bool {
     let expression_key = |handle: ExpressionHandle| (handle.arena_index(), handle.generation());
     let target_key = expression_key(expression);
@@ -75,10 +92,12 @@ fn insert_expression(family: &mut Vec<ExpressionHandle>, expression: ExpressionH
 /// Demand ordering builds this map before evaluation and ensures each constant
 /// waits for every declaration it depends on.
 #[derive(Debug, Default)]
+#[cfg(feature = "legacy-typed-trees")]
 pub struct ConstantReaches {
     rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl ConstantReaches {
     pub(super) fn new(rows: impl IntoIterator<Item = (SymbolHandle, Vec<SymbolHandle>)>) -> Self {
         let mut rows = rows.into_iter().collect::<Vec<_>>();
@@ -105,6 +124,7 @@ impl ConstantReaches {
 /// Demand ordering evaluates a constant only after its dependencies finish. If
 /// a later round mutates something the constant read, this check rejects it.
 /// Declarations outside `reached` may change in later rounds.
+#[cfg(feature = "legacy-typed-trees")]
 fn reached_declarations_unchanged(
     source: &TypedTrees,
     program: &TypedTrees,
@@ -174,6 +194,7 @@ fn reached_declarations_unchanged(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn retained_constant_request_matches(
     original: &crate::source_state::constant::ConstDeclaration,
     constant: &crate::source_state::constant::ConstDeclaration,
@@ -205,6 +226,7 @@ fn retained_constant_request_matches(
 
 /// Verify each evaluated constant against its evaluation record: requester,
 /// source program, and returned value must match.
+#[cfg(feature = "legacy-typed-trees")]
 pub fn validate_constant_evaluations(
     program: &TypedTrees,
     accounting: &SourceCompletionAccounting,
@@ -425,15 +447,18 @@ pub fn validate_constant_evaluations(
     Ok(())
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) const LATE_NATIVE_CODE_LAYOUT_ERROR: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
 
 #[derive(Default)]
+#[cfg(feature = "legacy-typed-trees")]
 struct References {
     symbols: Vec<SymbolHandle>,
     calls: Vec<SymbolHandle>,
     visited_machines: Vec<SymbolHandle>,
     expressions: Vec<ExpressionHandle>,
 }
+#[cfg(feature = "legacy-typed-trees")]
 impl Extend<SymbolHandle> for References {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
         for symbol in symbols {
@@ -441,6 +466,7 @@ impl Extend<SymbolHandle> for References {
         }
     }
 }
+#[cfg(feature = "legacy-typed-trees")]
 impl TypedReferences for References {
     fn derived_declaration_references(&self) -> bool {
         false
@@ -453,12 +479,14 @@ impl TypedReferences for References {
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn request_references(program: &TypedTrees, expression: ExpressionHandle) -> References {
     let mut references = References::default();
     crate::source_state::references::visit_expression(program, &mut references, expression);
     references.follow_calls(program)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 impl References {
     pub(super) fn for_constant_initializer(
         program: &TypedTrees,
@@ -653,6 +681,7 @@ impl References {
 
 /// Decode an evaluated snapshot against the constant's declared type.
 /// Rejects references and capability-bearing types.
+#[cfg(feature = "legacy-typed-trees")]
 pub(super) fn decoded(
     program: &TypedTrees,
     carrier: crate::source_state::types::TypeReferenceHandle,
@@ -668,6 +697,7 @@ pub(super) fn decoded(
     decode_snapshot(program, carrier, value)
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn decode_snapshot(
     program: &TypedTrees,
     carrier: crate::source_state::types::TypeReferenceHandle,
@@ -904,6 +934,7 @@ fn decode_snapshot(
     }
 }
 
+#[cfg(feature = "legacy-typed-trees")]
 fn decode_snapshot_fields<'a>(
     program: &TypedTrees,
     declared: impl ExactSizeIterator<Item = Option<&'a DataField>>,
@@ -927,5 +958,6 @@ fn decode_snapshot_fields<'a>(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-typed-trees"))]
+#[cfg(feature = "legacy-typed-trees")]
 mod tests;
