@@ -991,16 +991,19 @@ public machine start() crashes? Trap {
 
         let mut failures = 0;
         let mut baseline = None;
-        for (case, executable, unrelated) in [
-            ("import", false, false),
-            ("unused", false, true),
-            ("executable", true, false),
+        let direct = "|helper|::one(x)";
+        for (case, expression, executable, unrelated) in [
+            ("import", direct, false, false),
+            ("unused", direct, false, true),
+            ("executable", direct, true, false),
+            // Only the outer call is in a suspension position.
+            ("nested", "|helper|::one(|helper|::one(x))", false, false),
         ] {
             let dir = root.join(format!("identity-{case}/source"));
             fs::create_dir_all(&dir).unwrap();
             fs::write(
                 dir.join("main.omg"),
-                "use helper.omg; machine compute(x: u64) -> u64 { |helper|::one(x) }\n",
+                format!("use helper.omg; machine compute(x: u64) -> u64 {{ {expression} }}\n"),
             )
             .unwrap();
             let helper = dir.join("helper.omg");
@@ -1029,11 +1032,11 @@ public machine start() crashes? Trap {
             // Only changing a selected input should change the fingerprint.
             if let Some(base) = &baseline {
                 let changed = &expected != base;
-                if changed != executable {
+                if changed == unrelated {
                     eprintln!("{case}: unexpected source identity {expected}, baseline {base}");
                     failures += 1;
                 }
-            } else if !unrelated && !executable {
+            } else if case == "import" {
                 baseline = Some(expected);
             }
         }
