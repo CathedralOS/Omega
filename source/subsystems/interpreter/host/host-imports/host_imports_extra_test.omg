@@ -1,5 +1,6 @@
 use io/descriptor_io_and_process.omg as proc;
 use io/filesystem_and_stdio.omg as fs_stdio;
+use io/macos_gui.omg as mgui;
 use io/program_launch_policy.omg as plp;
 use host_imports_dispatch.omg as hid;
 use native_provider/native_provider_original_homes.omg as npoh;
@@ -1246,4 +1247,312 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
         }
     ];
     require_true(|plp|::validate_borrowed_argument_array(arg_spec_ok, @bad_path_elems[..]) == |plp|::ARG_ARRAY_ERR_MALFORMED);
+}
+
+public machine test_macos_gui_symbol_selection_and_admission()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    // 1. Exact Mach-O dylib/framework symbol selection (mirrors Rust unit test).
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_ARM64,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/System/Library/Frameworks/AppKit.framework/AppKit",
+        "_NSApplicationLoad"
+    ) == |mgui|::MACOS_GUI_SYM_NS_APPLICATION_LOAD);
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_X64,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_msgSend"
+    ) == |mgui|::MACOS_GUI_SYM_OBJC_MSG_SEND);
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_ARM64,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "_CFDataCreate"
+    ) == |mgui|::MACOS_GUI_SYM_CF_DATA_CREATE);
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_ARM64,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+        "_CGImageCreate"
+    ) == |mgui|::MACOS_GUI_SYM_CG_IMAGE_CREATE);
+    // Unrelated dylibs, unknown symbols, non-macOS targets, and non-Mach-O locators are rejected.
+    require_true(|mgui|::select_macos_gui_symbol(|mgui|::MACOS_TARGET_ARM64, |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL, "/usr/lib/libSystem.B.dylib", "_dlsym") == |mgui|::MACOS_GUI_SYM_NONE);
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_ARM64,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_allocateClassPair"
+    ) == |mgui|::MACOS_GUI_SYM_NONE);
+    require_true(|mgui|::select_macos_gui_symbol(
+        |mgui|::MACOS_TARGET_OTHER,
+        |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_msgSend"
+    ) == |mgui|::MACOS_GUI_SYM_NONE);
+    require_true(|mgui|::select_macos_gui_symbol(|mgui|::MACOS_TARGET_ARM64, |mgui|::MACOS_LOCATOR_OTHER, "/usr/lib/libobjc.A.dylib", "_objc_msgSend") == |mgui|::MACOS_GUI_SYM_NONE);
+
+    // 2. Host mismatch and declaration policy checks.
+    let empty_u8: [u8; 0] = [];
+    let empty_struct: [|mgui|::MacosStructuralParamDecl; 0] = [];
+    let layouts: [|mgui|::MacosStorageLayoutRow; 3] = [
+        |mgui|::MacosStorageLayoutRow { structural_type: 10u64, byte_size: 256u64 },
+        |mgui|::MacosStorageLayoutRow { structural_type: 20u64, byte_size: 32u64 },
+        |mgui|::MacosStorageLayoutRow { structural_type: 30u64, byte_size: 128u64 }
+    ];
+    let bad_host: |mgui|::MacosGuiDeclarationInput = |mgui|::MacosGuiDeclarationInput {
+        has_foreign_locator: true,
+        target_profile: |mgui|::MACOS_TARGET_ARM64,
+        host_profile: |mgui|::MACOS_TARGET_X64,
+        has_supported_host: true,
+        locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        is_normal_return: true,
+        root_introduction_count: 0u64,
+        has_valid_entry_mechanism: true,
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL
+    };
+    require_true(|mgui|::admit_macos_gui_import(
+        bad_host,
+        "/System/Library/Frameworks/AppKit.framework/AppKit",
+        "_NSApplicationLoad",
+        @empty_u8[..],
+        @empty_struct[..],
+        @empty_u8[..],
+        @layouts[..]
+    ).status == |mgui|::MACOS_ADMIT_ERR_HOST_MISMATCH);
+
+    let ok_bool_decl: |mgui|::MacosGuiDeclarationInput = |mgui|::MacosGuiDeclarationInput {
+        has_foreign_locator: true,
+        target_profile: |mgui|::MACOS_TARGET_ARM64,
+        host_profile: |mgui|::MACOS_TARGET_ARM64,
+        has_supported_host: true,
+        locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        is_normal_return: true,
+        root_introduction_count: 0u64,
+        has_valid_entry_mechanism: true,
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_BOOL
+    };
+    let app_load: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_bool_decl,
+        "/System/Library/Frameworks/AppKit.framework/AppKit",
+        "_NSApplicationLoad",
+        @empty_u8[..],
+        @empty_struct[..],
+        @empty_u8[..],
+        @layouts[..]
+    );
+    require_true(app_load.status == |mgui|::MACOS_ADMIT_OK && app_load.operation == |mgui|::MACOS_GUI_OP_NS_APPLICATION_LOAD && !app_load.uses_single_storage_argument);
+
+    // 3. ObjcGetClass exact 256-byte SharedBorrow layout vs wrong size.
+    let ok_u64_decl: |mgui|::MacosGuiDeclarationInput = |mgui|::MacosGuiDeclarationInput {
+        has_foreign_locator: true,
+        target_profile: |mgui|::MACOS_TARGET_ARM64,
+        host_profile: |mgui|::MACOS_TARGET_ARM64,
+        has_supported_host: true,
+        locator_kind: |mgui|::MACOS_LOCATOR_MACHO_DYLIB_SYMBOL,
+        is_normal_return: true,
+        root_introduction_count: 0u64,
+        has_valid_entry_mechanism: true,
+        result_kind: |mgui|::MACOS_RESULT_SCALAR_U64
+    };
+    let get_class_param: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_SHARED_BORROW, structural_type: 10u64, is_borrowed_byte_view: false, has_byte_view_access_ceiling: false, byte_view_access_ceiling: 0u8 }];
+    let order_st: [u8; 1] = [|mgui|::MACOS_PARAM_STRUCTURAL];
+    let get_cls: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_getClass",
+        @empty_u8[..],
+        @get_class_param[..],
+        @order_st[..],
+        @layouts[..]
+    );
+    require_true(get_cls.status == |mgui|::MACOS_ADMIT_OK && get_cls.operation == |mgui|::MACOS_GUI_OP_OBJC_GET_CLASS && get_cls.uses_single_storage_argument
+        && get_cls.captured_layout_byte_size == 256u64);
+    let wrong_sz_param: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_SHARED_BORROW, structural_type: 30u64, is_borrowed_byte_view: false, has_byte_view_access_ceiling: false, byte_view_access_ceiling: 0u8 }];
+    require_true(|mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_getClass",
+        @empty_u8[..],
+        @wrong_sz_param[..],
+        @order_st[..],
+        @layouts[..]
+    ).status == |mgui|::MACOS_ADMIT_ERR_CONTRACT_MISMATCH);
+
+    // 4. _objc_msgSend RectRecord (Owned 32-byte at index 2) and CString (SharedBorrow >= 1-byte).
+    let five_u64: [u8; 5] = [
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64
+    ];
+    let rect_order: [u8; 6] = [
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_STRUCTURAL,
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_SCALAR
+    ];
+    let rect_param: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_OWNED, structural_type: 20u64, is_borrowed_byte_view: false, has_byte_view_access_ceiling: false, byte_view_access_ceiling: 0u8 }];
+    let rect_admit: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_msgSend",
+        @five_u64[..],
+        @rect_param[..],
+        @rect_order[..],
+        @layouts[..]
+    );
+    require_true(rect_admit.status == |mgui|::MACOS_ADMIT_OK && rect_admit.operation == |mgui|::MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD && rect_admit.uses_single_storage_argument
+        && rect_admit.captured_layout_byte_size == 32u64);
+
+    let two_u64: [u8; 2] = [|mgui|::MACOS_SCALAR_U64, |mgui|::MACOS_SCALAR_U64];
+    let cstr_order: [u8; 3] = [
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_SCALAR,
+        |mgui|::MACOS_PARAM_STRUCTURAL
+    ];
+    let cstr_admit: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/usr/lib/libobjc.A.dylib",
+        "_objc_msgSend",
+        @two_u64[..],
+        @wrong_sz_param[..],
+        @cstr_order[..],
+        @layouts[..]
+    );
+    require_true(cstr_admit.status == |mgui|::MACOS_ADMIT_OK && cstr_admit.operation == |mgui|::MACOS_GUI_OP_OBJC_MSG_SEND_C_STRING && cstr_admit.captured_layout_byte_size == 128u64);
+
+    // 5. CFDataCreate requires shared byte view (ceiling None or SharedBorrow; MutableBorrow rejected) and uses byte_sequence_arguments.
+    let one_u64: [u8; 1] = [|mgui|::MACOS_SCALAR_U64];
+    let cf_order: [u8; 2] = [|mgui|::MACOS_PARAM_SCALAR, |mgui|::MACOS_PARAM_STRUCTURAL];
+    let cf_param_ok: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_SHARED_BORROW, structural_type: 99u64, is_borrowed_byte_view: true, has_byte_view_access_ceiling: true, byte_view_access_ceiling: |mgui|::MACOS_ACCESS_SHARED_BORROW }];
+    let cf_param_mut: [|mgui|::MacosStructuralParamDecl; 1] = [|mgui|::MacosStructuralParamDecl { access: |mgui|::MACOS_ACCESS_SHARED_BORROW, structural_type: 99u64, is_borrowed_byte_view: true, has_byte_view_access_ceiling: true, byte_view_access_ceiling: |mgui|::MACOS_ACCESS_MUTABLE_BORROW }];
+    let cf_admit: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "_CFDataCreate",
+        @one_u64[..],
+        @cf_param_ok[..],
+        @cf_order[..],
+        @layouts[..]
+    );
+    require_true(cf_admit.status == |mgui|::MACOS_ADMIT_OK && cf_admit.operation == |mgui|::MACOS_GUI_OP_CF_DATA_CREATE && !cf_admit.uses_single_storage_argument);
+    require_true(!|mgui|::macos_gui_storage_requirements(cf_admit.operation).needs_argument_zero);
+    require_true(|mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "_CFDataCreate",
+        @one_u64[..],
+        @cf_param_mut[..],
+        @cf_order[..],
+        @layouts[..]
+    ).status == |mgui|::MACOS_ADMIT_ERR_CONTRACT_MISMATCH);
+
+    // 6. CGImageCreate 11-parameter exact signature check.
+    let img_scalars: [u8; 11] = [
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U32,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_U64,
+        |mgui|::MACOS_SCALAR_BOOL,
+        |mgui|::MACOS_SCALAR_U32
+    ];
+    let img_admit: |mgui|::MacosGuiAdmitResult = |mgui|::admit_macos_gui_import(
+        ok_u64_decl,
+        "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+        "_CGImageCreate",
+        @img_scalars[..],
+        @empty_struct[..],
+        @empty_u8[..],
+        @layouts[..]
+    );
+    require_true(img_admit.status == |mgui|::MACOS_ADMIT_OK && img_admit.operation == |mgui|::MACOS_GUI_OP_CG_IMAGE_CREATE);
+}
+
+public machine test_macos_gui_execution_slot_and_operand_validation()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap
+{
+    let u64_op: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
+        kind: |mgui|::MACOS_SCALAR_U64,
+        is_unsigned_int: true,
+        u64_value: 42u64,
+        f64_bits: 0u64,
+        bool_value: false
+    };
+    let u32_huge: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
+        kind: |mgui|::MACOS_SCALAR_U64,
+        is_unsigned_int: true,
+        u64_value: 4294967296u64,
+        f64_bits: 0u64,
+        bool_value: false
+    };
+    let bool_op: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
+        kind: |mgui|::MACOS_SCALAR_BOOL,
+        is_unsigned_int: false,
+        u64_value: 0u64,
+        f64_bits: 0u64,
+        bool_value: true
+    };
+
+    // Storage slot lookup: unique ok, missing rejected, duplicate rejected.
+    let slots_ok: [u64; 2] = [1u64, 0u64];
+    let slots_dup: [u64; 2] = [0u64, 0u64];
+    let slots_none: [u64; 1] = [2u64];
+    let lk_ok: |mgui|::MacosSlotLookupResult = |mgui|::find_macos_storage_slot(@slots_ok[..], 0u64);
+    require_true(lk_ok.status == |mgui|::MACOS_SLOT_OK && lk_ok.slot_index == 1u64);
+    require_true(|mgui|::find_macos_storage_slot(@slots_dup[..], 0u64).status == |mgui|::MACOS_SLOT_ERR_DUPLICATE);
+    require_true(|mgui|::find_macos_storage_slot(@slots_none[..], 0u64).status == |mgui|::MACOS_SLOT_ERR_MISSING);
+
+    let five_ops: [|mgui|::MacosScalarOperand; 5] = [u64_op, u64_op, u64_op, u64_op, u64_op];
+    // Non-macOS host rejected before inspecting operands.
+    require_true(|mgui|::validate_macos_gui_execution_call(false, |mgui|::MACOS_GUI_OP_NS_APPLICATION_LOAD, @five_ops[..], @slots_ok[..], false, 0u64) == |mgui|::MACOS_EXEC_ERR_NON_MACOS_HOST);
+    // RectRecord rejects short captured buffer (< 32 bytes) and duplicate storage slot, accepts 32 bytes.
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD, @five_ops[..], @slots_dup[..], false, 32u64) == |mgui|::MACOS_EXEC_ERR_STORAGE_DUPLICATE);
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD, @five_ops[..], @slots_ok[..], false, 16u64) == |mgui|::MACOS_EXEC_ERR_RECT_LENGTH);
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD, @five_ops[..], @slots_ok[..], false, 32u64) == |mgui|::MACOS_EXEC_OK);
+
+    // CFDataCreate requires presented byte-sequence argument.
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CF_DATA_CREATE, @five_ops[..], @slots_none[..], false, 0u64) == |mgui|::MACOS_EXEC_ERR_BYTE_SEQUENCE_MISSING);
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CF_DATA_CREATE, @five_ops[..], @slots_none[..], true, 0u64) == |mgui|::MACOS_EXEC_OK);
+
+    // CGImageCreate validates u32 range on arg 6 and arg 10, and bool on arg 9.
+    let img_ok_args: [|mgui|::MacosScalarOperand; 11] = [
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        bool_op,
+        u64_op
+    ];
+    let img_bad_u32_args: [|mgui|::MacosScalarOperand; 11] = [
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u64_op,
+        u32_huge,
+        u64_op,
+        u64_op,
+        bool_op,
+        u64_op
+    ];
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CG_IMAGE_CREATE, @img_ok_args[..], @slots_none[..], false, 0u64) == |mgui|::MACOS_EXEC_OK);
+    require_true(|mgui|::validate_macos_gui_execution_call(true, |mgui|::MACOS_GUI_OP_CG_IMAGE_CREATE, @img_bad_u32_args[..], @slots_none[..], false, 0u64) == |mgui|::MACOS_EXEC_ERR_SCALAR_RANGE);
 }
