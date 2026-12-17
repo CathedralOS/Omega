@@ -1262,6 +1262,7 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
         span: dummy_span(0, 4),
         existing_symbol: None,
         related_symbol: None,
+        type_lookup: None,
     });
     assert!(
         lower_from_side_tables(SideTableLoweringInput {

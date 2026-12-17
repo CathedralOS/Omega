@@ -294,6 +294,7 @@ fn resolve_refusals_transition_side_table_out_of_ok_state() {
         span: SourceSpan::new(SourceId(10), Span::new(4, 12)),
         existing_symbol: Some(SymbolId::ROOT),
         related_symbol: Some(SymbolId::from_zero_based(7)),
+        type_lookup: None,
     };
     table.record_refusal(refusal);
     assert!(!table.is_ok());

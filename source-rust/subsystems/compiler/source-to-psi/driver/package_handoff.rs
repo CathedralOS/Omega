@@ -154,19 +154,8 @@ impl SideTablePackageHandoffSummary {
         let resolved =
             syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
         if !resolved.is_ok() {
-            return Err(diagnostics::DiagnosticStage::Resolution.attribute(
-                resolved
-                    .side_table
-                    .refusals()
-                    .iter()
-                    .map(|refusal| {
-                        Diagnostic::error(format!(
-                            "side-table resolution refused ({:?})",
-                            refusal.kind
-                        ))
-                    })
-                    .collect(),
-            ));
+            return Err(diagnostics::DiagnosticStage::Resolution
+                .attribute(resolved.resolution_diagnostics()));
         }
         let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
         if !typed.is_ok() {

@@ -5,7 +5,7 @@ use crate::source_symbols::{builtin_function_symbols, is_builtin_type_spelling};
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
     FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind, ResolvedSideTable,
-    SymbolId,
+    SymbolId, TypeLookup,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::ItemHandle;
@@ -1496,6 +1496,45 @@ impl SideTableSymbolIndex {
         })
     }
 
+    fn enclosing_declaration(&self, mut scope: SymbolId) -> Option<ItemHandle> {
+        for _ in 0..self.records.len() {
+            let row = self.record(scope)?;
+            if matches!(
+                row.kind,
+                SideTableSymbolKind::Machine
+                    | SideTableSymbolKind::Trait
+                    | SideTableSymbolKind::Data
+                    | SideTableSymbolKind::TypeAlias
+            ) {
+                return row.item_handle;
+            }
+            scope = row.parent?;
+        }
+        None
+    }
+
+    pub(super) fn missing_type(
+        &self,
+        side_table: &mut ResolvedSideTable,
+        scope: SymbolId,
+        reference: syntax_trees::types::TypeReferenceHandle,
+        span: SourceSpan,
+        related_symbol: Option<SymbolId>,
+    ) {
+        side_table.record_refusal(ResolveRefusal {
+            kind: ResolveRefusalKind::UndeclaredType,
+            span,
+            existing_symbol: None,
+            related_symbol,
+            type_lookup: self
+                .enclosing_declaration(scope)
+                .map(|declaration| TypeLookup {
+                    reference,
+                    declaration,
+                }),
+        });
+    }
+
     pub(crate) fn record_refusal(
         side_table: &mut ResolvedSideTable,
         kind: ResolveRefusalKind,
@@ -1508,6 +1547,7 @@ impl SideTableSymbolIndex {
             span,
             existing_symbol,
             related_symbol,
+            type_lookup: None,
         });
     }
 }

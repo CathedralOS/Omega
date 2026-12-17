@@ -375,9 +375,9 @@ mod tests {
 
     #[test]
     fn service_reach_resolves_transitively_loaded_public_trait_and_refuses_unknown_or_private() {
+        let app_source = SourceId(2);
         let run_case = |reach_name: &str, trait_is_public: bool| {
             let auth_source = SourceId(1);
-            let app_source = SourceId(2);
             let mut syntax = SyntaxTrees::new(app_source);
 
             let trait_name = make_ident("ClockObservation", auth_source);
@@ -438,6 +438,15 @@ mod tests {
 
         // Negative twin 1: unknown authority name must fail closed with UndeclaredType.
         let neg_unknown = run_case("UnknownAuthority", true);
+        let errors = neg_unknown.resolution_diagnostics();
+        assert_eq!(
+            errors[0].message,
+            "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `UnknownAuthority` while reading the signature of `run_main`"
+        );
+        assert_eq!(
+            errors[0].source_span,
+            Some(make_ident("UnknownAuthority", app_source).source_span())
+        );
         assert!(
             neg_unknown
                 .side_table

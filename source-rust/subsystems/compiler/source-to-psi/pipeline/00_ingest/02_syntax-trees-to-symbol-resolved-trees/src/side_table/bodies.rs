@@ -1481,117 +1481,15 @@ fn resolve_generic_argument_type_reference(
     source_id: SourceId,
     handle: TypeReferenceHandle,
 ) -> Option<SymbolId> {
-    if !handle.is_valid() {
-        return None;
-    }
-    if let Some(existing) = sink.type_symbol(handle) {
-        return Some(existing);
-    }
-    match ast.type_references.type_reference(handle) {
-        TypeReferenceNode::Named(identifier) => {
-            let text = identifier.as_str(ast);
-            if text.starts_with('\'') {
-                return None;
-            }
-            match symbols.resolve_path_str(
-                sink.side_table,
-                scope,
-                source_id,
-                text,
-                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
-            ) {
-                QualifiedNameLookup::Resolved { symbol, .. } => {
-                    sink.bind_type_symbol(handle, symbol);
-                    validate_package_type_application(
-                        ast,
-                        sink,
-                        symbols,
-                        symbol,
-                        identifier.source_span(),
-                        &[],
-                    );
-                    Some(symbol)
-                }
-                QualifiedNameLookup::UnknownMember { parent } => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        identifier.source_span(),
-                        None,
-                        Some(parent),
-                    );
-                    None
-                }
-                QualifiedNameLookup::NotFound => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        identifier.source_span(),
-                        None,
-                        None,
-                    );
-                    None
-                }
-            }
-        }
-        TypeReferenceNode::Generic {
-            base_name,
-            arguments,
-            ..
-        } => {
-            let text = base_name.as_str(ast);
-            let resolved_base = match symbols.resolve_path_str(
-                sink.side_table,
-                scope,
-                source_id,
-                text,
-                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
-            ) {
-                QualifiedNameLookup::Resolved { symbol, .. } => {
-                    sink.bind_type_symbol(handle, symbol);
-                    Some(symbol)
-                }
-                QualifiedNameLookup::UnknownMember { parent } => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        base_name.source_span(),
-                        None,
-                        Some(parent),
-                    );
-                    None
-                }
-                QualifiedNameLookup::NotFound => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        base_name.source_span(),
-                        None,
-                        None,
-                    );
-                    None
-                }
-            };
-            let arg_handles = ast.type_references.type_reference_handles(*arguments);
-            if let Some(base_symbol) = resolved_base {
-                validate_package_type_application(
-                    ast,
-                    sink,
-                    symbols,
-                    base_symbol,
-                    base_name.source_span(),
-                    arg_handles,
-                );
-            }
-            for &arg_handle in arg_handles {
-                resolve_generic_argument_type_reference(
-                    ast, sink, symbols, scope, source_id, arg_handle,
-                );
-            }
-            resolved_base
-        }
-        _ => resolve_type_reference(ast, sink, symbols, scope, source_id, handle),
-    }
+    resolve_reference(
+        ast,
+        sink,
+        symbols,
+        scope,
+        source_id,
+        handle,
+        TypePosition::Argument,
+    )
 }
 
 fn resolve_service_reach_reference(
@@ -1602,62 +1500,15 @@ fn resolve_service_reach_reference(
     source_id: SourceId,
     handle: TypeReferenceHandle,
 ) -> Option<SymbolId> {
-    if !handle.is_valid() {
-        return None;
-    }
-    if let Some(existing) = sink.type_symbol(handle) {
-        return Some(existing);
-    }
-    if let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(handle) {
-        let text = identifier.as_str(ast);
-        if text == "_" || text.starts_with('\'') {
-            return None;
-        }
-        return match symbols.resolve_path_str(sink.side_table, scope, source_id, text, NS_TYPE) {
-            QualifiedNameLookup::Resolved { symbol, .. } => {
-                sink.bind_type_symbol(handle, symbol);
-                validate_package_type_application(
-                    ast,
-                    sink,
-                    symbols,
-                    symbol,
-                    identifier.source_span(),
-                    &[],
-                );
-                Some(symbol)
-            }
-            QualifiedNameLookup::UnknownMember { parent } => {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::UndeclaredType,
-                    identifier.source_span(),
-                    None,
-                    Some(parent),
-                );
-                None
-            }
-            QualifiedNameLookup::NotFound => {
-                if !contains_double_colon(text)
-                    && !text.as_bytes().contains(&b'|')
-                    && let Some(symbol) = symbols
-                        .lookup_core_service_in_reaches(text)
-                        .or_else(|| symbols.find_unique_public_top_level_trait(text))
-                {
-                    sink.bind_type_symbol(handle, symbol);
-                    return Some(symbol);
-                }
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::UndeclaredType,
-                    identifier.source_span(),
-                    None,
-                    None,
-                );
-                None
-            }
-        };
-    }
-    resolve_type_reference(ast, sink, symbols, scope, source_id, handle)
+    resolve_reference(
+        ast,
+        sink,
+        symbols,
+        scope,
+        source_id,
+        handle,
+        TypePosition::Reach,
+    )
 }
 
 pub(crate) fn resolve_type_reference(
@@ -1668,104 +1519,100 @@ pub(crate) fn resolve_type_reference(
     source_id: SourceId,
     handle: TypeReferenceHandle,
 ) -> Option<SymbolId> {
+    resolve_reference(
+        ast,
+        sink,
+        symbols,
+        scope,
+        source_id,
+        handle,
+        TypePosition::Type,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypePosition {
+    Type,
+    Argument,
+    Reach,
+}
+
+fn resolve_reference(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: TypeReferenceHandle,
+    position: TypePosition,
+) -> Option<SymbolId> {
     if !handle.is_valid() {
         return None;
     }
     if let Some(existing) = sink.type_symbol(handle) {
         return Some(existing);
     }
-
-    match ast.type_references.type_reference(handle) {
-        TypeReferenceNode::Named(identifier) => {
-            let text = identifier.as_str(ast);
-            if text.starts_with('\'') {
+    let node = ast.type_references.type_reference(handle);
+    match node {
+        TypeReferenceNode::Named(name)
+        | TypeReferenceNode::Generic {
+            base_name: name, ..
+        } => {
+            let text = name.as_str(ast);
+            let named = matches!(node, TypeReferenceNode::Named(_));
+            let reach = named && position == TypePosition::Reach;
+            if named && text.starts_with('\'') || reach && text == "_" {
                 return None;
             }
-            match symbols.resolve_path_str(sink.side_table, scope, source_id, text, NS_TYPE) {
-                QualifiedNameLookup::Resolved { symbol, .. } => {
+            let namespaces = match position {
+                TypePosition::Argument => NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                _ => NS_TYPE,
+            };
+            let result =
+                match symbols.resolve_path_str(sink.side_table, scope, source_id, text, namespaces)
+                {
+                    QualifiedNameLookup::Resolved { symbol, .. } => Ok(symbol),
+                    QualifiedNameLookup::UnknownMember { parent } => Err(Some(parent)),
+                    QualifiedNameLookup::NotFound
+                        if reach
+                            && !contains_double_colon(text)
+                            && !text.as_bytes().contains(&b'|') =>
+                    {
+                        symbols
+                            .lookup_core_service_in_reaches(text)
+                            .or_else(|| symbols.find_unique_public_top_level_trait(text))
+                            .ok_or(None)
+                    }
+                    QualifiedNameLookup::NotFound => Err(None),
+                };
+            let arguments = match node {
+                TypeReferenceNode::Generic { arguments, .. } => {
+                    ast.type_references.type_reference_handles(*arguments)
+                }
+                _ => &[],
+            };
+            match result {
+                Ok(symbol) => {
                     sink.bind_type_symbol(handle, symbol);
                     validate_package_type_application(
                         ast,
                         sink,
                         symbols,
                         symbol,
-                        identifier.source_span(),
-                        &[],
+                        name.source_span(),
+                        arguments,
                     );
-                    Some(symbol)
                 }
-                QualifiedNameLookup::UnknownMember { parent } => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        identifier.source_span(),
-                        None,
-                        Some(parent),
-                    );
-                    None
-                }
-                QualifiedNameLookup::NotFound => {
-                    SideTableSymbolIndex::record_refusal(
-                        sink.side_table,
-                        ResolveRefusalKind::UndeclaredType,
-                        identifier.source_span(),
-                        None,
-                        None,
-                    );
-                    None
+                Err(parent) => {
+                    symbols.missing_type(sink.side_table, scope, handle, name.source_span(), parent)
                 }
             }
-        }
-        TypeReferenceNode::Generic {
-            base_name,
-            arguments,
-            ..
-        } => {
-            let text = base_name.as_str(ast);
-            let resolved_base =
-                match symbols.resolve_path_str(sink.side_table, scope, source_id, text, NS_TYPE) {
-                    QualifiedNameLookup::Resolved { symbol, .. } => {
-                        sink.bind_type_symbol(handle, symbol);
-                        Some(symbol)
-                    }
-                    QualifiedNameLookup::UnknownMember { parent } => {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredType,
-                            base_name.source_span(),
-                            None,
-                            Some(parent),
-                        );
-                        None
-                    }
-                    QualifiedNameLookup::NotFound => {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredType,
-                            base_name.source_span(),
-                            None,
-                            None,
-                        );
-                        None
-                    }
-                };
-            let arg_handles = ast.type_references.type_reference_handles(*arguments);
-            if let Some(base_symbol) = resolved_base {
-                validate_package_type_application(
-                    ast,
-                    sink,
-                    symbols,
-                    base_symbol,
-                    base_name.source_span(),
-                    arg_handles,
-                );
-            }
-            for &arg_handle in arg_handles {
+            for &argument in arguments {
                 resolve_generic_argument_type_reference(
-                    ast, sink, symbols, scope, source_id, arg_handle,
+                    ast, sink, symbols, scope, source_id, argument,
                 );
             }
-            resolved_base
+            result.ok()
         }
         TypeReferenceNode::StaticSelection(argument)
         | TypeReferenceNode::ConstructorCarrier(argument) => {

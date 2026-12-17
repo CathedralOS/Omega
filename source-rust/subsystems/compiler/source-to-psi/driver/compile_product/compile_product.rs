@@ -681,18 +681,7 @@ fn compile_product(
     stats.record_syntax(&resolved.ast);
     stats.record_resolved_side_table(&resolved.side_table);
     if !resolved.is_ok() {
-        return Err(resolved
-            .side_table
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "side-table resolution refused ({:?})",
-                    refusal.kind
-                ))
-                .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(resolved.resolution_diagnostics());
     }
 
     validate_side_table_declaration_scope(
