@@ -593,3 +593,47 @@ public machine test_wired_boundary_applications_entrypoints(
     let r: |real|::BoundaryApplicationRealization = |oee|::build_nongeneric_realization(11u32, 22u32, nz_digest);
     require_true(r.role == 0u8 && r.machine_decl == 11u32 && r.state_decl == 22u32 && |oee|::realization_digest_is_nonzero(@r.commitment_a));
 }
+
+public machine test_wired_all_operation_evidence_direct_modules(
+    bufs: @mutable EvidenceTestBufs
+)
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    let _p: @mutable |vr|::ProvedValueRanges = @mutable bufs.proved;
+
+    // 1. completion_claims.omg (entry_input wins over content_root; fallback when absent)
+    let c_entry: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
+        claim: 1u64,
+        has_entry: true,
+        entry_input: 17u64,
+        has_content: true,
+        content_root: 99u64
+    };
+    let c_content: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
+        claim: 2u64,
+        has_entry: false,
+        entry_input: 0u64,
+        has_content: true,
+        content_root: 99u64
+    };
+    require_true(|oee|::op_evidence_completion_claim_input(c_entry) == 17u64);
+    require_true(|oee|::op_evidence_completion_claim_input(c_content) == 99u64);
+
+    // 2. fact_transport.omg (positive match vs fail-closed mismatch and length mismatch)
+    let d1: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let d2: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let d3: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
+    let d_short: [u8; 3] = [1u8, 2u8, 3u8];
+    require_true(|oee|::op_evidence_digests_equal(@d1[..], @d2[..]));
+    require_true(!|oee|::op_evidence_digests_equal(@d1[..], @d3[..]));
+    require_true(!|oee|::op_evidence_digests_equal(@d1[..], @d_short[..]));
+
+    // 3. provenance.omg
+    let p_op: |prov|::PsiProvenance = |oee|::op_evidence_prov_operation(42u64);
+    require_true(p_op.kind == |prov|::PROV_OPERATION && p_op.id == 42u64);
+
+    // 4. value_ranges.omg
+    let v_big: |vr|::I128 = |oee|::op_evidence_i128_from_u64(123456789u64);
+    require_true(v_big.hi == 0i64 && v_big.lo == 123456789u64);
+}

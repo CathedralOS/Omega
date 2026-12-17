@@ -1,7 +1,12 @@
-// Parent facade wiring `boundary-applications` (`boundary_applications`) into
-// `operation_evidence`.
+// Unified parent facade wiring `boundary-applications` (`boundary_applications`)
+// and all 4 direct `operation_evidence` modules (`completion_claims`,
+// `fact_transport`, `provenance`, and `value_ranges`).
 
 use {boundary_applications}/realization.omg as real;
+use completion_claims.omg as cc;
+use fact_transport.omg as ft;
+use provenance.omg as prov;
+use value_ranges.omg as vr;
 
 public machine terminal_psi_identities_match(
     left: @|real|::TerminalPsiIdentity,
@@ -22,4 +27,33 @@ public machine build_nongeneric_realization(
     commitment: [u8; 32]
 ) -> |real|::BoundaryApplicationRealization {
     |real|::realization_nongeneric(machine_decl, state_decl, commitment)
+}
+
+// 1. completion_claims.omg
+public machine op_evidence_completion_claim_input(
+    src: |cc|::CompletionClaimSource
+) -> u64 {
+    |cc|::completion_claim_input(src)
+}
+
+// 2. fact_transport.omg
+public machine op_evidence_digests_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |ft|::digests_equal(left, right)
+}
+
+// 3. provenance.omg
+public machine op_evidence_prov_operation(
+    op_id: u64
+) -> |prov|::PsiProvenance {
+    |prov|::prov_operation(op_id)
+}
+
+// 4. value_ranges.omg
+public machine op_evidence_i128_from_u64(
+    v: u64
+) -> |vr|::I128 {
+    |vr|::i128_from_u64(v)
 }
