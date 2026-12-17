@@ -415,3 +415,54 @@ public machine test_fail_closed_unsorted_table_and_resolution_drift()
     let insert_dup: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable duplicate[..], 2u64, c);
     assert_true(insert_dup.status in |bsa|::RetentionStatus::ConflictingContent && insert_dup.new_count == 2u64);
 }
+
+public machine test_pre_captured_retention_and_parallel_wave_rules()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    let dep_a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 10u64,
+        navigation_id: 1u64,
+        resolution_id: 100u64,
+        capture_id: 1000u64
+    };
+    let dep_a_conflict: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 10u64,
+        navigation_id: 1u64,
+        resolution_id: 100u64,
+        capture_id: 1001u64
+    };
+    mutable entries: [|bsa|::SourceCoordinate; 4];
+
+    // 1. Locked acquisition refuses pre-captured retention without mutating table.
+    let locked_refused: |bsa|::RetainedInsertOutcome = |bsa|::retain_pre_captured(true, @mutable entries[..], 0u64, dep_a);
+    assert_true(locked_refused.status in |bsa|::RetentionStatus::LockedAcquisitionRefused && locked_refused.new_count == 0u64);
+
+    // 2. Unlocked acquisition retains new capture, reuses exact diamond capture, and rejects conflicting content.
+    let unlocked_new: |bsa|::RetainedInsertOutcome = |bsa|::retain_pre_captured(false, @mutable entries[..], 0u64, dep_a);
+    assert_true(unlocked_new.status in |bsa|::RetentionStatus::RetainedNew && unlocked_new.new_count == 1u64);
+    let diamond_reuse: |bsa|::RetainedInsertOutcome = |bsa|::retain_pre_captured(false, @mutable entries[..], unlocked_new.new_count, dep_a);
+    assert_true(diamond_reuse.status in |bsa|::RetentionStatus::ReusedMatching && diamond_reuse.new_count == 1u64);
+    let diamond_conflict: |bsa|::RetainedInsertOutcome = |bsa|::retain_pre_captured(false, @mutable entries[..], unlocked_new.new_count, dep_a_conflict);
+    assert_true(diamond_conflict.status in |bsa|::RetentionStatus::ConflictingContent && diamond_conflict.new_count == 1u64);
+
+    // 3. Wave enqueue eligibility positive & negative twins (#19902).
+    assert_true(|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(true, 4u64, true, true, 10u64, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 1u64, true, true, 10u64, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, false, true, 10u64, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, false, 10u64, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, |bsa|::MAX_CLOSURE_PACKAGES, true, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, false, true, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, false, false));
+    assert_true(!|bsa|::can_enqueue_pre_executed_wave_request(false, 4u64, true, true, 10u64, true, true, true));
+
+    // 4. Pre-executed Build commit/discard gate positive & negative twins.
+    assert_true(|bsa|::can_commit_pre_executed_build(true, false, true, false, true, true));
+    assert_true(|bsa|::can_commit_pre_executed_build(true, false, false, true, true, true));
+    assert_true(!|bsa|::can_commit_pre_executed_build(false, false, false, false, true, true));
+    assert_true(!|bsa|::can_commit_pre_executed_build(true, true, false, false, true, true));
+    assert_true(!|bsa|::can_commit_pre_executed_build(true, false, true, true, true, true));
+    assert_true(!|bsa|::can_commit_pre_executed_build(true, false, false, false, false, true));
+    assert_true(!|bsa|::can_commit_pre_executed_build(true, false, false, false, true, false));
+}
