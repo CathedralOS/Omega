@@ -1,9 +1,10 @@
 // Reflect target-resolved field geometries, canonical member ordering, and
 // retirement validation for fixed-layout policy schemas.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection.rs` 1:1.
+// Geometry follows fixed_layouts/side_table.rs. Ordering and retirements follow reflection.rs.
 
 use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use {compiler_psi}/layouts/geometry/packing.omg as pack;
+use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
 
 public const DEPTH_LIMIT: u64 = 64u64;
 
@@ -101,26 +102,11 @@ public data RetirementsOutcome [copy] {
 public machine field_integer_geometry(
     bits: u16
 ) -> FieldGeometryOutcome {
-    match bits {
-        8u16 -> FieldGeometryOutcome {
+    let layout: |integers|::OptionalGeometry = |integers|::field_integer_geometry(bits);
+    match layout.present {
+        true -> FieldGeometryOutcome {
                 error: REFL_OK,
-                geometry: |geom|::storage_geometry(1u64, 1u64)
-            },
-        16u16 -> FieldGeometryOutcome {
-                error: REFL_OK,
-                geometry: |geom|::storage_geometry(2u64, 2u64)
-            },
-        32u16 -> FieldGeometryOutcome {
-                error: REFL_OK,
-                geometry: |geom|::storage_geometry(4u64, 4u64)
-            },
-        64u16 -> FieldGeometryOutcome {
-                error: REFL_OK,
-                geometry: |geom|::storage_geometry(8u64, 8u64)
-            },
-        128u16 -> FieldGeometryOutcome {
-                error: REFL_OK,
-                geometry: |geom|::storage_geometry(16u64, 16u64)
+                geometry: |geom|::storage_geometry(layout.geometry.byte_size, layout.geometry.byte_alignment)
             },
         _ -> FieldGeometryOutcome {
                 error: REFL_ERR_UNSUPPORTED_INT,
@@ -1007,8 +993,9 @@ machine resolve_geom_dfs_loop(
                                         false -> REFL_ERR_MISSING_DEF,
                                         true -> {
                                             let elem_g: |geom|::StorageGeometry = geoms[row.array_elem_type];
-                                            let extent: |geom|::CheckedU64 = |geom|::checked_mul_u64(elem_g.byte_size, row.array_len);
-                                            match extent.ok {
+                                            let stride: |pack|::AlignResult = |pack|::align_up(elem_g.byte_size, elem_g.byte_alignment);
+                                            let extent: |geom|::CheckedU64 = |geom|::checked_mul_u64(stride.value, row.array_len);
+                                            match stride.error == |geom|::AGG_ERR_NONE && extent.ok {
                                                 false -> REFL_ERR_ARRAY_OVERFLOW,
                                                 true -> {
                                                     geoms[frame.type_index] = |geom|::storage_geometry(extent.value, elem_g.byte_alignment);

@@ -373,6 +373,10 @@ impl Packages<'_> {
 // artifact store are leaf packages, not the Build driver or its evaluators.
 const SHARED_INPUTS: &[(&str, &str)] = &[
     (
+        "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection",
+        "source/subsystems/compiler/psi/semantics/default-integer-layouts",
+    ),
+    (
         "source/subsystems/compiler/psi-to-code/targets/calling-conventions",
         "source/subsystems/compiler/psi/semantics/default-integer-layouts",
     ),
@@ -468,4 +472,29 @@ fn transaction_assembles_its_children_without_importing_review_or_compiler_packa
     assert!(packages.permits_dependency(&file, &proposal, None));
     assert!(!packages.permits_dependency(&file, compare, None));
     assert!(!packages.permits_dependency(&file, compiler, None));
+}
+
+#[test]
+fn fixed_layout_reflection_shares_integer_geometry_without_opening_semantics() {
+    let root = "source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts";
+    let reflection = format!("{root}/reflection");
+    let schema = format!("{root}/schema");
+    let semantics = "source/subsystems/compiler/psi/semantics";
+    let integers = format!("{semantics}/default-integer-layouts");
+    let manifests = [&reflection, &schema, &integers].map(|directory| Module {
+        file: format!("{directory}/build.omg"),
+        imports: vec![],
+        product: None,
+        paths: vec![],
+    });
+    let packages = Packages::collect(&manifests);
+    let file = format!("{reflection}/build.omg");
+    assert!(packages.permits_dependency(&file, &integers, None));
+    assert!(packages.permits_dependency(
+        &format!("{reflection}/reflection.omg"),
+        &integers,
+        Some("default_integer_layouts.omg")
+    ));
+    assert!(!packages.permits_dependency(&file, semantics, None));
+    assert!(!packages.permits_dependency(&format!("{schema}/build.omg"), &integers, None));
 }
