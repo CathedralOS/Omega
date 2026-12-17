@@ -38,7 +38,7 @@ data VregAllocationState {
     problem: SelectedDomains;
     homes: [u64; 128];
     planned: bool;
-    // Only the planned assignment respects fixed-register constraints.
+    spills: |bound_ir|::SpillRegisters;
     has_fixed_registers: bool;
     domain_of: [u64; 1025];
     vregs: [u64; 128];
@@ -1387,6 +1387,23 @@ machine allocate_destination_vreg(
         }
     }
 
+    // The fallback obeys the same domain masks as the whole-function
+    // solver. No live value may occupy a register used for reloads.
+    machine available_for_spills(
+        state: @VregAllocationState,
+        domain: u64,
+        slot: u64
+    ) -> bool {
+        transition slot < MAX_PHYS_POOL && domain < 128 {
+            false -> false,
+            true -> {
+                let reg: u8 = state.pool_reg_codes[slot];
+                reg != state.spills.left && reg != state.spills.right && (!state.has_fixed_registers || reg != state.spills.result) && (state.problem.domain_masks[domain] & (1u64 << slot)) != 0
+                    && (!needs_saved_home(@state.graph, domain) || state.pool_is_callee_saved[slot]) && slot_available(state, domain, reg, 0)
+            }
+        }
+    }
+
     machine find_free_pool_slot(
         target: @VregAllocationState,
         slot_index: u64,
@@ -1398,12 +1415,7 @@ machine allocate_destination_vreg(
     {
         transition slot_index < limit {
             true ->
-                match (!needs_saved_home(@target.graph, domain) || target.pool_is_callee_saved[slot_index]) && domain < 128u64 && slot_available(
-                        target,
-                        domain,
-                        target.pool_reg_codes[slot_index],
-                        0u64
-                    ) {
+                match available_for_spills(target, domain, slot_index) {
                     true -> slot_index,
                     false -> find_free_pool_slot(target, slot_index + 1u64, limit, domain)
                 },
@@ -1915,6 +1927,7 @@ public machine allocate_selected_instructions(
                         },
                     false -> {
                         init_vreg_state(selected_abi, state);
+                        state.spills = |bound_ir|::spill_registers(src.target_arch);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool = func.parameter_count <= capacity && parameter_inputs(
@@ -1942,8 +1955,7 @@ public machine allocate_selected_instructions(
                                         let planned: bool = valid && plan_registers(state);
                                         state.planned = planned;
                                         // Renaming slots after solving would invalidate fixed-register constraints.
-                                        let has_trap: bool = state.has_fixed_registers;
-                                        match !has_trap {
+                                        match !state.has_fixed_registers {
                                             true -> {
                                                 prefer_return_register(state);
                                             },
@@ -1954,7 +1966,7 @@ public machine allocate_selected_instructions(
                                                     status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
                                                     site: func_index
                                                 },
-                                            (has_trap && !planned) || !bind_domains(state, 0u64) ->
+                                            !bind_domains(state, 0u64) ->
                                                 AllocStepResult {
                                                     status: |bound_ir|::ALLOC_REFUSAL_REGISTER_EXHAUSTED,
                                                     site: func_index

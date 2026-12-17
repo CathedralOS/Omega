@@ -1198,6 +1198,45 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
     require_ok(!bad_align.admitted && bad_align.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 }
 
+public machine test_spilled_integer_inputs_and_result(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    check_target(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    check_target(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
+
+    machine check_target(
+        bufs: @mutable EmitTestBuffers,
+        arch: u8,
+        profile: u8
+    )
+        crashes? Trap
+    {
+        seed_spill_and_mem_program(arch, @mutable bufs.bound);
+        bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            writes_flags: true,
+            saturating: |arithmetic|::SaturatingForm {
+                operation: |arithmetic|::SAT_OP_ADD,
+                carrier: |arithmetic|::SAT_U64
+            },
+            destination_preg: |bound_ir|::PHYS_REG_NONE,
+            destination_spill_slot: 1,
+            source_left_preg: |bound_ir|::PHYS_REG_NONE,
+            source_left_spill_slot: 1,
+            source_right_preg: |bound_ir|::PHYS_REG_NONE,
+            source_right_spill_slot: 1,
+            ..
+        };
+        require_ok(emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+        bufs.bound.instructions[1].source_right_spill_slot = 2;
+        require_ok(!emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+    }
+}
+
 machine seed_nonzero_entry_spilled_return_program(
     arch: u8,
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram

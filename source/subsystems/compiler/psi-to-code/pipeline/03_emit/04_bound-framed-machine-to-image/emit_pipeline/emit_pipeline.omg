@@ -6927,14 +6927,14 @@ machine emit_hosted_image(
                 let islot: u64 = istart + ioffset;
                 mutable inst: |bound_ir|::BoundInstructionEntry = prog.instructions[islot];
                 let is_x64: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
-                let scratch_left: u8 = match is_x64 {
-                    true -> 10u8,
-                    false -> 14u8
+                let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(prog.target_arch);
+                let fixed: bool = inst.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || inst.opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER
+                    || (is_x64 && |selected_ir|::word_division(inst.opcode));
+                let result_reg: u8 = match fixed {
+                    true -> scratch.result,
+                    false -> scratch.left
                 };
-                let scratch_right: u8 = match is_x64 {
-                    true -> 11u8,
-                    false -> 15u8
-                };
+                let destination_slot: u16 = inst.destination_spill_slot;
                 let spill_left: bool = inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                     && (inst.source_left_spill_slot as u64) <= spill_slot_count;
                 let spill_right: bool = inst.source_right_preg == |bound_ir|::PHYS_REG_NONE && inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE
@@ -6943,17 +6943,31 @@ machine emit_hosted_image(
                     && (inst.destination_spill_slot as u64) <= spill_slot_count;
                 let after_left: u64 = match spill_left {
                     true -> {
-                        inst.source_left_preg = scratch_left;
-                        emit_spill_load(text_store, prog.target_arch, scratch_left, inst.source_left_spill_slot, cursor.text_len, ws)
+                        inst.source_left_preg = scratch.left;
+                        emit_spill_load(text_store, prog.target_arch, scratch.left, inst.source_left_spill_slot, cursor.text_len, ws)
                     },
                     false -> cursor.text_len
                 };
                 let after_right: u64 = match spill_right {
                     true -> {
-                        inst.source_right_preg = scratch_right;
-                        emit_spill_load(text_store, prog.target_arch, scratch_right, inst.source_right_spill_slot, after_left, ws)
+                        inst.source_right_preg = scratch.right;
+                        emit_spill_load(text_store, prog.target_arch, scratch.right, inst.source_right_spill_slot, after_left, ws)
                     },
                     false -> after_left
+                };
+                // The encoder consumes register operands. Clear a stack
+                // location only after its checked reload has been emitted.
+                match spill_left {
+                    true -> {
+                        inst.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                    },
+                    false -> {}
+                };
+                match spill_right {
+                    true -> {
+                        inst.source_right_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+                    },
+                    false -> {}
                 };
                 let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
                     && inst.call_arg_count > 0u64;
@@ -6981,7 +6995,8 @@ machine emit_hosted_image(
                 };
                 match spill_dst {
                     true -> {
-                        inst.destination_preg = scratch_left;
+                        inst.destination_preg = result_reg;
+                        inst.destination_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
                     },
                     false -> {}
                 };
@@ -7012,8 +7027,7 @@ machine emit_hosted_image(
                             true -> encoded_cursor,
                             false -> {
                                 let final_len: u64 = match spill_dst {
-                                    true ->
-                                        emit_spill_store(text_store, prog.target_arch, scratch_left, inst.destination_spill_slot, encoded_cursor.text_len, ws),
+                                    true -> emit_spill_store(text_store, prog.target_arch, result_reg, destination_slot, encoded_cursor.text_len, ws),
                                     false -> encoded_cursor.text_len
                                 };
                                 let next_cursor: EncodeCursor = match final_len > REL32_SPAN {
