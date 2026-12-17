@@ -460,3 +460,81 @@ machine test_process_exit_grant_admission_binding()
     let demands: [|td|::ExternalCompletionDemand; 3] = [demand_ok, demand_wrong_prog, demand_wrong_domain];
     assert_true(|td|::count_unmet_external_demands(@demands[..], @grants[..], 0xABCDEF1234567890u64, true, 42u64) == 2u64);
 }
+
+machine test_cohort_exit_site_collection_and_compiler_eval_guard()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+{
+    // Mirrors `capabilities/tests.rs::selected_external_exit_still_demands_process_domain_admission` (#18994):
+    // Sibling entry has no reachable exits; dormant site has an installed external completion or checked provider.
+    let dormant_external: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+        reachable_from_entry: false,
+        boundary_id: 10u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        public_requirement_boundary: 77u64,
+        installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+    };
+    let dormant_external_dup: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+        reachable_from_entry: false,
+        boundary_id: 11u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        public_requirement_boundary: 77u64,
+        installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+    };
+    let dormant_local_provider: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+        reachable_from_entry: false,
+        boundary_id: 12u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        public_requirement_boundary: 88u64,
+        installed_supply_kind: |td|::COMPLETION_SUPPLY_CHECKED_PROVIDER
+    };
+    let sites: [|td|::ExternalCompletionSite; 3] = [dormant_external, dormant_external_dup, dormant_local_provider];
+    mutable out: [|td|::ExternalCompletionDemand; 4];
+
+    // 1. Entry-only installation (`require_all_exit_sites = false`) emits zero sibling demands.
+    let entry_only: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(false, true, @sites[..], @mutable out[..]);
+    assert_true(entry_only.status == |td|::EXIT_COLLECT_OK && entry_only.demand_count == 0u64);
+
+    // 2. Cohort installation (`require_all_exit_sites = true`) collects deduplicated public requirement,
+    //    while the checked provider stays local and emits no external demand.
+    let cohort_ok: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, true, @sites[..], @mutable out[..]);
+    assert_true(cohort_ok.status == |td|::EXIT_COLLECT_OK && cohort_ok.demand_count == 1u64);
+    assert_true(out[0u64].boundary_id == 77u64 && out[0u64].completion_kind == |td|::EXTERNAL_COMPLETION_PROCESS_EXIT);
+
+    // 3. Module with no external completion boundary declarations skips dormant scan.
+    let no_ext_decls: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, false, @sites[..], @mutable out[..]);
+    assert_true(no_ext_decls.status == |td|::EXIT_COLLECT_OK && no_ext_decls.demand_count == 0u64);
+
+    // 4. Negative twin: missing provider on dormant site fails cohort installation with exact boundary id,
+    //    while entry-only installation remains unaffected.
+    let dormant_missing: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+        reachable_from_entry: false,
+        boundary_id: 42u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        public_requirement_boundary: 77u64,
+        installed_supply_kind: |td|::COMPLETION_SUPPLY_MISSING
+    };
+    let missing_sites: [|td|::ExternalCompletionSite; 1] = [dormant_missing];
+    assert_true(|td|::collect_external_completion_demands(false, true, @missing_sites[..], @mutable out[..]).status == |td|::EXIT_COLLECT_OK);
+    let cohort_missing: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, true, @missing_sites[..], @mutable out[..]);
+    assert_true(cohort_missing.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && cohort_missing.missing_boundary_id == 42u64);
+
+    // 5. Reachable missing provider fails even on entry-only installation.
+    let reachable_missing: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+        reachable_from_entry: true,
+        boundary_id: 55u64,
+        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        public_requirement_boundary: 77u64,
+        installed_supply_kind: |td|::COMPLETION_SUPPLY_MISSING
+    };
+    let reach_miss_sites: [|td|::ExternalCompletionSite; 1] = [reachable_missing];
+    let reach_miss: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(false, true, @reach_miss_sites[..], @mutable out[..]);
+    assert_true(reach_miss.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && reach_miss.missing_boundary_id == 55u64);
+
+    // 6. Compiler evaluation refuses `require_all_exit_sites = true` supplies.
+    assert_true(|td|::compiler_evaluation_supplies_valid(false, true, true, true));
+    assert_true(!|td|::compiler_evaluation_supplies_valid(true, true, true, true));
+    assert_true(!|td|::compiler_evaluation_supplies_valid(false, false, true, true));
+    assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, false, true));
+    assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, true, false));
+}
