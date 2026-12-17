@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use source_acquisition_local_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_source_acquisition_local" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "capture-policy-and-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-capture-filesystem-and-accounting" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tree-capture-and-observation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tree-filesystem-and-capture-selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "tree-traversal-and-batch-request" }));
     _ = builder.tests.group::<|tests|::SourceAcquisitionLocalTests::run>();
 }

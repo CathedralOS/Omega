@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use selection_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_acquisition_selection" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "captured-tree-and-snapshot" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "local" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "snapshot-construction-and-modes" }));
     _ = builder.tests.group::<|test|::SourceSelectionTests::run>();
 }

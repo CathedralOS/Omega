@@ -1,4 +1,5 @@
 use selection.omg as sel;
+use acquisition_entrypoints.omg as ae;
 
 public trait SourceSelectionTests {
     machine run()
@@ -316,4 +317,95 @@ public machine test_fail_closed_selection_hardening()
     require_true(bad_ob_ins.status == |sel|::REQ_ERR_NONCANONICAL && bad_ob_ins.new_len == 0u64);
     let unsorted_ins: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req_buf[..], 2u64, p_src, |sel|::OBLIGATION_REQUIRED);
     require_true(unsorted_ins.status == |sel|::REQ_ERR_NONCANONICAL && unsorted_ins.new_len == 2u64);
+}
+
+public machine test_wired_source_acquisition_subpackages()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    // 1. captured-tree-and-snapshot
+    require_true(|ae|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64);
+    require_true(|ae|::acq_validate_single_char_entry_path(97u8, 0u64) != 0u64);
+
+    // 2. identity
+    mutable oid_hex: [u8; 64];
+    oid_hex[0u64] = 48u8;
+    // All-zero bytes fails hex decode; 40 ASCII '0' bytes passes.
+    require_true(|ae|::acq_parse_git_oid_status(@oid_hex, 40u64) != 0u64);
+    let all_zero_ascii: [u8; 64] = [
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8
+    ];
+    require_true(|ae|::acq_parse_git_oid_status(@all_zero_ascii, 40u64) == 0u64);
+    require_true(|ae|::acq_parse_git_oid_status(@all_zero_ascii, 39u64) != 0u64);
+
+    // 3. local (transitively reaches local's 5 child subpackages)
+    require_true(|ae|::acq_local_capture_worker_count(3u64, 8u64, false) == 3u64);
+    require_true(|ae|::acq_local_capture_worker_count(1u64, 8u64, false) == 1u64);
+
+    // 4. snapshot-construction-and-modes
+    require_true(|ae|::acq_verify_snapshot_directory_mode(true, 365u64));
+    require_true(!|ae|::acq_verify_snapshot_directory_mode(true, 493u64));
 }

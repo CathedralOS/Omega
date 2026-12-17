@@ -1,0 +1,75 @@
+// Parent facade wiring all 5 `source-acquisition/local` child subpackages
+// (`capture-policy-and-identity`, `source-capture-filesystem-and-accounting`,
+// `tree-capture-and-observation`, `tree-filesystem-and-capture-selection`,
+// `tree-traversal-and-batch-request`) into `package_manager_source_acquisition_local`.
+
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as l_pol;
+use {package_manager_source_capture_filesystem_and_accounting}/source_capture_filesystem_and_accounting.omg as l_fs;
+use {package_manager_local_tree_capture_and_observation}/local_tree_capture_and_observation.omg as l_obs;
+use {package_manager_tree_filesystem_and_capture_selection}/tree_filesystem_and_capture_selection.omg as l_sel;
+use {package_manager_tree_traversal_and_batch_request}/tree_traversal_and_batch_request.omg as l_trav;
+
+public machine local_is_root_control_file(
+    name: @[u8]
+) -> bool {
+    |l_pol|::is_root_control_file(name)
+}
+
+public machine local_validate_capture_root(
+    is_absolute: bool,
+    has_cur_or_parent: bool,
+    is_canonical_spelling: bool,
+    has_nul: bool
+) -> u64 {
+    |l_fs|::validate_capture_root(|l_fs|::CaptureRootDescriptor {
+        is_absolute: is_absolute,
+        has_cur_or_parent: has_cur_or_parent,
+        is_canonical_spelling: is_canonical_spelling,
+        has_nul: has_nul
+    })
+}
+
+public machine local_verify_entry_stability(
+    policy: u64,
+    is_dir: bool,
+    open_ino: u64,
+    close_ino: u64,
+    open_size: u64,
+    close_size: u64
+) -> u64 {
+    let opening: |l_obs|::MetadataSnapshot = |l_obs|::MetadataSnapshot {
+        is_dir: is_dir,
+        dev_id: 1u64,
+        ino_id: open_ino,
+        size: open_size,
+        mtime_secs: 100u64,
+        mode: 292u64
+    };
+    let closing: |l_obs|::MetadataSnapshot = |l_obs|::MetadataSnapshot {
+        is_dir: is_dir,
+        dev_id: 1u64,
+        ino_id: close_ino,
+        size: close_size,
+        mtime_secs: 100u64,
+        mode: 292u64
+    };
+    |l_obs|::verify_policy_entry_stability(policy, opening, closing)
+}
+
+public machine local_check_bounded_read_step(
+    current_len: u64,
+    chunk_len: u64,
+    remaining: u64,
+    expected_len: u64,
+    is_eof: bool
+) -> u64 {
+    |l_sel|::check_bounded_read_step(current_len, chunk_len, remaining, expected_len, is_eof)
+}
+
+public machine local_capture_worker_count(
+    work_items: u64,
+    available_cpus: u64,
+    is_windows: bool
+) -> u64 {
+    |l_trav|::capture_worker_count(work_items, available_cpus, is_windows)
+}
