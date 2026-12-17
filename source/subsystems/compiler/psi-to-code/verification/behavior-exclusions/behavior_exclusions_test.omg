@@ -81,7 +81,7 @@ machine repeat32(
     ]
 }
 
-machine test_service_lookup_and_exclusion_sets(
+public machine test_service_lookup_and_exclusion_sets(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
@@ -117,7 +117,7 @@ machine test_service_lookup_and_exclusion_sets(
     require_true(!|ex|::excludes_physical_authority_class(u, |auth|::AUTH_HOST_NETWORK_STACK));
 }
 
-machine test_physical_authority_closure_validation(
+public machine test_physical_authority_closure_validation(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
@@ -150,7 +150,7 @@ machine test_physical_authority_closure_validation(
     require_true(|phys|::validate_physical_authority_closure(ex_port, @empty_leaves[..]).status == |phys|::PHYS_OK);
 }
 
-machine test_semantic_scope_and_boundary_reach_closure(
+public machine test_semantic_scope_and_boundary_reach_closure(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
@@ -312,7 +312,7 @@ machine test_semantic_scope_and_boundary_reach_closure(
     require_true(|clo|::closure_verdict(rep_fixed) == |clo|::VERDICT_PROHIBITED);
 }
 
-machine test_receipt_sealing_integrity_and_saved_publication(
+public machine test_receipt_sealing_integrity_and_saved_publication(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run

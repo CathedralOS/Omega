@@ -81,7 +81,7 @@ machine builtin_id(
     }
 }
 
-machine test_catalog_realization_complete()
+public machine test_catalog_realization_complete()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
@@ -222,7 +222,7 @@ machine test_catalog_realization_complete()
     require_true(!|cat|::catalog_realization(bad_width, false, 0u8).some);
 }
 
-machine test_custody_and_reconcile_numeric_meaning()
+public machine test_custody_and_reconcile_numeric_meaning()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
@@ -278,7 +278,7 @@ machine test_custody_and_reconcile_numeric_meaning()
     require_true(count == 1u64 && |adm|::realizes_boundary(@ops[..], 1u64, 10u64));
 }
 
-machine test_retained_provider_owners_and_signatures()
+public machine test_retained_provider_owners_and_signatures()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
@@ -335,7 +335,7 @@ machine test_retained_provider_owners_and_signatures()
     require_true(|sig|::float_arithmetic_signature(bad_cls_realization, bad_cls_boundary, @bad_cls_params[..], @st_types[..]).error == |sig|::SIG_ERR_CLASSIFY_RESULT);
 }
 
-machine test_deployed_fma_requires_exact_features()
+public machine test_deployed_fma_requires_exact_features()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
@@ -360,7 +360,7 @@ machine test_deployed_fma_requires_exact_features()
     require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_ARM64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_NOT_X86_PROFILE);
 }
 
-machine test_sorted_admission_selection_and_schema_lookups()
+public machine test_sorted_admission_selection_and_schema_lookups()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
@@ -539,7 +539,7 @@ machine test_sorted_admission_selection_and_schema_lookups()
     require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_sub_b) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
 }
 
-machine test_realization_signature_matches_all_operations()
+public machine test_realization_signature_matches_all_operations()
     satisfies NumericIntrinsicsTests::run
     crashes? Trap
 {
