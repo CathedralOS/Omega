@@ -1791,9 +1791,24 @@ public machine test_dispatch_arrival()
         ..
     };
     require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    // Row order does not determine the obligation. Edge 3 precedes
+    // the declared arrival on edge 4. Edge 6 follows it.
+    rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 7 };
+    rows.rows[4].exit = |body|::ScalarExit::Conditional {
+        condition: 8,
+        when_true: |body|::ScalarSuccessor { edge: 3, target: 1, argument_start: 1, argument_count: 1 },
+        when_false: |body|::ScalarSuccessor { edge: 6, target: 1, argument_start: 1, argument_count: 1 }
+    };
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    proof[57] = 3;
+    require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
+    proof[57] = 2;
+    require_true(|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[30] = 4;
     require_true(!|body|::proves_dispatch_arrival(@proof[..], @offsets[..], 1, @rows, @joined, @ops[..], @transfers[..]));
     proof[30] = 7;
+    proof[57] = 1;
+    rows.rows[1].exit = |body|::ScalarExit::ReturnUnit { edge: 3 };
     rows.rows[0].param_count = 0;
     rows.rows[0].first_param = 0;
     rows.param_count = 1;

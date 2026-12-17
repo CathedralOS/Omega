@@ -3465,17 +3465,49 @@ public machine proves_dispatch_arrival(
                 _ -> {
                     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
                     let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
-                    // Rust mints arrivals after all operations and exits. The
-                    // single arrival must be fresh even on a path ending in Trap.
+                    // Rust numbers arrivals by EdgeId after all calls and exits.
+                    // Joins have no invariant row, but each edge passing runtime
+                    // arguments still consumes one obligation.
                     let prior: u64 = body.call_obligation_count +| body.crash_exit_count;
+                    let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge.value, 0);
                     let slot: u64 = block_index(table, body, header.value, body.block_count);
-                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| 1 && body.last_call_obligation <= prior && header_parameter(
-                        table,
-                        slot,
-                        guard.value
-                    ) && proven_jump(table, body, ops, arguments, header.value, edge.value)
+                    edge.ok && edge.value != 0 && obligation.ok && obligation.value == prior +| before +| 1 && body.last_call_obligation <= prior
+                        && header_parameter(table, slot, guard.value) && proven_jump(table, body, ops, arguments, header.value, edge.value)
                 }
             }
+        }
+    }
+
+    machine earlier_arrivals(
+        table: @ScalarBlocks,
+        first: u64,
+        remaining: u64,
+        edge: u64,
+        count: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || first >= table.rows.length || remaining > table.rows.length - first -> count,
+            _ -> {
+                let exit: ScalarExit = table.rows[first + remaining - 1].exit;
+                let add: u64 = match exit {
+                    ScalarExit::Jump { successor } -> earlier(successor, edge),
+                    ScalarExit::Conditional { when_true, when_false,.. } -> earlier(when_true, edge) +| earlier(when_false, edge),
+                    _ -> 0
+                };
+                earlier_arrivals(table, first, remaining - 1, edge, count +| add)
+            }
+        }
+    }
+
+    machine earlier(
+        successor: ScalarSuccessor,
+        edge: u64
+    ) -> u64 {
+        match successor.argument_count != 0 && successor.edge < edge {
+            true -> 1,
+            false -> 0
         }
     }
 
