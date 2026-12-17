@@ -534,14 +534,7 @@ pub(crate) fn compile_product_via_side_tables_with_entry(
     let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     stats.record_typed_side_table(&typed.typed);
     if !typed.is_ok() {
-        return Err(typed
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
-                    .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(typed.typing_diagnostics());
     }
 
     // Stage 04 can close a provider-dependent constant only if every

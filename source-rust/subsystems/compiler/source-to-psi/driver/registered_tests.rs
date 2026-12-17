@@ -589,14 +589,7 @@ pub fn compile_adapted_test_via_side_tables(
     // 4. Stage 03 typing.
     let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
     if !typed.is_ok() {
-        return Err(typed
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
-                    .with_source_span(refusal.span)
-            })
-            .collect());
+        return Err(typed.typing_diagnostics());
     }
     if let Some(type_ref) = adapter_const_type_ref {
         let is_machine_param = type_ref.is_valid()

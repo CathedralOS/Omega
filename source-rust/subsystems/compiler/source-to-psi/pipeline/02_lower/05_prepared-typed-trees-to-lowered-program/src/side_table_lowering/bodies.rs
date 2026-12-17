@@ -1,6 +1,7 @@
 //! Stage 05 machine body lowering directly from frozen `SyntaxTrees` and Stage 02–04
 //! additive side-tables into `crate::body::Body` (zero AST cloning).
 
+mod active_visitation;
 mod domain_indices;
 mod packages;
 mod recasts;
@@ -144,6 +145,7 @@ pub(crate) fn lower_const_initializer_body(
         collected_calls: &mut collected_calls,
         names: &mut crate::MachineNames::default(),
         self_substitution: None,
+        active_domains: Vec::new(),
         borrowed_local_names: Vec::new(),
         active_dispatch_case: None,
         assembly_target_requirement: Default::default(),
@@ -408,6 +410,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
     names: &'a mut crate::MachineNames,
     self_substitution: Option<Expression>,
+    active_domains: Vec<&'ctx str>,
     borrowed_local_names: Vec<String>,
     active_dispatch_case: Option<usize>,
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
@@ -567,6 +570,7 @@ fn lower_single_machine(
         collected_calls,
         names: &mut scratch.names,
         self_substitution: None,
+        active_domains: Vec::new(),
         borrowed_local_names,
         active_dispatch_case: None,
         assembly_target_requirement,
@@ -6338,134 +6342,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 block_result
             }
             ExpressionNode::Membership(membership) => {
-                let subject = self.lower_expression(membership.value)?;
-                let last_name = self
+                let members = self
                     .context
                     .syntax
                     .expressions
-                    .identifier_path_members(membership.domain)
-                    .last()
-                    .map(|ident| ident.as_str(self.context.syntax).to_owned())
-                    .unwrap_or_default();
-
-                // 1. Sum case membership: `value in Choice::A`
-                if let Some(ValueType::Record(record_id, _, _)) = subject.result
-                    && let Some(metadata) = self.context.record_metadata_for(record_id)
-                    && let Some(case_index) = metadata
-                        .case_names
-                        .iter()
-                        .position(|name| name == &last_name)
-                {
-                    return Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::IsCase {
-                            subject: Box::new(subject),
-                            case: case_index,
-                        },
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                        source,
-                    });
-                }
-
-                // 2. Declared domain or arithmetic policy membership check.
-                if let Some(domain_def) = self.context.domain_definition_by_name(&last_name) {
-                    if let Some(access_policy) = domain_def.access_policy.as_deref()
-                        && !self.access_policy_is_unrestricted(access_policy)
-                    {
-                        return Err(refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression(
-                                "this executable membership test requires retained authorized provenance",
-                            ),
-                        ));
-                    }
-                    let domain_facts: Vec<syntax_trees::item::ProofFact> = self
-                        .context
-                        .syntax
-                        .items
-                        .proof_facts(domain_def.facts)
-                        .to_vec();
-                    if domain_facts.is_empty() {
-                        if domain_def.access_policy.is_none() {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Expression(
-                                    "nominal domain membership without lowered carrier facts",
-                                ),
-                            ));
-                        }
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Boolean(true),
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source,
-                        });
-                    }
-                    let previous_self = self.self_substitution.replace(subject);
-                    let mut combined: Option<Expression> = None;
-                    for fact in domain_facts {
-                        let fact_expr = match fact {
-                            syntax_trees::item::ProofFact::Expression(expr_handle) => {
-                                self.lower_expression(expr_handle)
-                            }
-                            syntax_trees::item::ProofFact::Membership(inner) => {
-                                let inner_subject = self.lower_expression(inner.value);
-                                match inner_subject {
-                                    Ok(_) => Ok(Expression {
-                                        call_context: None,
-                                        kind: ExpressionKind::Boolean(true),
-                                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                                        source,
-                                    }),
-                                    Err(err) => Err(err),
-                                }
-                            }
-                        };
-                        let fact_expr = match fact_expr {
-                            Ok(expr) => expr,
-                            Err(err) => {
-                                self.self_substitution = previous_self;
-                                return Err(err);
-                            }
-                        };
-                        combined = Some(match combined {
-                            None => fact_expr,
-                            Some(prev) => Expression {
-                                call_context: None,
-                                kind: ExpressionKind::ShortCircuit {
-                                    conjunction: true,
-                                    left: Box::new(prev),
-                                    right: Box::new(fact_expr),
-                                },
-                                result: Some(ValueType::plain(ScalarType::Boolean)),
-                                source,
-                            },
-                        });
-                    }
-                    self.self_substitution = previous_self;
-                    return Ok(combined.unwrap_or(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Boolean(true),
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                        source,
-                    }));
-                }
-                if self.context.is_declared_domain_name(&last_name) {
-                    return Ok(Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Boolean(true),
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                        source,
-                    });
-                }
-
-                Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unknown sum case or domain in membership expression"),
-                ))
+                    .identifier_path_members(membership.domain);
+                self.lower_membership(
+                    membership.value,
+                    members,
+                    !membership.domain_arguments.is_empty(),
+                    source,
+                )
             }
             _ => Err(refuse(
                 self.machine_id,
@@ -6473,6 +6360,66 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Expression("expression variant not yet lowered on side-table path"),
             )),
         }
+    }
+
+    // Written expressions and proof facts own their paths in different arenas.
+    // Once resolved, the subject and predicate have identical executable semantics.
+    fn lower_membership(
+        &mut self,
+        value: ExpressionHandle,
+        members: &[syntax_trees::identifier::Identifier],
+        has_arguments: bool,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        if has_arguments {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unresolved membership arguments"),
+            ));
+        }
+        let syntax = self.context.syntax;
+        let subject = self.lower_expression(value)?;
+        let path = members
+            .iter()
+            .map(|member| member.as_str(syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let name = path.rsplit("::").next().unwrap_or_default();
+        if let Some(ValueType::Record(record, _, _)) = subject.result
+            && let Some(metadata) = self.context.record_metadata_for(record)
+            && let Some(case) = metadata
+                .case_names
+                .iter()
+                .position(|candidate| candidate == name)
+        {
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::IsCase {
+                    subject: Box::new(subject),
+                    case,
+                },
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            });
+        }
+        if let Some(predicate) = self.lower_domain_membership_predicate(subject, &path, source)? {
+            return Ok(predicate);
+        }
+        if self.context.is_declared_domain_name(&path) {
+            // Built-in arithmetic policies impose no value predicate.
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            });
+        }
+        Err(refuse(
+            self.machine_id,
+            Construct::Machine,
+            Unserved::Expression("unknown sum case or domain in membership expression"),
+        ))
     }
 
     fn lower_domain_membership_predicate(
@@ -6495,12 +6442,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ),
             ));
         }
-        let domain_facts: Vec<syntax_trees::item::ProofFact> = self
-            .context
-            .syntax
-            .items
-            .proof_facts(domain_def.facts)
-            .to_vec();
+        let syntax = self.context.syntax;
+        let domain_facts = syntax.items.proof_facts(domain_def.facts);
         if domain_facts.is_empty() {
             if domain_def.access_policy.is_none() {
                 return Err(refuse(
@@ -6516,54 +6459,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             }));
         }
-        let previous_self = self.self_substitution.replace(subject);
-        let mut combined: Option<Expression> = None;
-        for fact in domain_facts {
-            let fact_expr = match fact {
-                syntax_trees::item::ProofFact::Expression(expr_handle) => {
-                    self.lower_expression(expr_handle)
-                }
-                syntax_trees::item::ProofFact::Membership(inner) => {
-                    let inner_subject = self.lower_expression(inner.value);
-                    match inner_subject {
-                        Ok(_) => Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Boolean(true),
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                            source,
-                        }),
-                        Err(err) => Err(err),
-                    }
-                }
-            };
-            let fact_expr = match fact_expr {
-                Ok(expr) => expr,
-                Err(err) => {
-                    self.self_substitution = previous_self;
-                    return Err(err);
-                }
-            };
-            combined = Some(match combined {
-                None => fact_expr,
-                Some(prev) => Expression {
-                    call_context: None,
-                    kind: ExpressionKind::ShortCircuit {
-                        conjunction: true,
-                        left: Box::new(prev),
-                        right: Box::new(fact_expr),
-                    },
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                    source,
-                },
-            });
+        let name = domain_def.name.as_str(syntax);
+        if self.active_domains.contains(&name) || self.active_domains.len() >= 64 {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("recursive or excessive domain membership expansion"),
+            ));
         }
+        self.active_domains.push(name);
+        let previous_self = self.self_substitution.replace(subject);
+        let predicate = domain_facts.iter().try_fold(None, |combined, fact| {
+            let predicate = match fact {
+                syntax_trees::item::ProofFact::Expression(expression) => {
+                    self.lower_expression(*expression)?
+                }
+                syntax_trees::item::ProofFact::Membership(inner) => self.lower_membership(
+                    inner.value,
+                    syntax.items.identifier_path_members(inner.domain),
+                    !inner.domain_arguments.is_empty(),
+                    source,
+                )?,
+            };
+            Ok(conjoin_optional_expr(combined, Some(predicate), source))
+        });
         self.self_substitution = previous_self;
-        Ok(Some(combined.unwrap_or(Expression {
-            call_context: None,
-            kind: ExpressionKind::Boolean(true),
-            result: Some(ValueType::plain(ScalarType::Boolean)),
-            source,
-        })))
+        self.active_domains.pop();
+        predicate
     }
 
     // Preserve the callee's declared result for termination checking. An
@@ -6730,8 +6652,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm_origin,
                             )?
                         {
-                            let arm_value =
-                                self.lower_match_arm(arm.value, &mut inferred_result)?;
                             let selector_guard = if arm.guard.is_valid() {
                                 let guard_expr = self.lower_expression(arm.guard)?;
                                 Expression {
@@ -8287,6 +8207,58 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         })
     }
 
+    fn reflection_info_type(&mut self, name: &str) -> Checked<ValueType> {
+        let (field_info_item, field_info_symbol) = self
+            .context
+            .syntax
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find_map(|item_handle| {
+                let syntax_trees::item::Item::Data(data) =
+                    self.context.syntax.items.item(item_handle)
+                else {
+                    return None;
+                };
+                if data.name.as_str(self.context.syntax) == name {
+                    let sym = self
+                        .context
+                        .resolved
+                        .item_symbol(self.context.dense_index, item_handle)
+                        .map(|s| s.raw())
+                        .unwrap_or(0);
+                    Some((item_handle, sym))
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection description definition not found"),
+                )
+            })?;
+        let syntax_trees::item::Item::Data(field_info_def) =
+            self.context.syntax.items.item(field_info_item)
+        else {
+            unreachable!()
+        };
+        let field_info_record_id = match self.context.record_for_symbol(field_info_symbol) {
+            Some(existing) => existing,
+            None => self.context.materialize_data_record(
+                self.machine_id,
+                field_info_symbol,
+                field_info_def,
+                &[],
+                &[],
+                None,
+            )?,
+        };
+        Ok(ValueType::record(field_info_record_id))
+    }
+
     fn try_lower_reflection_field_visit(
         &mut self,
         expr_handle: ExpressionHandle,
@@ -8318,12 +8290,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let primitive_name = raw_prim
             .rsplit_once("::")
             .map_or(raw_prim, |(_, tail)| tail);
-        let (include_erased, runtime_value_access) = match primitive_name {
-            "inspect_record_fields" => (true, None),
-            "visit_runtime_fields" => (false, Some(language_core::ReferenceAccess::Shared)),
-            "visit_runtime_fields_mut" => (false, Some(language_core::ReferenceAccess::Mutable)),
-            _ => return Ok(false),
-        };
         let static_args: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
@@ -8332,6 +8298,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 &[]
             };
+        let (include_erased, runtime_value_access) = match primitive_name {
+            "inspect_record_fields" => (true, None),
+            "visit_runtime_fields" => (false, Some(language_core::ReferenceAccess::Shared)),
+            "visit_runtime_fields_mut" => (false, Some(language_core::ReferenceAccess::Mutable)),
+            "visit_active_fields" | "visit_active_fields_mut" => {
+                let access = if primitive_name == "visit_active_fields_mut" {
+                    language_core::ReferenceAccess::Mutable
+                } else {
+                    language_core::ReferenceAccess::Shared
+                };
+                self.lower_active_visit(expr_handle, call, static_args, access, out)?;
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
         if static_args.len() < 2 {
             return Err(refuse(
                 self.machine_id,
@@ -8342,7 +8323,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
         let subject_arg = &static_args[0];
-        let visitor_arg = &static_args[1];
         let subject_name = subject_arg
             .path
             .last()
@@ -8379,23 +8359,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Unserved::Call("reflection field visitation subject must name a record type"),
                 )
             })?;
-        let visitor_name = visitor_arg
-            .path
-            .last()
-            .map(|ident| {
-                let raw = ident.as_str(self.context.syntax);
-                raw.rsplit_once("::")
-                    .map_or(raw, |(_, tail)| tail)
-                    .to_owned()
-            })
-            .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("reflection field visitation visitor must name a machine"),
-                )
-            })?;
-
         // Resolve Subject DataDefinition (must be a product record, not a sum type).
         let subject_item = self
             .context
@@ -8435,56 +8398,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ));
         }
 
-        // Resolve FieldInfo record type from reflect.omg.
-        let (field_info_item, field_info_symbol) = self
-            .context
-            .syntax
-            .roots
-            .items
-            .iter()
-            .copied()
-            .find_map(|item_handle| {
-                let syntax_trees::item::Item::Data(data) =
-                    self.context.syntax.items.item(item_handle)
-                else {
-                    return None;
-                };
-                if data.name.as_str(self.context.syntax) == "FieldInfo" {
-                    let sym = self
-                        .context
-                        .resolved
-                        .item_symbol(self.context.dense_index, item_handle)
-                        .map(|s| s.raw())
-                        .unwrap_or(0);
-                    Some((item_handle, sym))
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| {
-                refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Call("reflection FieldInfo definition not found"),
-                )
-            })?;
-        let syntax_trees::item::Item::Data(field_info_def) =
-            self.context.syntax.items.item(field_info_item)
-        else {
-            unreachable!()
-        };
-        let field_info_record_id = match self.context.record_for_symbol(field_info_symbol) {
-            Some(existing) => existing,
-            None => self.context.materialize_data_record(
-                self.machine_id,
-                field_info_symbol,
-                field_info_def,
-                &[],
-                &[],
-                None,
-            )?,
-        };
-        let field_info_ty = ValueType::record(field_info_record_id);
+        let field_info_ty = self.reflection_info_type("FieldInfo")?;
         let str_ty = self
             .context
             .lower_type(self.machine_id, TypeId::STR, &[])?
@@ -8495,34 +8409,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Unserved::Type("reflection byte slice type unavailable"),
                 )
             })?;
-        let u64_ty = ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-        ));
-        let bool_ty = ValueType::plain(ScalarType::Boolean);
-
-        // Resolve Visitor symbol_id from machine_plans.
         let visitor_symbol_id = self
             .context
-            .machine_plans
-            .iter()
-            .find_map(|plan| {
-                let decl = self.context.machine_decl(plan.source)?;
-                if decl.name.as_str(self.context.syntax) == visitor_name {
-                    plan.spec_id
-                        .and_then(|sid| self.context.prepared.specialization(sid))
-                        .map(|spec| spec.declaration_symbol_id)
-                } else {
-                    None
-                }
-            })
+            .dense_index
+            .expression_slot(expr_handle)
+            .and_then(|slot| self.context.typed.visitors(slot))
             .ok_or_else(|| {
                 refuse(
                     self.machine_id,
                     Construct::Machine,
-                    Unserved::Call("reflection field visitation visitor machine not found"),
+                    Unserved::Call("unresolved reflection visitor"),
                 )
-            })?;
-
+            })?
+            .field_symbol;
         // Lower runtime arguments once.
         let arg_handles: Vec<ExpressionHandle> = self
             .context
@@ -8561,7 +8460,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
 
         // Snapshot field metadata to avoid holding immutable borrows on self.context during lowering.
-        let mut field_entries: Vec<(usize, usize, String, Option<u64>, bool, TypeId)> = Vec::new();
+        let mut field_entries = Vec::new();
         let mut runtime_index = 0usize;
         for (decl_pos, member) in subject_members.iter().enumerate() {
             let syntax_trees::item::DataMember::Field(field) = member else {
@@ -8592,17 +8491,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 field.identity,
                 is_erased,
                 field_ty,
+                self.context
+                    .format_schema_type_reference(field.type_reference),
             ));
         }
 
-        let make_bytes = |s: &str| Expression {
-            call_context: None,
-            kind: ExpressionKind::ByteLiteral(s.as_bytes().to_vec()),
-            result: Some(str_ty),
-            source,
-        };
-
-        for (decl_pos, rt_index, field_name, stable_number, is_erased, field_ty) in field_entries {
+        for (decl_pos, rt_index, field_name, stable_number, is_erased, field_ty, qualified_type) in
+            field_entries
+        {
             let visitor_machine_id = self
                 .context
                 .prepared
@@ -8626,66 +8522,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })?;
 
             let member_identity = format!("{subject_name}.{field_name}");
-            let field_info_expr = Expression {
-                call_context: None,
-                kind: ExpressionKind::Record {
-                    mutable_omission: None,
-                    package_witnesses: Vec::new(),
-                    erased: Vec::new(),
-                    fields: vec![
-                        (0, make_bytes(&member_identity)),
-                        (1, make_bytes("")),
-                        (2, make_bytes(&subject_name)),
-                        (3, make_bytes(&subject_name)),
-                        (4, make_bytes(&field_name)),
-                        (5, make_bytes("")),
-                        (
-                            6,
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Integer(IntegerValue::Unsigned(
-                                    decl_pos as u128,
-                                )),
-                                result: Some(u64_ty),
-                                source,
-                            },
-                        ),
-                        (
-                            7,
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Boolean(stable_number.is_some()),
-                                result: Some(bool_ty),
-                                source,
-                            },
-                        ),
-                        (
-                            8,
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Boolean(is_erased),
-                                result: Some(bool_ty),
-                                source,
-                            },
-                        ),
-                        (
-                            9,
-                            Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(
-                                    stable_number.unwrap_or(0),
-                                ))),
-                                result: Some(u64_ty),
-                                source,
-                            },
-                        ),
-                        (10, make_bytes("")),
-                    ],
-                },
-                result: Some(field_info_ty),
+            let field_info_expr = active_visitation::Description {
+                owner: &subject_name,
+                name: &field_name,
+                identity: &member_identity,
+                position: decl_pos,
+                number: stable_number,
+                bytes: str_ty,
                 source,
-            };
-
+            }
+            .record(field_info_ty, Some(("", &qualified_type, is_erased)));
             let info_slot = self.scope.push_local(
                 field_info_ty,
                 None,

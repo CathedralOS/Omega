@@ -1,0 +1,14 @@
+domain i32::Positive requires self > 0;
+domain i32::Small requires self in Positive, self < 10;
+
+machine accepts(number: i32) -> bool { number in Small }
+machine selects(number: i32) -> bool { match number { i32::Small -> true, _ -> false } }
+
+machine main() crashes? Trap {
+    transition accepts(5) && selects(5) && !accepts(0) && !selects(0) && !accepts(10) && !selects(10) {
+        true -> done(),
+        _ -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

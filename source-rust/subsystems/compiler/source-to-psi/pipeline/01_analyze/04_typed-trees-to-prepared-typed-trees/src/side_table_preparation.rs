@@ -1875,7 +1875,7 @@ fn validate_call_static_binder_contracts(
 }
 
 /// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
-/// primitives (`inspect_record_fields`, `visit_runtime_fields`, `visit_runtime_fields_mut`)
+/// primitives, including each applied sum payload type,
 /// so Stage 05 can expand each call directly into typed visitor calls in declaration order.
 #[allow(clippy::too_many_arguments)]
 fn seed_reflection_visitor_specializations(
@@ -1884,28 +1884,22 @@ fn seed_reflection_visitor_specializations(
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     callee_machine: &Machine,
+    expression_slot: u32,
+    subject_type: Option<u32>,
     explicit_static_args: &[StaticMachineArgument],
     prepared: &mut PreparedSideTable,
     worklist: &mut Vec<SpecId>,
 ) {
-    let include_erased = match callee_machine.name.as_str(syntax) {
-        "inspect_record_fields" => true,
-        "visit_runtime_fields" | "visit_runtime_fields_mut" => false,
+    let (include_erased, active_case) = match callee_machine.name.as_str(syntax) {
+        "inspect_record_fields" => (true, false),
+        "visit_runtime_fields" | "visit_runtime_fields_mut" => (false, false),
+        "visit_active_fields" | "visit_active_fields_mut" => (false, true),
         _ => return,
     };
     let Some(subject_name) = explicit_static_args
         .first()
         .and_then(|arg| single_static_arg_name(syntax, arg))
     else {
-        return;
-    };
-    let Some(visitor_arg) = explicit_static_args.get(1) else {
-        return;
-    };
-    let Some(visitor_name) = visitor_arg.path.last().map(|ident| {
-        let raw = ident.as_str(syntax);
-        raw.rsplit_once("::").map_or(raw, |(_, tail)| tail)
-    }) else {
         return;
     };
     let Some(subject_data) = syntax.roots.items.iter().find_map(|&item_handle| {
@@ -1917,29 +1911,69 @@ fn seed_reflection_visitor_specializations(
         return;
     };
     let members = syntax.items.data_members(subject_data.members);
-    if members.iter().any(|m| matches!(m, DataMember::Variant(_))) {
+    if members
+        .iter()
+        .any(|member| matches!(member, DataMember::Variant(_)))
+        != active_case
+    {
         return;
     }
-    let visitor_template = index.machines.iter().find(|t| {
-        let m = match t.body_source {
-            MachineBodySource::RootItem(h) => match syntax.items.item(h) {
-                Item::Machine(m) => Some(m),
-                _ => None,
-            },
-            _ => None,
-        };
-        m.is_some_and(|m| m.name.as_str(syntax) == visitor_name)
-    });
-    let Some(visitor_template) = visitor_template else {
+    let subject_arguments = subject_type
+        .and_then(TypeId::new)
+        .and_then(|subject| typed.type_pool.row(subject))
+        .filter(|row| row.kind == TypeKind::GenericInstance)
+        .map_or(&[][..], |row| {
+            typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+        });
+    let Some(visitor_template) = typed
+        .visitors(expression_slot)
+        .and_then(|binding| index.machine_by_symbol(binding.field_symbol))
+    else {
         return;
     };
     if visitor_template.is_bodyless {
         return;
     }
-    for member in members {
-        let DataMember::Field(field) = member else {
-            continue;
+    // Avoid closing impossible specializations. The full case proof is
+    // checked against the applied record in Stage 05 before omitting an arm.
+    let explicitly_empty = |field: &syntax_trees::item::DataField| {
+        let Some(raw) = dense_index
+            .type_reference_slot(field.type_reference)
+            .and_then(|slot| typed.type_reference_type(slot))
+        else {
+            return false;
         };
+        let Some(concrete) = TypeId::new(substitute_type_id(raw, typed, subject_arguments)) else {
+            return false;
+        };
+        if concrete == TypeId::NEVER {
+            return true;
+        }
+        let Some(row) = typed.type_pool.row(concrete) else {
+            return false;
+        };
+        matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) &&
+            index.data_items_for_symbol(row.data_first).iter().any(|&(_, handle)| {
+                let Item::Data(data) = syntax.items.item(handle) else {return false;};
+                syntax.items.proof_facts(data.requires_facts).iter().any(|fact|
+                    matches!(fact, ProofFact::Expression(expression) if matches!(syntax.expressions.expression(*expression), ExpressionNode::Boolean(false))))
+            })
+    };
+    let fields = members.iter().flat_map(|member| match member {
+        DataMember::Field(field) => std::slice::from_ref(field),
+        DataMember::Variant(variant) => {
+            let payload = syntax.items.data_payload_fields(variant.payload);
+            if payload.iter().any(explicitly_empty) {
+                &[][..]
+            } else {
+                payload
+            }
+        }
+        _ => &[],
+    });
+    for field in fields {
         if !include_erased && field.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
@@ -1951,7 +1985,7 @@ fn seed_reflection_visitor_specializations(
         };
         let visitor_args: Vec<u32> = match visitor_template.generic_param_count {
             0 => Vec::new(),
-            1 => vec![field_ty.raw()],
+            1 => vec![substitute_type_id(field_ty, typed, subject_arguments)],
             _ => continue,
         };
         let before_count = prepared.specialization_count();
@@ -4591,13 +4625,27 @@ fn close_specializations(
         machine_expressions.clear();
         let mut minimum_slot = u32::MAX;
         let mut maximum_slot = 0u32;
-        visit_machine_expressions(syntax, machine, default_body, &mut |expression| {
-            if let Some(global_slot) = dense_index.expression_slot(expression) {
-                minimum_slot = minimum_slot.min(global_slot);
-                maximum_slot = maximum_slot.max(global_slot);
-                machine_expressions.push((expression, global_slot));
-            }
-        });
+        let guard_value = |guard| {
+            specialized_type_guard(
+                syntax,
+                guard,
+                &effective_caller_type_params,
+                &active_spec_args,
+            )
+        };
+        visit_machine_expressions(
+            syntax,
+            machine,
+            default_body,
+            &guard_value,
+            &mut |expression| {
+                if let Some(global_slot) = dense_index.expression_slot(expression) {
+                    minimum_slot = minimum_slot.min(global_slot);
+                    maximum_slot = maximum_slot.max(global_slot);
+                    machine_expressions.push((expression, global_slot));
+                }
+            },
+        );
         if machine_expressions.is_empty() {
             continue;
         }
@@ -5173,6 +5221,20 @@ fn close_specializations(
                         });
                         continue;
                     }
+                    if let Some(callee) = callee_machine {
+                        seed_reflection_visitor_specializations(
+                            syntax,
+                            dense_index,
+                            typed,
+                            index,
+                            callee,
+                            global_slot,
+                            call_type_args.first().copied(),
+                            explicit_static_args,
+                            prepared,
+                            worklist,
+                        );
+                    }
                     if matches!(
                         callee_template.body_source,
                         MachineBodySource::ConformanceMember { .. }
@@ -5214,18 +5276,6 @@ fn close_specializations(
                                     spec_id: callee_spec_id,
                                 },
                             );
-                            if let Some(callee_m) = callee_machine {
-                                seed_reflection_visitor_specializations(
-                                    syntax,
-                                    dense_index,
-                                    typed,
-                                    index,
-                                    callee_m,
-                                    explicit_static_args,
-                                    prepared,
-                                    worklist,
-                                );
-                            }
                         }
                     } else if callee_template.generic_param_count != call_type_args.len() {
                         let arg_handles = syntax.expressions.expression_handles(call.arguments);
@@ -5304,18 +5354,6 @@ fn close_specializations(
                                         spec_id: callee_spec_id,
                                     },
                                 );
-                                if let Some(callee_m) = callee_machine {
-                                    seed_reflection_visitor_specializations(
-                                        syntax,
-                                        dense_index,
-                                        typed,
-                                        index,
-                                        callee_m,
-                                        explicit_static_args,
-                                        prepared,
-                                        worklist,
-                                    );
-                                }
                             }
                         } else {
                             let (span_start, span_end) = expression_span_bounds(syntax, expression);
@@ -6391,21 +6429,69 @@ fn unify_type_param_from_reference(
 // Read-only frozen SyntaxTrees traversal helpers
 // =============================================================================
 
+// Only omit calls when the same closed type comparison that lowering folds
+// selects another arm. A dynamic guard still demands all possible targets.
+fn specialized_type_guard(
+    syntax: &SyntaxTrees,
+    guard: ExpressionHandle,
+    parameters: &[TypeParameter],
+    arguments: &[u32],
+) -> Option<bool> {
+    let ExpressionNode::Binary(binary) = syntax.expressions.expression(guard) else {
+        return None;
+    };
+    let resolve = |operand| {
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = syntax.expressions.expression(operand)
+        else {
+            return None;
+        };
+        let [identifier] = syntax.expressions.identifier_path_members(*members) else {
+            return None;
+        };
+        let name = identifier.as_str(syntax);
+        if let Some(position) = parameters
+            .iter()
+            .position(|parameter| parameter.name.as_str(syntax) == name)
+        {
+            let argument = *arguments.get(position)?;
+            if argument & 0xc000_0000 != 0 {
+                return None;
+            }
+            return Some((TypeId::new(argument)?, true));
+        }
+        Some((builtin_type_id_from_name(name)?, false))
+    };
+    let (left, left_parameter) = resolve(binary.left)?;
+    let (right, right_parameter) = resolve(binary.right)?;
+    if !left_parameter && !right_parameter {
+        return None;
+    }
+    match binary.operator {
+        BinaryOperator::Equal => Some(left == right),
+        BinaryOperator::NotEqual => Some(left != right),
+        _ => None,
+    }
+}
+
 fn visit_machine_expressions(
     syntax: &SyntaxTrees,
     machine: &Machine,
     default_body: Option<syntax_trees::item::MachineBody>,
+    guard_value: &impl Fn(ExpressionHandle) -> Option<bool>,
     visit: &mut impl FnMut(ExpressionHandle),
 ) {
     if let Some(body) = default_body {
         for &statement in syntax.items.statements(body.statements) {
-            visit_statement_expressions(syntax, statement, visit);
+            visit_statement_expressions(syntax, statement, guard_value, visit);
         }
     }
     for &state_handle in syntax.items.state_handles(machine.states) {
         let state = syntax.items.state(state_handle);
         for &statement_handle in syntax.items.statements(state.statements) {
-            visit_statement_expressions(syntax, statement_handle, visit);
+            visit_statement_expressions(syntax, statement_handle, guard_value, visit);
         }
     }
 }
@@ -6413,6 +6499,7 @@ fn visit_machine_expressions(
 fn visit_statement_expressions(
     syntax: &SyntaxTrees,
     statement_handle: StatementHandle,
+    guard_value: &impl Fn(ExpressionHandle) -> Option<bool>,
     visit: &mut impl FnMut(ExpressionHandle),
 ) {
     if !statement_handle.is_valid() {
@@ -6464,6 +6551,27 @@ fn visit_statement_expressions(
         }
         StatementNode::Dispatch(dispatch_handle) => {
             let dispatch = syntax.statements.dispatch(*dispatch_handle);
+            if dispatch.subjects.is_empty() {
+                for arm in &dispatch.arms {
+                    let selected = match arm.guard {
+                        TransitionGuardNode::Always => Some(true),
+                        TransitionGuardNode::When(guard) => {
+                            visit_expression_tree(syntax, guard, visit);
+                            guard_value(guard)
+                        }
+                    };
+                    if selected != Some(false)
+                        && let Some(target) =
+                            syntax.statements.transition_target(arm.target).expression()
+                    {
+                        visit_expression_tree(syntax, target, visit);
+                    }
+                    if selected == Some(true) {
+                        break;
+                    }
+                }
+                return;
+            }
             dispatch.visit_operands(syntax, |operand| {
                 visit_expression_tree(syntax, operand, visit);
             });
@@ -6546,7 +6654,7 @@ fn visit_expression_tree(
         }
         ExpressionNode::Block(block) => {
             for &statement in syntax.statements.block_statements(block.statements) {
-                visit_statement_expressions(syntax, statement, visit);
+                visit_statement_expressions(syntax, statement, &|_| None, visit);
             }
             visit_expression_tree(syntax, block.tail, visit);
         }

@@ -170,16 +170,7 @@ impl SideTablePackageHandoffSummary {
         }
         let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
         if !typed.is_ok() {
-            return Err(diagnostics::DiagnosticStage::Typing.attribute(
-                typed
-                    .typed
-                    .refusals()
-                    .iter()
-                    .map(|refusal| {
-                        Diagnostic::error(format!("side-table typing refused ({:?})", refusal.kind))
-                    })
-                    .collect(),
-            ));
+            return Err(diagnostics::DiagnosticStage::Typing.attribute(typed.typing_diagnostics()));
         }
         Ok(Self::from_side_tables(
             &typed.ast,
