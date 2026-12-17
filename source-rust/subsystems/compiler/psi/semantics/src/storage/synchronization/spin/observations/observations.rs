@@ -507,9 +507,9 @@ fn contains_block_id(blocks: &[BlockId], target: BlockId) -> bool {
 /// `BlockId` (backported from Omega `retry_observation_region.omg`'s O(1)
 /// `indeg` array for Kahn's topological sort over internal retry blocks).
 struct BlockInDegreeTable {
-    dense: Vec<Option<usize>>,
+    dense: Vec<u32>,
     overflow_keys: Vec<u64>,
-    overflow_counts: Vec<usize>,
+    overflow_counts: Vec<u32>,
     overflow_occupied: usize,
     entry_count: usize,
 }
@@ -517,6 +517,7 @@ struct BlockInDegreeTable {
 impl BlockInDegreeTable {
     const MAX_DENSE_LEN: usize = 4096;
     const INITIAL_OVERFLOW_SLOTS: usize = 16;
+    const ABSENT: u32 = u32::MAX;
 
     fn with_header(header: BlockId) -> Self {
         let mut table = Self {
@@ -552,7 +553,7 @@ impl BlockInDegreeTable {
         };
         let mask = next_slots - 1;
         let mut next_keys = vec![0u64; next_slots];
-        let mut next_counts = vec![0usize; next_slots];
+        let mut next_counts = vec![0u32; next_slots];
         for (&existing_key, &existing_count) in
             self.overflow_keys.iter().zip(self.overflow_counts.iter())
         {
@@ -575,10 +576,10 @@ impl BlockInDegreeTable {
         let dense_index = raw_id as usize;
         if dense_index < Self::MAX_DENSE_LEN {
             if dense_index >= self.dense.len() {
-                self.dense.resize(dense_index + 1, None);
+                self.dense.resize(dense_index + 1, Self::ABSENT);
             }
-            if self.dense[dense_index].is_none() {
-                self.dense[dense_index] = Some(0);
+            if self.dense[dense_index] == Self::ABSENT {
+                self.dense[dense_index] = 0;
                 self.entry_count += 1;
             }
             return;
@@ -611,20 +612,18 @@ impl BlockInDegreeTable {
         let dense_index = raw_id as usize;
         if dense_index < Self::MAX_DENSE_LEN {
             if dense_index >= self.dense.len() {
-                self.dense.resize(dense_index + 1, None);
+                self.dense.resize(dense_index + 1, Self::ABSENT);
             }
-            return match &mut self.dense[dense_index] {
-                Some(count) => {
-                    let was_zero = *count == 0;
-                    *count += 1;
-                    was_zero
-                }
-                slot @ None => {
-                    *slot = Some(1);
-                    self.entry_count += 1;
-                    true
-                }
-            };
+            let slot = &mut self.dense[dense_index];
+            if *slot == Self::ABSENT {
+                *slot = 1;
+                self.entry_count += 1;
+                return true;
+            }
+            let was_zero = *slot == 0;
+            debug_assert!(*slot < Self::ABSENT - 1);
+            *slot += 1;
+            return was_zero;
         }
         if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
             self.grow_overflow();
@@ -649,13 +648,16 @@ impl BlockInDegreeTable {
         }
     }
 
-    fn decrement(&mut self, block: BlockId) -> Option<usize> {
+    fn decrement(&mut self, block: BlockId) -> Option<u32> {
         let raw_id = block.get();
         let dense_index = raw_id as usize;
         if dense_index < self.dense.len() {
-            let count = self.dense[dense_index].as_mut()?;
-            *count -= 1;
-            return Some(*count);
+            let slot = &mut self.dense[dense_index];
+            if *slot == Self::ABSENT {
+                return None;
+            }
+            *slot -= 1;
+            return Some(*slot);
         }
         if dense_index < Self::MAX_DENSE_LEN || self.overflow_occupied == 0 {
             return None;
