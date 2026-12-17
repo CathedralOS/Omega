@@ -1826,9 +1826,9 @@ fn import_witnesses_from_recursive_helpers_remain_rooted_and_deterministic() {
             check_with_import_paths(&program, None, &[], None, None, Some(&mut paths)).unwrap();
         assert_eq!(requirements.imports, vec![boundary]);
         assert_eq!(paths.machines.len(), 4);
-        assert_eq!(paths.machines[0], (entry, None));
-        for (index, (_, parent)) in paths.machines.iter().enumerate().skip(1) {
-            assert!(parent.is_some_and(|parent| parent < index));
+        assert_eq!(paths.machines[0], (entry, NO_IMPORT_PARENT));
+        for (index, &(_, parent)) in paths.machines.iter().enumerate().skip(1) {
+            assert!(parent != NO_IMPORT_PARENT && (parent as usize) < index);
         }
         paths.call_path(boundary).unwrap()
     };

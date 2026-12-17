@@ -2,20 +2,32 @@
 //! activation is parked. Active and parked frames share the same storage.
 //! Switching an execution owner changes a caller link, so it never relocates
 //! a frame or copies a continuation into another stack.
+const NO_SLOT: u32 = u32::MAX;
+
+#[inline]
+fn slot_index(index: usize) -> u32 {
+    let slot = u32::try_from(index).expect("frame slot index fits in u32");
+    assert_ne!(
+        slot, NO_SLOT,
+        "frame slot index collides with NO_SLOT sentinel"
+    );
+    slot
+}
+
 #[derive(Debug)]
 pub(crate) struct ParkedFrames {
-    root: usize,
-    leaf: usize,
+    root: u32,
+    leaf: u32,
 }
 
 impl ParkedFrames {
     pub(crate) fn root(&self) -> usize {
-        self.root
+        self.root as usize
     }
 }
 
 struct Slot<T> {
-    caller: Option<usize>,
+    caller: u32,
     saved: Option<T>,
 }
 
@@ -24,8 +36,8 @@ struct Slot<T> {
 /// Vacant slots link to the next vacancy using their otherwise unused caller.
 pub(crate) struct Frames<T> {
     slots: Vec<Slot<T>>,
-    current: usize,
-    vacant: Option<usize>,
+    current: u32,
+    vacant: u32,
 }
 
 impl<T> Frames<T> {
@@ -33,20 +45,25 @@ impl<T> Frames<T> {
         Self {
             slots: Vec::new(),
             current: 0,
-            vacant: None,
+            vacant: NO_SLOT,
         }
     }
 
     pub(crate) fn current(&self) -> usize {
-        self.current
+        self.current as usize
+    }
+
+    fn caller_slot(&self) -> Option<u32> {
+        let caller = self.slots.get(self.current as usize)?.caller;
+        (caller != NO_SLOT).then_some(caller)
     }
 
     fn caller(&self) -> Option<usize> {
-        self.slots.get(self.current)?.caller
+        self.caller_slot().map(|slot| slot as usize)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.caller().is_none()
+        self.caller_slot().is_none()
     }
 
     pub(crate) fn last(&self) -> Option<&T> {
@@ -85,8 +102,12 @@ impl<T> Frames<T> {
 
     /// From the immediate caller to the current activation's outermost caller.
     pub(crate) fn callers(&self) -> impl Iterator<Item = &T> {
-        std::iter::successors(self.caller(), |id| self.slots[*id].caller).map(|id| {
-            self.slots[id]
+        std::iter::successors(self.caller_slot(), |&id| {
+            let caller = self.slots[id as usize].caller;
+            (caller != NO_SLOT).then_some(caller)
+        })
+        .map(|id| {
+            self.slots[id as usize]
                 .saved
                 .as_ref()
                 .expect("an active caller has a saved frame")
@@ -96,65 +117,75 @@ impl<T> Frames<T> {
     pub(crate) fn push(&mut self, caller: T) {
         if self.slots.is_empty() {
             self.slots.push(Slot {
-                caller: None,
+                caller: NO_SLOT,
                 saved: None,
             });
         }
-        self.slots[self.current].saved = Some(caller);
+        self.slots[self.current as usize].saved = Some(caller);
         let next = Slot {
-            caller: Some(self.current),
+            caller: self.current,
             saved: None,
         };
-        self.current = match self.vacant {
-            Some(free) => {
-                self.vacant = self.slots[free].caller;
-                self.slots[free] = next;
-                free
-            }
-            None => {
-                self.slots.push(next);
-                self.slots.len() - 1
-            }
+        self.current = if self.vacant != NO_SLOT {
+            let free = self.vacant;
+            self.vacant = self.slots[free as usize].caller;
+            self.slots[free as usize] = next;
+            free
+        } else {
+            let index = slot_index(self.slots.len());
+            self.slots.push(next);
+            index
         };
     }
 
     pub(crate) fn pop(&mut self) -> Option<T> {
-        let caller = self.caller()?;
+        let caller = self.caller_slot()?;
         let finished = self.current;
         self.current = caller;
-        self.slots[finished].caller = self.vacant.replace(finished);
-        self.slots[caller].saved.take()
+        self.slots[finished as usize].caller = std::mem::replace(&mut self.vacant, finished);
+        self.slots[caller as usize].saved.take()
     }
 
     pub(crate) fn park(&mut self, root: usize, leaf: T) -> Option<(T, ParkedFrames)> {
-        let caller = self.slots.get(root)?.caller?;
-        if !std::iter::successors(Some(self.current), |id| self.slots[*id].caller)
-            .any(|id| id == root)
+        let root_slot = u32::try_from(root).ok().filter(|&slot| slot != NO_SLOT)?;
+        let caller = self
+            .slots
+            .get(root)
+            .and_then(|slot| (slot.caller != NO_SLOT).then_some(slot.caller))?;
+        if !std::iter::successors(Some(self.current), |&id| {
+            let next = self.slots[id as usize].caller;
+            (next != NO_SLOT).then_some(next)
+        })
+        .any(|id| id == root_slot)
         {
             return None;
         }
-        let outer = self.slots[caller].saved.take()?;
+        let outer = self.slots[caller as usize].saved.take()?;
         let parked = ParkedFrames {
-            root,
+            root: root_slot,
             leaf: self.current,
         };
-        self.slots[self.current].saved = Some(leaf);
-        self.slots[root].caller = None;
+        self.slots[self.current as usize].saved = Some(leaf);
+        self.slots[root].caller = NO_SLOT;
         self.current = caller;
         Some((outer, parked))
     }
 
     pub(crate) fn parked_homes(&self, parked: &ParkedFrames) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(Some(parked.leaf), |home| self.slots[*home].caller)
+        std::iter::successors(Some(parked.leaf), |&home| {
+            let caller = self.slots[home as usize].caller;
+            (caller != NO_SLOT).then_some(caller)
+        })
+        .map(|home| home as usize)
     }
 
     pub(crate) fn enter_parked(&mut self, caller: T, parked: ParkedFrames) -> Option<T> {
-        if self.slots.get(parked.root)?.caller.is_some() {
+        if self.slots.get(parked.root as usize)?.caller != NO_SLOT {
             return None;
         }
-        let worker = self.slots.get_mut(parked.leaf)?.saved.take()?;
-        self.slots[self.current].saved = Some(caller);
-        self.slots[parked.root].caller = Some(self.current);
+        let worker = self.slots.get_mut(parked.leaf as usize)?.saved.take()?;
+        self.slots[self.current as usize].saved = Some(caller);
+        self.slots[parked.root as usize].caller = self.current;
         self.current = parked.leaf;
         Some(worker)
     }
@@ -163,6 +194,12 @@ impl<T> Frames<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_store_links_stay_compact_u32() {
+        assert_eq!(std::mem::size_of::<ParkedFrames>(), 8);
+        assert_eq!(std::mem::size_of::<Slot<u32>>(), 12);
+    }
 
     #[test]
     fn parked_frames_keep_their_homes_when_other_workers_reuse_the_call_depth() {
