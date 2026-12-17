@@ -1,4 +1,5 @@
 use ieee_float_arithmetic.omg as ifa;
+use ieee_float_lowering.omg as ifl;
 
 public trait IeeeFloatArithmeticTests {
     machine run()
@@ -446,4 +447,348 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
             }
         }
     }
+}
+
+machine float_inst_tag(
+    k: |ifl|::FloatInstKind
+) -> u64 {
+    match k {
+        |ifl|::FloatInstKind::ScalarFloatBinaryReg -> 1u64,
+        |ifl|::FloatInstKind::ScalarFloatUnaryReg -> 2u64,
+        |ifl|::FloatInstKind::ScalarFloatCompareReg -> 3u64,
+        |ifl|::FloatInstKind::ScalarFloatCompareFlags -> 4u64,
+        |ifl|::FloatInstKind::MaterializeScalarFloatImmediate -> 5u64,
+        |ifl|::FloatInstKind::NearestIeeeFloatArithmetic -> 6u64,
+        |ifl|::FloatInstKind::FloatResultPolicy -> 7u64,
+        |ifl|::FloatInstKind::BitsToFloat32 -> 8u64,
+        |ifl|::FloatInstKind::Float32ToBits -> 9u64,
+        |ifl|::FloatInstKind::BitsToFloat64 -> 10u64,
+        |ifl|::FloatInstKind::Float64ToBits -> 11u64,
+        |ifl|::FloatInstKind::GprToVec32 -> 12u64,
+        |ifl|::FloatInstKind::Vec32ToGpr -> 13u64,
+        |ifl|::FloatInstKind::GprToVec64 -> 14u64,
+        |ifl|::FloatInstKind::Vec64ToGpr -> 15u64,
+        |ifl|::FloatInstKind::Float64ToVector128 -> 16u64,
+        |ifl|::FloatInstKind::Vector128ToFloat64 -> 17u64,
+        |ifl|::FloatInstKind::CopyFloat64 -> 18u64
+    }
+}
+
+machine make_float_state(
+    arch: u8,
+    uses_f64: bool
+) -> |ifl|::FloatBuilderState {
+    |ifl|::FloatBuilderState {
+        arch: arch,
+        has_reg_keys: true,
+        reg_keys: |ifl|::NativeFloatRegKeys {
+            uses_float64: uses_f64,
+            binary_key: 10u32,
+            unary_key: 11u32,
+            compare_key: 12u32,
+            from_gpr32_key: 13u32,
+            to_gpr32_key: 14u32,
+            from_gpr64_key: 15u32,
+            to_gpr64_key: 16u32,
+            has_f64_to_vec128: !uses_f64,
+            f64_to_vec128_key: 17u32,
+            has_vec128_to_f64: !uses_f64,
+            vec128_to_f64_key: 18u32,
+            has_materialize_imm: true,
+            materialize_imm_key: 19u32,
+            has_compare_flags: true,
+            compare_flags_key: 20u32,
+            has_copy_float64: true,
+            copy_float64_key: 21u32,
+            max_live_gpr_shadows: 4u64
+        },
+        semantic_float_key: 30u32,
+        has_semantic_float_key: true,
+        policy_key: 31u32,
+        has_policy_key: true,
+        inst_len: 0u64,
+        vreg_len: 4u64,
+        live_len: 0u64,
+        entry_len: 0u64,
+        entry_clobbered_in_block: false,
+        f64_def_len: 0u64,
+        gpr_def_len: 0u64
+    }
+}
+
+public machine test_float_immediate_encoding_and_branch_compare_lowering()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // 1. Exact Rust test cases: 1.5_f64 (0x3ff8_0000_0000_0000), +0.0_f64, -0.0625_f64 (0xbfb0_0000_0000_0000).
+    let bits_1_5: u64 = 4609434218613702656u64;
+    let bits_neg_0_0625: u64 = 13812539856936206336u64;
+    let arm_1_5: |ifl|::FloatImmEnc = |ifl|::encodable_float_constant(|ifa|::ARCH_AARCH64, |ifl|::FloatFormat::Binary64, bits_1_5);
+    require_true(arm_1_5.ok && !arm_1_5.is_zero && arm_1_5.imm8 == 120u8);
+    let arm_0: |ifl|::FloatImmEnc = |ifl|::encodable_float_constant(|ifa|::ARCH_AARCH64, |ifl|::FloatFormat::Binary64, 0u64);
+    require_true(arm_0.ok && arm_0.is_zero);
+    let arm_bad: |ifl|::FloatImmEnc = |ifl|::encodable_float_constant(|ifa|::ARCH_AARCH64, |ifl|::FloatFormat::Binary64, bits_neg_0_0625);
+    require_true(!arm_bad.ok);
+
+    let x64_1_5: |ifl|::FloatImmEnc = |ifl|::encodable_float_constant(|ifa|::ARCH_X86_64, |ifl|::FloatFormat::Binary64, bits_1_5);
+    require_true(!x64_1_5.ok);
+    let x64_0: |ifl|::FloatImmEnc = |ifl|::encodable_float_constant(|ifa|::ARCH_X86_64, |ifl|::FloatFormat::Binary64, 0u64);
+    require_true(x64_0.ok && x64_0.is_zero);
+
+    // Emit immediate constant into vec-only live register on AArch64.
+    mutable st: |ifl|::FloatBuilderState = make_float_state(|ifa|::ARCH_AARCH64, false);
+    mutable insts: [|ifl|::FloatInst; 16];
+    mutable vregs: [|ifl|::FloatVreg; 16];
+    mutable live: [|ifa|::LiveFloatEntry; 8];
+    let emitted: bool = |ifl|::try_emit_immediate_constant(
+        10u32,
+        true,
+        |ifl|::FloatFormat::Binary64,
+        bits_1_5,
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..]
+    );
+    require_true(emitted && st.inst_len == 1u64 && st.live_len == 1u64);
+    require_true(float_inst_tag(insts[0u64].kind) == float_inst_tag(|ifl|::FloatInstKind::MaterializeScalarFloatImmediate));
+    require_true(insts[0u64].bits == bits_1_5);
+
+    // 2. Fusable branch compare operand swapping: x86-64 swaps Less, rejects Equal; AArch64 swaps Greater, admits Equal.
+    require_true(|ifl|::fusable_branch_compare(|ifa|::ARCH_X86_64, true, |ifa|::FLOAT_OP_COMPARE_ORDERED, 2u64, |ifl|::FloatCmpRel::Less));
+    require_true(!|ifl|::fusable_branch_compare(|ifa|::ARCH_X86_64, true, |ifa|::FLOAT_OP_COMPARE_ORDERED, 2u64, |ifl|::FloatCmpRel::Equal));
+    require_true(|ifl|::fusable_branch_compare(|ifa|::ARCH_AARCH64, true, |ifa|::FLOAT_OP_COMPARE_ORDERED, 2u64, |ifl|::FloatCmpRel::Equal));
+
+    mutable xst: |ifl|::FloatBuilderState = make_float_state(|ifa|::ARCH_X86_64, true);
+    live[0u64] = |ifa|::LiveFloatEntry { value_id: 1u32, register_id: 2u32, vec_only: true };
+    live[1u64] = |ifa|::LiveFloatEntry { value_id: 2u32, register_id: 3u32, vec_only: true };
+    xst.live_len = 2u64;
+    let entry_empty: [|ifa|::LiveFloatEntry; 1] = [|ifa|::LiveFloatEntry { value_id: 0u32, register_id: 0u32, vec_only: false }];
+    mutable f64s: [|ifl|::FloatF64Def; 4];
+    mutable gprs: [|ifl|::FloatGprDef; 4];
+    let bc_st: |ifl|::FloatStatus = |ifl|::emit_branch_compare(
+        true,
+        |ifl|::FloatFormat::Binary64,
+        |ifl|::FloatCmpRel::Less,
+        1u32,
+        2u32,
+        true,
+        @mutable xst,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..],
+        @entry_empty[..],
+        @mutable f64s[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(bc_st) && xst.inst_len == 1u64);
+    require_true(float_inst_tag(insts[0u64].kind) == float_inst_tag(|ifl|::FloatInstKind::ScalarFloatCompareFlags));
+    require_true(insts[0u64].op0 == 3u64 && insts[0u64].op1 == 2u64);
+}
+
+public machine test_ieee_float_arithmetic_and_result_policy_lowering()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    mutable st: |ifl|::FloatBuilderState = make_float_state(|ifa|::ARCH_AARCH64, false);
+    mutable insts: [|ifl|::FloatInst; 24];
+    mutable vregs: [|ifl|::FloatVreg; 24];
+    mutable live: [|ifa|::LiveFloatEntry; 8];
+    mutable f64s: [|ifl|::FloatF64Def; 4];
+    mutable gprs: [|ifl|::FloatGprDef; 4];
+
+    // Seed entry param (val 1 -> vreg 0), FLOAT64 def (val 2 -> vreg 1), GPR def (val 3 -> vreg 2), Bool GPR def (val 4 -> vreg 3).
+    let entries: [|ifa|::LiveFloatEntry; 1] = [|ifa|::LiveFloatEntry { value_id: 1u32, register_id: 0u32, vec_only: true }];
+    st.entry_len = 1u64;
+    f64s[0u64] = |ifl|::FloatF64Def {
+        value_id: 2u32,
+        vreg: 1u64,
+        format: |ifl|::FloatFormat::Binary64
+    };
+    st.f64_def_len = 1u64;
+    gprs[0u64] = |ifl|::FloatGprDef {
+        value_id: 3u32,
+        vreg: 2u64,
+        format: |ifl|::FloatFormat::Binary64,
+        is_bool: false
+    };
+    gprs[1u64] = |ifl|::FloatGprDef {
+        value_id: 4u32,
+        vreg: 3u64,
+        format: |ifl|::FloatFormat::Binary64,
+        is_bool: true
+    };
+    st.gpr_def_len = 2u64;
+
+    // 1. Vec-only Add(entry val 1, FLOAT64 val 2) -> Float64ToVector128(val 2) + ScalarFloatBinaryReg, returns None.
+    let add_res: |ifl|::FloatVregRes = |ifl|::emit_ieee_float_arithmetic(
+        |ifl|::FloatArithRequest {
+            supports_target: true,
+            op_kind: |ifa|::FLOAT_OP_ADD,
+            format: |ifl|::FloatFormat::Binary64,
+            operand_format: |ifl|::FloatFormat::Binary64,
+            result_format: |ifl|::FloatFormat::Binary64,
+            result_is_bool: false,
+            cmp_rel: |ifl|::FloatCmpRel::Equal,
+            arg_count: 2u64,
+            arg0_value_id: 1u32,
+            arg1_value_id: 2u32,
+            result_value_id: 20u32,
+            is_vec_only: true,
+            is_float64: false
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..],
+        @entries[..],
+        @mutable f64s[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(add_res.status) && !add_res.has_vreg);
+    require_true(st.inst_len == 2u64);
+    require_true(float_inst_tag(insts[0u64].kind) == float_inst_tag(|ifl|::FloatInstKind::Float64ToVector128));
+    require_true(float_inst_tag(insts[1u64].kind) == float_inst_tag(|ifl|::FloatInstKind::ScalarFloatBinaryReg));
+
+    // 2. FLOAT64 Multiply(live val 20, GPR val 3) -> GprToVec64 + ScalarFloatBinaryReg + Vector128ToFloat64, records f64_defs, returns None.
+    let mul_res: |ifl|::FloatVregRes = |ifl|::emit_ieee_float_arithmetic(
+        |ifl|::FloatArithRequest {
+            supports_target: true,
+            op_kind: |ifa|::FLOAT_OP_MULTIPLY,
+            format: |ifl|::FloatFormat::Binary64,
+            operand_format: |ifl|::FloatFormat::Binary64,
+            result_format: |ifl|::FloatFormat::Binary64,
+            result_is_bool: false,
+            cmp_rel: |ifl|::FloatCmpRel::Equal,
+            arg_count: 2u64,
+            arg0_value_id: 20u32,
+            arg1_value_id: 3u32,
+            result_value_id: 21u32,
+            is_vec_only: false,
+            is_float64: true
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..],
+        @entries[..],
+        @mutable f64s[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(mul_res.status) && !mul_res.has_vreg);
+    require_true(st.f64_def_len == 2u64 && f64s[1u64].value_id == 21u32);
+    require_true(st.inst_len == 5u64);
+    require_true(float_inst_tag(insts[2u64].kind) == float_inst_tag(|ifl|::FloatInstKind::GprToVec64));
+    require_true(float_inst_tag(insts[3u64].kind) == float_inst_tag(|ifl|::FloatInstKind::ScalarFloatBinaryReg));
+    require_true(float_inst_tag(insts[4u64].kind) == float_inst_tag(|ifl|::FloatInstKind::Vector128ToFloat64));
+
+    // 3. Escaping GPR SquareRoot(live val 21) -> ScalarFloatUnaryReg + Vec64ToGpr, returns Some(gpr).
+    let sqrt_res: |ifl|::FloatVregRes = |ifl|::emit_ieee_float_arithmetic(
+        |ifl|::FloatArithRequest {
+            supports_target: true,
+            op_kind: |ifa|::FLOAT_OP_SQUARE_ROOT,
+            format: |ifl|::FloatFormat::Binary64,
+            operand_format: |ifl|::FloatFormat::Binary64,
+            result_format: |ifl|::FloatFormat::Binary64,
+            result_is_bool: false,
+            cmp_rel: |ifl|::FloatCmpRel::Equal,
+            arg_count: 1u64,
+            arg0_value_id: 21u32,
+            arg1_value_id: 0u32,
+            result_value_id: 22u32,
+            is_vec_only: false,
+            is_float64: false
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..],
+        @entries[..],
+        @mutable f64s[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(sqrt_res.status) && sqrt_res.has_vreg);
+    require_true(st.inst_len == 7u64);
+    require_true(float_inst_tag(insts[5u64].kind) == float_inst_tag(|ifl|::FloatInstKind::ScalarFloatUnaryReg));
+    require_true(float_inst_tag(insts[6u64].kind) == float_inst_tag(|ifl|::FloatInstKind::Vec64ToGpr));
+
+    // 4. Semantic GPR fallback when has_reg_keys == false.
+    st.has_reg_keys = false;
+    let fb_res: |ifl|::FloatVregRes = |ifl|::emit_ieee_float_arithmetic(
+        |ifl|::FloatArithRequest {
+            supports_target: true,
+            op_kind: |ifa|::FLOAT_OP_ADD,
+            format: |ifl|::FloatFormat::Binary64,
+            operand_format: |ifl|::FloatFormat::Binary64,
+            result_format: |ifl|::FloatFormat::Binary64,
+            result_is_bool: false,
+            cmp_rel: |ifl|::FloatCmpRel::Equal,
+            arg_count: 2u64,
+            arg0_value_id: 3u32,
+            arg1_value_id: 3u32,
+            result_value_id: 23u32,
+            is_vec_only: false,
+            is_float64: false
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable live[..],
+        @entries[..],
+        @mutable f64s[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(fb_res.status) && fb_res.has_vreg);
+    require_true(float_inst_tag(insts[7u64].kind) == float_inst_tag(|ifl|::FloatInstKind::NearestIeeeFloatArithmetic));
+
+    // 5. FloatResultPolicy: Trapping (2 ops), Saturating (3 ops), and mismatched operand rejected.
+    let pol_tr: |ifl|::FloatVregRes = |ifl|::emit_float_result_policy(
+        |ifl|::FloatResultPolicyRequest {
+            format: |ifl|::FloatFormat::Binary64,
+            policy_kind: |ifl|::FloatPolicyKind::Trapping,
+            result_value_id: 30u32,
+            result_matches_format: true,
+            raw_value_id: 3u32,
+            eligible_value_id: 0u32
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(pol_tr.status) && pol_tr.has_vreg);
+    require_true(float_inst_tag(insts[8u64].kind) == float_inst_tag(|ifl|::FloatInstKind::FloatResultPolicy) && insts[8u64].operand_count == 2u8);
+
+    let pol_sat: |ifl|::FloatVregRes = |ifl|::emit_float_result_policy(
+        |ifl|::FloatResultPolicyRequest {
+            format: |ifl|::FloatFormat::Binary64,
+            policy_kind: |ifl|::FloatPolicyKind::Saturating,
+            result_value_id: 31u32,
+            result_matches_format: true,
+            raw_value_id: 3u32,
+            eligible_value_id: 4u32
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable gprs[..]
+    );
+    require_true(|ifl|::float_status_is_ok(pol_sat.status) && pol_sat.has_vreg);
+    require_true(float_inst_tag(insts[9u64].kind) == float_inst_tag(|ifl|::FloatInstKind::FloatResultPolicy) && insts[9u64].operand_count == 3u8);
+
+    let pol_bad: |ifl|::FloatVregRes = |ifl|::emit_float_result_policy(
+        |ifl|::FloatResultPolicyRequest {
+            format: |ifl|::FloatFormat::Binary64,
+            policy_kind: |ifl|::FloatPolicyKind::Saturating,
+            result_value_id: 32u32,
+            result_matches_format: true,
+            raw_value_id: 3u32,
+            eligible_value_id: 3u32
+        },
+        @mutable st,
+        @mutable insts[..],
+        @mutable vregs[..],
+        @mutable gprs[..]
+    );
+    require_true(!|ifl|::float_status_is_ok(pol_bad.status));
 }
