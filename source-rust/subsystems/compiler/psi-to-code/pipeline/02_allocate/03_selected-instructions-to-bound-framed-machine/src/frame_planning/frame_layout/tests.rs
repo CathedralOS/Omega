@@ -1075,7 +1075,13 @@ fn aligned_local_padding_is_consumed_once_and_skips_overlays() {
             false,
             &[],
             &slots,
-            &[None, None, Some(4), None, None],
+            &[
+                machine_code::frame_demands::NO_LOCAL_OVERLAY,
+                machine_code::frame_demands::NO_LOCAL_OVERLAY,
+                4,
+                machine_code::frame_demands::NO_LOCAL_OVERLAY,
+                machine_code::frame_demands::NO_LOCAL_OVERLAY,
+            ],
             Vec::new(),
             0,
             Vec::new(),
@@ -1131,7 +1137,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
         byte_size: 384,
         alignment: 16,
     });
-    let layout = |overlays: &[Option<usize>]| {
+    let layout = |overlays: &[u32]| {
         function_layout(
             &environment,
             abi,
@@ -1149,7 +1155,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
         .unwrap()
     };
     let private = layout(&[]);
-    let shared = layout(&[Some(1), None]);
+    let shared = layout(&[1, machine_code::frame_demands::NO_LOCAL_OVERLAY]);
     assert_eq!(private.frame_size_bytes, 768);
     assert_eq!(shared.frame_size_bytes, 384);
     assert_eq!(

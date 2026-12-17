@@ -1,10 +1,11 @@
 //! Backward byte-range liveness for directly accessed physical frame homes.
+use machine_code::frame_demands::NO_LOCAL_OVERLAY;
 use post_allocation_machine::PostAllocationMachineFunction;
 use selected_instructions::{
     FrameStorageSlotId::Local, LocalStorageSlotId, SelectedLocalStorageSlot,
 };
 
-const NO_INDEX: u32 = u32::MAX;
+const NO_INDEX: u32 = NO_LOCAL_OVERLAY;
 
 #[derive(Clone, Copy)]
 struct Access {
@@ -247,7 +248,7 @@ mod address_uses;
 pub fn local_storage_overlays(
     function: &PostAllocationMachineFunction,
     selected: Option<&selected_instructions::SelectedFunction>,
-) -> Vec<Option<usize>> {
+) -> Vec<u32> {
     let slots = &function.local_storage_slots;
     if slots.len() < 2 || slots.len() >= NO_INDEX as usize {
         return Vec::new();
@@ -442,7 +443,7 @@ pub fn local_storage_overlays(
 /// Equal-geometry homes are interchangeable. In start order a new home
 /// is necessary exactly when every existing home is still live. Thus the
 /// number of homes equals peak occupancy, even for adversarial slot IDs.
-fn color_intervals(mut candidates: Vec<u32>, spans: &[Lifetime]) -> Vec<Option<usize>> {
+fn color_intervals(mut candidates: Vec<u32>, spans: &[Lifetime]) -> Vec<u32> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
@@ -459,9 +460,9 @@ fn color_intervals(mut candidates: Vec<u32>, spans: &[Lifetime]) -> Vec<Option<u
             let Reverse((last_use, home)) = *earliest;
             if last_use < start {
                 if backing.is_empty() {
-                    backing.resize(spans.len(), None);
+                    backing.resize(spans.len(), NO_LOCAL_OVERLAY);
                 }
-                backing[index as usize] = Some(home as usize);
+                backing[index as usize] = home;
                 *earliest = Reverse((end, home));
                 continue;
             }
@@ -471,7 +472,10 @@ fn color_intervals(mut candidates: Vec<u32>, spans: &[Lifetime]) -> Vec<Option<u
     backing
 }
 
-fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<usize>> {
+fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<u32> {
+    if slots.len() >= NO_INDEX as usize {
+        return Vec::new();
+    }
     let mut candidates: Vec<u32> = (0..slots.len())
         .filter(|&slot_index| !spans[slot_index].pinned && !spans[slot_index].occupied.is_empty())
         .map(|slot_index| slot_index as u32)
@@ -501,7 +505,7 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
     if !candidates.is_sorted_by_key(candidate_key) {
         candidates.sort_unstable_by_key(candidate_key);
     }
-    let mut backing: Vec<Option<usize>> = Vec::new();
+    let mut backing: Vec<u32> = Vec::new();
     let mut group_homes: Vec<u32> = Vec::with_capacity(candidates.len());
     let mut group_tails: Vec<u32> = Vec::with_capacity(candidates.len());
     let mut group_next_slot: Vec<u32> = vec![NO_INDEX; slots.len()];
@@ -529,9 +533,9 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
             });
         if let Some((group_index, home_slot)) = matched_group {
             if backing.is_empty() {
-                backing.resize(slots.len(), None);
+                backing.resize(slots.len(), NO_LOCAL_OVERLAY);
             }
-            backing[candidate] = Some(home_slot as usize);
+            backing[candidate] = home_slot;
             let prev_tail = group_tails[group_index] as usize;
             group_next_slot[prev_tail] = candidate_slot_index;
             group_tails[group_index] = candidate_slot_index;
@@ -545,7 +549,7 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, Lifetime, LifetimeSolveScratch, PredecessorCsr};
+    use super::{Access, Lifetime, LifetimeSolveScratch, NO_LOCAL_OVERLAY, PredecessorCsr};
 
     fn span(accesses: &[(u32, u32, u32, u32, bool)], predecessors: &[Vec<u32>]) -> Lifetime {
         let mut life = Lifetime::default();
@@ -626,7 +630,10 @@ mod tests {
         spans[2].pinned = true;
         assert!(super::color(&slots, &spans).is_empty());
         spans[0] = span(&[(0, 0, 0, 8, true)], &cfg);
-        assert_eq!(super::color(&slots, &spans), vec![None, Some(0), None]);
+        assert_eq!(
+            super::color(&slots, &spans),
+            vec![NO_LOCAL_OVERLAY, 0, NO_LOCAL_OVERLAY]
+        );
     }
 
     #[test]
@@ -663,8 +670,18 @@ mod tests {
                 .max()
                 .unwrap();
             let backing = super::color(&slots, &spans);
-            let home = |index: usize| backing.get(index).copied().flatten().unwrap_or(index);
-            assert_eq!(slots.len() - backing.iter().flatten().count(), peak);
+            let home = |index: usize| {
+                backing
+                    .get(index)
+                    .copied()
+                    .filter(|&owner| owner != NO_LOCAL_OVERLAY)
+                    .map_or(index, |owner| owner as usize)
+            };
+            let shared_count = backing
+                .iter()
+                .filter(|&&owner| owner != NO_LOCAL_OVERLAY)
+                .count();
+            assert_eq!(slots.len() - shared_count, peak);
             for index in 0..slots.len() {
                 assert!(home(index) < slots.len());
                 assert_eq!(home(home(index)), home(index));
@@ -701,7 +718,14 @@ mod tests {
         lives[5].pinned = true;
         assert_eq!(
             super::color(&slots, &lives),
-            vec![Some(3), None, Some(3), None, None, None]
+            vec![
+                3,
+                NO_LOCAL_OVERLAY,
+                3,
+                NO_LOCAL_OVERLAY,
+                NO_LOCAL_OVERLAY,
+                NO_LOCAL_OVERLAY
+            ]
         );
     }
 
