@@ -1,0 +1,28 @@
+// Canonical package entrypoint facade for supply/default-bindings.
+// Wires caller_matching and default_bindings through one package boundary.
+
+use caller_matching.omg;
+use default_bindings.omg;
+
+public machine default_bindings_caller_nominal_matches(
+    actual: |caller_matching|::CallerNominalRow,
+    declared: |caller_matching|::CallerNominalRow,
+    expected_revision: u64
+) -> bool {
+    |caller_matching|::caller_nominal_matches(actual, declared, expected_revision)
+}
+
+public machine default_bindings_classify_displayed_subject(
+    path_len: u64,
+    first_seg_kind: u8
+) -> u8 {
+    |default_bindings|::classify_displayed_subject(path_len, first_seg_kind)
+}
+
+public machine default_bindings_zero_defaults_supported(
+    types: @[|default_bindings|::DbTypeRow],
+    fields: @[|default_bindings|::DbFieldRow],
+    carrier: u32
+) -> bool {
+    |default_bindings|::zero_defaults_supported(types, fields, carrier)
+}

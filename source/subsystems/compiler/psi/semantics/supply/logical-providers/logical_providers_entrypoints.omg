@@ -1,0 +1,35 @@
+// Canonical package entrypoint facade for supply/logical-providers.
+// Wires conservation and logical_providers through one package boundary.
+
+use conservation.omg;
+use logical_providers.omg;
+
+public machine logical_providers_match_declared_guarantees(
+    guarantees: @[|conservation|::ConservationClause],
+    guarantees_len: u64,
+    mappings: @[|conservation|::FormalMapping],
+    map_len: u64,
+    ensures: @[|conservation|::ConservationClause]
+) -> u8
+    requires guarantees_len <= guarantees.length
+    requires map_len <= mappings.length
+{
+    |conservation|::match_declared_guarantees(guarantees, guarantees_len, mappings, map_len, ensures)
+}
+
+public machine logical_providers_chosen_candidates_range(
+    rows: @[|logical_providers|::CandidateRow],
+    provider: u32,
+    owner: u32
+) -> |logical_providers|::SliceRange {
+    |logical_providers|::chosen_candidates_range(rows, provider, owner)
+}
+
+public machine logical_providers_has_sealed_external_for_choice(
+    supplies: @[|logical_providers|::ExternalSupplyEntry],
+    provider_declaration: u32,
+    provider_identity: u32,
+    provider_package: u32
+) -> bool {
+    |logical_providers|::has_sealed_external_for_choice(supplies, provider_declaration, provider_identity, provider_package)
+}

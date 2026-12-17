@@ -1,0 +1,30 @@
+// Canonical package entrypoint facade for supply/packages/restoration.
+// Wires fields and restoration through one package boundary.
+
+use fields.omg;
+use restoration.omg;
+
+public machine package_restoration_enters_package_fast_skip(
+    schemas_empty: bool,
+    path_empty: bool,
+    has_explicit_field: bool
+) -> bool {
+    |fields|::enters_package_fast_skip(schemas_empty, path_empty, has_explicit_field)
+}
+
+public machine package_restoration_check_field_accesses(
+    schemas_empty: bool,
+    is_release_ref_hidden_field: bool,
+    event_kind: u8,
+    has_checked_store_type: bool,
+    uses: @[|fields|::StorageUseRow]
+) -> u8 {
+    |fields|::check_field_accesses(schemas_empty, is_release_ref_hidden_field, event_kind, has_checked_store_type, uses)
+}
+
+public machine package_restoration_count_opened_call_homes(
+    has_invocation_contract: bool,
+    args: @[|restoration|::OpenedCallArgRow]
+) -> u64 {
+    |restoration|::count_opened_call_homes(has_invocation_contract, args)
+}

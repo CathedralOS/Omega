@@ -2,6 +2,7 @@
 
 use fields.omg as fld;
 use restoration.omg as rest;
+use package_restoration_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPackageRestorationTests {
     machine run()
@@ -136,4 +137,18 @@ public machine package_fields_opening_and_access_test()
 
     let uses_elem: [|fld|::StorageUseRow; 1] = [|fld|::StorageUseRow { kind: |fld|::USE_ELEMENT, enters_package: true, matches_tested_invoke_arg: false, canonical_enters_opening_field: false }];
     assert_true(|fld|::check_field_accesses(false, false, |fld|::EVENT_PROJECT, false, @uses_elem[..]) == |fld|::ACCESS_CHECK_ERR_UNOPENED_ELEMENT);
+}
+
+public machine test_wired_all_package_restoration_entrypoints()
+    satisfies PsiSemanticsPackageRestorationTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::package_restoration_enters_package_fast_skip(true, false, false));
+    assert_true(!|entrypoints|::package_restoration_enters_package_fast_skip(false, false, true));
+
+    let empty_uses: [|fld|::StorageUseRow; 0] = [];
+    assert_true(|entrypoints|::package_restoration_check_field_accesses(true, false, |fld|::EVENT_NONE, false, @empty_uses[..]) == |fld|::ACCESS_CHECK_OK);
+
+    let empty_args: [|rest|::OpenedCallArgRow; 0] = [];
+    assert_true(|entrypoints|::package_restoration_count_opened_call_homes(false, @empty_args[..]) == 0u64);
 }

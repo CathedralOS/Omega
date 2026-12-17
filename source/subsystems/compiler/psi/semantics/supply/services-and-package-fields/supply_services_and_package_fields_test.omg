@@ -1,5 +1,6 @@
 use package_field_access_gates.omg as pfg;
 use package_storage_versions.omg as psv;
+use supply_services_and_package_fields_entrypoints.omg as entrypoints;
 
 public trait SupplyServicesAndPackageFieldsTests {
     machine run()
@@ -1232,4 +1233,18 @@ public machine test_package_storage_versions_and_witness_preservation()
         1u64,
         5u64
     ));
+}
+
+public machine test_wired_all_supply_services_and_package_fields_entrypoints()
+    satisfies SupplyServicesAndPackageFieldsTests::run
+    crashes? Trap
+{
+    assert_true(|entrypoints|::supply_services_bit_of(0u64) == 1u64);
+    assert_true(|entrypoints|::supply_services_bit_of(3u64) == 8u64);
+
+    assert_true(|entrypoints|::supply_services_access_covers(|psv|::ACCESS_OWNED, |psv|::ACCESS_MUTABLE));
+    assert_true(!|entrypoints|::supply_services_access_covers(|psv|::ACCESS_SHARED, |psv|::ACCESS_MUTABLE));
+
+    let empty_types: [|psv|::StorageTypeRow; 0] = [];
+    assert_true(!|entrypoints|::supply_services_primitive_output_storage(@empty_types[..], 0u64));
 }
